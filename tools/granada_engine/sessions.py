@@ -69,13 +69,14 @@ def _terminate(pid: int, grace: float = 3.0) -> str:
     """Stop an engine-owned worker tree. Never touches the worktree."""
     import os
     import subprocess
+from . import quiet_process
     import time
 
     if not pid_alive(pid):
         return "already-exited"
     try:
         if os.name == "nt":
-            subprocess.run(
+            quiet_process.run(
                 ["taskkill", "/PID", str(pid), "/T", "/F"],
                 capture_output=True,
                 timeout=15,
