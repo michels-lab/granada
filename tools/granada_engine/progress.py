@@ -13,6 +13,7 @@ import json
 import os
 import shutil
 import subprocess
+from . import quiet_process
 import tempfile
 from pathlib import Path
 
@@ -139,7 +140,7 @@ class Publisher:
         try:
             handle.write(text)
             handle.close()
-            completed = subprocess.run(
+            completed = quiet_process.run(
                 [self.gh, "issue", "comment", str(issue), "--repo", repo, "--body-file", handle.name],
                 capture_output=True,
                 text=True,
