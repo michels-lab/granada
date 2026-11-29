@@ -1,0 +1,998 @@
+"""The Granada Engine run loop: dispatch, rotation, limits and recovery.
+
+The loop is pure Python. It never needs a live AI to start, pause, resume,
+stop, report or recover; providers are optional children that are started only
+when admission checks (free RAM, developer slots, local-model slot, provider
+rotation) pass.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from . import config as config_module
+from . import dispatch as dispatch_module
+from . import progress
+from . import providers as providers_module
+from . import queue as queue_module
+from . import resources
+from . import sessions as sessions_module
+from .store import EngineLock, LockHeldError, load_json, save_json
+from .util import clip, iso, pid_alive, redact, utc_now
+
+STATE_VERSION = 1
+RUNTIME_FILES = ("state.json", "queue.json", "progress.jsonl", "engine.lock")
+
+
+class EngineError(RuntimeError):
+    """The engine cannot continue with the current state."""
+
+
+def _slug(value: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", value).strip("-").lower()
+    return cleaned[:60] or "block"
+
+
+def _state_path(root: Path, config: dict) -> Path:
+    return config_module.state_dir(root, config) / "state.json"
+
+
+def load_state(root: Path, config: dict) -> dict:
+    state = load_json(_state_path(root, config), {})
+    if not isinstance(state, dict):
+        raise EngineError(f"corrupt engine state at {_state_path(root, config)}")
+    return _default_state() | state
+
+
+def save_state(root: Path, config: dict, state: dict) -> None:
+    state["updated_at"] = iso()
+    save_json(_state_path(root, config), state)
+
+
+def _default_state() -> dict:
+    return {
+        "version": STATE_VERSION,
+        "mode": "stopped",
+        "pid": None,
+        "started_at": None,
+        "updated_at": None,
+        "ticks": 0,
+        "owner": "granada-engine",
+        "cooldowns": {"providers": {}, "models": {}, "ram": {}},
+        "counters": {
+            "dispatched": 0,
+            "completed": 0,
+            "quota_events": 0,
+            "rotations": 0,
+            "recovered": 0,
+            "interrupted": 0,
+        },
+        "last_error": None,
+        "last_reason": "engine never started",
+    }
+
+
+def engine_running(root: Path, config: dict) -> bool:
+    state = load_state(root, config)
+    return bool(state.get("mode") in ("running", "paused") and pid_alive(state.get("pid")))
+
+
+class Engine:
+    def __init__(
+        self,
+        root: Path,
+        config: dict,
+        *,
+        adapters: list | None = None,
+        reservation: dispatch_module.Reservation | None = None,
+        publisher: progress.Publisher | None = None,
+        clock=None,
+        sleeper=None,
+    ):
+        self.root = Path(root)
+        self.config = config
+        self.state_dir = config_module.state_dir(self.root, config)
+        self.engine_config = config["engine"]
+        self.owner = self.engine_config["owner"]
+        self.adapters = adapters if adapters is not None else providers_module.build_adapters(
+            config, self.root
+        )
+        self.reservation = reservation or dispatch_module.Reservation(self.root)
+        self.publisher = publisher or progress.Publisher(self.root, config)
+        self.clock = clock or utc_now
+        self.sleep = sleeper or time.sleep
+        self._procs: dict[str, subprocess.Popen] = {}
+        self.lock = EngineLock(self.state_dir / "engine.lock")
+        self.last_heartbeat: dict[str, str] = {}
+
+    # -- persistence helpers ------------------------------------------------
+    @property
+    def state(self) -> dict:
+        return load_state(self.root, self.config)
+
+    def _mutate(self, **fields) -> dict:
+        state = self.state
+        state.update(fields)
+        save_state(self.root, self.config, state)
+        return state
+
+    def _cooldowns(self, state: dict | None = None) -> dict:
+        return (state or self.state).setdefault(
+            "cooldowns", {"providers": {}, "models": {}, "ram": {}}
+        )
+
+    def _bump(self, key: str, amount: int = 1, state: dict | None = None) -> None:
+        # self.state re-reads the file on every access, so a caller that already
+        # mutated an unsaved state dict must pass it in or the save below would
+        # drop those mutations.
+        target = self.state if state is None else state
+        counters = target.setdefault("counters", {})
+        counters[key] = int(counters.get(key, 0)) + amount
+        save_state(self.root, self.config, target)
+
+    def _record(self, event: str, **fields) -> dict:
+        payload = progress.record(self.root, self.config, event, **fields)
+        published, detail = progress.publish_event(self.publisher, self.root, self.config, payload)
+        if published:
+            payload["published"] = True
+        elif payload.get("event") in progress.PUBLISH_EVENTS:
+            payload["publish_note"] = detail
+        return payload
+
+    # -- lifecycle commands --------------------------------------------------
+    def request(self, mode: str) -> dict:
+        """Record a mode change; the run loop honours it on its next tick."""
+        if mode not in ("running", "paused", "stopped"):
+            raise EngineError(f"unknown mode {mode!r}")
+        state = self.state
+        previous = state.get("mode", "stopped")
+        state["mode"] = mode
+        state["last_reason"] = f"mode {previous} -> {mode} requested by pid {os.getpid()}"
+        save_state(self.root, self.config, state)
+        event = {
+            "running": "engine.resumed",
+            "paused": "engine.paused",
+            "stopped": "engine.stopped",
+        }[mode]
+        self._record(event, previous_mode=previous, requested_by=os.getpid())
+        return state
+
+    # -- recovery ------------------------------------------------------------
+    def recover_interrupted(self) -> list[dict]:
+        recovered = sessions_module.recover(
+            self.root, self.config, current_pid=os.getpid()
+        )
+        if not recovered:
+            return []
+        queue_doc = queue_module.load(self.root, self.config)
+        for session in recovered:
+            item = queue_module.get(queue_doc, session.get("task_id", ""))
+            if item is None:
+                continue
+            if item.get("state") == "running":
+                queue_module.requeue(
+                    item, f"recovered from interrupted session {session['id']}"
+                )
+            if item.get("attempts", 0) > 0:
+                item["attempts"] = max(0, item["attempts"] - 1)
+                queue_module.touch(item, reason=f"recovered from interrupted session {session['id']}")
+            if session.get("tracked_task_id") and session.get("claim_owner"):
+                result = self.reservation.release(
+                    session["tracked_task_id"],
+                    owner=session["claim_owner"],
+                    outcome="interrupted before completion; worktree preserved",
+                    evidence="blocked",
+                    blockers=[f"session {session['id']} interrupted"],
+                )
+                session["claim_release"] = f"rc={result.returncode}"
+                sessions_module.save(self.root, self.config, session)
+        queue_module.save(self.root, self.config, queue_doc)
+        self._bump("recovered", len(recovered))
+        self._record(
+            "engine.recovered",
+            sessions=[s["id"] for s in recovered],
+            worktrees=[s.get("worktree") for s in recovered],
+        )
+        return recovered
+
+    # -- run loop ------------------------------------------------------------
+    def run(self, *, max_ticks: int | None = None, exit_when_idle: bool = False) -> dict:
+        try:
+            self.lock.acquire()
+        except LockHeldError as error:
+            raise EngineError(str(error)) from error
+        try:
+            recovered = self.recover_interrupted()
+            state = self.state
+            # A pause requested before the start is honoured, never overridden.
+            if state.get("mode") not in ("running", "paused"):
+                state["mode"] = "running"
+            state.update(
+                pid=os.getpid(),
+                started_at=state.get("started_at") or iso(),
+                last_error=None,
+                last_reason="run loop active",
+                owner=self.owner,
+            )
+            save_state(self.root, self.config, state)
+            self._record(
+                "engine.started",
+                pid=os.getpid(),
+                recovered_sessions=[s["id"] for s in recovered],
+                providers=[adapter.name for adapter in self.adapters if adapter.enabled],
+            )
+            ticks = 0
+            suspended = False
+            while True:
+                state = self.state
+                mode = state.get("mode", "stopped")
+                if mode == "stopped":
+                    state["last_reason"] = "stop requested"
+                    save_state(self.root, self.config, state)
+                    break
+                if mode == "paused":
+                    if not suspended:
+                        self._suspend_running("paused by operator")
+                        suspended = True
+                    ticks += 1
+                    state["ticks"] = int(state.get("ticks", 0)) + 1
+                    save_state(self.root, self.config, state)
+                    if max_ticks is not None and ticks >= max_ticks:
+                        break
+                    self.sleep(self._tick_seconds())
+                    continue
+                suspended = False
+                self.tick()
+                ticks += 1
+                state = self.state
+                state["ticks"] = int(state.get("ticks", 0)) + 1
+                save_state(self.root, self.config, state)
+                if max_ticks is not None and ticks >= max_ticks:
+                    break
+                if exit_when_idle and self._idle():
+                    self._record("queue.drained", ticks=ticks)
+                    break
+                self.sleep(self._tick_seconds())
+            return self.finalize()
+        finally:
+            self.lock.release()
+
+    def _tick_seconds(self) -> float:
+        try:
+            return max(0.05, float(self.engine_config.get("tick_seconds", 2.0)))
+        except (TypeError, ValueError):
+            return 2.0
+
+    def _idle(self) -> bool:
+        queue_doc = queue_module.load(self.root, self.config)
+        pending = queue_module.pending(queue_doc)
+        return not pending and not self._running_sessions()
+
+    def _running_sessions(self) -> list[dict]:
+        return [
+            session
+            for session in sessions_module.load_all(self.root, self.config)
+            if session.get("state") == "running"
+        ]
+
+    def _suspend_running(self, reason: str) -> list[str]:
+        queue_doc = queue_module.load(self.root, self.config)
+        interrupted: list[str] = []
+        for session in self._running_sessions():
+            proc = self._procs.get(session["id"])
+            if proc is not None and proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+            self._procs.pop(session["id"], None)
+            sessions_module.update(
+                self.root,
+                self.config,
+                session["id"],
+                state="interrupted",
+                outcome="interrupted",
+                ended_at=iso(),
+                detail=clip(f"{reason}; worktree {session.get('worktree')} preserved"),
+            )
+            item = queue_module.get(queue_doc, session.get("task_id", ""))
+            if item is not None and item.get("state") == "running":
+                queue_module.requeue(item, reason)
+            interrupted.append(session["id"])
+            self._bump("interrupted")
+        queue_module.save(self.root, self.config, queue_doc)
+        return interrupted
+
+    # -- tick ----------------------------------------------------------------
+    def tick(self) -> dict:
+        """One deterministic iteration: poll, heartbeat, then dispatch."""
+        report = {"polled": 0, "dispatched": 0, "blocked": []}
+        report["polled"] = self.poll()
+        report.update(self.heartbeat())
+        while True:
+            queue_doc = queue_module.load(self.root, self.config)
+            pending = queue_module.pending(queue_doc)
+            if not pending:
+                break
+            item = pending[0]
+            outcome, detail = self.dispatch(item, queue_doc)
+            queue_module.save(self.root, self.config, queue_doc)
+            if outcome == "dispatched":
+                report["dispatched"] += 1
+                continue
+            report["blocked"].append({"task": item.get("id"), "reason": detail})
+            break
+        return report
+
+    # -- dispatch -------------------------------------------------------------
+    def _eligible_adapters(self, running, item=None):
+        """Native file jobs are opt-in and never routed to a cloud model."""
+        lab_names = {"opencode-lab", "ollama-native"}
+        lab_busy = any(session.get("provider") in lab_names for session in running)
+        native = bool((item or {}).get("native_target"))
+        return [
+            adapter for adapter in self.adapters
+            if (adapter.name == "ollama-native") == native
+            and not (lab_busy and adapter.name in lab_names)
+        ]
+
+    def dispatch(self, item: dict, queue_doc: dict) -> tuple[str, str]:
+        now = self.clock()
+        state = self.state
+        cooldowns = self._cooldowns(state)
+        running = self._running_sessions()
+        ram_cooled = providers_module.is_cooled(cooldowns.get("ram"), now)
+
+        chosen = providers_module.choose(
+            self._eligible_adapters(running, item), cooldowns, now,
+            skip_local=ram_cooled,
+            avoid_model=item.get("native_previous_model") if item.get("native_target") else None,
+        )
+        if chosen is None:
+            reason = "no provider/model available (all cooling down or disabled)"
+            if ram_cooled:
+                reason += "; local models held back by a RAM/resource cooldown"
+            queue_module.touch(item, reason=reason)
+            return "blocked", reason
+
+        adapter, model = chosen
+        model_id = model["id"]
+        local = adapter.is_local(model_id)
+        ram_mb = adapter.ram_mb(model_id)
+
+        admission = resources.admission(
+            running,
+            max_developers=int(self.engine_config["max_developers"]),
+            max_local_models=int(self.engine_config["max_local_models"]),
+            ram_mb=ram_mb,
+            local=local,
+            reserved_mb=int(self.engine_config["ram"]["reserved_mb"]),
+            max_committed_mb=int(self.engine_config["ram"]["max_committed_mb"]),
+        )
+        if not admission.allowed:
+            queue_module.touch(item, reason=admission.reason)
+            return "blocked", admission.reason
+
+        try:
+            prepared = self._prepare_worktree(item, adapter, model_id)
+        except dispatch_module.DispatchError as error:
+            queue_module.touch(item, state="blocked", reason=str(error))
+            return "blocked", str(error)
+        except EngineError as error:
+            queue_module.touch(item, state="blocked", reason=str(error))
+            return "blocked", str(error)
+
+        if adapter.name == "ollama-native":
+            from granada_native_worker import assert_worktree_scope
+            try:
+                base = item.get("native_base_sha") or prepared["base_sha"]
+                assert_worktree_scope(prepared["worktree"], [item["native_target"], *item.get("native_extra_targets", [])], base,
+                                      allow_target=bool(item.get("native_expected")))
+                item["native_base_sha"] = base
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+                reason = f"native worktree rejected: {error}"
+                queue_module.touch(item, state="blocked", reason=reason)
+                return "blocked", reason
+
+        claim_owner, claim_result = self._claim(item, adapter)
+        if claim_result is not None and not claim_result.ok:
+            reason = f"reservation refused: {claim_result.output.strip()[:400]}"
+            queue_module.touch(item, state="blocked", reason=reason)
+            return "blocked", reason
+
+        worktree = prepared["worktree"]
+        prompt = self._prompt(item, worktree, adapter.name)
+        command, mode = self._command(item, adapter, model_id, prompt, prepared)
+        if command is None:
+            reason = f"cannot build a dispatch command: {prepared.get('reason', 'unknown')}"
+            queue_module.touch(item, state="blocked", reason=reason)
+            return "blocked", reason
+
+        session_id = f"{_slug(item['id'])}-{time.time_ns()}"
+        session = {
+            "version": 1,
+            "id": session_id,
+            "task_id": item["id"],
+            "repository": item.get("repository"),
+            "branch": prepared["branch"],
+            "base_sha": prepared["base_sha"],
+            "worktree": str(worktree),
+            "provider": adapter.name,
+            "model": model_id,
+            "local": local,
+            "ram_mb": ram_mb,
+            "dispatch_mode": mode,
+            "command": [redact(part, 400) for part in command],
+            "tracked_task_id": item.get("tracked_task_id"),
+            "claim_owner": claim_owner,
+            "engine_pid": os.getpid(),
+            "pid": None,
+            "state": "running",
+            "started_at": iso(),
+            "updated_at": iso(),
+            "ended_at": None,
+            "exit_code": None,
+            "outcome": None,
+            "detail": None,
+        }
+        sessions_module.save(self.root, self.config, session)
+
+        out_path = self.state_dir / "sessions" / f"{session_id}.out"
+        err_path = self.state_dir / "sessions" / f"{session_id}.err"
+        problem = adapter.pre_run(worktree, model_id)
+        if problem:
+            item["attempts"] = int(item.get("attempts", 0)) + 1
+            result = providers_module.RunResult(adapter.name, model_id, 1, stderr="unavailable: " + problem)
+            self._finish(session, queue_doc, returncode=1, timed_out=False, result=result)
+            return "blocked", problem
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            out_handle = out_path.open("w", encoding="utf-8")
+            err_handle = err_path.open("w", encoding="utf-8")
+            try:
+                process = subprocess.Popen(
+                    command,
+                    cwd=str(worktree),
+                    stdin=subprocess.DEVNULL,
+                    stdout=out_handle,
+                    stderr=err_handle,
+                    env=self._environment(adapter, model_id, worktree),
+                    creationflags=(subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0),
+                )
+            finally:
+                out_handle.close()
+                err_handle.close()
+        except OSError as error:
+            item["attempts"] = int(item.get("attempts", 0)) + 1
+            result = providers_module.RunResult(adapter.name, model_id, None, spawn_error=str(error))
+            self._finish(session, queue_doc, returncode=None, timed_out=False, result=result)
+            return "blocked", f"spawn error: {error}"
+
+        self._procs[session_id] = process
+        session = sessions_module.update(
+            self.root, self.config, session_id, pid=process.pid
+        ) or session
+        item["attempts"] = int(item.get("attempts", 0)) + 1
+        item["provider"] = adapter.name
+        item["model"] = model_id
+        item["session_id"] = session_id
+        queue_module.touch(item, state="running", reason=f"dispatched to {adapter.name}/{model_id}")
+        self._bump("dispatched")
+        self._record(
+            "session.started",
+            task=item["id"],
+            session=session_id,
+            provider=adapter.name,
+            model=model_id,
+            local=local,
+            ram_mb=ram_mb,
+            dispatch_mode=mode,
+            branch=prepared["branch"],
+            worktree=str(worktree),
+            admission=admission.as_dict(),
+        )
+        return "dispatched", f"{adapter.name}/{model_id}"
+
+    def _environment(self, adapter, model_id: str, worktree: Path) -> dict:
+        return adapter.environment(worktree, model_id)
+
+    def _prompt(self, item: dict, worktree: Path, provider: str) -> str:
+        brief = (item.get("brief") or "").rstrip()
+        return (
+            f"{brief}\n\n"
+            f"Work only inside this checkout: {worktree}\n"
+            f"Branch: {item.get('branch')}\n"
+            "Rules: no push, no release, no paid APIs, no credentials, "
+            "do not modify files outside this worktree.\n"
+            "Finish with a short summary of the files you changed and the "
+            "commands you ran."
+        )
+
+    def _prepare_worktree(self, item: dict, adapter, model_id: str) -> dict:
+        root = self.root
+        checkout = dispatch_module.checkout_path(root, self.config, item)
+        branch = item.get("branch") or f"granada/{_slug(item['id'])}"
+        item["branch"] = branch
+        repo_name = item.get("repository", "unknown").split("/")[-1]
+        dest = config_module.worktree_root(root, self.config) / repo_name / _slug(item["id"])
+
+        if dest.exists():
+            state = dispatch_module.worktree_state(dest)
+            if not state.get("tracked"):
+                raise dispatch_module.DispatchError(
+                    f"existing worktree at {dest} is not a usable checkout"
+                )
+            if state.get("branch") != branch:
+                raise dispatch_module.DispatchError(
+                    f"worktree {dest} is on branch {state.get('branch')}, expected {branch}; "
+                    "refusing to overwrite pending changes"
+                )
+            return {
+                "worktree": dest,
+                "branch": branch,
+                "base_sha": state.get("head"),
+                "reused": True,
+            }
+
+        base_sha = dispatch_module.resolve_base_sha(checkout, branch)
+        dispatch_module.create_worktree(root, checkout, dest, branch, base_sha)
+        return {"worktree": dest, "branch": branch, "base_sha": base_sha, "reused": False}
+
+    def _claim(self, item: dict, adapter) -> tuple[str, object | None]:
+        tracked = item.get("tracked_task_id")
+        owner = f"{self.owner}-{adapter.name}"
+        if not tracked:
+            return owner, None
+        if (self.root / ".michelslab" / "standalone-granada.json").exists():
+            from .dispatch import CommandResult
+            return owner, CommandResult(1, "Standalone tracked claims disabled until master authority integration")
+        if adapter.name == "antigravity" and getattr(adapter, "uses_worker", lambda: False)():
+            owner = "orca-antigravity"
+        result = self.reservation.claim(
+            tracked,
+            owner=owner,
+            role=adapter.name,
+            branch=item.get("branch") or f"granada/{_slug(item['id'])}",
+            source="automation",
+            note=f"Granada Engine dispatch to {adapter.name}/{item.get('model')}",
+        )
+        if result.ok:
+            self.last_heartbeat[tracked] = iso()
+        return owner, result
+
+    def _command(self, item: dict, adapter, model_id: str, prompt: str, prepared: dict):
+        if adapter.name == "ollama-native":
+            return adapter.build_native_command(
+                model_id, item["brief"], item["native_target"],
+                edit=bool(item.get("native_edit")),
+                expected=item.get("native_expected"),
+                feedback=item.get("native_feedback", ""),
+                context=item.get("context") or [],
+                extra_targets=item.get("native_extra_targets", []),
+            ), "native-batch" if item.get("native_extra_targets") else "native-file"
+        if adapter.name == "antigravity" and adapter.uses_worker():
+            tracked = item.get("tracked_task_id")
+            owner = "orca-antigravity"
+            ok, detail = dispatch_module.contract_for_antigravity(
+                self.reservation,
+                task_id=tracked or "",
+                repository=item.get("repository", ""),
+                owner=owner,
+            )
+            if ok:
+                brief_path = self.state_dir / f"brief-{_slug(item['id'])}.md"
+                brief_path.write_text(item.get("brief", ""), encoding="utf-8")
+                command = adapter.worker_command(
+                    task_id=tracked,
+                    worktree=prepared["worktree"],
+                    base_sha=prepared["base_sha"] or "",
+                    brief=brief_path,
+                    context=item.get("context") or [],
+                )
+                return command, "granada_worker"
+            prepared["reason"] = detail
+        return adapter.build_command(model_id, prompt), "direct"
+
+    # -- polling --------------------------------------------------------------
+    def poll(self) -> int:
+        finished = 0
+        now = self.clock()
+        queue_doc = queue_module.load(self.root, self.config)
+        ceiling = int(self.engine_config.get("session_timeout_seconds", 1800))
+        for session in list(self._running_sessions()):
+            adapter = self._adapter(session["provider"])
+            timeout = min(ceiling, adapter.timeout) if adapter else ceiling
+            proc = self._procs.get(session["id"])
+            session_timeout = False
+            if proc is None:
+                if not pid_alive(session.get("pid")):
+                    self._finish_without_exit_code(session, queue_doc)
+                    finished += 1
+                    continue
+                started = session.get("started_at")
+                if started and (now - _parse(started)).total_seconds() > timeout:
+                    session_timeout = True
+                else:
+                    continue
+            rc = proc.poll() if proc is not None else None
+            if rc is None and not session_timeout:
+                started = session.get("started_at")
+                if started and (now - _parse(started)).total_seconds() > timeout:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                    rc = proc.poll()
+                    session_timeout = True
+            if rc is None:
+                continue
+            self._procs.pop(session["id"], None)
+            self._finish(session, queue_doc, returncode=rc, timed_out=session_timeout)
+            finished += 1
+        return finished
+
+    def _read_output(self, session_id: str) -> tuple[str, str]:
+        out_path = self.state_dir / "sessions" / f"{session_id}.out"
+        err_path = self.state_dir / "sessions" / f"{session_id}.err"
+        out = out_path.read_text(encoding="utf-8", errors="replace") if out_path.exists() else ""
+        err = err_path.read_text(encoding="utf-8", errors="replace") if err_path.exists() else ""
+        return out, err
+
+    def _finish_without_exit_code(self, session: dict, queue_doc: dict) -> None:
+        out, err = self._read_output(session["id"])
+        result = providers_module.RunResult(
+            provider=session.get("provider", ""),
+            model=session.get("model", ""),
+            returncode=None,
+            stdout=out,
+            stderr=err,
+        )
+        self._finish(session, queue_doc, returncode=None, timed_out=False, result=result)
+
+    def _finish(self, session, queue_doc, *, returncode: int | None, timed_out: bool,
+                result: providers_module.RunResult | None = None) -> None:
+        out, err = self._read_output(session["id"])
+        if result is None:
+            result = providers_module.RunResult(
+                provider=session.get("provider", ""),
+                model=session.get("model", ""),
+                returncode=returncode,
+                stdout=out,
+                stderr=err,
+                timed_out=timed_out,
+            )
+        if timed_out and not result.timed_out:
+            result = providers_module.RunResult(
+                provider=result.provider,
+                model=result.model,
+                returncode=returncode,
+                stdout=out,
+                stderr=err,
+                timed_out=True,
+            )
+        if session.get("started_at"):
+            try:
+                result.seconds = max(0.0, (self.clock() - _parse(session["started_at"])).total_seconds())
+            except (ValueError, TypeError):
+                pass
+        outcome = providers_module.classify(result)
+        item = queue_module.get(queue_doc, session.get("task_id", ""))
+        detail = self._apply_outcome(session, item, outcome, result, queue_doc)
+        sessions_module.update(
+            self.root,
+            self.config,
+            session["id"],
+            state="finished" if outcome == "ok" else "failed",
+            outcome=outcome,
+            exit_code=returncode,
+            ended_at=iso(),
+            detail=clip(detail, 2000),
+        )
+        if item is not None:
+            queue_module.save(self.root, self.config, queue_doc)
+        self._record(
+            "session.finished" if outcome == "ok" else "session.failed",
+            task=session.get("task_id"),
+            session=session["id"],
+            provider=result.provider,
+            model=result.model,
+            outcome=outcome,
+            returncode=returncode,
+            seconds=round(result.seconds, 3),
+            detail=clip(redact(detail, 800), 800),
+        )
+
+    def _apply_outcome(self, session, item, outcome, result, queue_doc) -> str:
+        if item is None:
+            return f"outcome {outcome} for an unknown queue item"
+        now = self.clock()
+        state = self.state
+        cooldowns = self._cooldowns(state)
+
+        if outcome == "ok":
+            native = session.get("provider") == "ollama-native"
+            before = None
+            if native:
+                from granada_native_worker import read_source, digest, context_digests, assert_worktree_scope, target_digests
+                targets = [item["native_target"], *item.get("native_extra_targets", [])]
+                try:
+                    if session.get("base_sha"):
+                        assert_worktree_scope(session["worktree"], targets,
+                                              item.get("native_base_sha") or session["base_sha"])
+                    before = target_digests(session["worktree"], targets) if len(targets) > 1 else digest(read_source(session["worktree"], targets[0]))
+                    refs_before = context_digests(session["worktree"], item.get("context") or [], targets)
+                except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+                    note = f"native output rejected: {error}"
+                    queue_module.touch(item, state="blocked", reason=note)
+                    return note
+            evidence, note = self._verify(item, session)
+            if native:
+                try:
+                    after = target_digests(session["worktree"], targets) if len(targets) > 1 else digest(read_source(session["worktree"], targets[0]))
+                    refs_after = context_digests(session["worktree"], item.get("context") or [], targets)
+                    if session.get("base_sha"):
+                        assert_worktree_scope(session["worktree"], targets,
+                                              item.get("native_base_sha") or session["base_sha"])
+                except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+                    after = None
+                    refs_after = None
+                if before != after or refs_before != refs_after:
+                    note = "native target changed during verification; manual review required"
+                    queue_module.touch(item, state="blocked", reason=note)
+                    return note
+                if evidence == "unverified":
+                    note = "native task requires successful verification"
+                    queue_module.touch(item, state="blocked", reason=note)
+                    return note
+                if evidence == "verify_failed" and int(item.get("attempts", 0)) < int(item.get("max_attempts", 1)):
+                    item["native_expected"] = before
+                    item["native_feedback"] = native_diagnostic(re.sub(r"^verification failed \(rc=-?\d+\): ", "", note))
+                    item["native_previous_model"] = session.get("model")
+                    queue_module.requeue(item, note)
+                    queue_module.touch(item, outcome="verify_failed")
+                    self._record("native.repair_queued", task=item["id"], attempt=item["attempts"])
+                    return note + "; repair queued"
+            if evidence == "verified":
+                queue_module.touch(item, state="done", reason=note, outcome="ok")
+                self._close_claim(item, session, action="complete", outcome=note,
+                                  evidence="verified", validations=[note])
+                self._bump("completed", state=state)
+                return note
+            if evidence == "verify_failed":
+                queue_module.touch(item, state="blocked", reason=note, outcome="ok")
+                self._close_claim(item, session, action="release", outcome=note,
+                                  evidence="inferred", blockers=[note])
+                return note
+            queue_module.touch(item, state="done", reason=note, outcome="ok")
+            self._close_claim(item, session, action="complete", outcome=note,
+                              evidence="inferred", validations=[note])
+            self._bump("completed", state=state)
+            return note
+
+        reason = _outcome_reason(outcome, result)
+        if session.get("provider") == "ollama-native":
+            item["native_previous_model"] = session.get("model")
+        if outcome == "quota_exhausted":
+            self._cool_model(state, session, now, reason)
+            self._bump("quota_events", state=state)
+            self._record(
+                "provider.cooldown",
+                provider=result.provider,
+                model=result.model,
+                scope="quota",
+                reason=reason,
+            )
+        elif outcome == "unavailable":
+            self._cool_model(state, session, now, reason)
+            self._record(
+                "provider.cooldown",
+                provider=result.provider,
+                model=result.model,
+                scope="model",
+                reason=reason,
+            )
+        elif outcome == "resource_exhausted":
+            until = _plus(now, min(int(session.get("ram_mb") or 0) and 300 or 120, 600))
+            cooldowns.setdefault("ram", {})["until"] = until
+            cooldowns["ram"]["reason"] = reason
+            self._record(
+                "provider.cooldown",
+                provider=result.provider,
+                model=result.model,
+                scope="ram",
+                reason=reason,
+                until=until,
+            )
+        elif session.get("provider") == "ollama-native":
+            self._cool_model(state, session, now, reason)
+        else:
+            self._cool_provider(state, result.provider, now, reason)
+
+        save_state(self.root, self.config, state)
+
+        attempts = int(item.get("attempts", 0))
+        limit = int(item.get("max_attempts", self.engine_config.get("attempt_limit", 3)))
+        if attempts >= limit:
+            queue_module.touch(item, state="failed", reason=reason, outcome=outcome)
+            self._close_claim(item, session, action="release", outcome=reason,
+                              evidence="blocked", blockers=[reason])
+        else:
+            queue_module.requeue(item, reason)
+            queue_module.touch(item, outcome=outcome)
+            self._close_claim(item, session, action="release", outcome=reason,
+                              evidence="blocked", blockers=[reason])
+        return reason
+
+    def _cool_model(self, state: dict, session, now, reason: str) -> None:
+        cooldowns = self._cooldowns(state)
+        provider = session.get("provider", "")
+        model_id = session.get("model", "")
+        until = _plus(now, self._provider_cooldown(provider))
+        models = cooldowns.setdefault("models", {}).setdefault(provider, {})
+        models[model_id] = {"until": until, "reason": reason}
+        adapter = self._adapter(provider)
+        if adapter is not None:
+            remaining = [
+                model["id"]
+                for model in adapter.models
+                if not providers_module.is_cooled(models.get(model["id"]), now)
+            ]
+            if not remaining:
+                self._cool_provider(state, provider, now, reason, until=until)
+
+    def _cool_provider(self, state: dict, provider: str, now, reason: str,
+                       until: str | None = None) -> None:
+        stamp = until or _plus(now, self._provider_cooldown(provider))
+        self._cooldowns(state).setdefault("providers", {})[provider] = {"until": stamp, "reason": reason}
+        self._bump("rotations", state=state)
+
+    def _provider_cooldown(self, provider: str) -> int:
+        adapter = self._adapter(provider)
+        return adapter.cooldown if adapter else 600
+
+    def _adapter(self, name: str):
+        return next((a for a in self.adapters if a.name == name), None)
+
+    def _verify(self, item: dict, session) -> tuple[str, str]:
+        command = item.get("verify_command")
+        if not command:
+            head = dispatch_module.worktree_state(Path(session["worktree"]))
+            return "unverified", f"provider reported success at {head.get('head')} (no verification command)"
+        worktree = Path(session["worktree"])
+        try:
+            completed = subprocess.run(
+                command,
+                cwd=str(worktree),
+                capture_output=True,
+                text=True, encoding="utf-8", errors="replace",
+                timeout=900,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return "verify_failed", f"verification could not run: {error}"
+        raw_output = (completed.stdout or "") + (completed.stderr or "")
+        if session.get("provider") == "ollama-native":
+            output = native_diagnostic(raw_output)
+        else:
+            output = redact(clip(raw_output, 2000))
+        if completed.returncode == 0:
+            return "verified", f"verification passed: {' '.join(command)}"
+        return "verify_failed", f"verification failed (rc={completed.returncode}): {output}"
+
+    def _close_claim(self, item, session, *, action: str, outcome: str, evidence: str,
+                     validations=None, blockers=None) -> None:
+        tracked = item.get("tracked_task_id") or session.get("tracked_task_id")
+        owner = session.get("claim_owner") or item.get("claim_owner")
+        if not tracked or not owner:
+            return
+        if action == "complete":
+            result = self.reservation.complete(
+                tracked, owner=owner, outcome=outcome, evidence=evidence,
+                validations=validations, commits=_commits(session),
+            )
+        else:
+            result = self.reservation.release(
+                tracked, owner=owner, outcome=outcome, evidence=evidence,
+                blockers=blockers,
+            )
+        sessions_module.update(
+            self.root, self.config, session["id"], claim_close=f"rc={result.returncode}"
+        )
+
+    # -- heartbeat -----------------------------------------------------------
+    def heartbeat(self) -> dict:
+        interval = int(self.engine_config.get("heartbeat_seconds", 60))
+        now = self.clock()
+        refreshed = 0
+        queue_doc = queue_module.load(self.root, self.config)
+        for session in self._running_sessions():
+            tracked = session.get("tracked_task_id")
+            if not tracked:
+                continue
+            previous = _parse(self.last_heartbeat.get(tracked, session.get("started_at", iso())))
+            if (now - previous).total_seconds() < interval:
+                continue
+            result = self.reservation.heartbeat(tracked, owner=session.get("claim_owner", self.owner))
+            if result.ok:
+                self.last_heartbeat[tracked] = iso()
+                refreshed += 1
+        queue_doc_counts = queue_module.counts(queue_doc)
+        return {"heartbeats": refreshed, "queue": queue_doc_counts}
+
+    # -- shutdown -------------------------------------------------------------
+    def finalize(self) -> dict:
+        queue_doc = queue_module.load(self.root, self.config)
+        interrupted = self._suspend_running("engine stopped")
+        state = self.state
+        state.update(
+            mode="stopped",
+            pid=None,
+            last_reason="run loop finished",
+        )
+        save_state(self.root, self.config, state)
+        counts = queue_module.counts(queue_doc)
+        self._record("engine.stopped", queue=counts)
+        return {"queue": counts, "interrupted": interrupted}
+
+
+def finalize_offline(root: Path, config: dict, *, reservation=None) -> dict:
+    """Close everything when no engine process is alive (crash or kill)."""
+    engine = Engine(root, config, reservation=reservation)
+    recovered = engine.recover_interrupted()
+    engine._suspend_running("engine finalized offline")
+    state = load_state(root, config)
+    state.update(mode="stopped", pid=None, last_reason="finalized by CLI without a live engine")
+    save_state(root, config, state)
+    counts = queue_module.counts(queue_module.load(root, config))
+    engine._record("engine.stopped", queue=counts, offline=True,
+                   recovered=[s["id"] for s in recovered])
+    return {"queue": counts, "recovered": [s["id"] for s in recovered]}
+
+
+def _plus(moment, seconds: int):
+    from datetime import timedelta
+
+    return (moment + timedelta(seconds=int(seconds))).astimezone().replace(microsecond=0).isoformat()
+
+
+def _parse(value: str):
+    from .util import parse_iso
+
+    try:
+        return parse_iso(value)
+    except (ValueError, TypeError):
+        return utc_now()
+
+
+def _outcome_reason(outcome: str, result: providers_module.RunResult) -> str:
+    text = redact(result.spawn_error or result.combined, 600)
+    return f"{outcome} from {result.provider}/{result.model}: {clip(text, 300)}"
+
+
+def _commits(session) -> list[str]:
+    """Report a real commit only when the worktree HEAD advanced."""
+    worktree = session.get("worktree")
+    base = session.get("base_sha")
+    if not worktree:
+        return []
+    state = dispatch_module.worktree_state(Path(worktree))
+    head = state.get("head")
+    return [head] if head and base and head != base else []
+
+
+def native_diagnostic(output: str) -> str:
+    """Preserve exception messages before clipping repetitive traceback paths."""
+    clean = redact(output)
+    lines = clean.splitlines()
+    errors = list(dict.fromkeys(line.strip() for line in lines
+        if re.match(r"^\s*[A-Za-z_][\w.]*(?:Error|Exception|Interrupt):", line)))
+    if not errors:
+        return clean[-1000:]
+    summary = "\n".join(errors)[:650]
+    return (summary + "\n" + clean[-(1000 - len(summary) - 1):])[:1000]

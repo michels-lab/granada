@@ -1,0 +1,362 @@
+#!/usr/bin/env python3
+"""Read-only, loopback-only Granada dashboard. No provider calls or state mutations."""
+from __future__ import annotations
+
+import argparse
+import json
+import secrets
+import socket
+import subprocess
+import os
+import urllib.request
+import webbrowser
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from granada_engine import resources
+from granada_engine.util import pid_alive, redact
+
+MAX_JSON = 4 * 1024 * 1024
+STATES = ("pending", "running", "done", "blocked", "failed", "cancelled")
+HTML = Path(__file__).with_name("granada_dashboard.html")
+
+
+def safe_inside(path, root):
+    path = Path(path).resolve()
+    if not path.is_relative_to(Path(root).resolve()):
+        raise ValueError("path outside Orca root")
+    return path
+
+
+def read_json(path, default=None):
+    try:
+        with path.open("rb") as handle:
+            data = handle.read(MAX_JSON + 1)
+    except FileNotFoundError:
+        return default
+    if len(data) > MAX_JSON:
+        raise ValueError("dashboard input too large")
+    return json.loads(data)
+
+
+def clean(value, limit=400):
+    if value is None:
+        return None
+    if isinstance(value, (int, float, bool)):
+        return value
+    return redact(str(value), limit)
+
+
+def select_fields(doc, fields):
+    return {key: clean(doc.get(key)) for key in fields}
+
+
+def discover(orca):
+    """Only known config locations. No recursive scans or arbitrary request paths."""
+    root = Path(orca).resolve()
+    candidates = [
+        ("Motor principal", root / "Michel-Software-Standards" / ".michelslab" / "granada-engine" / "config.json", None),
+    ]
+    main = root / "Michel-Software-Standards" / ".michelslab" / "granada-engine"
+    if (main / "state.json").is_file():
+        candidates[0] = ("Motor principal", main / "config.json", main)
+    standalone = root / "granada" / ".michelslab" / "granada-engine"
+    if (standalone / "state.json").is_file() or (standalone / "config.json").is_file():
+        candidates.append(("Granada independiente", standalone / "config.json", standalone))
+    candidates += [(p.stem.removesuffix("-config"), p, None)
+                   for p in root.glob("pilot-*/*-config.json")]
+    candidates += [(p.parent.name, p, None)
+                   for folder in ("real-candidates", "granada-self")
+                   for p in (root / folder).glob("*/config.json")]
+    result = {}
+    for label, config, fallback in candidates:
+        try:
+            config = safe_inside(config, root)
+            raw = read_json(config)
+            if raw is None and fallback is None:
+                continue
+            if raw is not None and not isinstance(raw, dict):
+                continue
+            raw = raw or {}
+            state = raw.get("state_dir")
+            if state:
+                state = Path(state)
+                if not state.is_absolute():
+                    if label not in ("Motor principal", "Granada independiente"):
+                        continue
+                    state = root / ("granada" if label == "Granada independiente" else "Michel-Software-Standards") / state
+            elif fallback:
+                state = fallback
+            elif label == "Motor principal":
+                state = main
+            else:
+                continue
+            state = safe_inside(state, root)
+            if not state.is_dir():
+                continue
+            key = str(state.relative_to(root)).replace("\\", "/")
+            result[key] = (label, state, raw)
+        except (OSError, ValueError, TypeError):
+            continue
+    return result
+
+
+def recent_events(state, root, limit=60):
+    path = safe_inside(state / "progress.jsonl", root)
+    try:
+        with path.open("rb") as handle:
+            handle.seek(0, 2)
+            length = handle.tell()
+            start = max(0, length - 256 * 1024)
+            handle.seek(start)
+            data = handle.read(256 * 1024)
+    except FileNotFoundError:
+        return []
+    lines = data.splitlines()
+    if start and lines:
+        lines = lines[1:]
+    result = []
+    for line in lines[-limit:]:
+        try:
+            event = json.loads(line)
+            if isinstance(event, dict):
+                result.append(select_fields(event, ("at", "event", "task", "provider", "model",
+                                                    "outcome", "seconds", "detail", "attempt")))
+        except (ValueError, UnicodeError):
+            continue
+    return result
+
+
+def snapshot(orca, key=None):
+    root = Path(orca).resolve()
+    found = discover(root)
+    campaigns = [{"id": key, "name": label, "updated": datetime.fromtimestamp(
+        state.stat().st_mtime, timezone.utc).isoformat()}
+        for key, (label, state, raw) in found.items()]
+    campaigns.sort(key=lambda row: row["updated"], reverse=True)
+    if key is None and campaigns:
+        key = campaigns[0]["id"]
+    mem = resources.memory()
+    result = {"campaigns": campaigns, "selected": key, "host": socket.gethostname(),
+              "ram": {"total_mb": mem.total_mb, "available_mb": mem.available_mb},
+              "at": datetime.now(timezone.utc).isoformat()}
+    if key is None:
+        return result
+    if key not in found:
+        raise ValueError("unknown campaign")
+    label, state, raw = found[key]
+    engine = read_json(safe_inside(state / "state.json", root), {}) or {}
+    queue = read_json(safe_inside(state / "queue.json", root), {"items": []})
+    if not isinstance(engine, dict) or not isinstance(queue, dict) or not isinstance(queue.get("items"), list):
+        raise ValueError("invalid engine journal")
+    queue_rows = []
+    counts = dict.fromkeys(STATES, 0)
+    for item in queue["items"]:
+        if not isinstance(item, dict):
+            continue
+        status = item.get("state")
+        if status in counts:
+            counts[status] += 1
+        row = select_fields(item, ("id", "title", "repository", "priority", "state", "attempts",
+                                   "max_attempts", "provider", "model", "last_reason", "updated_at"))
+        targets = ([item["native_target"]] if item.get("native_target") else []) + (item.get("native_extra_targets") or [])
+        row["targets"] = [clean(target, 220) for target in targets[:3]]
+        queue_rows.append(row)
+    session_rows = []
+    session_dir = safe_inside(state / "sessions", root)
+    for path in session_dir.glob("*.json"):
+        try:
+            doc = read_json(safe_inside(path, root))
+            if not isinstance(doc, dict) or not doc.get("id"):
+                continue
+            row = select_fields(doc, ("id", "task_id", "repository", "provider", "model", "local",
+                                      "ram_mb", "dispatch_mode", "state", "started_at", "ended_at",
+                                      "outcome", "detail", "exit_code", "pid"))
+            pid = doc.get("pid")
+            row["alive"] = isinstance(pid, int) and pid_alive(pid) if doc.get("state") == "running" else False
+            session_rows.append(row)
+        except (OSError, ValueError, TypeError):
+            continue
+    session_rows.sort(key=lambda row: row.get("started_at") or "", reverse=True)
+    active = [s for s in session_rows if s["state"] == "running"]
+    history = [s for s in session_rows if s["state"] != "running"][:30]
+    status = select_fields(engine, ("mode", "pid", "started_at", "updated_at", "last_reason"))
+    status["mode"] = status["mode"] or "not_started"
+    pid = engine.get("pid")
+    status["alive"] = isinstance(pid, int) and pid_alive(pid)
+    status["counters"] = select_fields(engine.get("counters") or {}, ("dispatched", "completed", "rotations", "recovered"))
+    result.update(engine=status, counts=counts, tasks=queue_rows, active=active,
+                  history=history, events=recent_events(state, root),
+                  max_developers=(raw.get("engine") or {}).get("max_developers"),
+                  publication=(raw.get("github") or {}).get("publish", "off"))
+    return result
+
+
+def task_changes(orca, key, task_id):
+    """Inspect only the recorded, completed native task's own worktree."""
+    root = Path(orca).resolve()
+    found = discover(root)
+    if key not in found:
+        raise ValueError("unknown campaign")
+    _, state, raw = found[key]
+    queue = read_json(safe_inside(state / "queue.json", root), {"items": []})
+    item = next((i for i in queue["items"] if i.get("id") == task_id), None)
+    if not item or item.get("state") not in ("done", "blocked", "failed"):
+        raise ValueError("task must be terminal or blocked for inspection")
+    if not item.get("native_target"):
+        raise ValueError("inspection requires an explicitly bounded native task")
+    from granada_native_worker import validate_targets, safe_path
+    targets = validate_targets([item["native_target"], *(item.get("native_extra_targets") or [])])
+    journals = []
+    for path in safe_inside(state / "sessions", root).glob("*.json"):
+        try:
+            session = read_json(safe_inside(path, root))
+            if isinstance(session, dict) and session.get("task_id") == task_id and session.get("repository") == item.get("repository"):
+                journals.append(session)
+        except (OSError, ValueError):
+            continue
+    if not journals:
+        raise ValueError("task has no session journal")
+    session = max(journals, key=lambda s: s.get("started_at") or "")
+    if session.get("state") == "running":
+        raise ValueError("worker journal still active")
+    worktree = safe_inside(session["worktree"], root)
+    jobs = Path(raw.get("worktree_root") or "")
+    if not jobs.is_absolute():
+        if key.startswith("Michel-Software-Standards/"):
+            jobs = root / "Michel-Software-Standards" / jobs
+        elif key.startswith("granada/"):
+            jobs = root / "granada" / jobs
+        else:
+            raise ValueError("worktree root unavailable")
+    jobs = safe_inside(jobs, root)
+    if worktree == jobs or not worktree.is_relative_to(jobs):
+        raise ValueError("worktree outside configured jobs directory")
+    base = session.get("base_sha")
+    import re
+    if not isinstance(base, str) or not re.fullmatch(r"[0-9a-f]{40,64}", base):
+        raise ValueError("session base missing")
+    def run(*args):
+        env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
+        for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_EXTERNAL_DIFF", "GIT_CONFIG_COUNT"):
+            env.pop(name, None)
+        result = subprocess.run(["git", "-C", str(worktree), "-c", "core.fsmonitor=false", *args],
+                                capture_output=True, timeout=8, env=env)
+        if result.returncode:
+            raise ValueError("Git inspection failed")
+        if len(result.stdout) > 512 * 1024:
+            raise ValueError("Git output exceeds inspection limit")
+        return result.stdout.decode("utf-8", errors="replace")
+    if Path(run("rev-parse", "--show-toplevel").strip()).resolve() != worktree:
+        raise ValueError("not the recorded repository root")
+    if run("rev-parse", "HEAD").strip() != base:
+        raise ValueError("worktree HEAD differs from recorded base")
+    status = run("status", "--porcelain=v1", "--untracked-files=all", "--no-renames")
+    for name in targets:
+        safe_path(worktree, name)
+    patch = run("diff", "--no-ext-diff", "--no-textconv", "--no-color", base, "--", *targets)
+    created = []
+    for name in targets:
+        if "?? " + name in status.splitlines():
+            path = safe_path(worktree, name)
+            if path.is_file() and path.stat().st_size <= 6000 and path.stat().st_nlink == 1:
+                created.append({"path": name, "source": clean(path.read_text(encoding="utf-8"), 6500)})
+    return {"task": task_id, "base": base, "status": clean(status, 12000),
+            "patch": clean(patch, 40000), "created": created,
+            "at": datetime.now(timezone.utc).isoformat()}
+
+
+def lab_status():
+    """Fixed, operator-owned tailnet endpoint; read-only Ollama model inventory."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    def get(path):
+        with opener.open("http://100.69.41.77:11434/api/" + path, timeout=2) as response:
+            data = response.read(512 * 1024 + 1)
+        if len(data) > 512 * 1024:
+            raise ValueError("telemetry too large")
+        return json.loads(data)
+    try:
+        version = get("version").get("version")
+        models = get("ps").get("models", [])
+        return {"reachable": True, "version": clean(version), "models": [
+            select_fields(model, ("name", "model", "size", "size_vram", "expires_at", "context_length"))
+            for model in models[:20] if isinstance(model, dict)]}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {"reachable": False, "models": []}
+
+
+def handler_factory(orca, token, port):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def reply(self, status, mime, body):
+            self.send_response(status)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            from urllib.parse import parse_qs
+            if self.headers.get("Host") != f"127.0.0.1:{port}":
+                return self.reply(403, "text/plain", b"Forbidden")
+            uri = urlsplit(self.path)
+            if uri.path == f"/{token}/":
+                return self.reply(200, "text/html; charset=utf-8", HTML.read_bytes())
+            endpoints = {f"/{token}/api/{name}": name for name in ("snapshot", "changes", "lab")}
+            endpoint = endpoints.get(uri.path)
+            if endpoint is None:
+                return self.reply(404, "text/plain", b"Not found")
+            try:
+                params = parse_qs(uri.query)
+                key = params.get("campaign", [None])[0]
+                if endpoint == "changes":
+                    data = task_changes(orca, key, params.get("task", [None])[0])
+                elif endpoint == "lab":
+                    data = lab_status()
+                else:
+                    data = snapshot(orca, key)
+                return self.reply(200, "application/json; charset=utf-8",
+                                  json.dumps(data, ensure_ascii=False).encode("utf-8"))
+            except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+                return self.reply(503, "application/json", b'{"error":"Journal unavailable or changing; retry shortly."}')
+
+        def do_POST(self):
+            return self.reply(405, "text/plain", b"Read only")
+    return Handler
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--orca-root", type=Path, default=Path.home() / "Documents" / "MichelsLab" / "Orca")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--no-browser", action="store_true")
+    args = parser.parse_args()
+    if not 1024 <= args.port <= 65535:
+        parser.error("port must be between 1024 and 65535")
+    root = args.orca_root.resolve(strict=True)
+    token = secrets.token_urlsafe(24)
+    with ThreadingHTTPServer(("127.0.0.1", args.port), handler_factory(root, token, args.port)) as server:
+        server.daemon_threads = True
+        url = f"http://127.0.0.1:{args.port}/{token}/"
+        print(f"Granada Dashboard: {url}", flush=True)
+        print("Read-only. Ctrl+C stops dashboard only.", flush=True)
+        if not args.no_browser:
+            webbrowser.open(url)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

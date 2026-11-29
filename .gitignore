@@ -1,0 +1,10 @@
+.michelslab/granada-engine/
+.michelslab/task-handoffs.json
+__pycache__/
+*.py[cod]
+.env
+.env.*
+*.log
+*.tmp
+.venv/
+node_modules/
