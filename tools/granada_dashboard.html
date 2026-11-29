@@ -12,7 +12,7 @@ dialog{width:min(1050px,94vw);max-height:86vh;background:var(--card);color:var(-
 <div class="notice" id="notice" role="status">Buscando campañas locales...</div>
 <div class="grid" id="metrics"></div>
 <h2>Laboratorio · Ollama</h2><div class="card"><div class="row"><div id="lab-status" class="muted">Consulta bajo demanda; no genera inferencias.</div><button id="lab-refresh">Consultar laboratorio</button></div><div id="lab-models" class="grid" style="margin-top:10px"></div></div>
-<h2>Trabajadores activos</h2><div id="workers" class="grid"></div>
+<h2>Trabajadores y sesiones pendientes de recuperación</h2><div id="workers" class="grid"></div>
 <h2>Cola de tareas</h2><div class="card scroll" style="padding:0"><table class="table"><thead><tr><th>Aplicación / tarea</th><th>Estado</th><th>Modelo</th><th>Intentos</th><th>Archivos autorizados / resultado</th></tr></thead><tbody id="tasks"></tbody></table></div>
 <div class="two"><section><h2>Actividad reciente</h2><div class="card events" id="events"></div></section><section><h2>Historial de trabajadores</h2><div class="card events" id="history"></div></section></div>
 <footer>Los archivos autorizados no son un diff. RAM reservada no equivale a consumo real del modelo remoto. Done indica que pasó la verificación configurada, no necesariamente pruebas funcionales ni publicación. El motor sigue funcionando aunque cierres este monitor.</footer>
@@ -21,7 +21,7 @@ dialog{width:min(1050px,94vw);max-height:86vh;background:var(--card);color:var(-
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
-const states={running:'En ejecución',pending:'Pendiente',done:'Terminada',blocked:'Bloqueada',failed:'Fallida',cancelled:'Cancelada',stopped:'Detenido',paused:'Pausado',not_started:'Sin iniciar',finished:'Finalizada',interrupted:'Interrumpida',terminated:'Terminada por el motor'};
+const states={running:'En ejecución',pending:'Pendiente',done:'Terminada',blocked:'Bloqueada',failed:'Fallida',cancelled:'Cancelada',stopped:'Detenido',paused:'Pausado',not_started:'Sin iniciar',finished:'Finalizada',interrupted:'Interrumpida',unconfirmed:'Sin confirmar',terminated:'Terminada por el motor'};
 const label=s=>states[s]||s||'Sin datos';
 const node=(tag,txt,cls)=>{const e=document.createElement(tag);if(txt!==undefined&&txt!==null)e.textContent=String(txt);if(cls)e.className=cls;return e};
 const add=(parent,tag,txt,cls)=>{const e=node(tag,txt,cls);parent.append(e);return e};
@@ -41,14 +41,14 @@ function render(d){
  const e=d.engine,c=d.counts||{},m=d.ram||{};
  $('notice').textContent=label(e.mode)+' · '+(e.alive?'Proceso activo':'Proceso no activo')+' · '+(e.last_reason||'Sin motivo registrado')+' · GitHub: '+d.publication;
  metric('Motor',label(e.mode),e.pid?'PID '+e.pid:'Sin PID');
- metric('En ejecución',c.running||0,'Cola actual');metric('Pendientes',c.pending||0);
+ metric('En ejecución',c.running||0,'Procesos observados');metric('Interrumpidas / sin confirmar',(c.interrupted||0)+' / '+(c.unconfirmed||0),'Revisión antes de reanudar');metric('Pendientes',c.pending||0);
  metric('Terminadas',c.done||0,'Verificación configurada');
  metric('Bloqueadas / fallidas',(c.blocked||0)+' / '+(c.failed||0));
  metric('Rotaciones',e.counters?.rotations??'—','Cambios de proveedor/modelo registrados');
  const ram=metric('RAM libre del coordinador',m.available_mb==null?'—':(m.available_mb/1024).toFixed(1)+' GB',m.total_mb==null?'':(m.total_mb/1024).toFixed(1)+' GB totales');
  if(Number.isFinite(m.available_mb)&&m.total_mb>0){const b=add(ram,'div',null,'bar');add(b,'div').style.width=Math.min(100,Math.max(0,100*m.available_mb/m.total_mb))+'%'}
  if(!d.active.length)add($('workers'),'div','No hay trabajadores activos en esta campaña.','card muted');
- for(const s of d.active){const card=add($('workers'),'article',null,'card worker');const r=add(card,'div',null,'row');add(r,'small',s.provider||'Proveedor');r.append(pill(s.alive?'running':'interrupted'));add(card,'h3',s.model||'Modelo sin identificar');add(card,'div',s.repository||'—');add(card,'small',s.local===true?'Modelo en coordinador':s.provider==='ollama-native'||s.provider==='opencode-lab'?'Proveedor no local · laboratorio según configuración':'Proveedor no local');add(card,'div','Tiempo: '+duration(s.started_at,null,d.at));add(card,'small','Reserva: '+(s.ram_mb??'—')+' MB · '+(s.dispatch_mode||'—'));const task=d.tasks.find(t=>t.id===s.task_id);for(const f of task?.targets||[])add(card,'span',f,'tag');add(card,'small',s.task_id)}
+ for(const s of d.active){const card=add($('workers'),'article',null,'card worker');const r=add(card,'div',null,'row');add(r,'small',s.provider||'Proveedor');r.append(pill(s.observed_state|| (s.alive?'running':'interrupted')));add(card,'h3',s.model||'Modelo sin identificar');add(card,'div',s.repository||'—');add(card,'small',s.local===true?'Modelo en coordinador':s.provider==='ollama-native'||s.provider==='opencode-lab'?'Proveedor no local · laboratorio según configuración':'Proveedor no local');add(card,'div',s.observed_state==='running'?'Tiempo: '+duration(s.started_at,null,d.at):'Duración actual no confirmada');add(card,'small','Reserva: '+(s.ram_mb??'—')+' MB · '+(s.dispatch_mode||'—'));const task=d.tasks.find(t=>t.id===s.task_id);for(const f of task?.targets||[])add(card,'span',f,'tag');add(card,'small',s.task_id)}
  for(const t of d.tasks){const r=add($('tasks'),'tr');const a=add(r,'td');add(a,'strong',t.repository||'—');add(a,'div',t.title||t.id,'muted');const b=add(r,'td');b.append(pill(t.state));add(b,'div',t.priority||'');const model=add(r,'td',t.model||'—');add(model,'div',t.provider||'','muted');add(r,'td',(t.attempts??0)+' / '+(t.max_attempts??'—'));const detail=add(r,'td');for(const f of t.targets||[])add(detail,'span',f,'tag');add(detail,'div',t.last_reason||'Sin resultado todavía','muted');if(t.targets?.length&&['done','blocked','failed'].includes(t.state)){add(detail,'small','Visor Git deshabilitado en modo seguro.','muted')}}
  if(!d.tasks.length){const r=add($('tasks'),'tr');const td=add(r,'td','Sin tareas registradas','muted');td.colSpan=5}
  for(const ev of [...d.events].reverse()){const r=add($('events'),'div',null,'event');add(r,'time',time(ev.at));add(r,'strong',ev.event);add(r,'div',[ev.task,ev.model,ev.outcome].filter(Boolean).join(' · '));if(ev.detail)add(r,'div',ev.detail,'muted');if(ev.seconds!=null)add(r,'small',ev.seconds+' s')}
