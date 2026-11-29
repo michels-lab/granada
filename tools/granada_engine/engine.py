@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+from . import quiet_process
 import sys
 import time
 from pathlib import Path
@@ -456,7 +457,7 @@ class Engine:
             out_handle = out_path.open("w", encoding="utf-8")
             err_handle = err_path.open("w", encoding="utf-8")
             try:
-                process = subprocess.Popen(
+                process = quiet_process.Popen(
                     command,
                     cwd=str(worktree),
                     stdin=subprocess.DEVNULL,
@@ -867,7 +868,7 @@ class Engine:
             return "unverified", f"provider reported success at {head.get('head')} (no verification command)"
         worktree = Path(session["worktree"])
         try:
-            completed = subprocess.run(
+            completed = quiet_process.run(
                 command,
                 cwd=str(worktree),
                 capture_output=True,
