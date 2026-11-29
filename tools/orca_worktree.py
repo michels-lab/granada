@@ -16,7 +16,7 @@ def create_worktree(repo: Path, dest: Path, branch: str, base_sha: str) -> None:
     def git(directory: Path, *args: str) -> bytes:
         return subprocess.check_output(
             ["git", "--no-replace-objects", "-c", f"core.hooksPath={os.devnull}",
-             "-C", directory, *args], env=env,
+             "-C", directory, *args], env=env, creationflags=(subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0),
         )
 
     dest = dest.absolute()
