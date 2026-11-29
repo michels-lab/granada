@@ -19,7 +19,7 @@ class DashboardTests(unittest.TestCase):
         self.write(self.run / "config.json", {"state_dir": str(self.state), "engine": {"max_developers": 1},
                                             "providers": [{"api_key": "private-key-not-for-ui"}]})
         self.write(self.state / "state.json", {"mode": "running", "pid": 1234, "counters": {"rotations": 2}})
-        self.write(self.state / "queue.json", {"items": [{"id": "job", "repository": "lab/app", "state": "running",
+        self.write(self.state / "queue.json", {"items": [{"id": "job", "repository": "lab/app", "state": "running", "session_id": "worker",
             "native_target": "src/a.js", "native_extra_targets": ["src/b.js"], "attempts": 1,
             "max_attempts": 3, "brief": "private-brief-not-for-ui", "verify_command": ["private-command-not-for-ui"]}]})
         self.write(self.state / "sessions" / "worker.json", {"id": "worker", "task_id": "job", "state": "running",
@@ -57,6 +57,27 @@ class DashboardTests(unittest.TestCase):
             doc = dashboard.snapshot(self.root)
         self.assertFalse(doc["engine"]["alive"])
         self.assertFalse(doc["active"][0]["alive"])
+        self.assertEqual(doc["engine"]["mode"], "interrupted")
+        self.assertEqual(doc["engine"]["recorded_mode"], "running")
+        self.assertEqual(doc["counts"]["running"], 0)
+        self.assertEqual(doc["counts"]["interrupted"], 1)
+        self.assertEqual(doc["recorded_counts"]["running"], 1)
+        self.assertEqual(doc["tasks"][0]["state"], "interrupted")
+        self.assertEqual(doc["tasks"][0]["recorded_state"], "running")
+
+    def test_live_engine_without_live_worker_is_not_running(self):
+        with patch.object(dashboard, "pid_alive", side_effect=lambda pid: pid == 1234):
+            doc = dashboard.snapshot(self.root)
+        self.assertEqual(doc["engine"]["mode"], "running")
+        self.assertEqual(doc["counts"]["running"], 0)
+        self.assertEqual(doc["counts"]["interrupted"], 1)
+
+    def test_missing_session_is_unconfirmed(self):
+        (self.state / "sessions" / "worker.json").unlink()
+        with patch.object(dashboard, "pid_alive", return_value=True):
+            doc = dashboard.snapshot(self.root)
+        self.assertEqual(doc["counts"]["running"], 0)
+        self.assertEqual(doc["counts"]["unconfirmed"], 1)
 
     def test_empty_root(self):
         with tempfile.TemporaryDirectory() as empty:
