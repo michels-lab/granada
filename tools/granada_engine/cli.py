@@ -12,6 +12,7 @@ import json
 import os
 import shlex
 import subprocess
+from . import quiet_process
 import sys
 import time
 from pathlib import Path
@@ -230,7 +231,7 @@ def _start_detached(root: Path, config: dict, args) -> int:
     try:
         handle.write(f"\n--- granada start {iso()} argv={command} ---\n")
         handle.flush()
-        process = subprocess.Popen(
+        process = quiet_process.Popen(
             command,
             cwd=str(root),
             stdin=subprocess.DEVNULL,
@@ -424,7 +425,7 @@ def _from_action_queue(root: Path, config: dict, queue_doc: dict, args) -> list[
     ]
     if args.repository_filter:
         command += ["--repository", args.repository_filter]
-    completed = subprocess.run(command, capture_output=True, text=True, cwd=str(root))
+    completed = quiet_process.run(command, capture_output=True, text=True, cwd=str(root))
     if completed.returncode != 0:
         raise CliError(f"agent_orchestrator failed: {completed.stderr.strip()[:500]}")
     try:
