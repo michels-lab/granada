@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+from . import quiet_process
 import time
 import urllib.error
 import urllib.request
@@ -211,7 +212,7 @@ class ProviderAdapter:
         command = self.build_command(model_id, prompt)
         started = time.monotonic()
         try:
-            completed = subprocess.run(
+            completed = quiet_process.run(
                 command,
                 cwd=str(worktree),
                 capture_output=True,
@@ -260,7 +261,7 @@ class ProviderAdapter:
             return Availability(self.name, model_id, "unavailable", f"executable {program!r} not found")
         for flag in ("--version", "--help"):
             try:
-                completed = subprocess.run(
+                completed = quiet_process.run(
                     [*resolve_command(self.command), flag],
                     capture_output=True,
                     timeout=30,
