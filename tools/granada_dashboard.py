@@ -7,6 +7,7 @@ import json
 import secrets
 import socket
 import subprocess
+from granada_engine import quiet_process
 import os
 import urllib.request
 import webbrowser
@@ -242,7 +243,7 @@ def task_changes(orca, key, task_id):
         env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
         for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_EXTERNAL_DIFF", "GIT_CONFIG_COUNT"):
             env.pop(name, None)
-        result = subprocess.run(["git", "-C", str(worktree), "-c", "core.fsmonitor=false", *args],
+        result = quiet_process.run(["git", "-C", str(worktree), "-c", "core.fsmonitor=false", *args],
                                 capture_output=True, timeout=8, env=env)
         if result.returncode:
             raise ValueError("Git inspection failed")
