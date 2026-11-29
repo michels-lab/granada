@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import subprocess
+from granada_engine import quiet_process
 import tempfile
 import re
 import stat
@@ -184,7 +185,7 @@ def read_source(root, name):
 
 
 def git(root, *args):
-    return subprocess.run(["git", "-C", str(root), *args],
+    return quiet_process.run(["git", "-C", str(root), *args],
                           capture_output=True, timeout=20)
 
 
