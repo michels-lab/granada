@@ -10,9 +10,10 @@ import subprocess
 from granada_engine import quiet_process
 import os
 import urllib.request
-import webbrowser
+import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -20,6 +21,8 @@ from granada_engine import resources
 from granada_engine.util import pid_alive, redact
 
 MAX_JSON = 4 * 1024 * 1024
+MAX_SESSIONS = 500
+MIN_REFRESH_SECONDS = 2.0
 STATES = ("pending", "running", "done", "blocked", "failed", "cancelled")
 HTML = Path(__file__).with_name("granada_dashboard.html")
 
@@ -167,7 +170,8 @@ def snapshot(orca, key=None):
         queue_rows.append(row)
     session_rows = []
     session_dir = safe_inside(state / "sessions", root)
-    for path in session_dir.glob("*.json"):
+    # Bound journal work on every refresh. Do not spawn any commands here.
+    for path in sorted(session_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:MAX_SESSIONS]:
         try:
             doc = read_json(safe_inside(path, root))
             if not isinstance(doc, dict) or not doc.get("id"):
@@ -288,7 +292,41 @@ def lab_status():
         return {"reachable": False, "models": []}
 
 
+@contextmanager
+def dashboard_lock(root):
+    """OS-held lock, released automatically on process death; never kill a PID."""
+    path = root / ".granada-dashboard.lock"
+    with path.open("a+b") as handle:
+        handle.seek(0, 2)
+        if not handle.tell():
+            handle.write(b"0")
+            handle.flush()
+        handle.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise RuntimeError("Granada Dashboard already running or lock unavailable") from error
+        yield
+
+
+class BoundedHTTPServer(HTTPServer):
+    """One request at a time; no unbounded per-request threads."""
+    request_queue_size = 4
+
+    def get_request(self):
+        connection, address = super().get_request()
+        connection.settimeout(3)
+        return connection, address
+
+
 def handler_factory(orca, token, port):
+    last_request = {}
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -316,12 +354,18 @@ def handler_factory(orca, token, port):
             endpoint = endpoints.get(uri.path)
             if endpoint is None:
                 return self.reply(404, "text/plain", b"Not found")
+            # Incident containment: the browser cannot start any subprocess.
+            # Retain the offline inspector for review, but do not expose it.
+            if endpoint == "changes":
+                return self.reply(403, "application/json", b'{"error":"Git inspection disabled in safe mode."}')
+            now = time.monotonic()
+            if now - last_request.get(endpoint, float("-inf")) < MIN_REFRESH_SECONDS:
+                return self.reply(429, "application/json", b'{"error":"Refresh rate limited."}')
+            last_request[endpoint] = now
             try:
-                params = parse_qs(uri.query)
+                params = parse_qs(uri.query, max_num_fields=4)
                 key = params.get("campaign", [None])[0]
-                if endpoint == "changes":
-                    data = task_changes(orca, key, params.get("task", [None])[0])
-                elif endpoint == "lab":
+                if endpoint == "lab":
                     data = lab_status()
                 else:
                     data = snapshot(orca, key)
@@ -345,17 +389,19 @@ def main():
         parser.error("port must be between 1024 and 65535")
     root = args.orca_root.resolve(strict=True)
     token = secrets.token_urlsafe(24)
-    with ThreadingHTTPServer(("127.0.0.1", args.port), handler_factory(root, token, args.port)) as server:
-        server.daemon_threads = True
-        url = f"http://127.0.0.1:{args.port}/{token}/"
-        print(f"Granada Dashboard: {url}", flush=True)
-        print("Read-only. Ctrl+C stops dashboard only.", flush=True)
-        if not args.no_browser:
-            webbrowser.open(url)
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
+    try:
+        with dashboard_lock(root):
+            with BoundedHTTPServer(("127.0.0.1", args.port), handler_factory(root, token, args.port)) as server:
+                url = f"http://127.0.0.1:{args.port}/{token}/"
+                print(f"Granada Dashboard (SAFE MODE): {url}", flush=True)
+                print("Open the URL manually. No automatic browser or worker launch.", flush=True)
+                print("Ctrl+C stops dashboard only.", flush=True)
+                server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    except (OSError, RuntimeError) as error:
+        print(f"Dashboard not started: {error}", flush=True)
+        return 1
     return 0
 
 
