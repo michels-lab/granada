@@ -17,10 +17,12 @@ function Assert-Exit {
 $oldUrl = $env:GRANADA_OLLAMA_URL
 $oldModel = $env:GRANADA_OLLAMA_MODEL
 $oldBytecode = $env:PYTHONDONTWRITEBYTECODE
+$oldNodeOptions = $env:NODE_OPTIONS
 try {
     Remove-Item Env:GRANADA_OLLAMA_URL -ErrorAction SilentlyContinue
     Remove-Item Env:GRANADA_OLLAMA_MODEL -ErrorAction SilentlyContinue
     $env:PYTHONDONTWRITEBYTECODE = "1"
+    Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue
     if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw "Node.js unavailable" }
     New-Item -ItemType Directory -Path $campaign -Force | Out-Null
     $base = git -C $root rev-parse HEAD
@@ -50,66 +52,20 @@ try {
         Write-Host "Queued only. No inference started."
         return
     }
+    # Reject any known active engine or agent. No process termination.
     $other = Get-CimInstance Win32_Process | Where-Object {
-        ($_.Name -match '^(orca|opencode|agy|codex)(\.exe)? The operator must keep other
-    # campaigns stopped and avoid starting a second engine during this run.
-    Push-Location $PSScriptRoot
-    try {
-        python -B -c "import sys;from pathlib import Path;from granada_dashboard import discover,snapshot;root=Path(sys.argv[1]);active=[k for k in discover(root) if (lambda d: d.get('engine',{}).get('alive') or any(s.get('alive') for s in d.get('active',[])))(snapshot(root,k))];print('Active campaigns:',active);sys.exit(bool(active))" $OrcaRoot
-        if ($LASTEXITCODE -ne 0) { throw "Another campaign is active or could not be inspected. Candidate remains queued." }
-    } finally { Pop-Location }
-    python $engine --config $config start --foreground --exit-when-idle --max-ticks 90
-    Assert-Exit
-    python $engine --config $config queue
-    python $engine --config $config report --limit 20
-    $raw = python $engine --config $config queue --json
-    Assert-Exit
-    $queue = $raw | ConvertFrom-Json
-    if ($queue.counts.done -ne 1) { throw "Candidate not syntax verified; preserve evidence." }
-    Write-Host "=== GRANADA SELF CANDIDATE SYNTAX CHECKED; REVIEW REQUIRED ===" -ForegroundColor Green
-    Write-Host "No merge, commit, publication or replacement of active engine."
-} finally {
-    $env:GRANADA_OLLAMA_URL = $oldUrl
-    $env:GRANADA_OLLAMA_MODEL = $oldModel
-    $env:PYTHONDONTWRITEBYTECODE = $oldBytecode
-}
-) -or
-        ($_.Name -match '^(python|pythonw|python3|py)\.exe The operator must keep other
-    # campaigns stopped and avoid starting a second engine during this run.
-    Push-Location $PSScriptRoot
-    try {
-        python -B -c "import sys;from pathlib import Path;from granada_dashboard import discover,snapshot;root=Path(sys.argv[1]);active=[k for k in discover(root) if (lambda d: d.get('engine',{}).get('alive') or any(s.get('alive') for s in d.get('active',[])))(snapshot(root,k))];print('Active campaigns:',active);sys.exit(bool(active))" $OrcaRoot
-        if ($LASTEXITCODE -ne 0) { throw "Another campaign is active or could not be inspected. Candidate remains queued." }
-    } finally { Pop-Location }
-    python $engine --config $config start --foreground --exit-when-idle --max-ticks 90
-    Assert-Exit
-    python $engine --config $config queue
-    python $engine --config $config report --limit 20
-    $raw = python $engine --config $config queue --json
-    Assert-Exit
-    $queue = $raw | ConvertFrom-Json
-    if ($queue.counts.done -ne 1) { throw "Candidate not syntax verified; preserve evidence." }
-    Write-Host "=== GRANADA SELF CANDIDATE SYNTAX CHECKED; REVIEW REQUIRED ===" -ForegroundColor Green
-    Write-Host "No merge, commit, publication or replacement of active engine."
-} finally {
-    $env:GRANADA_OLLAMA_URL = $oldUrl
-    $env:GRANADA_OLLAMA_MODEL = $oldModel
-    $env:PYTHONDONTWRITEBYTECODE = $oldBytecode
-}
- -and
+        ($_.Name -match '^(orca|opencode|agy|codex)(\.exe)?$') -or
+        ($_.Name -match '^(python|pythonw|python3|py)\.exe$' -and
          $_.CommandLine -match '(?i)(granada\.py|granada_native_worker\.py)')
     }
     if ($other) {
         $other | Select-Object Name, ProcessId | Format-Table -AutoSize
         throw "Another worker or coordinator is present. Candidate remains queued."
     }
-    # Best-effort check, not a distributed lock. The operator must keep other
-    # campaigns stopped and avoid starting a second engine during this run.
-    Push-Location $PSScriptRoot
-    try {
-        python -B -c "import sys;from pathlib import Path;from granada_dashboard import discover,snapshot;root=Path(sys.argv[1]);active=[k for k in discover(root) if (lambda d: d.get('engine',{}).get('alive') or any(s.get('alive') for s in d.get('active',[])))(snapshot(root,k))];print('Active campaigns:',active);sys.exit(bool(active))" $OrcaRoot
-        if ($LASTEXITCODE -ne 0) { throw "Another campaign is active or could not be inspected. Candidate remains queued." }
-    } finally { Pop-Location }
+    python -B (Join-Path $PSScriptRoot "granada_recovery_preflight.py") $OrcaRoot
+    if ($LASTEXITCODE -ne 0) {
+        throw "Active or uninspectable campaign. Candidate remains queued."
+    }
     python $engine --config $config start --foreground --exit-when-idle --max-ticks 90
     Assert-Exit
     python $engine --config $config queue
@@ -124,4 +80,5 @@ try {
     $env:GRANADA_OLLAMA_URL = $oldUrl
     $env:GRANADA_OLLAMA_MODEL = $oldModel
     $env:PYTHONDONTWRITEBYTECODE = $oldBytecode
+    $env:NODE_OPTIONS = $oldNodeOptions
 }
