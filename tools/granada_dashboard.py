@@ -164,7 +164,7 @@ def snapshot(orca, key=None):
         if status in counts:
             counts[status] += 1
         row = select_fields(item, ("id", "title", "repository", "priority", "state", "attempts",
-                                   "max_attempts", "provider", "model", "last_reason", "updated_at"))
+                                   "max_attempts", "provider", "model", "last_reason", "updated_at", "session_id"))
         targets = ([item["native_target"]] if item.get("native_target") else []) + (item.get("native_extra_targets") or [])
         row["targets"] = [clean(target, 220) for target in targets[:3]]
         queue_rows.append(row)
@@ -191,8 +191,33 @@ def snapshot(orca, key=None):
     status["mode"] = status["mode"] or "not_started"
     pid = engine.get("pid")
     status["alive"] = isinstance(pid, int) and pid_alive(pid)
+    status["recorded_mode"] = status["mode"]
+    if status["mode"] in ("running", "paused") and not status["alive"]:
+        status["mode"] = "interrupted"
+    # A journal is not proof of current execution. Never change the underlying
+    # queue or automatically recover/kill a worker from the dashboard.
+    recorded_counts = counts.copy()
+    counts = dict.fromkeys((*STATES, "interrupted", "unconfirmed"), 0)
+    by_session = {session["id"]: session for session in session_rows}
+    for row in queue_rows:
+        row["recorded_state"] = row["state"]
+        if row["state"] == "running":
+            session = by_session.get(row.get("session_id"))
+            if session and session["task_id"] != row["id"]:
+                session = None
+            if session and session["state"] == "running" and session["alive"] and status["alive"] and status["recorded_mode"] == "running":
+                pass
+            elif not status["alive"] or (session and session["state"] == "running" and not session["alive"]):
+                row["state"] = "interrupted"
+            else:
+                row["state"] = "unconfirmed"
+        if row["state"] in counts:
+            counts[row["state"]] += 1
+    for session in active:
+        session["observed_state"] = ("interrupted" if not session["alive"] else
+                                     "unconfirmed" if not status["alive"] or status["recorded_mode"] != "running" else "running")
     status["counters"] = select_fields(engine.get("counters") or {}, ("dispatched", "completed", "rotations", "recovered"))
-    result.update(engine=status, counts=counts, tasks=queue_rows, active=active,
+    result.update(engine=status, counts=counts, recorded_counts=recorded_counts, tasks=queue_rows, active=active,
                   history=history, events=recent_events(state, root),
                   max_developers=(raw.get("engine") or {}).get("max_developers"),
                   publication=(raw.get("github") or {}).get("publish", "off"))
