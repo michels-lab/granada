@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from . import quiet_process
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,7 +31,7 @@ class DispatchError(RuntimeError):
 
 
 def _git(checkout: Path, *args: str) -> str:
-    return subprocess.check_output(
+    return quiet_process.check_output(
         ["git", "-C", str(checkout), *args], text=True, stderr=subprocess.STDOUT
     ).strip()
 
@@ -72,7 +73,7 @@ def create_worktree(root: Path, checkout: Path, dest: Path, branch: str, base_sh
     script = Path(root) / ORCA_WORKTREE
     if not script.exists():
         raise DispatchError(f"missing {ORCA_WORKTREE}; cannot create an isolated worktree")
-    completed = subprocess.run(
+    completed = quiet_process.run(
         [sys.executable, str(script), str(checkout), str(dest), branch, base_sha],
         capture_output=True,
         text=True,
@@ -86,7 +87,7 @@ def create_worktree(root: Path, checkout: Path, dest: Path, branch: str, base_sh
     # A previous attempt may already own the branch; reuse it instead of
     # discarding that work.
     try:
-        created = subprocess.run(
+        created = quiet_process.run(
             ["git", "-C", str(checkout), "worktree", "add", "--", str(dest), branch],
             capture_output=True,
             text=True,
@@ -131,7 +132,7 @@ class Reservation:
     def _run(self, *args: str) -> CommandResult:
         if not self.cli.exists():
             return CommandResult(1, f"claims CLI not found: {self.cli}")
-        completed = subprocess.run(
+        completed = quiet_process.run(
             [sys.executable, str(self.cli), *args],
             capture_output=True,
             text=True,
