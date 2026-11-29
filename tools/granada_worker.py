@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+from granada_engine import quiet_process
 from manage_task_claims import is_stale, utc_now
 
 
@@ -11,7 +12,7 @@ PROJECTS = {"FoamLens", "michel-s-life", "IG-Cleaner-Pro", "LouderMe"}
 
 
 def git(root, *args):
-    return subprocess.check_output(["git", "-C", root, *args], text=True).strip()
+    return quiet_process.check_output(["git", "-C", root, *args], text=True).strip()
 
 
 def main():
@@ -23,7 +24,7 @@ def main():
     parser.add_argument("--context", action="append", default=[], help="Tracked UTF-8 source for tool-free patch proposal")
     args = parser.parse_args()
     root = args.worktree.resolve()
-    registry = json.loads(subprocess.check_output([
+    registry = json.loads(quiet_process.check_output([
         "gh", "api", "-H", "Accept: application/vnd.github.raw+json",
         "repos/michels-lab/Michel-Software-Standards/contents/.michelslab/task-claims.json?ref=main",
     ]))
@@ -43,12 +44,12 @@ def main():
     if args.context:
         prompt += "\nUse no tools. Return only JSON array of edits {file,old,new}; old must match unique complete lines. Coordinator applies reviewed edits.\n"
         for path in args.context:
-            prompt += f"\nFILE {path}\n" + subprocess.check_output(["git", "-C", root, "show", f"HEAD:{path}"]).decode("utf-8")
+            prompt += f"\nFILE {path}\n" + quiet_process.check_output(["git", "-C", root, "show", f"HEAD:{path}"]).decode("utf-8")
     lock = Path(git(root, "rev-parse", "--absolute-git-dir")) / "granada-worker.lock"
     with lock.open("x") as handle:
         handle.write(str(os.getpid()))
     try:
-        run = subprocess.run(["agy", "--sandbox", "--mode", "accept-edits", "--print-timeout", "15m",
+        run = quiet_process.run(["agy", "--sandbox", "--mode", "accept-edits", "--print-timeout", "15m",
                               "-p", prompt + "\nWork only in this checkout. No push, releases or paid APIs."],
                              cwd=root, stdout=subprocess.PIPE)
         reply = run.stdout.decode("utf-8").strip()
