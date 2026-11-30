@@ -105,7 +105,9 @@ def validate_candidate(root, cfg, campaign, args):
     if cfg["github"]["publish"] != "off":
         raise ValueError("publication must be off")
     e = cfg["engine"]
-    if e["max_developers"] != 1 or e["attempt_limit"] != 1 or not 3 <= e["tick_seconds"] <= 10 or e["session_timeout_seconds"] > 240:
+    # The longer ceiling applies only to the single approved FoamLens task.
+    ceiling = 480 if set(cfg["repositories"]) == {"michels-lab/FoamLens"} else 240
+    if e["max_developers"] != 1 or e["attempt_limit"] != 1 or not 3 <= e["tick_seconds"] <= 10 or e["session_timeout_seconds"] > ceiling:
         raise ValueError("invalid recovery limits")
     providers = cfg["providers"]
     if len(providers) != 1:
@@ -113,7 +115,7 @@ def validate_candidate(root, cfg, campaign, args):
     p = providers[0]
     if (p["name"] != "ollama-native" or not p["enabled"] or p["local"]
             or p["base_url"].rstrip("/") != "http://100.69.41.77:11434"
-            or p["timeout_seconds"] > 240 or len(p["models"]) != 1
+            or p["timeout_seconds"] > ceiling or len(p["models"]) != 1
             or p["models"][0]["id"] != "qwen3.5:4b" or p["models"][0]["local"]):
         raise ValueError("only remote native lab Qwen is allowed")
     repositories = cfg["repositories"]
