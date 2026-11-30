@@ -66,6 +66,11 @@ try {
         Assert-Exit
     }
     Assert-ReviewerDisabled
+    if ($FoamLens) {
+        Write-Host "=== PHOTO VERIFIER SELF-TEST (NO INFERENCE) ===" -ForegroundColor Cyan
+        python -B (Join-Path $PSScriptRoot "granada_photo_validation.py")
+        Assert-Exit
+    }
     python -B (Join-Path $PSScriptRoot "granada_recovery_preflight.py") $OrcaRoot
     Assert-Exit
     Write-Host "=== FRESH ISOLATED CANDIDATE ===" -ForegroundColor Cyan
