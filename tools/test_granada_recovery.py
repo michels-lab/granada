@@ -103,3 +103,25 @@ class RecoveryTests(TestCase):
             self.assertEqual(worker.generate("http://100.69.41.77:11434", "qwen3.5:4b",
                                              "Create function", target="source.py"),
                              "def f(): return 1\n")
+
+    def test_three_independent_tasks_allowed(self):
+        items = []
+        for name in ("granada_dashboard_session_metrics.js",
+                     "granada_dashboard_incident_summary.js",
+                     "granada_dashboard_queue_order.js"):
+            target = "tools/" + name
+            items.append(dict(self.item, native_target=target,
+                              verify_command=["node", "--check", target]))
+        with patch.object(recovery.sessions, "load_all", return_value=[]), patch.object(
+                recovery.queue, "load", return_value={"items": items}):
+            self.args.max_ticks = 360
+            recovery.validate_candidate(self.root, self.cfg, self.campaign, self.args)
+            with self.assertRaises(ValueError):
+                self.args.max_ticks = 361
+                recovery.validate_candidate(self.root, self.cfg, self.campaign, self.args)
+
+    def test_duplicate_target_rejected(self):
+        with patch.object(recovery.sessions, "load_all", return_value=[]), patch.object(
+                recovery.queue, "load", return_value={"items": [self.item, dict(self.item)]}):
+            with self.assertRaises(ValueError):
+                recovery.validate_candidate(self.root, self.cfg, self.campaign, self.args)
