@@ -48,7 +48,7 @@ def main():
     print(detail, flush=True)
     if not ready:
         return 1
-    timeout = 480 if args.foamlens else 240
+    timeout = 900 if args.foamlens else 240
     raw = {
         "state_dir": str(campaign / "state"),
         "worktree_root": str(campaign / "jobs"),
