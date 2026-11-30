@@ -1,0 +1,66 @@
+"""Offline recovery policy checks, with no subprocesses or inference."""
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import patch
+
+from granada_engine import recovery, quiet_process
+
+
+class RecoveryTests(TestCase):
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "checkout"
+        (self.root / ".michelslab").mkdir(parents=True)
+        (self.root / ".michelslab" / "standalone-granada.json").write_text("{}")
+        self.campaign = Path(self.tmp.name) / "campaign"
+        self.campaign.mkdir()
+        self.cfg = {
+            "state_dir": str(self.campaign / "state"),
+            "worktree_root": str(self.campaign / "jobs"),
+            "github": {"publish": "off"},
+            "engine": {"max_developers": 1, "attempt_limit": 1, "tick_seconds": 3,
+                       "session_timeout_seconds": 240},
+            "providers": [{"name": "ollama-native", "enabled": True, "local": False,
+                           "base_url": "http://100.69.41.77:11434", "timeout_seconds": 240,
+                           "models": [{"id": "qwen3.5:4b", "local": False}]}],
+            "repositories": {"michels-lab/granada": str(self.campaign / "source")}
+        }
+        self.args = SimpleNamespace(detach=False, exit_when_idle=True, max_ticks=90)
+        self.item = {"state": "pending", "attempts": 0, "max_attempts": 1,
+                     "repository": "michels-lab/granada",
+                     "native_target": "tools/granada_dashboard_filters.js",
+                     "verify_command": ["node", "--check", "tools/granada_dashboard_filters.js"]}
+
+    def validate(self, history=None):
+        with patch.object(recovery.sessions, "load_all", return_value=history or []), patch.object(
+                recovery.queue, "load", return_value={"items": [self.item]}):
+            recovery.validate_candidate(self.root, self.cfg, self.campaign, self.args)
+
+    def test_valid_candidate(self):
+        self.validate()
+
+    def test_extra_provider_refused(self):
+        self.cfg["providers"].append({"name": "opencode"})
+        with self.assertRaises(ValueError):
+            self.validate()
+
+    def test_history_refused(self):
+        with self.assertRaises(ValueError):
+            self.validate([{"id": "previous"}])
+
+    def test_unsafe_verification_refused(self):
+        self.item["verify_command"] = ["node", "generated.js"]
+        with self.assertRaises(ValueError):
+            self.validate()
+
+    def test_process_budget_refuses_spawn(self):
+        log = self.campaign / "processes.jsonl"
+        with patch.dict(os.environ, {"GRANADA_RECOVERY_PROCESS_LOG": str(log)}), patch.object(
+                quiet_process, "_count", 100), patch.object(quiet_process.subprocess, "Popen") as launch:
+            with self.assertRaises(RuntimeError):
+                quiet_process.Popen(["git", "--version"])
+            launch.assert_not_called()
