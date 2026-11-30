@@ -10,7 +10,17 @@ from granada_engine.providers import probe_ollama
 ROOT = config.ROOT
 URL = "http://100.69.41.77:11434"
 MODEL = "qwen3.5:4b"
-TARGET = "tools/granada_dashboard_filters.js"
+TASKS = (
+    ("session-metrics", "tools/granada_dashboard_session_metrics.js",
+     "Dashboard: session duration metrics",
+     "Create a pure JavaScript module summarizeSessions(sessions) returning completed count, failed count, mean and maximum duration seconds for finished sessions with finite nonnegative seconds, null duration metrics when unavailable. Ignore missing and invalid values. Export CommonJS and a browser global GranadaSessionMetrics. No I/O or dependencies. Return complete concise code."),
+    ("incident-summary", "tools/granada_dashboard_incident_summary.js",
+     "Dashboard: incident reason summary",
+     "Create a pure JavaScript function summarizeIncidents(tasks) grouping blocked and failed tasks by last_reason (missing becomes Unknown), returning arrays of objects with reason,count,taskIds in descending count then alphabetic reason order. Do not mutate input. CommonJS export and browser global GranadaIncidentSummary. No I/O or dependencies. Return complete concise code."),
+    ("queue-order", "tools/granada_dashboard_queue_order.js",
+     "Dashboard: queue ordering",
+     "Create a pure JavaScript function orderPending(tasks) returning a new array of pending tasks ordered by priority P0,P1,P2,P3 then created_at then id, handling missing fields and unknown priority last. Do not mutate input. CommonJS export and browser global GranadaQueueOrder. No I/O or dependencies. Return complete concise code."),
+)
 
 
 def main():
@@ -23,7 +33,7 @@ def main():
     source = campaign / "source"
     if not (source / ".git").is_dir() or not (source / ".michelslab" / "standalone-granada.json").is_file():
         raise ValueError("fresh standalone source clone required")
-    if (source / TARGET).exists() or any((campaign / name).exists() for name in ("config.json", "state", "jobs")):
+    if any((source / target).exists() for _, target, _, _ in TASKS) or any((campaign / name).exists() for name in ("config.json", "state", "jobs")):
         raise ValueError("candidate not fresh")
     ready, detail = probe_ollama(URL, MODEL)
     print(detail, flush=True)
@@ -44,12 +54,15 @@ def main():
     with path.open("x", encoding="utf-8") as f:
         json.dump(raw, f, indent=2)
     cfg = config.load(ROOT, path)
-    item = queue.make_item(item_id=campaign.name, title="Dashboard: task filtering module",
-        repository="michels-lab/granada", branch="granada/" + campaign.name,
-        brief="Create a standalone pure JavaScript module for Granada Dashboard task filters. Provide filterTasks(tasks, filters) returning a new array preserving ordering, exact repository and state filters, case-insensitive substring search across id,title,repository,model,provider and authorized targets, handling missing fields and no filters. Also provide summarizeStates(tasks) with counts for pending,running,done,blocked,failed,cancelled and total. CommonJS exports conditionally and browser global GranadaDashboardFilters. No I/O, network, DOM or external dependencies. Return complete source. Do not modify any other file.",
-        verify_command=["node", "--check", TARGET], max_attempts=1)
-    item.update(native_target=TARGET, native_edit=False)
-    queue.append_items(ROOT, cfg, [item])
+    items = []
+    for suffix, target, title, brief in TASKS:
+        item_id = campaign.name + "-" + suffix
+        item = queue.make_item(item_id=item_id, title=title,
+            repository="michels-lab/granada", branch="granada/" + item_id,
+            brief=brief, verify_command=["node", "--check", target], max_attempts=1)
+        item.update(native_target=target, native_edit=False)
+        items.append(item)
+    queue.append_items(ROOT, cfg, items)
     print("Prepared fresh candidate:", path, flush=True)
     return 0
 
