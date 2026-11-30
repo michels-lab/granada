@@ -116,8 +116,15 @@ def validate_candidate(root, cfg, campaign, args):
             or p["timeout_seconds"] > 240 or len(p["models"]) != 1
             or p["models"][0]["id"] != "qwen3.5:4b" or p["models"][0]["local"]):
         raise ValueError("only remote native lab Qwen is allowed")
-    if set(cfg["repositories"]) != {"michels-lab/granada"} or Path(cfg["repositories"]["michels-lab/granada"]).resolve() != campaign / "source":
+    repositories = cfg["repositories"]
+    if len(repositories) != 1:
+        raise ValueError("exactly one isolated source repository required")
+    repository = next(iter(repositories))
+    if repository not in ("michels-lab/granada", "michels-lab/FoamLens") or Path(repositories[repository]).resolve() != campaign / "source":
         raise ValueError("unexpected repository")
+    approved = APPROVED_TARGETS if repository == "michels-lab/granada" else {
+        "desktop/src/FoamLensDesktop/frontend/v34-hd-photo-annotations.js"}
+
     if sessions.load_all(root, cfg):
         raise ValueError("candidate already has session history; do not retry")
     items = queue.load(root, cfg).get("items", [])
@@ -128,8 +135,8 @@ def validate_candidate(root, cfg, campaign, args):
         target = task.get("native_target")
         if (task.get("state") != "pending" or task.get("attempts", 0) != 0
                 or task.get("max_attempts") != 1 or task.get("tracked_task_id")
-                or task.get("repository") != "michels-lab/granada"
-                or target not in APPROVED_TARGETS or target in targets
+                or task.get("repository") != repository or task.get("source")
+                or target not in approved or target in targets
                 or task.get("native_edit") or task.get("native_extra_targets")
                 or task.get("context")
                 or task.get("verify_command") != ["node", "--check", target]):
