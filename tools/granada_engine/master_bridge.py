@@ -7,6 +7,7 @@ dedicated clean master checkout. No integration/release authority is granted.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from datetime import datetime, timezone
@@ -134,6 +135,30 @@ class MasterCheckout:
             raise BridgeError("master git operation failed: " + args[0])
         return result.stdout.strip()
 
+    @property
+    def pending_path(self):
+        return self.root / ".git" / "granada-pending-transaction.json"
+
+    def pending_transaction(self):
+        if not self.pending_path.exists():
+            return None
+        doc = json.loads(self.pending_path.read_text(encoding="utf-8"))
+        if not isinstance(doc, dict) or not all(re.fullmatch(r"[0-9a-f]{40}", str(doc.get(k, ""))) for k in ("base", "commit")):
+            raise BridgeError("invalid pending transaction; manual reconciliation required")
+        return doc
+
+    def reconcile_pending(self, remote_head):
+        pending = self.pending_transaction()
+        if pending is None:
+            return
+        # A network error may have happened AFTER GitHub accepted the push.
+        # Only a remote ancestry proof permits clearing the durable record.
+        try:
+            self.git("merge-base", "--is-ancestor", pending["commit"], remote_head)
+        except BridgeError as exc:
+            raise BridgeError("unpublished or ambiguous master transaction; preserve checkout and reconcile") from exc
+        self.pending_path.unlink()
+
     def refresh(self):
         if self.git("status", "--porcelain", "--untracked-files=all"):
             raise BridgeError("master checkout dirty; preserve existing work")
@@ -141,6 +166,7 @@ class MasterCheckout:
         base = self.git("rev-parse", "FETCH_HEAD")
         if not re.fullmatch(r"[0-9a-f]{40}", base):
             raise BridgeError("invalid master head")
+        self.reconcile_pending(base)
         self.git("checkout", "--detach", base)
         return base
 
@@ -266,5 +292,17 @@ class MasterCheckout:
         self.git("-c", "commit.gpgsign=false", "commit", "-m", "granada: " + message)
         if self.git("rev-parse", "HEAD^") != base:
             raise BridgeError("unexpected claim commit parent")
-        self.git("-c", "push.followTags=false", "push", "origin", "HEAD:refs/heads/main")
-        return self.git("rev-parse", "HEAD")
+        commit = self.git("rev-parse", "HEAD")
+        # Persist before network I/O so a crash or ambiguous response cannot
+        # silently discard a claim or let a worker dispatch without proof.
+        if self.pending_path.exists():
+            raise BridgeError("previous transaction unresolved")
+        with self.pending_path.open("x", encoding="utf-8") as handle:
+            json.dump({"base": base, "commit": commit, "message": message}, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        self.git("-c", "push.followTags=false", "push", "--no-force", "origin", "HEAD:refs/heads/main")
+        self.git("fetch", "--no-tags", "origin", "refs/heads/main")
+        remote_head = self.git("rev-parse", "FETCH_HEAD")
+        self.reconcile_pending(remote_head)
+        return commit
