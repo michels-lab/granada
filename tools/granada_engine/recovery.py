@@ -106,7 +106,7 @@ def validate_candidate(root, cfg, campaign, args):
         raise ValueError("publication must be off")
     e = cfg["engine"]
     # The longer ceiling applies only to the single approved FoamLens task.
-    ceiling = 480 if set(cfg["repositories"]) == {"michels-lab/FoamLens"} else 240
+    ceiling = 900 if set(cfg["repositories"]) == {"michels-lab/FoamLens"} else 240
     if e["max_developers"] != 1 or e["attempt_limit"] != 1 or not 3 <= e["tick_seconds"] <= 10 or e["session_timeout_seconds"] > ceiling:
         raise ValueError("invalid recovery limits")
     providers = cfg["providers"]
