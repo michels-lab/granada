@@ -117,6 +117,8 @@ def recover(
         if owner == current_pid and pid_alive(child):
             continue
         if pid_alive(child):
+            if (Path(root) / ".michelslab" / "standalone-granada.json").is_file():
+                raise RuntimeError("historical worker PID still alive; manual identity review required")
             action = _terminate(int(child), grace_seconds)
             detail = f"orphan worker {child} {action}"
         else:
