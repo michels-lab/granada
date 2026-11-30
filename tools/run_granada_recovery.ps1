@@ -4,7 +4,8 @@ param(
 $ErrorActionPreference = "Stop"
 $taskName = "Granada - revision local de la app"
 $root = Split-Path -Parent $PSScriptRoot
-$campaign = Join-Path $OrcaRoot "granada-self\self-20261128-222708-af791c"
+$id = "self-" + (Get-Date -Format yyyyMMdd-HHmmss) + "-" + ([guid]::NewGuid().ToString("N").Substring(0,6))
+$campaign = Join-Path $OrcaRoot "granada-self\$id"
 $config = Join-Path $campaign "config.json"
 $engine = Join-Path $PSScriptRoot "granada.py"
 function Assert-Exit {
@@ -30,7 +31,6 @@ foreach ($key in $keys) {
 }
 try {
     Assert-ReviewerDisabled
-    if (-not (Test-Path -LiteralPath $config -PathType Leaf)) { throw "Existing candidate not found." }
     if (-not (Get-Command node.exe -ErrorAction SilentlyContinue)) { throw "Node.js not found." }
     Write-Host "=== STATIC AND REGRESSION CHECKS (NO INFERENCE) ===" -ForegroundColor Cyan
     python -B $engine --help
@@ -42,14 +42,27 @@ try {
     Assert-ReviewerDisabled
     python -B (Join-Path $PSScriptRoot "granada_recovery_preflight.py") $OrcaRoot
     Assert-Exit
+    Write-Host "=== FRESH ISOLATED CANDIDATE ===" -ForegroundColor Cyan
+    $source = Join-Path $campaign "source"
+    New-Item -ItemType Directory -Path $campaign -ErrorAction Stop | Out-Null
+    $base = git -C $root rev-parse HEAD
+    Assert-Exit
+    git clone --no-hardlinks --no-checkout -- $root $source
+    Assert-Exit
+    git -C $source checkout --detach $base
+    Assert-Exit
+    python -B (Join-Path $PSScriptRoot "prepare_granada_recovery.py") $campaign
+    Assert-Exit
+    Assert-ReviewerDisabled
     $env:GRANADA_RECOVERY_AUTHORIZED = "1"
     Write-Host "=== ONE NATIVE QWEN CANDIDATE ===" -ForegroundColor Green
     python -B $engine --config $config start --recovery-once --foreground --exit-when-idle --max-ticks 90
-    Assert-Exit
+    $runCode = $LASTEXITCODE
     python -B $engine --config $config queue
     Assert-Exit
     python -B $engine --config $config report --limit 20
     Assert-Exit
+    if ($runCode -ne 0) { throw "Candidate blocked or failed; details above. History preserved; do not retry automatically." }
     Remove-Item Env:GRANADA_RECOVERY_AUTHORIZED -ErrorAction SilentlyContinue
     Assert-ReviewerDisabled
     Write-Host "=== READ-ONLY DASHBOARD ===" -ForegroundColor Green
