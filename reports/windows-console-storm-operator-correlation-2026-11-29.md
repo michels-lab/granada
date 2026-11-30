@@ -1,0 +1,5 @@
+# Windows console storm — operator clarification
+
+The operator reports the repeated window storm started when running the supplied program and stopped when that program stopped. The supplied PowerShell transcript shows the d93be11 dashboard startup in foreground; it contains no engine launch. This strengthens the association with the supplied program but does not identify the exact child executable or mechanism. Do not attribute the issue to Orca without process creation evidence.
+
+Maintain incident hold. No further live launches on the operator's primary laptop. Redesign the monitor as a separate offline viewer of exported, sanitized JSON with no Python runtime, child processes, network polling, process interrogation, automatic browser launch or execution controls. Validate the replacement separately before reintroducing any live telemetry. The offline viewer cannot report live status; timestamps must be explicit. Preserve the original dashboard and worker journals for diagnosis. No claim of root cause or remediation acceptance.
