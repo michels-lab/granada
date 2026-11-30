@@ -630,7 +630,8 @@ class Engine:
                         queue_module.save(self.root, self.config, queue_doc)
                     self._record("session.failed", task=session.get("task_id"),
                                  session=session["id"], outcome="timeout", detail=note)
-                    finished += 1
+                    self._mutate(mode="paused", last_reason=note)
+                    raise EngineError(note)
                 continue
             rc = proc.poll() if proc is not None else None
             if rc is None and not session_timeout:
