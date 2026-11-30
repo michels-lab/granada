@@ -5,6 +5,14 @@ from pathlib import Path
 
 from . import config, engine, queue, sessions
 
+# Independent new-file candidates. No merges or generated code execution.
+APPROVED_TARGETS = frozenset({
+    "tools/granada_dashboard_filters.js",
+    "tools/granada_dashboard_session_metrics.js",
+    "tools/granada_dashboard_incident_summary.js",
+    "tools/granada_dashboard_queue_order.js",
+})
+
 
 @contextmanager
 def exclusive(root):
@@ -32,8 +40,8 @@ def exclusive(root):
 
 
 def validate_candidate(root, cfg, campaign, args):
-    if args.detach or not args.exit_when_idle or not (1 <= (args.max_ticks or 0) <= 90):
-        raise ValueError("foreground, exit-when-idle and at most 90 ticks required")
+    if args.detach or not args.exit_when_idle or not (1 <= (args.max_ticks or 0) <= 360):
+        raise ValueError("foreground, exit-when-idle and at most 360 ticks required")
     if not (root / ".michelslab" / "standalone-granada.json").is_file():
         raise ValueError("standalone checkout required")
     if config.state_dir(root, cfg) != campaign / "state":
@@ -59,17 +67,20 @@ def validate_candidate(root, cfg, campaign, args):
     if sessions.load_all(root, cfg):
         raise ValueError("candidate already has session history; do not retry")
     items = queue.load(root, cfg).get("items", [])
-    if len(items) != 1:
-        raise ValueError("exactly one queued task required")
-    task = items[0]
-    if (task.get("state") != "pending" or task.get("attempts", 0) != 0
-            or task.get("max_attempts") != 1 or task.get("tracked_task_id")
-            or task.get("repository") != "michels-lab/granada"
-            or task.get("native_target") != "tools/granada_dashboard_filters.js"
-            or task.get("native_edit") or task.get("native_extra_targets")
-            or task.get("context")
-            or task.get("verify_command") != ["node", "--check", "tools/granada_dashboard_filters.js"]):
-        raise ValueError("candidate differs from the approved syntax-only task")
+    if not 1 <= len(items) <= 3:
+        raise ValueError("one to three queued tasks required")
+    targets = set()
+    for task in items:
+        target = task.get("native_target")
+        if (task.get("state") != "pending" or task.get("attempts", 0) != 0
+                or task.get("max_attempts") != 1 or task.get("tracked_task_id")
+                or task.get("repository") != "michels-lab/granada"
+                or target not in APPROVED_TARGETS or target in targets
+                or task.get("native_edit") or task.get("native_extra_targets")
+                or task.get("context")
+                or task.get("verify_command") != ["node", "--check", target]):
+            raise ValueError("candidate differs from the approved syntax-only tasks")
+        targets.add(target)
     if (campaign / "jobs").exists() and any((campaign / "jobs").iterdir()):
         raise ValueError("candidate worktrees already exist; manual review required")
 
@@ -100,4 +111,4 @@ def run_once(args):
             os.environ.pop("GRANADA_RECOVERY_PROCESS_LOG", None)
         counts = queue.counts(queue.load(root, cfg))
         print("Queue:", counts, flush=True)
-        return 0 if counts.get("done") == 1 else 1
+        return 0 if counts.get("done") == counts.get("total") and counts.get("total", 0) > 0 else 1
