@@ -1,0 +1,7 @@
+# Windows console storm — scheduled review evidence
+
+Operator's WMI process-start monitor recorded two near-identical Git process trees at 18:44:21 and 18:49:22 local on 2026-11-29. The immediate parent of Git was pythonw.exe, PIDs 48264 and 6176 respectively. Both trees included conhost.exe, git-remote-https.exe and git-credential-manager.exe. This is evidence of periodic Git subprocess creation, not proof of a particular Git command or malicious activity.
+
+Task Scheduler subsequently reported `Granada - revision local de la app`, path `\`, state Ready, repetition PT5M, last execution 18:54:19, next 18:59:18. Its action invokes C:\Python314\pythonw.exe with `Orca/sources/jobs/granada-app-review/tools/review_standalone_main.py`, `--mirror Orca/sources/granada.git` and `--state %LOCALAPPDATA%/GranadaEngine/standalone-review`. This is the strongest candidate for the cause. No pythonw process was alive at the later snapshot. Dashboard had already been stopped and the candidate coordinator start had been refused. The scheduled reviewer is distinct from both.
+
+Containment: operator instructed to disable this exact task and stop any active execution without deleting it, then observe normal desktop use across multiple five-minute intervals. Do not start Granada or re-enable task yet. Exact local script must be inspected before repair; it was not found at tools/review_standalone_main.py on standalone main. No confirmation of task disable or symptom resolution yet. Keep the launch hold pending validation. No changes to OpenFOAM or unrelated processes.
