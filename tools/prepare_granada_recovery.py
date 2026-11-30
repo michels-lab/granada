@@ -26,14 +26,23 @@ TASKS = (
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("campaign", type=Path)
+    parser.add_argument("--foamlens", action="store_true")
     args = parser.parse_args()
     campaign = args.campaign.resolve(strict=True)
     if campaign.parent.name != "granada-self" or campaign.parent.parent != ROOT.parent or not campaign.name.startswith("self-"):
         raise ValueError("unexpected campaign")
     source = campaign / "source"
-    if not (source / ".git").is_dir() or not (source / ".michelslab" / "standalone-granada.json").is_file():
-        raise ValueError("fresh standalone source clone required")
-    if any((source / target).exists() for _, target, _, _ in TASKS) or any((campaign / name).exists() for name in ("config.json", "state", "jobs")):
+    repository = "michels-lab/FoamLens" if args.foamlens else "michels-lab/granada"
+    tasks = TASKS
+    if args.foamlens:
+        tasks = (("hd-annotations",
+                  "desktop/src/FoamLensDesktop/frontend/v34-hd-photo-annotations.js",
+                  "FoamLens: optional HD PNG scientific annotations",
+                  "Create a standalone pure JavaScript canvas helper drawPhotoAnnotations(ctx, metadata, options). Draw an optional scalar legend using supplied ordered gradient stops, finite min/max and units, optional exact simulation time in seconds including zero, and optional supplied axis-triad image using drawImage. Never infer values, orientation or palettes. Use canvas pixel dimensions for proportional layout and independent booleans showLegend/showTime/showAxes; defaults false. Preserve canvas state with save/restore. Do not resize canvas, alter renderer or read DOM. Export via CommonJS and browser global FoamLensPhotoAnnotations. Concise complete source. No I/O or dependencies."),)
+    marker = source / ("README.md" if args.foamlens else ".michelslab/standalone-granada.json")
+    if not (source / ".git").is_dir() or not marker.is_file():
+        raise ValueError("fresh isolated source clone required")
+    if any((source / target).exists() for _, target, _, _ in tasks) or any((campaign / name).exists() for name in ("config.json", "state", "jobs")):
         raise ValueError("candidate not fresh")
     ready, detail = probe_ollama(URL, MODEL)
     print(detail, flush=True)
@@ -43,7 +52,7 @@ def main():
         "state_dir": str(campaign / "state"),
         "worktree_root": str(campaign / "jobs"),
         "engine": {"max_developers": 1, "attempt_limit": 1, "tick_seconds": 3, "session_timeout_seconds": 240},
-        "repositories": {"michels-lab/granada": str(source)},
+        "repositories": {repository: str(source)},
         "providers": [{"name": "ollama-native", "enabled": True, "command": ["python"],
                        "base_url": URL, "cost_model": "free", "local": False,
                        "cooldown_seconds": 60, "timeout_seconds": 240,
@@ -55,10 +64,10 @@ def main():
         json.dump(raw, f, indent=2)
     cfg = config.load(ROOT, path)
     items = []
-    for suffix, target, title, brief in TASKS:
+    for suffix, target, title, brief in tasks:
         item_id = campaign.name + "-" + suffix
         item = queue.make_item(item_id=item_id, title=title,
-            repository="michels-lab/granada", branch="granada/" + item_id,
+            repository=repository, branch="granada/" + item_id,
             brief=brief, verify_command=["node", "--check", target], max_attempts=1)
         item.update(native_target=target, native_edit=False)
         items.append(item)
