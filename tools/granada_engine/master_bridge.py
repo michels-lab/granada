@@ -17,6 +17,7 @@ from . import quiet_process
 MASTER = "michels-lab/Michel-Software-Standards"
 REMOTE = "https://github.com/" + MASTER + ".git"
 CLAIMS = ".michelslab/task-claims.json"
+HANDOFFS = ".michelslab/task-handoffs.json"
 QUEUE = "reports/action-queue.json"
 APPS = ".michelslab/apps.json"
 PRIORITY = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
@@ -146,9 +147,19 @@ class MasterCheckout:
     def document(self, path):
         return json.loads((self.root / path).read_text(encoding="utf-8"))
 
+    def current_queue(self):
+        queue = self.document(QUEUE)
+        handoffs = self.document(HANDOFFS)
+        if not isinstance(handoffs.get("latest"), dict):
+            raise BridgeError("invalid master handoffs")
+        for item in index_items(queue).values():
+            if item["id"] in handoffs["latest"]:
+                item["last_handoff"] = handoffs["latest"][item["id"]]
+        return queue
+
     def read_plan(self, approved=(), excluded=()):
         base = self.refresh()
-        return {"master_sha": base, "tasks": plan(self.document(QUEUE),
+        return {"master_sha": base, "tasks": plan(self.current_queue(),
                  self.document(CLAIMS), self.document(APPS), approved, excluded)}
 
     def claim(self, task_id, owner, branch, *, approved):
@@ -157,7 +168,7 @@ class MasterCheckout:
         if not re.fullmatch(r"granada/[A-Za-z0-9_.-]{1,120}", branch) or branch.endswith(".lock") or ".." in branch:
             raise BridgeError("invalid candidate branch")
         base = self.refresh()
-        queue, doc, apps = self.document(QUEUE), self.document(CLAIMS), self.document(APPS)
+        queue, doc, apps = self.current_queue(), self.document(CLAIMS), self.document(APPS)
         eligible = {r["id"]: r for r in plan(queue, doc, apps, approved) if r["eligible"]}
         if task_id not in eligible:
             raise BridgeError("task not eligible; no claim published")
@@ -169,6 +180,48 @@ class MasterCheckout:
         self.publish_claims(doc, base, "claim " + task_id)
         return claim
 
+    def heartbeat(self, task_id, owner):
+        base = self.refresh()
+        doc = self.document(CLAIMS)
+        claim = validate_claims(doc).get(task_id)
+        if not claim or claim["owner"] != owner or not owner.startswith("granada-"):
+            raise BridgeError("cannot renew a claim owned by another worker")
+        stamp = now_iso()
+        if claim.get("heartbeat_at") == stamp:
+            return base
+        claim["heartbeat_at"] = stamp
+        return self.publish_claims(doc, base, "heartbeat " + task_id)
+
+    def release(self, task_id, owner, *, outcome, blockers):
+        """Publish a blocked/review-required handoff, never a completion."""
+        import os
+        import sys
+        base = self.refresh()
+        doc = self.document(CLAIMS)
+        claim = validate_claims(doc).get(task_id)
+        if not claim or claim["owner"] != owner or not owner.startswith("granada-"):
+            raise BridgeError("cannot release a claim owned by another worker")
+        if not outcome.strip() or not blockers or not all(isinstance(b, str) and b.strip() for b in blockers):
+            raise BridgeError("release requires a concrete handoff and blockers")
+        env = dict(os.environ)
+        env.pop("PYTHONPATH", None)
+        env.pop("PYTHONHOME", None)
+        script = self.root / "tools" / "manage_task_claims.py"
+        command = [sys.executable, "-E", "-B", str(script), "release", task_id,
+                   "--owner", owner, "--outcome", outcome, "--evidence-status", "blocked"]
+        for blocker in blockers:
+            command.extend(["--blocker", blocker])
+        result = quiet_process.run(command, cwd=str(self.root), env=env,
+                                   stdin=subprocess.DEVNULL, capture_output=True,
+                                   text=True, timeout=30)
+        if result.returncode:
+            raise BridgeError("master rejected structured handoff")
+        after = self.document(CLAIMS)
+        handoff = self.document(HANDOFFS).get("latest", {}).get(task_id, {})
+        if task_id in validate_claims(after) or handoff.get("from_owner") != owner or handoff.get("status") != "released":
+            raise BridgeError("handoff transaction incomplete")
+        return self.commit_paths(base, (CLAIMS, HANDOFFS), "release " + task_id)
+
     def publish_claims(self, document, base, message):
         validate_claims(document)
         if self.git("rev-parse", "HEAD") != base or self.git("status", "--porcelain", "--untracked-files=all"):
@@ -177,11 +230,21 @@ class MasterCheckout:
         if path.is_symlink() or not path.is_file():
             raise BridgeError("invalid claim file")
         path.write_text(json.dumps(document, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        self.git("add", "--", CLAIMS)
-        if self.git("diff", "--cached", "--name-only") != CLAIMS:
+        return self.commit_paths(base, (CLAIMS,), message)
+
+    def commit_paths(self, base, paths, message):
+        if self.git("rev-parse", "HEAD") != base:
+            raise BridgeError("master changed during transaction")
+        if self.git("ls-files", "--others", "--exclude-standard"):
+            raise BridgeError("unexpected untracked master files")
+        changed = set(self.git("diff", "--name-only", "HEAD").splitlines())
+        if changed != set(paths):
             raise BridgeError("unexpected master mutation")
-        self.git("commit", "-m", "granada: " + message)
+        self.git("add", "--", *paths)
+        if set(self.git("diff", "--cached", "--name-only").splitlines()) != set(paths):
+            raise BridgeError("unexpected staged mutation")
+        self.git("-c", "commit.gpgsign=false", "commit", "-m", "granada: " + message)
         if self.git("rev-parse", "HEAD^") != base:
             raise BridgeError("unexpected claim commit parent")
-        self.git("push", "origin", "HEAD:refs/heads/main")
+        self.git("-c", "push.followTags=false", "push", "origin", "HEAD:refs/heads/main")
         return self.git("rev-parse", "HEAD")
