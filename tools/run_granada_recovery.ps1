@@ -1,5 +1,6 @@
 param(
-    [string]$OrcaRoot = "$env:USERPROFILE\Documents\MichelsLab\Orca"
+    [string]$OrcaRoot = "$env:USERPROFILE\Documents\MichelsLab\Orca",
+    [switch]$FoamLens
 )
 $ErrorActionPreference = "Stop"
 $taskName = "Granada - revision local de la app"
@@ -48,17 +49,28 @@ try {
     Write-Host "=== FRESH ISOLATED CANDIDATE ===" -ForegroundColor Cyan
     $source = Join-Path $campaign "source"
     New-Item -ItemType Directory -Path $campaign -ErrorAction Stop | Out-Null
-    $base = git -C $root rev-parse HEAD
-    Assert-Exit
-    git clone --no-hardlinks --no-checkout -- $root $source
-    Assert-Exit
-    git -C $source checkout --detach $base
-    Assert-Exit
-    python -B (Join-Path $PSScriptRoot "prepare_granada_recovery.py") $campaign
-    Assert-Exit
+    if ($FoamLens) {
+        $base = "a81c411f49df06f9375e83bce9b3fbdadba938df"
+        git -c core.hooksPath=NUL -c core.fsmonitor=false -c maintenance.auto=false clone --no-checkout --single-branch --branch main -- https://github.com/michels-lab/FoamLens.git $source
+        Assert-Exit
+        git -C $source -c core.hooksPath=NUL -c core.fsmonitor=false checkout --detach $base
+        Assert-Exit
+        python -B (Join-Path $PSScriptRoot "prepare_granada_recovery.py") $campaign --foamlens
+        Assert-Exit
+    } else {
+        $base = git -C $root rev-parse HEAD
+        Assert-Exit
+        git clone --no-hardlinks --no-checkout -- $root $source
+        Assert-Exit
+        git -C $source checkout --detach $base
+        Assert-Exit
+        python -B (Join-Path $PSScriptRoot "prepare_granada_recovery.py") $campaign
+        Assert-Exit
+    }
     Assert-ReviewerDisabled
     $env:GRANADA_RECOVERY_AUTHORIZED = "1"
-    Write-Host "=== THREE SEQUENTIAL NATIVE QWEN TASKS ===" -ForegroundColor Green
+    if ($FoamLens) { Write-Host "=== FOAMLENS HD ANNOTATION CANDIDATE ===" -ForegroundColor Green }
+    else { Write-Host "=== THREE SEQUENTIAL NATIVE QWEN TASKS ===" -ForegroundColor Green }
     Write-Host "Campaign: $id. Select it in the existing dashboard to monitor live."
     $traceId = "GranadaRecovery-" + $id
     Register-WmiEvent -Class Win32_ProcessStartTrace -SourceIdentifier $traceId -ErrorAction Stop | Out-Null
