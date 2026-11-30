@@ -1,0 +1,7 @@
+# Windows native recovery — 2026-11-30
+
+Operator console evidence for checkout `452ea7443d442e7ac29d7cb0fd3b51433f4ff0c8`: all 23 selected regression tests passed. Fresh campaign `self-20261130-124852-39b48c` connected to remote Ollama, dispatched one native Qwen 3.5 4B worker, and completed after 108.903 seconds. `node --check tools/granada_dashboard_filters.js` passed. Final queue: one done, zero pending/running/blocked/failed/cancelled; no interrupted sessions. Engine stopped after 37 ticks. Read-only loopback dashboard subsequently started on port 8766; access token intentionally omitted.
+
+Earlier campaign failures preserved: endpoint timeout; incomplete model response with prior 512-token budget. Increasing the single-file generation budget to 1536 and adding diagnostics preceded the successful run; the earlier completion reason was not captured, so token exhaustion remains probable rather than established.
+
+Scope: one isolated native-file task, syntax verification only. Generated code is not reviewed for functional correctness, not merged or published. No evidence of continuous autonomous operation, concurrent workers, other providers, or actual dashboard browser rendering in this test. Scheduled reviewer must remain disabled; no claim of complete console-storm resolution under renewed workloads. Next: review candidate source, functional tests, then bounded multi-task recovery. No release authorized.
