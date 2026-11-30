@@ -109,6 +109,14 @@ class Cycle:
         self.probe, self.executor = probe, executor
 
     def tick(self):
+        """Lock the local node before reading or changing its durable intent."""
+        from .recovery import exclusive
+        self.journal.path.parent.mkdir(parents=True, exist_ok=True)
+        with exclusive(self.journal.path.parent):
+            self.journal = Journal(self.journal.path)
+            return self._tick_locked()
+
+    def _tick_locked(self):
         """Select, claim, execute once, preserve evidence. No blind retry."""
         if self.journal.doc["active"]:
             return {"state": "reconcile", "active": self.journal.doc["active"]}
