@@ -161,3 +161,34 @@ class RecoveryTests(TestCase):
         self.item["verify_command"] = ["node", "--check", self.item["native_target"]]
         with self.assertRaises(ValueError):
             self.validate()
+
+    def test_foamlens_generation_budget(self):
+        import json
+        from io import BytesIO
+        import granada_native_worker as worker
+        target = "desktop/src/FoamLensDesktop/frontend/v34-hd-photo-annotations.js"
+        with patch.object(worker.urllib.request, "build_opener") as build:
+            payload = {"done": True, "done_reason": "stop", "eval_count": 1600,
+                       "message": {"content": "function drawPhotoAnnotations() {}"}}
+            build.return_value.open.return_value = BytesIO(json.dumps(payload).encode())
+            worker.generate("http://100.69.41.77:11434", "qwen3.5:4b", "Photo helper", target=target)
+            call = build.return_value.open.call_args
+            options = json.loads(call.args[0].data)["options"]
+            self.assertEqual(options["num_predict"], 3072)
+            self.assertEqual(options["num_ctx"], 8192)
+            self.assertEqual(call.kwargs["timeout"], 420)
+
+    def test_long_timeout_only_for_approved_foamlens_candidate(self):
+        self.cfg["engine"]["session_timeout_seconds"] = 480
+        self.cfg["providers"][0]["timeout_seconds"] = 480
+        with self.assertRaises(ValueError):
+            self.validate()
+        repository = "michels-lab/FoamLens"
+        target = "desktop/src/FoamLensDesktop/frontend/v34-hd-photo-annotations.js"
+        self.cfg["repositories"] = {repository: str(self.campaign / "source")}
+        self.item.update(repository=repository, native_target=target,
+                         verify_command=["node", "--check", target])
+        self.validate()
+        self.cfg["engine"]["session_timeout_seconds"] = 481
+        with self.assertRaises(ValueError):
+            self.validate()
