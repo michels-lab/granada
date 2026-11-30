@@ -11,7 +11,61 @@ APPROVED_TARGETS = frozenset({
     "tools/granada_dashboard_session_metrics.js",
     "tools/granada_dashboard_incident_summary.js",
     "tools/granada_dashboard_queue_order.js",
+    "tools/granada_dashboard_worker_timeline.js",
+    "tools/granada_dashboard_resource_summary.js",
+    "tools/granada_dashboard_campaign_status.js",
 })
+
+
+def windows_process_names():
+    """Read a process snapshot directly; no tasklist or new console."""
+    if os.name != "nt":
+        return set()
+    import ctypes
+    from ctypes import wintypes as w
+    class Entry(ctypes.Structure):
+        _fields_ = [("dwSize", w.DWORD), ("cntUsage", w.DWORD),
+                    ("th32ProcessID", w.DWORD), ("th32DefaultHeapID", ctypes.c_size_t),
+                    ("th32ModuleID", w.DWORD), ("cntThreads", w.DWORD),
+                    ("th32ParentProcessID", w.DWORD), ("pcPriClassBase", w.LONG),
+                    ("dwFlags", w.DWORD), ("szExeFile", w.WCHAR * 260)]
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    snapshot = k.CreateToolhelp32Snapshot
+    snapshot.argtypes = [w.DWORD, w.DWORD]
+    snapshot.restype = w.HANDLE
+    first, next_entry = k.Process32FirstW, k.Process32NextW
+    for fn in (first, next_entry):
+        fn.argtypes = [w.HANDLE, ctypes.POINTER(Entry)]
+        fn.restype = w.BOOL
+    k.CloseHandle.argtypes = [w.HANDLE]
+    k.CloseHandle.restype = w.BOOL
+    handle = snapshot(2, 0)
+    if handle == ctypes.c_void_p(-1).value or not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        entry = Entry()
+        entry.dwSize = ctypes.sizeof(entry)
+        if not first(handle, ctypes.byref(entry)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        names = {entry.szExeFile.casefold()}
+        while next_entry(handle, ctypes.byref(entry)):
+            names.add(entry.szExeFile.casefold())
+        if ctypes.get_last_error() != 18:
+            raise ctypes.WinError(ctypes.get_last_error())
+        return names
+    finally:
+        k.CloseHandle(handle)
+
+
+def assert_isolated():
+    if "orca.exe" in windows_process_names():
+        raise RuntimeError("Orca is open; stop recovery and preserve worktrees")
+
+
+class IsolatedEngine(engine.Engine):
+    def tick(self):
+        assert_isolated()
+        return super().tick()
 
 
 @contextmanager
@@ -98,12 +152,13 @@ def run_once(args):
         raise ValueError("recovery checkout must be under the same Orca root")
     cfg = config.load(root, path)
     with exclusive(orca):
+        assert_isolated()
         validate_candidate(root, cfg, campaign, args)
         # This log contains only process metadata, not command arguments.
         os.environ["GRANADA_RECOVERY_PROCESS_LOG"] = str(campaign / "processes.jsonl")
         for key in ("GIT_TERMINAL_PROMPT", "GCM_INTERACTIVE"):
             os.environ[key] = "0" if key == "GIT_TERMINAL_PROMPT" else "Never"
-        coordinator = engine.Engine(root, cfg)
+        coordinator = IsolatedEngine(root, cfg)
         try:
             result = coordinator.run(max_ticks=args.max_ticks, exit_when_idle=True)
             print("Recovery result:", result, flush=True)
