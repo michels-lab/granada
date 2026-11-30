@@ -615,13 +615,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     # Only the narrowly validated, foreground recovery path is available.
-    if args.command == "start" and args.recovery_once:
-        from .recovery import run_once
-        try:
-            return run_once(args)
-        except (ValueError, OSError, RuntimeError, config_module.ConfigError) as error:
-            print(f"Granada recovery refused: {error}", file=sys.stderr)
-            return 1
+    # Console windows recurred during the multi-task campaign. Do not launch
+    # further workers until their actual process ancestry is captured.
     if args.command in ("start", "resume", "probe", "enqueue", "stop", "pause"):
         print("GRANADA INCIDENT HOLD: use the controlled recovery launcher only.", file=sys.stderr)
         return 1
