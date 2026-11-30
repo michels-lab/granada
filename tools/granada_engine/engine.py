@@ -260,6 +260,23 @@ class Engine:
                     break
                 self.sleep(self._tick_seconds())
             return self.finalize()
+        except BaseException:
+            # Only terminate handles created by this coordinator. Never kill a
+            # process solely because its numeric PID is in a historical journal.
+            try:
+                for proc in list(self._procs.values()):
+                    if proc.poll() is None:
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                            proc.wait(timeout=5)
+                self._suspend_running("aborted by incident guard or operator")
+                self._mutate(mode="stopped", pid=None, last_reason="aborted; manual review required")
+            finally:
+                self._procs.clear()
+            raise
         finally:
             self.lock.release()
 
