@@ -125,3 +125,19 @@ class RecoveryTests(TestCase):
                 recovery.queue, "load", return_value={"items": [self.item, dict(self.item)]}):
             with self.assertRaises(ValueError):
                 recovery.validate_candidate(self.root, self.cfg, self.campaign, self.args)
+
+    def test_isolation_refuses_orca(self):
+        with patch.object(recovery, "windows_process_names", return_value={"orca.exe"}):
+            with self.assertRaisesRegex(RuntimeError, "Orca is open"):
+                recovery.assert_isolated()
+        with patch.object(recovery, "windows_process_names", return_value={"python.exe"}):
+            recovery.assert_isolated()
+
+    def test_isolated_tick_never_dispatches_with_orca(self):
+        from unittest.mock import Mock
+        with patch.object(recovery, "windows_process_names", return_value={"orca.exe"}), patch.object(
+                recovery.engine.Engine, "tick") as tick:
+            obj = object.__new__(recovery.IsolatedEngine)
+            with self.assertRaises(RuntimeError):
+                obj.tick()
+            tick.assert_not_called()
