@@ -11,15 +11,15 @@ ROOT = config.ROOT
 URL = "http://100.69.41.77:11434"
 MODEL = "qwen3.5:4b"
 TASKS = (
-    ("session-metrics", "tools/granada_dashboard_session_metrics.js",
-     "Dashboard: session duration metrics",
-     "Create a pure JavaScript module summarizeSessions(sessions) returning completed count, failed count, mean and maximum duration seconds for finished sessions with finite nonnegative seconds, null duration metrics when unavailable. Ignore missing and invalid values. Export CommonJS and a browser global GranadaSessionMetrics. No I/O or dependencies. Return complete concise code."),
-    ("incident-summary", "tools/granada_dashboard_incident_summary.js",
-     "Dashboard: incident reason summary",
-     "Create a pure JavaScript function summarizeIncidents(tasks) grouping blocked and failed tasks by last_reason (missing becomes Unknown), returning arrays of objects with reason,count,taskIds in descending count then alphabetic reason order. Do not mutate input. CommonJS export and browser global GranadaIncidentSummary. No I/O or dependencies. Return complete concise code."),
-    ("queue-order", "tools/granada_dashboard_queue_order.js",
-     "Dashboard: queue ordering",
-     "Create a pure JavaScript function orderPending(tasks) returning a new array of pending tasks ordered by priority P0,P1,P2,P3 then created_at then id, handling missing fields and unknown priority last. Do not mutate input. CommonJS export and browser global GranadaQueueOrder. No I/O or dependencies. Return complete concise code."),
+    ("worker-timeline", "tools/granada_dashboard_worker_timeline.js",
+     "Dashboard: worker activity timeline",
+     "Create a concise pure JavaScript module workerTimeline(events). Pair session.started with session.finished or session.failed by session ID, preserve chronological start order, compute finite nonnegative duration seconds from ISO timestamps when both are valid, include task and provider, leave unfinished end and duration null. No mutation, I/O or dependencies. CommonJS export and browser global GranadaWorkerTimeline. Return complete source."),
+    ("resource-summary", "tools/granada_dashboard_resource_summary.js",
+     "Dashboard: resource admission summary",
+     "Create a concise pure JavaScript module resourceSummary(memory, sessions). Given total_mb and available_mb, return total, available, used percentage (null if unknown or invalid), running worker count and sum of valid nonnegative ram_mb for running sessions. Handle missing fields, no mutation. CommonJS export and browser global GranadaResourceSummary. No I/O or dependencies. Return complete source."),
+    ("campaign-status", "tools/granada_dashboard_campaign_status.js",
+     "Dashboard: campaign status and remaining work",
+     "Create a concise pure JavaScript module campaignStatus(counts, engine). Return total, remaining pending plus running, completed, blocked plus failed, completion percentage (zero for empty), and a status label distinguishing running, stopped with remaining tasks, stopped with all done, stopped with failures, and empty. Handle missing values and never label a stopped engine as running. CommonJS export and browser global GranadaCampaignStatus. No I/O or dependencies. Return complete source."),
 )
 
 
