@@ -465,7 +465,10 @@ class OllamaAdapter(ProviderAdapter):
 def probe_ollama(base_url: str, model_id: str | None = None) -> tuple[bool, str]:
     url = f"{base_url.rstrip('/')}/api/tags"
     try:
-        with urllib.request.urlopen(url, timeout=5) as response:
+        # Ollama is reached directly over the private network, just like the
+        # native worker. Do not inherit a system HTTP proxy.
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(url, timeout=8) as response:
             document = json.load(response)
         names = {model["name"] for model in document["models"]}
     except (OSError, ValueError, TypeError, KeyError) as error:
