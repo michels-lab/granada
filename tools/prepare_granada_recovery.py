@@ -38,7 +38,7 @@ def main():
         tasks = (("hd-annotations",
                   "desktop/src/FoamLensDesktop/frontend/v34-hd-photo-annotations.js",
                   "FoamLens: optional HD PNG scientific annotations",
-                  "Create a standalone pure JavaScript canvas helper drawPhotoAnnotations(ctx, metadata, options). Draw an optional scalar legend using supplied ordered gradient stops, finite min/max and units, optional exact simulation time in seconds including zero, and optional supplied axis-triad image using drawImage. Never infer values, orientation or palettes. Use canvas pixel dimensions for proportional layout and independent booleans showLegend/showTime/showAxes; defaults false. Preserve canvas state with save/restore. Do not resize canvas, alter renderer or read DOM. Export via CommonJS and browser global FoamLensPhotoAnnotations. Concise complete source. No I/O or dependencies."),)
+                  "Create a standalone pure JavaScript canvas helper drawPhotoAnnotations(ctx, metadata, options). Draw an optional scalar legend using supplied ordered gradient stops, finite min/max and units, optional exact simulation time in seconds including zero, and optional supplied axis-triad image using drawImage. Never infer values, orientation or palettes. Use canvas pixel dimensions for proportional layout and independent booleans showLegend/showTime/showAxes; defaults false. Preserve canvas state with save/restore. Do not resize canvas, alter renderer or read DOM. Export via CommonJS and browser global FoamLensPhotoAnnotations. Keep the complete source below 5000 UTF-8 bytes, no verbose comments or examples. No I/O or dependencies."),)
     marker = source / ("README.md" if args.foamlens else ".michelslab/standalone-granada.json")
     if not (source / ".git").is_dir() or not marker.is_file():
         raise ValueError("fresh isolated source clone required")
@@ -48,14 +48,15 @@ def main():
     print(detail, flush=True)
     if not ready:
         return 1
+    timeout = 480 if args.foamlens else 240
     raw = {
         "state_dir": str(campaign / "state"),
         "worktree_root": str(campaign / "jobs"),
-        "engine": {"max_developers": 1, "attempt_limit": 1, "tick_seconds": 3, "session_timeout_seconds": 240},
+        "engine": {"max_developers": 1, "attempt_limit": 1, "tick_seconds": 3, "session_timeout_seconds": timeout},
         "repositories": {repository: str(source)},
         "providers": [{"name": "ollama-native", "enabled": True, "command": ["python"],
                        "base_url": URL, "cost_model": "free", "local": False,
-                       "cooldown_seconds": 60, "timeout_seconds": 240,
+                       "cooldown_seconds": 60, "timeout_seconds": timeout,
                        "models": [{"id": MODEL, "local": False, "ram_mb": 256}]}],
         "github": {"publish": "off"},
     }
