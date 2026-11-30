@@ -64,3 +64,13 @@ class RecoveryTests(TestCase):
             with self.assertRaises(RuntimeError):
                 quiet_process.Popen(["git", "--version"])
             launch.assert_not_called()
+
+    def test_ollama_probe_bypasses_system_proxy(self):
+        from io import BytesIO
+        from granada_engine import providers
+        with patch.object(providers.urllib.request, "build_opener") as build:
+            build.return_value.open.return_value = BytesIO(b'{"models":[{"name":"qwen3.5:4b"}]}')
+            ready, detail = providers.probe_ollama("http://100.69.41.77:11434", "qwen3.5:4b")
+            self.assertTrue(ready, detail)
+            self.assertEqual(build.call_args.args[0].proxies, {})
+            build.return_value.open.assert_called_once_with("http://100.69.41.77:11434/api/tags", timeout=8)
