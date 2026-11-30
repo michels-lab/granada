@@ -141,3 +141,23 @@ class RecoveryTests(TestCase):
             with self.assertRaises(RuntimeError):
                 obj.tick()
             tick.assert_not_called()
+
+    def test_foamlens_only_approved_photo_target(self):
+        repository = "michels-lab/FoamLens"
+        target = "desktop/src/FoamLensDesktop/frontend/v34-hd-photo-annotations.js"
+        self.cfg["repositories"] = {repository: str(self.campaign / "source")}
+        self.item.update(repository=repository, native_target=target,
+                         verify_command=["node", "--check", target])
+        self.validate()
+        self.item["source"] = str(self.root)
+        with self.assertRaises(ValueError):
+            self.validate()
+        self.item["source"] = None
+        self.item["tracked_task_id"] = "unreserved-task"
+        with self.assertRaises(ValueError):
+            self.validate()
+        self.item["tracked_task_id"] = None
+        self.item["native_target"] = "desktop/src/FoamLensDesktop/frontend/v14-field-view.js"
+        self.item["verify_command"] = ["node", "--check", self.item["native_target"]]
+        with self.assertRaises(ValueError):
+            self.validate()
