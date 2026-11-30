@@ -1,0 +1,103 @@
+"""Narrow recovery entrypoint; never resumes old jobs or external providers."""
+from contextlib import contextmanager
+import os
+from pathlib import Path
+
+from . import config, engine, queue, sessions
+
+
+@contextmanager
+def exclusive(root):
+    path = root / ".granada-recovery.lock"
+    with path.open("a+b") as handle:
+        handle.seek(0, 2)
+        if not handle.tell():
+            handle.write(b"0")
+            handle.flush()
+        handle.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            yield
+        finally:
+            handle.seek(0)
+            if os.name == "nt":
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def validate_candidate(root, cfg, campaign, args):
+    if args.detach or not args.exit_when_idle or not (1 <= (args.max_ticks or 0) <= 90):
+        raise ValueError("foreground, exit-when-idle and at most 90 ticks required")
+    if not (root / ".michelslab" / "standalone-granada.json").is_file():
+        raise ValueError("standalone checkout required")
+    if config.state_dir(root, cfg) != campaign / "state":
+        raise ValueError("unexpected state path")
+    if config.worktree_root(root, cfg).resolve() != campaign / "jobs":
+        raise ValueError("unexpected worktree path")
+    if cfg["github"]["publish"] != "off":
+        raise ValueError("publication must be off")
+    e = cfg["engine"]
+    if e["max_developers"] != 1 or e["attempt_limit"] != 1 or not 3 <= e["tick_seconds"] <= 10 or e["session_timeout_seconds"] > 240:
+        raise ValueError("invalid recovery limits")
+    providers = cfg["providers"]
+    if len(providers) != 1:
+        raise ValueError("exactly one provider required")
+    p = providers[0]
+    if (p["name"] != "ollama-native" or not p["enabled"] or p["local"]
+            or p["base_url"].rstrip("/") != "http://100.69.41.77:11434"
+            or p["timeout_seconds"] > 240 or len(p["models"]) != 1
+            or p["models"][0]["id"] != "qwen3.5:4b" or p["models"][0]["local"]):
+        raise ValueError("only remote native lab Qwen is allowed")
+    if set(cfg["repositories"]) != {"michels-lab/granada"} or Path(cfg["repositories"]["michels-lab/granada"]).resolve() != campaign / "source":
+        raise ValueError("unexpected repository")
+    if sessions.load_all(root, cfg):
+        raise ValueError("candidate already has session history; do not retry")
+    items = queue.load(root, cfg).get("items", [])
+    if len(items) != 1:
+        raise ValueError("exactly one queued task required")
+    task = items[0]
+    if (task.get("state") != "pending" or task.get("attempts", 0) != 0
+            or task.get("max_attempts") != 1 or task.get("tracked_task_id")
+            or task.get("repository") != "michels-lab/granada"
+            or task.get("native_target") != "tools/granada_dashboard_filters.js"
+            or task.get("native_edit") or task.get("native_extra_targets")
+            or task.get("context")
+            or task.get("verify_command") != ["node", "--check", "tools/granada_dashboard_filters.js"]):
+        raise ValueError("candidate differs from the approved syntax-only task")
+    if (campaign / "jobs").exists() and any((campaign / "jobs").iterdir()):
+        raise ValueError("candidate worktrees already exist; manual review required")
+
+
+def run_once(args):
+    if not args.config or os.environ.get("GRANADA_RECOVERY_AUTHORIZED") != "1":
+        raise ValueError("use the PowerShell recovery launcher after disabling the scheduled task")
+    root = Path(args.root).resolve() if args.root else config.ROOT
+    path = Path(args.config).resolve(strict=True)
+    campaign = path.parent
+    if path.name != "config.json" or campaign.parent.name != "granada-self" or not campaign.name.startswith("self-"):
+        raise ValueError("unexpected campaign path")
+    orca = campaign.parent.parent
+    if root.parent != orca:
+        raise ValueError("recovery checkout must be under the same Orca root")
+    cfg = config.load(root, path)
+    with exclusive(orca):
+        validate_candidate(root, cfg, campaign, args)
+        # This log contains only process metadata, not command arguments.
+        os.environ["GRANADA_RECOVERY_PROCESS_LOG"] = str(campaign / "processes.jsonl")
+        for key in ("GIT_TERMINAL_PROMPT", "GCM_INTERACTIVE"):
+            os.environ[key] = "0" if key == "GIT_TERMINAL_PROMPT" else "Never"
+        coordinator = engine.Engine(root, cfg)
+        try:
+            result = coordinator.run(max_ticks=args.max_ticks, exit_when_idle=True)
+            print("Recovery result:", result, flush=True)
+        finally:
+            os.environ.pop("GRANADA_RECOVERY_PROCESS_LOG", None)
+        counts = queue.counts(queue.load(root, cfg))
+        print("Queue:", counts, flush=True)
+        return 0 if counts.get("done") == 1 else 1
