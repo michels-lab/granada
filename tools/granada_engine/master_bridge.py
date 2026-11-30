@@ -34,7 +34,7 @@ def now_iso():
 
 def index_items(document):
     items = document.get("items")
-    if document.get("version") != 1 or not isinstance(items, list):
+    if document.get("version") != 7 or not isinstance(items, list):
         raise BridgeError("invalid master queue")
     index = {}
     for item in items:
@@ -66,7 +66,7 @@ def plan(queue, claims, registry, approved=(), excluded=()):
     """
     items = index_items(queue)
     reservations = validate_claims(claims)
-    if registry.get("authority_repository") != MASTER or not isinstance(registry.get("projects"), list):
+    if registry.get("version") != 2 or registry.get("authority_repository") != MASTER or not isinstance(registry.get("projects"), list):
         raise BridgeError("unexpected app registry authority")
     apps = {p.get("repository") for p in registry["projects"]
             if isinstance(p, dict) and p.get("role") == "application"} & SUPPORTED
