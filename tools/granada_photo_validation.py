@@ -1,0 +1,64 @@
+"""Trusted FoamLens-only functional gate. No direct execution of candidate files."""
+import os
+from pathlib import Path
+import re
+import shutil
+from granada_engine import quiet_process
+
+TARGET = "desktop/src/FoamLensDesktop/frontend/v34-hd-photo-annotations.js"
+CONTRACT = Path(__file__).with_name("granada_photo_contract.cjs").resolve()
+FAILURES = frozenset(("browser-export", "exports", "default-off", "independent-options",
+    "gradient-limits-units", "fractional-time", "missing-time", "invalid-legend",
+    "invalid-axes", "axes-aspect-and-separation", "hd-proportional", "restore-on-error"))
+BRIEF = (
+    "Contract: metadata holds gradientStops [{offset,color}] covering 0..1 in order, "
+    "minValue, maxValue, units, time, axesImage. options contains ONLY explicit true "
+    "showLegend/showTime/showAxes (default off). Use createLinearGradient/addColorStop "
+    "with exact offsets/colors; separate String(minValue), String(maxValue), units labels. "
+    "Omit invalid/unknown values, never substitute defaults. Time label exactly "
+    "'t = <time> s' (including 0). Draw supplied axesImage preserving aspect ratio. "
+    "Proportional nonoverlapping panels, scale with canvas size, no resize. "
+    "Use try/finally restore; no drawing if all options off. Guard CommonJS and browser exports."
+)
+
+
+def check(source):
+    """Return known failed assertions; infrastructure failures never trigger repair."""
+    if not isinstance(source, str) or not 0 < len(source.encode("utf-8")) <= 6000:
+        raise ValueError("invalid candidate size")
+    node = shutil.which("node")
+    if not node or not CONTRACT.is_file():
+        raise ValueError("functional verifier unavailable")
+    env = dict(os.environ)
+    for key in ("NODE_OPTIONS", "NODE_PATH", "NODE_V8_COVERAGE"):
+        env.pop(key, None)
+    result = quiet_process.run([node, "--permission", "--no-addons",
+        "--max-old-space-size=64", "--allow-fs-read=" + str(CONTRACT), str(CONTRACT)],
+        input=source, text=True, encoding="utf-8", errors="replace",
+        capture_output=True, timeout=25, env=env)
+    line = result.stdout.strip()
+    if result.returncode == 0 and line == "PASS 12/12":
+        return []
+    if result.returncode == 1 and re.fullmatch(r"FAIL [a-z,-]+", line):
+        failures = line[5:].split(",")
+        if failures and set(failures) <= FAILURES:
+            return failures
+    raise ValueError("functional verifier failed or permission mode unavailable; no repair")
+
+
+def build(generate, url, model, brief):
+    """At most one repair, in memory; only a passing candidate is returned."""
+    brief = brief + "\n" + BRIEF
+    code = generate(url, model, brief, target=TARGET)
+    failed = check(code)
+    if failed:
+        print("photo contract rejected first candidate: " + ",".join(failed), flush=True)
+        code = generate(url, model, brief, source=code.encode("utf-8"),
+                        feedback="Failed trusted assertions: " + ",".join(failed), target=TARGET)
+        failed = check(code)
+        if failed:
+            raise ValueError("photo contract failed after one repair: " + ",".join(failed))
+        print("photo contract passed after one repair: 12/12", flush=True)
+    else:
+        print("photo contract passed first candidate: 12/12", flush=True)
+    return code
