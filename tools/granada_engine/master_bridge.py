@@ -1,0 +1,187 @@
+"""Master authority bridge: deterministic planning and non-force claim publication.
+
+No generated commands, no force push, no automatic stale takeover. The
+planner is read-only. Mutations require an explicit approved task and a
+dedicated clean master checkout. No integration/release authority is granted.
+"""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import quiet_process
+
+MASTER = "michels-lab/Michel-Software-Standards"
+REMOTE = "https://github.com/" + MASTER + ".git"
+CLAIMS = ".michelslab/task-claims.json"
+QUEUE = "reports/action-queue.json"
+APPS = ".michelslab/apps.json"
+PRIORITY = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
+SUPPORTED = frozenset(("michels-lab/FoamLens", "michels-lab/michel-s-life",
+                       "michels-lab/IG-Cleaner-Pro"))
+
+
+class BridgeError(RuntimeError):
+    pass
+
+
+def now_iso():
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def index_items(document):
+    items = document.get("items")
+    if document.get("version") != 1 or not isinstance(items, list):
+        raise BridgeError("invalid master queue")
+    index = {}
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"]:
+            raise BridgeError("invalid master task")
+        if item["id"] in index:
+            raise BridgeError("duplicate master task")
+        index[item["id"]] = item
+    return index
+
+
+def validate_claims(document):
+    if document.get("version") != 1 or not isinstance(document.get("claims"), dict):
+        raise BridgeError("invalid master claims")
+    if not isinstance(document.get("history"), list):
+        raise BridgeError("invalid master claim history")
+    for key, claim in document["claims"].items():
+        if not isinstance(claim, dict) or claim.get("task_id") != key or not claim.get("repository") or not claim.get("owner"):
+            raise BridgeError("invalid claim entry")
+    return document["claims"]
+
+
+def plan(queue, claims, registry, approved=(), excluded=()):
+    """Return all selected app tasks, reasons and dispatch eligibility.
+
+    approved contains explicit task IDs whose bounded implementation
+    contracts have been independently reviewed. Natural-language backlog
+    entries are never interpreted as shell commands.
+    """
+    items = index_items(queue)
+    reservations = validate_claims(claims)
+    if registry.get("authority_repository") != MASTER or not isinstance(registry.get("projects"), list):
+        raise BridgeError("unexpected app registry authority")
+    apps = {p.get("repository") for p in registry["projects"]
+            if isinstance(p, dict) and p.get("role") == "application"} & SUPPORTED
+    approved, excluded = set(approved), set(excluded)
+    rows = []
+    for task_id, item in items.items():
+        repo = item.get("repository")
+        if repo not in apps:
+            continue
+        priority = item.get("priority")
+        handoff = item.get("last_handoff") or {}
+        if not isinstance(handoff, dict):
+            raise BridgeError("invalid handoff summary")
+        if task_id in reservations:
+            reason = "claimed; no automatic takeover"
+        elif any(c.get("repository") == repo for c in reservations.values()):
+            reason = "repository reserved; avoid overlapping work"
+        elif item.get("claim_status") != "unclaimed":
+            reason = "queue claim status requires reconciliation"
+        elif task_id in excluded:
+            reason = "already attempted in this campaign"
+        elif item.get("execution") != "ready" or priority not in PRIORITY:
+            reason = "not ready for automated execution"
+        elif item.get("capability") not in ("implementation", "qa"):
+            reason = "requires a different capability or human approval"
+        elif handoff.get("status") == "completed" or handoff.get("evidence_status") == "verified":
+            reason = "reconcile existing evidence or PR before new work"
+        elif task_id not in approved:
+            reason = "missing reviewed bounded execution contract"
+        else:
+            reason = "eligible"
+        rows.append({"id": task_id, "repository": repo, "priority": priority,
+                     "title": item.get("title", task_id), "eligible": reason == "eligible",
+                     "reason": reason})
+    return sorted(rows, key=lambda r: (PRIORITY.get(r["priority"], 9), r["id"]))
+
+
+class MasterCheckout:
+    """Read and mutate only the authoritative main using a dedicated checkout.
+
+    Git commits are based on the fetched main SHA and published with a normal
+    fast-forward push. A competing update causes rejection; callers must stop
+    and reconcile rather than force or silently retry.
+    """
+    def __init__(self, root):
+        self.root = Path(root).resolve(strict=True)
+        if not (self.root / ".git").is_dir():
+            raise BridgeError("dedicated master clone required")
+        if self.git("remote", "get-url", "origin").rstrip("/") not in (REMOTE, REMOTE[:-4]):
+            raise BridgeError("unexpected master origin")
+        if self.git("remote", "get-url", "--push", "origin").rstrip("/") not in (REMOTE, REMOTE[:-4]):
+            raise BridgeError("unexpected master push destination")
+
+    def git(self, *args):
+        import os
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+        env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="Never")
+        result = quiet_process.run(
+            ["git", "-c", "core.hooksPath=" + os.devnull, "-c", "core.fsmonitor=false",
+             "-c", "maintenance.auto=false", "-C", str(self.root), *args],
+            env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            timeout=60)
+        if result.returncode:
+            raise BridgeError("master git operation failed: " + args[0])
+        return result.stdout.strip()
+
+    def refresh(self):
+        if self.git("status", "--porcelain", "--untracked-files=all"):
+            raise BridgeError("master checkout dirty; preserve existing work")
+        self.git("fetch", "--no-tags", "origin", "refs/heads/main")
+        base = self.git("rev-parse", "FETCH_HEAD")
+        if not re.fullmatch(r"[0-9a-f]{40}", base):
+            raise BridgeError("invalid master head")
+        self.git("checkout", "--detach", base)
+        return base
+
+    def document(self, path):
+        return json.loads((self.root / path).read_text(encoding="utf-8"))
+
+    def read_plan(self, approved=(), excluded=()):
+        base = self.refresh()
+        return {"master_sha": base, "tasks": plan(self.document(QUEUE),
+                 self.document(CLAIMS), self.document(APPS), approved, excluded)}
+
+    def claim(self, task_id, owner, branch, *, approved):
+        if not re.fullmatch(r"granada-[A-Za-z0-9_.-]{1,100}", owner):
+            raise BridgeError("unique Granada owner required")
+        if not re.fullmatch(r"granada/[A-Za-z0-9_.-]{1,120}", branch) or branch.endswith(".lock") or ".." in branch:
+            raise BridgeError("invalid candidate branch")
+        base = self.refresh()
+        queue, doc, apps = self.document(QUEUE), self.document(CLAIMS), self.document(APPS)
+        eligible = {r["id"]: r for r in plan(queue, doc, apps, approved) if r["eligible"]}
+        if task_id not in eligible:
+            raise BridgeError("task not eligible; no claim published")
+        timestamp = now_iso()
+        claim = {"task_id": task_id, "repository": eligible[task_id]["repository"],
+                 "owner": owner, "role": "app-maintainer", "branch": branch,
+                 "source": "automation", "claimed_at": timestamp, "heartbeat_at": timestamp}
+        doc["claims"][task_id] = claim
+        self.publish_claims(doc, base, "claim " + task_id)
+        return claim
+
+    def publish_claims(self, document, base, message):
+        validate_claims(document)
+        if self.git("rev-parse", "HEAD") != base or self.git("status", "--porcelain", "--untracked-files=all"):
+            raise BridgeError("master changed during reservation")
+        path = self.root / CLAIMS
+        if path.is_symlink() or not path.is_file():
+            raise BridgeError("invalid claim file")
+        path.write_text(json.dumps(document, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        self.git("add", "--", CLAIMS)
+        if self.git("diff", "--cached", "--name-only") != CLAIMS:
+            raise BridgeError("unexpected master mutation")
+        self.git("commit", "-m", "granada: " + message)
+        if self.git("rev-parse", "HEAD^") != base:
+            raise BridgeError("unexpected claim commit parent")
+        self.git("push", "origin", "HEAD:refs/heads/main")
+        return self.git("rev-parse", "HEAD")
