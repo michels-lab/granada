@@ -43,6 +43,6 @@ function realm(browser=false){
 const failed=[];
 try {if(vm.runInContext("typeof window.FoamLensPhotoAnnotations.drawPhotoAnnotations === 'function'",realm(true),{timeout:500})!==true)failed.push('browser-export');}catch{failed.push('browser-export');}
 for(const [name,expr] of checks){
- try{const c=realm(); if(vm.runInContext(setup+'\n'+expr,c,{timeout:500})!==true)failed.push(name);}catch{failed.push(name);}
+ try{const c=realm(); if(vm.runInContext('(()=>{'+setup+'\nreturn ('+expr+');})()',c,{timeout:500})!==true)failed.push(name);}catch{failed.push(name);}
 }
 if(failed.length){console.log('FAIL '+failed.join(','));process.exitCode=1;}else console.log('PASS 12/12');
