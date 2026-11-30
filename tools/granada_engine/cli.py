@@ -543,6 +543,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     start = sub.add_parser("start", parents=[common], help="recover sessions and run the coordination loop")
+    start.add_argument("--recovery-once", action="store_true", help="single native incident recovery candidate")
     start.add_argument("--detach", action="store_true", help="run in the background")
     start.add_argument("--foreground", action="store_true", help=argparse.SUPPRESS)
     start.add_argument("--max-ticks", type=int, default=None, help="stop after N loop ticks")
@@ -613,9 +614,16 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    # Critical incident hold. Do not bypass by changing provider or campaign.
-    if args.command in ("start", "resume", "probe", "enqueue"):
-        print("GRANADA INCIDENT HOLD: execution disabled pending Windows investigation.", file=sys.stderr)
+    # Only the narrowly validated, foreground recovery path is available.
+    if args.command == "start" and args.recovery_once:
+        from .recovery import run_once
+        try:
+            return run_once(args)
+        except (ValueError, OSError, RuntimeError, config_module.ConfigError) as error:
+            print(f"Granada recovery refused: {error}", file=sys.stderr)
+            return 1
+    if args.command in ("start", "resume", "probe", "enqueue", "stop", "pause"):
+        print("GRANADA INCIDENT HOLD: use the controlled recovery launcher only.", file=sys.stderr)
         return 1
     try:
         return int(args.func(args))
