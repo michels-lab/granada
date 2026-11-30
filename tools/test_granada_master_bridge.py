@@ -60,7 +60,7 @@ class AuthorityTests(unittest.TestCase):
     def test_claim_rechecks_master_and_publishes(self):
         obj = object.__new__(bridge.MasterCheckout)
         obj.refresh = Mock(return_value="a" * 40)
-        obj.document = Mock(side_effect=[self.queue, self.claims, self.registry])
+        obj.document = Mock(side_effect=[self.queue, {"latest": {}}, self.claims, self.registry])
         obj.publish_claims = Mock()
         result = obj.claim("photo", "granada-unique", "granada/photo", approved=("photo",))
         self.assertEqual(result["owner"], "granada-unique")
@@ -70,8 +70,40 @@ class AuthorityTests(unittest.TestCase):
     def test_claim_refuses_unapproved_task(self):
         obj = object.__new__(bridge.MasterCheckout)
         obj.refresh = Mock(return_value="a" * 40)
-        obj.document = Mock(side_effect=[self.queue, self.claims, self.registry])
+        obj.document = Mock(side_effect=[self.queue, {"latest": {}}, self.claims, self.registry])
         obj.publish_claims = Mock()
         with self.assertRaises(bridge.BridgeError):
             obj.claim("photo", "granada-unique", "granada/photo", approved=())
         obj.publish_claims.assert_not_called()
+
+    def test_current_handoff_overrides_stale_queue(self):
+        obj = object.__new__(bridge.MasterCheckout)
+        obj.document = Mock(side_effect=[self.queue, {"latest": {
+            "photo": {"status": "released", "evidence_status": "verified"}}}])
+        rows = bridge.plan(obj.current_queue(), self.claims, self.registry, ("photo",))
+        self.assertFalse(rows[0]["eligible"])
+
+    def test_heartbeat_refuses_other_owner(self):
+        obj = object.__new__(bridge.MasterCheckout)
+        obj.refresh = Mock(return_value="a" * 40)
+        self.claims["claims"]["photo"] = {"task_id": "photo", "repository": self.repo,
+                                          "owner": "granada-other"}
+        obj.document = Mock(return_value=self.claims)
+        obj.publish_claims = Mock()
+        with self.assertRaises(bridge.BridgeError):
+            obj.heartbeat("photo", "granada-unique")
+        obj.publish_claims.assert_not_called()
+
+    def test_release_requires_owned_claim(self):
+        obj = object.__new__(bridge.MasterCheckout)
+        obj.refresh = Mock(return_value="a" * 40)
+        obj.document = Mock(return_value=self.claims)
+        with self.assertRaises(bridge.BridgeError):
+            obj.release("photo", "granada-unique", outcome="blocked", blockers=["missing proof"])
+
+    def test_commit_refuses_extra_files(self):
+        obj = object.__new__(bridge.MasterCheckout)
+        obj.git = Mock(side_effect=["a" * 40, "", bridge.CLAIMS + "\nREADME.md"])
+        with self.assertRaises(bridge.BridgeError):
+            obj.commit_paths("a" * 40, (bridge.CLAIMS,), "claim photo")
+        self.assertEqual(obj.git.call_count, 3)
