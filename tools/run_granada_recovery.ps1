@@ -16,7 +16,7 @@ function Assert-ReviewerDisabled {
     if ($task.State -ne "Disabled") { throw "Scheduled reviewer must remain Disabled." }
     $busy = Get-CimInstance Win32_Process | Where-Object {
         $_.Name -match '^(python|pythonw|python3|py)\.exe$' -and
-        $_.CommandLine -match '(?i)(granada\.py|granada_native_worker\.py|review_standalone_main\.py|granada_dashboard\.py)'
+        $_.CommandLine -match '(?i)(granada\.py|granada_native_worker\.py|review_standalone_main\.py)'
     }
     if ($busy) {
         $busy | Select-Object Name, ProcessId | Format-Table -AutoSize
@@ -31,6 +31,8 @@ foreach ($key in $keys) {
 }
 try {
     Assert-ReviewerDisabled
+    $freeMb = [math]::Floor((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1024)
+    if ($freeMb -lt 1024) { throw "Free RAM $freeMb MB; at least 1024 MB needed to prepare campaign. Close unused apps, never terminate simulations." }
     if (-not (Get-Command node.exe -ErrorAction SilentlyContinue)) { throw "Node.js not found." }
     Write-Host "=== STATIC AND REGRESSION CHECKS (NO INFERENCE) ===" -ForegroundColor Cyan
     python -B $engine --help
@@ -55,8 +57,9 @@ try {
     Assert-Exit
     Assert-ReviewerDisabled
     $env:GRANADA_RECOVERY_AUTHORIZED = "1"
-    Write-Host "=== ONE NATIVE QWEN CANDIDATE ===" -ForegroundColor Green
-    python -B $engine --config $config start --recovery-once --foreground --exit-when-idle --max-ticks 90
+    Write-Host "=== THREE SEQUENTIAL NATIVE QWEN TASKS ===" -ForegroundColor Green
+    Write-Host "Campaign: $id. Select it in the existing dashboard to monitor live."
+    python -B $engine --config $config start --recovery-once --foreground --exit-when-idle --max-ticks 360
     $runCode = $LASTEXITCODE
     python -B $engine --config $config queue
     Assert-Exit
@@ -65,6 +68,10 @@ try {
     if ($runCode -ne 0) { throw "Candidate blocked or failed; details above. History preserved; do not retry automatically." }
     Remove-Item Env:GRANADA_RECOVERY_AUTHORIZED -ErrorAction SilentlyContinue
     Assert-ReviewerDisabled
+    $dashboard = Get-CimInstance Win32_Process | Where-Object {
+        $_.Name -match '^pythonw?\.exe$' -and $_.CommandLine -match '(?i)granada_dashboard\.py'
+    }
+    if ($dashboard) { Write-Host "Existing read-only dashboard preserved." -ForegroundColor Green; return }
     Write-Host "=== READ-ONLY DASHBOARD ===" -ForegroundColor Green
     Write-Host "Open the printed localhost URL manually. Ctrl+C stops the dashboard."
     python -B (Join-Path $PSScriptRoot "granada_dashboard.py") --orca-root $OrcaRoot --port 8766 --no-browser
