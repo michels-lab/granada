@@ -7,7 +7,7 @@ from granada_engine import quiet_process
 
 TARGET = "desktop/src/FoamLensDesktop/frontend/v34-hd-photo-annotations.js"
 CONTRACT = Path(__file__).with_name("granada_photo_contract.cjs").resolve()
-FAILURES = frozenset(("browser-export", "exports", "default-off", "independent-options",
+FAILURES = frozenset(("source-syntax", "commonjs-load", "browser-export", "exports", "default-off", "independent-options",
     "gradient-limits-units", "fractional-time", "missing-time", "invalid-legend",
     "invalid-axes", "axes-aspect-and-separation", "hd-proportional", "restore-on-error"))
 BRIEF = (
@@ -18,7 +18,10 @@ BRIEF = (
     "Omit invalid/unknown values, never substitute defaults. Time label exactly "
     "'t = <time> s' (including 0). Draw supplied axesImage preserving aspect ratio. "
     "Proportional nonoverlapping panels, scale with canvas size, no resize. "
-    "Use try/finally restore; no drawing if all options off. Guard CommonJS and browser exports."
+    "Use try/finally restore; no drawing if all options off. Guard CommonJS and browser exports. "
+    "Return plain complete JavaScript only. Do not use import, require, process or DOM APIs. "
+    "Use if (typeof module !== 'undefined') module.exports = api; "
+    "if (typeof window !== 'undefined') window.FoamLensPhotoAnnotations = api."
 )
 
 
@@ -53,7 +56,7 @@ def build(generate, url, model, brief):
     code = generate(url, model, brief, target=TARGET)
     failed = check(code)
     if failed:
-        print("photo contract rejected first candidate: " + ",".join(failed), flush=True)
+        print("photo first candidate rejected: " + str(len(failed)) + " failed checks", flush=True)
         code = generate(url, model, brief, source=code.encode("utf-8"),
                         feedback="Failed trusted assertions: " + ",".join(failed), target=TARGET)
         failed = check(code)
@@ -63,3 +66,21 @@ def build(generate, url, model, brief):
     else:
         print("photo contract passed first candidate: 12/12", flush=True)
     return code
+
+
+def self_test():
+    fixture = Path(__file__).with_name("granada_photo_positive_fixture.js")
+    failures = check(fixture.read_text(encoding="utf-8"))
+    if failures:
+        raise ValueError("trusted positive control failed: " + ",".join(failures))
+    if not check("if (typeof module !== 'undefined') module.exports = {};"):
+        raise ValueError("negative control was accepted")
+    if check("const = ;") != ["source-syntax"]:
+        raise ValueError("syntax diagnostic mismatch")
+    if check("throw new Error('test');") != ["commonjs-load"]:
+        raise ValueError("load diagnostic mismatch")
+    print("Photo verifier preflight: positive 12/12, negative, syntax and load controls passed")
+
+
+if __name__ == "__main__":
+    self_test()
