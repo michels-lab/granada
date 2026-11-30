@@ -29,9 +29,10 @@ def check(source):
     node = shutil.which("node")
     if not node or not CONTRACT.is_file():
         raise ValueError("functional verifier unavailable")
-    env = dict(os.environ)
-    for key in ("NODE_OPTIONS", "NODE_PATH", "NODE_V8_COVERAGE"):
-        env.pop(key, None)
+    # Do not pass connector tokens, model credentials, or user environment
+    # into the isolated verifier. The executable path is already absolute.
+    env = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP")
+           if key in os.environ}
     result = quiet_process.run([node, "--permission", "--no-addons",
         "--max-old-space-size=64", "--allow-fs-read=" + str(CONTRACT), str(CONTRACT)],
         input=source, text=True, encoding="utf-8", errors="replace",
