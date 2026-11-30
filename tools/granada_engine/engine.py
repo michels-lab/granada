@@ -919,9 +919,11 @@ class Engine:
             previous = _parse(self.last_heartbeat.get(tracked, session.get("started_at", iso())))
             if (now - previous).total_seconds() < interval:
                 continue
+            # Rate-limit attempts, not only successes. A failed reservation
+            # renewal must never create a new CLI process on each engine tick.
+            self.last_heartbeat[tracked] = now.isoformat()
             result = self.reservation.heartbeat(tracked, owner=session.get("claim_owner", self.owner))
             if result.ok:
-                self.last_heartbeat[tracked] = iso()
                 refreshed += 1
         queue_doc_counts = queue_module.counts(queue_doc)
         return {"heartbeats": refreshed, "queue": queue_doc_counts}
