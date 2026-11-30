@@ -199,8 +199,13 @@ class MasterCheckout:
         for item in index_items(queue).values():
             if item["id"] in handoffs["latest"]:
                 item["last_handoff"] = handoffs["latest"][item["id"]]
+        active = validate_claims(claims)
         return {"master_sha": base, "fetched": fetch,
-                "tasks": plan(queue, claims, apps, approved, excluded)}
+                "tasks": plan(queue, claims, apps, approved, excluded),
+                "reservations": [{"task_id": task_id, "repository": c["repository"],
+                                  "owner": c["owner"], "heartbeat_at": c.get("heartbeat_at"),
+                                  "cluster": c.get("granada_cluster")}
+                                 for task_id, c in sorted(active.items())]}
 
     def claim(self, task_id, owner, branch, *, approved, node=None):
         if not re.fullmatch(r"granada-[A-Za-z0-9_.-]{1,100}", owner):
