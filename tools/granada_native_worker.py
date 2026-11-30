@@ -300,7 +300,7 @@ def generate(url, model, brief, source=None, feedback="", context=None, target="
     language = LANGUAGES[Path(validate_target(target)).suffix.lower()][0]
     # This approved application candidate needs a larger budget than tiny
     # dashboard helpers. Keep all other generation limits unchanged.
-    photo_candidate = (source is None and not context and
+    photo_candidate = (not context and
         target == "desktop/src/FoamLensDesktop/frontend/v34-hd-photo-annotations.js")
     token_limit = 3072 if photo_candidate else (1536 if source is None else 1024)
     request_timeout = 420 if photo_candidate else 210
@@ -503,7 +503,11 @@ def main():
         else:
             if path.exists():
                 raise ValueError("target already exists")
-            code = generate(args.url, args.model, args.brief, context=context, target=name)
+            from granada_photo_validation import TARGET, build
+            if name == TARGET and not context:
+                code = build(generate, args.url, args.model, args.brief)
+            else:
+                code = generate(args.url, args.model, args.brief, context=context, target=name)
             if load_context(root, args.context, name) != context:
                 raise ValueError("reference files changed during generation")
             create_file(root, name, code)
