@@ -412,6 +412,9 @@ def main():
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error("port must be between 1024 and 65535")
+    print("GRANADA INCIDENT HOLD: dashboard startup disabled pending Windows investigation.", flush=True)
+    return 1
+    # Retained server implementation for later controlled validation.
     root = args.orca_root.resolve(strict=True)
     token = secrets.token_urlsafe(24)
     try:
