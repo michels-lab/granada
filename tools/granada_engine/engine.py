@@ -923,6 +923,17 @@ class Engine:
         else:
             output = redact(clip(raw_output, 2000))
         if completed.returncode == 0:
+            if session.get("provider") == "ollama-native":
+                from granada_photo_validation import TARGET, check
+                if item.get("native_target") == TARGET:
+                    from granada_native_worker import read_source
+                    try:
+                        failed = check(read_source(worktree, TARGET).decode("utf-8"))
+                    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                        return "verify_failed", "trusted photo verifier unavailable or rejected source"
+                    if failed:
+                        return "verify_failed", "photo contract failed: " + ",".join(failed)
+                    return "verified", "verification passed: node --check + photo contract 12/12"
             return "verified", f"verification passed: {' '.join(command)}"
         return "verify_failed", f"verification failed (rc={completed.returncode}): {output}"
 
