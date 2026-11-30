@@ -311,8 +311,8 @@ def generate(url, model, brief, source=None, feedback="", context=None, target="
         "model": model, "stream": False, "keep_alive": 0,
         "messages": [{"role": "system", "content": f"Return the complete requested {language} file, including all necessary imports. Never assume imports from a reference file are available in the target. Review names and dependencies before answering. No explanation."},
                      {"role": "user", "content": content}],
-        "options": {"num_ctx": 8192 if context else (4096 if source is not None else 2048),
-                    "num_predict": 1024 if source is not None else 512, "num_gpu": 0,
+        "options": {"num_ctx": 8192 if context else 4096,
+                    "num_predict": 1536 if source is None else 1024, "num_gpu": 0,
                     "num_thread": 6, "temperature": 0.1},
     }
     if model.lower().startswith("qwen3"):
@@ -320,10 +320,14 @@ def generate(url, model, brief, source=None, feedback="", context=None, target="
     req = urllib.request.Request(url.rstrip("/") + "/api/chat",
         data=json.dumps(body).encode("utf-8"), headers={"Content-Type": "application/json"})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with opener.open(req, timeout=180) as response:
+    with opener.open(req, timeout=210) as response:
         result = json.loads(response.read(1048577))
     if result.get("done") is not True or result.get("done_reason") != "stop":
-        raise ValueError("incomplete model response")
+        reason = result.get("done_reason")
+        reason = reason if reason in ("length", "stop", "load", "unload") else "unknown"
+        count = result.get("eval_count")
+        count = count if type(count) is int and 0 <= count <= 1000000 else "unknown"
+        raise ValueError(f"incomplete model response (reason={reason}, tokens={count}, limit={body['options']['num_predict']})")
     raw = result["message"]["content"]
     try:
         code = extract_code(raw, target)
