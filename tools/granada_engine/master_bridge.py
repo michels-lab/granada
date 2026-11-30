@@ -176,7 +176,7 @@ class MasterCheckout:
         return {"master_sha": base, "fetched": fetch,
                 "tasks": plan(queue, claims, apps, approved, excluded)}
 
-    def claim(self, task_id, owner, branch, *, approved):
+    def claim(self, task_id, owner, branch, *, approved, node=None):
         if not re.fullmatch(r"granada-[A-Za-z0-9_.-]{1,100}", owner):
             raise BridgeError("unique Granada owner required")
         if not re.fullmatch(r"granada/[A-Za-z0-9_.-]{1,120}", branch) or branch.endswith(".lock") or ".." in branch:
@@ -190,6 +190,12 @@ class MasterCheckout:
         claim = {"task_id": task_id, "repository": eligible[task_id]["repository"],
                  "owner": owner, "role": "app-maintainer", "branch": branch,
                  "source": "automation", "claimed_at": timestamp, "heartbeat_at": timestamp}
+        if node is not None:
+            from .cluster import Node, assert_capacity
+            if not isinstance(node, Node) or not owner.startswith("granada-" + node.node_id + "-"):
+                raise BridgeError("cluster owner must identify its execution node")
+            assert_capacity(node, validate_claims(doc))
+            claim["granada_cluster"] = node.claim_metadata()
         doc["claims"][task_id] = claim
         self.publish_claims(doc, base, "claim " + task_id)
         return claim
