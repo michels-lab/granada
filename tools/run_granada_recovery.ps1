@@ -12,6 +12,7 @@ function Assert-Exit {
     if ($LASTEXITCODE -ne 0) { throw "Validation or recovery failed: $LASTEXITCODE. Do not retry automatically." }
 }
 function Assert-ReviewerDisabled {
+    if (Get-Process Orca -ErrorAction SilentlyContinue) { throw "Close Orca before starting Granada; keep it closed throughout recovery." }
     $task = Get-ScheduledTask -TaskName $taskName -TaskPath "\" -ErrorAction Stop
     if ($task.State -ne "Disabled") { throw "Scheduled reviewer must remain Disabled." }
     $busy = Get-CimInstance Win32_Process | Where-Object {
@@ -59,8 +60,23 @@ try {
     $env:GRANADA_RECOVERY_AUTHORIZED = "1"
     Write-Host "=== THREE SEQUENTIAL NATIVE QWEN TASKS ===" -ForegroundColor Green
     Write-Host "Campaign: $id. Select it in the existing dashboard to monitor live."
-    python -B $engine --config $config start --recovery-once --foreground --exit-when-idle --max-ticks 360
-    $runCode = $LASTEXITCODE
+    $traceId = "GranadaRecovery-" + $id
+    Register-WmiEvent -Class Win32_ProcessStartTrace -SourceIdentifier $traceId -ErrorAction Stop | Out-Null
+    try {
+        python -B $engine --config $config start --recovery-once --foreground --exit-when-idle --max-ticks 360
+        $runCode = $LASTEXITCODE
+    }
+    finally {
+        Unregister-Event -SourceIdentifier $traceId -ErrorAction SilentlyContinue
+        Get-Event -SourceIdentifier $traceId -ErrorAction SilentlyContinue | ForEach-Object {
+            $p = $_.SourceEventArgs.NewEvent
+            if ($p.ProcessName -match '^(git.*|pythonw?|conhost|cmd|sh|bash|node|orca|codex|agy)\.exe$') {
+                [PSCustomObject]@{ at = $_.TimeGenerated.ToString("o"); name = $p.ProcessName; pid = $p.ProcessID; parent = $p.ParentProcessID } |
+                    ConvertTo-Json -Compress | Add-Content -LiteralPath (Join-Path $campaign "windows-processes.jsonl") -Encoding UTF8
+            }
+        }
+        Remove-Event -SourceIdentifier $traceId -ErrorAction SilentlyContinue
+    }
     python -B $engine --config $config queue
     Assert-Exit
     python -B $engine --config $config report --limit 20
