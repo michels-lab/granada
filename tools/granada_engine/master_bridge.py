@@ -157,10 +157,24 @@ class MasterCheckout:
                 item["last_handoff"] = handoffs["latest"][item["id"]]
         return queue
 
-    def read_plan(self, approved=(), excluded=()):
-        base = self.refresh()
-        return {"master_sha": base, "tasks": plan(self.current_queue(),
-                 self.document(CLAIMS), self.document(APPS), approved, excluded)}
+    def read_plan(self, approved=(), excluded=(), *, fetch=False):
+        # Never check out or mutate the worktree to display the backlog.
+        # Fetch is explicit and updates only Git's object/ref metadata.
+        if fetch:
+            self.git("fetch", "--no-tags", "origin", "refs/heads/main")
+        base = self.git("rev-parse", "--verify", "FETCH_HEAD" if fetch else "refs/remotes/origin/main")
+        if not re.fullmatch(r"[0-9a-f]{40}", base):
+            raise BridgeError("invalid master snapshot")
+        def read(path):
+            return json.loads(self.git("show", base + ":" + path))
+        queue, claims, apps, handoffs = (read(p) for p in (QUEUE, CLAIMS, APPS, HANDOFFS))
+        if not isinstance(handoffs.get("latest"), dict):
+            raise BridgeError("invalid master handoffs")
+        for item in index_items(queue).values():
+            if item["id"] in handoffs["latest"]:
+                item["last_handoff"] = handoffs["latest"][item["id"]]
+        return {"master_sha": base, "fetched": fetch,
+                "tasks": plan(queue, claims, apps, approved, excluded)}
 
     def claim(self, task_id, owner, branch, *, approved):
         if not re.fullmatch(r"granada-[A-Za-z0-9_.-]{1,100}", owner):
