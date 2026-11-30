@@ -613,6 +613,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    # Critical incident hold. Do not bypass by changing provider or campaign.
+    if args.command in ("start", "resume", "probe", "enqueue"):
+        print("GRANADA INCIDENT HOLD: execution disabled pending Windows investigation.", file=sys.stderr)
+        return 1
     try:
         return int(args.func(args))
     except (CliError, config_module.ConfigError, queue_module.QueueError, DispatchError) as error:
