@@ -618,9 +618,20 @@ class Engine:
                     continue
                 started = session.get("started_at")
                 if started and (now - _parse(started)).total_seconds() > timeout:
-                    session_timeout = True
-                else:
-                    continue
+                    # A journal PID is not a trusted process handle. Do not
+                    # kill a potentially reused PID or repeatedly recover it.
+                    item = queue_module.get(queue_doc, session.get("task_id", ""))
+                    note = "session timeout without owned process handle; manual investigation required"
+                    sessions_module.update(self.root, self.config, session["id"],
+                                           state="interrupted", outcome="timeout",
+                                           ended_at=iso(), detail=note)
+                    if item is not None and item.get("state") == "running":
+                        queue_module.touch(item, state="blocked", reason=note, outcome="timeout")
+                        queue_module.save(self.root, self.config, queue_doc)
+                    self._record("session.failed", task=session.get("task_id"),
+                                 session=session["id"], outcome="timeout", detail=note)
+                    finished += 1
+                continue
             rc = proc.poll() if proc is not None else None
             if rc is None and not session_timeout:
                 started = session.get("started_at")
@@ -752,7 +763,9 @@ class Engine:
                     note = "native task requires successful verification"
                     queue_module.touch(item, state="blocked", reason=note)
                     return note
-                if evidence == "verify_failed" and int(item.get("attempts", 0)) < int(item.get("max_attempts", 1)):
+                if (evidence == "verify_failed"
+                        and not (self.root / ".michelslab" / "standalone-granada.json").is_file()
+                        and int(item.get("attempts", 0)) < int(item.get("max_attempts", 1))):
                     item["native_expected"] = before
                     item["native_feedback"] = native_diagnostic(re.sub(r"^verification failed \(rc=-?\d+\): ", "", note))
                     item["native_previous_model"] = session.get("model")
@@ -820,6 +833,15 @@ class Engine:
 
         attempts = int(item.get("attempts", 0))
         limit = int(item.get("max_attempts", self.engine_config.get("attempt_limit", 3)))
+        # The standalone incident recovery policy requires a human review
+        # after any provider failure. Expiring a cooldown is not permission
+        # to automatically relaunch a failed task.
+        if (self.root / ".michelslab" / "standalone-granada.json").is_file():
+            note = reason + "; automatic retry disabled pending incident review"
+            queue_module.touch(item, state="blocked", reason=note, outcome=outcome)
+            self._close_claim(item, session, action="release", outcome=note,
+                              evidence="blocked", blockers=[note])
+            return note
         if attempts >= limit:
             queue_module.touch(item, state="failed", reason=reason, outcome=outcome)
             self._close_claim(item, session, action="release", outcome=reason,
