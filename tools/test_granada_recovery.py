@@ -74,3 +74,32 @@ class RecoveryTests(TestCase):
             self.assertTrue(ready, detail)
             self.assertEqual(build.call_args.args[0].proxies, {})
             build.return_value.open.assert_called_once_with("http://100.69.41.77:11434/api/tags", timeout=8)
+
+    def test_native_generation_budget_and_truncation(self):
+        from io import BytesIO
+        import json
+        import granada_native_worker as worker
+        with patch.object(worker.urllib.request, "build_opener") as build:
+            response = {"done": True, "done_reason": "length", "eval_count": 1536,
+                        "message": {"content": "partial private code"}}
+            build.return_value.open.return_value = BytesIO(json.dumps(response).encode())
+            with self.assertRaisesRegex(ValueError, r"reason=length, tokens=1536, limit=1536"):
+                worker.generate("http://100.69.41.77:11434", "qwen3.5:4b", "Create module", target="tools/a.js")
+            request = build.return_value.open.call_args.args[0]
+            body = json.loads(request.data)
+            self.assertEqual(body["options"]["num_predict"], 1536)
+            self.assertEqual(body["options"]["num_ctx"], 4096)
+            self.assertFalse(body["think"])
+            self.assertEqual(build.return_value.open.call_args.kwargs["timeout"], 210)
+
+    def test_native_generation_accepts_complete_source(self):
+        from io import BytesIO
+        import json
+        import granada_native_worker as worker
+        with patch.object(worker.urllib.request, "build_opener") as build:
+            response = {"done": True, "done_reason": "stop", "eval_count": 20,
+                        "message": {"content": "def f(): return 1"}}
+            build.return_value.open.return_value = BytesIO(json.dumps(response).encode())
+            self.assertEqual(worker.generate("http://100.69.41.77:11434", "qwen3.5:4b",
+                                             "Create function", target="source.py"),
+                             "def f(): return 1\n")
