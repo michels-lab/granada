@@ -1,0 +1,180 @@
+"""Bounded scheduling core with persistent intent and explicit review boundary.
+
+This module is deliberately not a CLI launcher. The executor and resource
+probe must be supplied by a verified runtime adapter; no queue text is run.
+A successful candidate is not a completed product task. Keep its reservation
+until a review/handoff path is implemented and authorized.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from .cluster import Node, ClusterError
+from .master_bridge import BridgeError
+from .store import save_json
+
+
+@dataclass(frozen=True)
+class Contract:
+    task_id: str
+    repository: str
+    base_sha: str
+    target: str
+    brief: str
+
+    def __post_init__(self):
+        from .master_bridge import SUPPORTED
+        if not self.task_id or self.repository not in SUPPORTED:
+            raise ValueError("invalid approved task identity")
+        if not re.fullmatch(r"[0-9a-f]{40}", self.base_sha):
+            raise ValueError("contract must pin a full source SHA")
+        # Only reviewed new JS candidates in the initial scheduler. No
+        # existing-file edit, paths escaping repo, or arbitrary commands.
+        if not re.fullmatch(r"(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.js", self.target):
+            raise ValueError("invalid candidate target")
+        if not self.brief.strip() or len(self.brief) > 4000:
+            raise ValueError("invalid bounded task brief")
+
+
+@dataclass(frozen=True)
+class Result:
+    state: str
+    detail: str
+    commit: str | None = None
+
+    def __post_init__(self):
+        if self.state not in ("candidate", "blocked") or not self.detail.strip():
+            raise ValueError("invalid worker result")
+        if self.state == "candidate" and not re.fullmatch(r"[0-9a-f]{40}", self.commit or ""):
+            raise ValueError("candidate requires commit evidence")
+        if self.commit is not None and not re.fullmatch(r"[0-9a-f]{40}", self.commit):
+            raise ValueError("invalid candidate SHA")
+
+
+class Journal:
+    """A single local node owns a persistent journal under a process lock."""
+    def __init__(self, path):
+        self.path = Path(path)
+        if self.path.exists():
+            self.doc = json.loads(self.path.read_text(encoding="utf-8"))
+        else:
+            self.doc = {"version": 1, "active": None, "attempted": [], "history": []}
+        if (not isinstance(self.doc, dict) or self.doc.get("version") != 1
+                or not isinstance(self.doc.get("attempted"), list)
+                or not isinstance(self.doc.get("history"), list)
+                or (self.doc.get("active") is not None and not isinstance(self.doc["active"], dict))):
+            raise ClusterError("invalid journal; manual recovery required")
+
+    def save(self):
+        save_json(self.path, self.doc)
+
+    def begin(self, row, owner, branch, node):
+        if self.doc["active"] or row["id"] in self.doc["attempted"]:
+            raise ClusterError("work already active or attempted")
+        self.doc["active"] = {"task_id": row["id"], "repository": row["repository"],
+                              "owner": owner, "branch": branch,
+                              "node_id": node.node_id, "phase": "claim_intent"}
+        self.doc["attempted"].append(row["id"])
+        self.save()
+
+    def phase(self, phase, **fields):
+        if not self.doc["active"]:
+            raise ClusterError("no active transaction")
+        self.doc["active"].update(phase=phase, **fields)
+        self.save()
+
+    def finish(self):
+        if not self.doc["active"] or self.doc["active"].get("phase") != "released":
+            raise ClusterError("cannot clear a reservation without remote release evidence")
+        self.doc["history"].append(self.doc["active"])
+        self.doc["active"] = None
+        self.save()
+
+
+class Cycle:
+    def __init__(self, authority, node: Node, journal: Journal, contracts,
+                 probe: Callable, executor: Callable):
+        self.authority, self.node, self.journal = authority, node, journal
+        self.contracts = {}
+        for contract in contracts:
+            if not isinstance(contract, Contract) or contract.task_id in self.contracts:
+                raise ClusterError("invalid or duplicate approved contract")
+            self.contracts[contract.task_id] = contract
+        self.probe, self.executor = probe, executor
+
+    def tick(self):
+        """Select, claim, execute once, preserve evidence. No blind retry."""
+        if self.journal.doc["active"]:
+            return {"state": "reconcile", "active": self.journal.doc["active"]}
+        ready, reason = self.probe(self.node)
+        if not ready:
+            return {"state": "unavailable", "reason": reason}
+        snapshot = self.authority.read_plan(
+            approved=tuple(self.contracts), excluded=self.journal.doc["attempted"], fetch=True)
+        selected = next((row for row in snapshot["tasks"]
+                         if row["eligible"] and row["id"] in self.contracts
+                         and row["repository"] == self.contracts[row["id"]].repository), None)
+        if selected is None:
+            return {"state": "idle", "reason": "no eligible approved tasks"}
+        contract = self.contracts[selected["id"]]
+        suffix = uuid.uuid4().hex
+        owner = "granada-" + self.node.node_id + "-" + suffix
+        branch = "granada/" + self.node.node_id + "-" + suffix
+        self.journal.begin(selected, owner, branch, self.node)
+        try:
+            reservation = self.authority.claim(contract.task_id, owner, branch,
+                       approved=(contract.task_id,), node=self.node)
+            if (reservation.get("owner") != owner or reservation.get("task_id") != contract.task_id
+                    or reservation.get("repository") != contract.repository
+                    or reservation.get("granada_cluster") != self.node.claim_metadata()):
+                raise ClusterError("unexpected published claim identity")
+            self.journal.phase("claimed")
+            ready, reason = self.probe(self.node)
+            if not ready:
+                result = Result("blocked", reason)
+            else:
+                self.journal.phase("executing")
+                # The adapter must honor the pinned base, single target,
+                # exact commit scope, quiet execution and runtime lease.
+                result = self.executor(contract, self.node, reservation)
+                if not isinstance(result, Result):
+                    raise ClusterError("invalid worker result")
+            self.journal.phase("review_required", result={
+                "state": result.state, "detail": result.detail, "commit": result.commit})
+            # A syntax-only candidate is not an integration or completion.
+            # Preserve it under reservation until reviewed.
+            if result.state == "candidate":
+                return {"state": "review_required", "task_id": contract.task_id}
+            self.journal.phase("release_intent")
+            released = self.authority.release(contract.task_id, owner,
+                          outcome="Candidate blocked: " + result.detail,
+                          blockers=[result.detail])
+            if not re.fullmatch(r"[0-9a-f]{40}", released or ""):
+                raise BridgeError("missing remote handoff SHA")
+            self.journal.phase("released", handoff_sha=released)
+            self.journal.finish()
+            return {"state": "blocked", "task_id": contract.task_id}
+        except Exception as exc:
+            # Do not release or retry on ambiguous worker/transport failure.
+            # The node might still be running or the remote push may have won.
+            self.journal.phase("reconcile", error=type(exc).__name__)
+            return {"state": "reconcile", "task_id": contract.task_id}
+
+
+def run_bounded(cycle, max_tasks=3):
+    """Continue independent blocked work; stop for idle, review or ambiguity."""
+    if type(max_tasks) is not int or not 1 <= max_tasks <= 6:
+        raise ValueError("campaign limit must be 1..6")
+    results = []
+    for _ in range(max_tasks):
+        result = cycle.tick()
+        results.append(result)
+        if result["state"] != "blocked":
+            break
+    return results
