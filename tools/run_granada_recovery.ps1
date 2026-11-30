@@ -12,16 +12,38 @@ $engine = Join-Path $PSScriptRoot "granada.py"
 function Assert-Exit {
     if ($LASTEXITCODE -ne 0) { throw "Validation or recovery failed: $LASTEXITCODE. Do not retry automatically." }
 }
+function Test-ReadOnlyGranadaQuery([string]$CommandLine) {
+    # Only exact, known read-only CLI forms. Never exempt a start, worker,
+    # unknown command, or report with a publication flag.
+    return $CommandLine -match '^\s*(?:"[^"]+\.exe"|[^\s"]+\.exe)\s+(?:-B\s+)?(?:"[^"]*\\granada\.py"|[^\s"]*\\granada\.py)\s+(?:(?:--root|--config)\s+(?:"[^"]+"|[^\s"]+)\s+|--json\s+)*(?:status|queue|report(?:\s+--limit\s+[0-9]+)?)\s*$'
+}
+function Test-LiveProcess($Entry) {
+    $proc = Get-Process -Id $Entry.ProcessId -ErrorAction SilentlyContinue
+    if (-not $proc) { return $false }
+    try {
+        # A WMI record can outlive execution while a process handle is held.
+        return (-not $proc.WaitForExit(0))
+    }
+    catch {
+        # Unknown liveness is not permission to start another worker.
+        return $true
+    }
+    finally {
+        $proc.Dispose()
+    }
+}
 function Assert-ReviewerDisabled {
     if (Get-Process Orca -ErrorAction SilentlyContinue) { throw "Close Orca before starting Granada; keep it closed throughout recovery." }
     $task = Get-ScheduledTask -TaskName $taskName -TaskPath "\" -ErrorAction Stop
     if ($task.State -ne "Disabled") { throw "Scheduled reviewer must remain Disabled." }
     $busy = Get-CimInstance Win32_Process | Where-Object {
         $_.Name -match '^(python|pythonw|python3|py)\.exe$' -and
-        $_.CommandLine -match '(?i)(granada\.py|granada_native_worker\.py|review_standalone_main\.py)'
+        $_.CommandLine -match '(?i)(granada\.py|granada_native_worker\.py|review_standalone_main\.py)' -and
+        (Test-LiveProcess $_) -and
+        (-not (Test-ReadOnlyGranadaQuery $_.CommandLine))
     }
     if ($busy) {
-        $busy | Select-Object Name, ProcessId | Format-Table -AutoSize
+        $busy | Select-Object Name, ProcessId, ParentProcessId, CreationDate | Format-Table -AutoSize
         throw "Granada-related process still active. No launch."
     }
 }
