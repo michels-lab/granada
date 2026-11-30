@@ -189,6 +189,30 @@ class RecoveryTests(TestCase):
         self.item.update(repository=repository, native_target=target,
                          verify_command=["node", "--check", target])
         self.validate()
-        self.cfg["engine"]["session_timeout_seconds"] = 481
+        self.cfg["engine"]["session_timeout_seconds"] = 901
         with self.assertRaises(ValueError):
             self.validate()
+
+    def test_photo_repair_is_bounded_and_requires_pass(self):
+        from unittest.mock import Mock
+        import granada_photo_validation as photo
+        generate = Mock(side_effect=["first", "second"])
+        with patch.object(photo, "check", side_effect=[["default-off"], []]):
+            self.assertEqual(photo.build(generate, "url", "model", "brief"), "second")
+        self.assertEqual(generate.call_count, 2)
+        self.assertEqual(generate.call_args.kwargs["source"], b"first")
+        self.assertIn("default-off", generate.call_args.kwargs["feedback"])
+        generate = Mock(return_value="bad")
+        with patch.object(photo, "check", return_value=["default-off"]):
+            with self.assertRaisesRegex(ValueError, "after one repair"):
+                photo.build(generate, "url", "model", "brief")
+        self.assertEqual(generate.call_count, 2)
+
+    def test_photo_infrastructure_failure_never_retries(self):
+        from unittest.mock import Mock
+        import granada_photo_validation as photo
+        generate = Mock(return_value="candidate")
+        with patch.object(photo, "check", side_effect=ValueError("verifier unavailable")):
+            with self.assertRaisesRegex(ValueError, "unavailable"):
+                photo.build(generate, "url", "model", "brief")
+        self.assertEqual(generate.call_count, 1)
