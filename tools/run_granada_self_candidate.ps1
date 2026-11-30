@@ -4,6 +4,7 @@ param(
     [string]$LabUrl = "http://100.69.41.77:11434"
 )
 $ErrorActionPreference = "Stop"
+throw "GRANADA INCIDENT HOLD: self-development disabled pending Windows investigation."
 $root = Split-Path -Parent $PSScriptRoot
 $engine = Join-Path $PSScriptRoot "granada.py"
 $id = "self-" + (Get-Date -Format yyyyMMdd-HHmmss) + "-" + ([guid]::NewGuid().ToString("N").Substring(0,6))
