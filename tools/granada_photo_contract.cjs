@@ -40,6 +40,10 @@ function realm(browser=false){
  vm.runInContext(source,c,{timeout:500});
  return c;
 }
+// Separate parse/load failures from assertion failures. Do not expose
+// arbitrary exception messages or evaluate error-object properties.
+try { new vm.Script(source); } catch { console.log('FAIL source-syntax'); process.exit(1); }
+try { realm(); } catch { console.log('FAIL commonjs-load'); process.exit(1); }
 const failed=[];
 try {if(vm.runInContext("typeof window.FoamLensPhotoAnnotations.drawPhotoAnnotations === 'function'",realm(true),{timeout:500})!==true)failed.push('browser-export');}catch{failed.push('browser-export');}
 for(const [name,expr] of checks){
