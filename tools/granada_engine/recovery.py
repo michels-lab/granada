@@ -1,6 +1,7 @@
 """Narrow recovery entrypoint; never resumes old jobs or external providers."""
 from contextlib import contextmanager
 import os
+import socket
 from pathlib import Path
 
 from . import config, engine, queue, sessions
@@ -93,6 +94,20 @@ def exclusive(root):
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
+LAB_URL = "http://100.69.41.77:11434"
+LOCAL_URLS = {"http://127.0.0.1:11434", LAB_URL}
+LOCAL_RAM_MB = 6144
+
+
+def lab_address_is_local():
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(("100.69.41.77", 0))
+        return True
+    except OSError:
+        return False
+
+
 def validate_candidate(root, cfg, campaign, args):
     if args.detach or not args.exit_when_idle or not (1 <= (args.max_ticks or 0) <= 360):
         raise ValueError("foreground, exit-when-idle and at most 360 ticks required")
@@ -114,11 +129,20 @@ def validate_candidate(root, cfg, campaign, args):
     if len(providers) != 1:
         raise ValueError("exactly one provider required")
     p = providers[0]
-    if (p["name"] != "ollama-native" or not p["enabled"] or p["local"]
-            or p["base_url"].rstrip("/") != "http://100.69.41.77:11434"
+    if (p["name"] != "ollama-native" or not p["enabled"]
             or p["timeout_seconds"] > ceiling or len(p["models"]) != 1
-            or p["models"][0]["id"] not in allowed_models or p["models"][0]["local"]):
-        raise ValueError("only approved remote native lab model is allowed")
+            or p["models"][0]["id"] not in allowed_models):
+        raise ValueError("only approved native lab model is allowed")
+    url = p["base_url"].rstrip("/")
+    model = p["models"][0]
+    if p["local"]:
+        if (ceiling != 900 or not lab_address_is_local() or url not in LOCAL_URLS
+                or not model["local"] or model.get("ram_mb") != LOCAL_RAM_MB
+                or e.get("max_local_models") != 1
+                or cfg.get("ram", {}).get("reserved_mb", 0) < 1536):
+            raise ValueError("local lab recovery requires verified lab address and RAM reservation")
+    elif url != LAB_URL or model["local"]:
+        raise ValueError("remote lab endpoint required")
     repositories = cfg["repositories"]
     if len(repositories) != 1:
         raise ValueError("exactly one isolated source repository required")
