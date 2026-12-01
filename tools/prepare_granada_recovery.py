@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sys
 
-from granada_engine import config, queue
+from granada_engine import config, queue, recovery
 from granada_engine.providers import probe_ollama
 
 ROOT = config.ROOT
@@ -27,6 +27,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("campaign", type=Path)
     parser.add_argument("--foamlens", action="store_true")
+    parser.add_argument("--lab-local", action="store_true")
     args = parser.parse_args()
     campaign = args.campaign.resolve(strict=True)
     if campaign.parent.name != "granada-self" or campaign.parent.parent != ROOT.parent or not campaign.name.startswith("self-"):
@@ -45,7 +46,14 @@ def main():
     if any((source / target).exists() for _, target, _, _ in tasks) or any((campaign / name).exists() for name in ("config.json", "state", "jobs")):
         raise ValueError("candidate not fresh")
     model = "deepseek-coder:6.7b" if args.foamlens else MODEL
-    ready, detail = probe_ollama(URL, model)
+    url = URL
+    if args.lab_local:
+        if not args.foamlens or not recovery.lab_address_is_local():
+            raise ValueError("local mode is restricted to the lab FoamLens campaign")
+        local_url = "http://127.0.0.1:11434"
+        if probe_ollama(local_url, model)[0]:
+            url = local_url
+    ready, detail = probe_ollama(url, model)
     print(detail, flush=True)
     if not ready:
         return 1
@@ -61,6 +69,11 @@ def main():
                        "models": [{"id": model, "local": False, "ram_mb": 256}]}],
         "github": {"publish": "off"},
     }
+    if args.lab_local:
+        raw["ram"] = {"reserved_mb": 1536, "max_committed_mb": 8192}
+        provider = raw["providers"][0]
+        provider.update(base_url=url, local=True)
+        provider["models"][0].update(local=True, ram_mb=recovery.LOCAL_RAM_MB)
     path = campaign / "config.json"
     with path.open("x", encoding="utf-8") as f:
         json.dump(raw, f, indent=2)
