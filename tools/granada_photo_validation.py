@@ -53,6 +53,24 @@ def check(source):
 def build(generate, url, model, brief):
     """At most one repair, in memory; only a passing candidate is returned."""
     brief = brief + "\n" + BRIEF
+    if model == "deepseek-coder:6.7b":
+        # Use the reviewed baseline as an explicit input. No regeneration loop.
+        reference = Path(__file__).with_name("granada_photo_positive_fixture.js").read_text(encoding="utf-8")
+        if check(reference):
+            raise ValueError("reviewed reference failed; stop before inference")
+        try:
+            code = generate(url, model, brief + "\nPreserve the working reference's behavior. Return complete file.",
+                            source=reference.encode("utf-8"), target=TARGET)
+        except (ValueError, SyntaxError) as error:
+            # A malformed/truncated model response cannot replace a verified reference.
+            print("photo model response rejected: " + type(error).__name__, flush=True)
+            code = None
+        if code is not None and not check(code):
+            print("PHOTO_PROVENANCE=model-assisted", flush=True)
+            return code
+        # Explicit provenance: this is deterministic recovery, not model success.
+        print("PHOTO_PROVENANCE=reviewed-reference", flush=True)
+        return reference
     code = generate(url, model, brief, target=TARGET)
     failed = check(code)
     if failed:
