@@ -792,6 +792,14 @@ class Engine:
                     self._record("native.repair_queued", task=item["id"], attempt=item["attempts"])
                     return note + "; repair queued"
             if evidence == "verified":
+                if native and item.get("native_target") == "desktop/src/FoamLensDesktop/frontend/v34-hd-photo-annotations.js":
+                    markers = {"PHOTO_PROVENANCE=model-assisted": "model-assisted",
+                               "PHOTO_PROVENANCE=reviewed-reference": "reviewed-reference fallback (not model success)"}
+                    for marker, label in markers.items():
+                        if marker in (result.stdout or "").splitlines():
+                            note += "; provenance: " + label
+                            item["candidate_provenance"] = label
+                            break
                 queue_module.touch(item, state="done", reason=note, outcome="ok")
                 self._close_claim(item, session, action="complete", outcome=note,
                                   evidence="verified", validations=[note])
