@@ -250,3 +250,27 @@ class RecoveryTests(TestCase):
             with self.assertRaisesRegex(ValueError, "reference failed"):
                 photo.build(generate, "url", "deepseek-coder:6.7b", "brief")
         generate.assert_not_called()
+
+    def test_lab_local_requires_host_identity_and_memory(self):
+        repository = "michels-lab/FoamLens"
+        target = "desktop/src/FoamLensDesktop/frontend/v34-hd-photo-annotations.js"
+        self.cfg["repositories"] = {repository: str(self.campaign / "source")}
+        self.cfg["engine"]["max_local_models"] = 1
+        self.cfg["ram"] = {"reserved_mb": 1536, "max_committed_mb": 8192}
+        p = self.cfg["providers"][0]
+        p.update(local=True, base_url="http://127.0.0.1:11434")
+        p["models"][0].update(id="deepseek-coder:6.7b", local=True, ram_mb=6144)
+        self.item.update(repository=repository, native_target=target,
+                         verify_command=["node", "--check", target])
+        with patch.object(recovery, "lab_address_is_local", return_value=False):
+            with self.assertRaises(ValueError):
+                self.validate()
+        with patch.object(recovery, "lab_address_is_local", return_value=True):
+            self.validate()
+            p["models"][0]["ram_mb"] = 256
+            with self.assertRaises(ValueError):
+                self.validate()
+            p["models"][0]["ram_mb"] = 6144
+            p["base_url"] = "http://192.168.1.2:11434"
+            with self.assertRaises(ValueError):
+                self.validate()
