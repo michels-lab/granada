@@ -109,6 +109,7 @@ def validate_candidate(root, cfg, campaign, args):
     ceiling = 900 if set(cfg["repositories"]) == {"michels-lab/FoamLens"} else 240
     if e["max_developers"] != 1 or e["attempt_limit"] != 1 or not 3 <= e["tick_seconds"] <= 10 or e["session_timeout_seconds"] > ceiling:
         raise ValueError("invalid recovery limits")
+    allowed_models = {"qwen3.5:4b", "deepseek-coder:6.7b"} if ceiling == 900 else {"qwen3.5:4b"}
     providers = cfg["providers"]
     if len(providers) != 1:
         raise ValueError("exactly one provider required")
@@ -116,8 +117,8 @@ def validate_candidate(root, cfg, campaign, args):
     if (p["name"] != "ollama-native" or not p["enabled"] or p["local"]
             or p["base_url"].rstrip("/") != "http://100.69.41.77:11434"
             or p["timeout_seconds"] > ceiling or len(p["models"]) != 1
-            or p["models"][0]["id"] != "qwen3.5:4b" or p["models"][0]["local"]):
-        raise ValueError("only remote native lab Qwen is allowed")
+            or p["models"][0]["id"] not in allowed_models or p["models"][0]["local"]):
+        raise ValueError("only approved remote native lab model is allowed")
     repositories = cfg["repositories"]
     if len(repositories) != 1:
         raise ValueError("exactly one isolated source repository required")
