@@ -216,3 +216,37 @@ class RecoveryTests(TestCase):
             with self.assertRaisesRegex(ValueError, "unavailable"):
                 photo.build(generate, "url", "model", "brief")
         self.assertEqual(generate.call_count, 1)
+
+    def test_deepseek_allowed_only_for_photo(self):
+        self.cfg["providers"][0]["models"][0]["id"] = "deepseek-coder:6.7b"
+        with self.assertRaises(ValueError):
+            self.validate()
+        repo = "michels-lab/FoamLens"
+        target = "desktop/src/FoamLensDesktop/frontend/v34-hd-photo-annotations.js"
+        self.cfg["repositories"] = {repo: str(self.campaign / "source")}
+        self.item.update(repository=repo, native_target=target,
+                         verify_command=["node", "--check", target])
+        self.validate()
+
+    def test_deepseek_reference_fallback_is_bounded(self):
+        from unittest.mock import Mock
+        import granada_photo_validation as photo
+        ref = Path(photo.__file__).with_name("granada_photo_positive_fixture.js").read_text(encoding="utf-8")
+        generate = Mock(return_value="bad")
+        with patch.object(photo, "check", side_effect=[[], ["default-off"]]):
+            self.assertEqual(photo.build(generate, "url", "deepseek-coder:6.7b", "brief"), ref)
+        self.assertEqual(generate.call_count, 1)
+        self.assertEqual(generate.call_args.kwargs["source"], ref.encode("utf-8"))
+        generate = Mock(return_value="good")
+        with patch.object(photo, "check", side_effect=[[], []]):
+            self.assertEqual(photo.build(generate, "url", "deepseek-coder:6.7b", "brief"), "good")
+        self.assertEqual(generate.call_count, 1)
+
+    def test_deepseek_reference_failure_stops_before_generation(self):
+        from unittest.mock import Mock
+        import granada_photo_validation as photo
+        generate = Mock()
+        with patch.object(photo, "check", return_value=["default-off"]):
+            with self.assertRaisesRegex(ValueError, "reference failed"):
+                photo.build(generate, "url", "deepseek-coder:6.7b", "brief")
+        generate.assert_not_called()
