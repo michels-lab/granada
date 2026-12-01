@@ -44,7 +44,8 @@ def main():
         raise ValueError("fresh isolated source clone required")
     if any((source / target).exists() for _, target, _, _ in tasks) or any((campaign / name).exists() for name in ("config.json", "state", "jobs")):
         raise ValueError("candidate not fresh")
-    ready, detail = probe_ollama(URL, MODEL)
+    model = "deepseek-coder:6.7b" if args.foamlens else MODEL
+    ready, detail = probe_ollama(URL, model)
     print(detail, flush=True)
     if not ready:
         return 1
@@ -57,7 +58,7 @@ def main():
         "providers": [{"name": "ollama-native", "enabled": True, "command": ["python"],
                        "base_url": URL, "cost_model": "free", "local": False,
                        "cooldown_seconds": 60, "timeout_seconds": timeout,
-                       "models": [{"id": MODEL, "local": False, "ram_mb": 256}]}],
+                       "models": [{"id": model, "local": False, "ram_mb": 256}]}],
         "github": {"publish": "off"},
     }
     path = campaign / "config.json"
