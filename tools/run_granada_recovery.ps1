@@ -1,6 +1,7 @@
 param(
     [string]$OrcaRoot = "$env:USERPROFILE\Documents\MichelsLab\Orca",
-    [switch]$FoamLens
+    [switch]$FoamLens,
+    [switch]$LabLocal
 )
 $ErrorActionPreference = "Stop"
 $taskName = "Granada - revision local de la app"
@@ -34,8 +35,18 @@ function Test-LiveProcess($Entry) {
 }
 function Assert-ReviewerDisabled {
     if (Get-Process Orca -ErrorAction SilentlyContinue) { throw "Close Orca before starting Granada; keep it closed throughout recovery." }
-    $task = Get-ScheduledTask -TaskName $taskName -TaskPath "\" -ErrorAction Stop
-    if ($task.State -ne "Disabled") { throw "Scheduled reviewer must remain Disabled." }
+    if ($LabLocal) {
+        # A fresh lab installation does not have the old reviewer task.
+        $task = Get-ScheduledTask -ErrorAction Stop | Where-Object {
+            $_.TaskName -eq $taskName
+        }
+        if ($task | Where-Object { $_.State -ne "Disabled" }) {
+            throw "Scheduled reviewer must remain Disabled."
+        }
+    } else {
+        $task = Get-ScheduledTask -TaskName $taskName -TaskPath "\" -ErrorAction Stop
+        if ($task.State -ne "Disabled") { throw "Scheduled reviewer must remain Disabled." }
+    }
     $busy = Get-CimInstance Win32_Process | Where-Object {
         $_.Name -match '^(python|pythonw|python3|py)\.exe$' -and
         $_.CommandLine -match '(?i)(granada\.py|granada_native_worker\.py|review_standalone_main\.py)' -and
@@ -56,7 +67,19 @@ foreach ($key in $keys) {
 try {
     Assert-ReviewerDisabled
     $freeMb = [math]::Floor((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1024)
-    if ($freeMb -lt 1024) { throw "Free RAM $freeMb MB; at least 1024 MB needed to prepare campaign. Close unused apps, never terminate simulations." }
+    if ($LabLocal) {
+        if (-not $FoamLens) { throw "LabLocal requires FoamLens." }
+        if (-not (Get-NetIPAddress -AddressFamily IPv4 -IPAddress "100.69.41.77" -ErrorAction SilentlyContinue)) {
+            throw "Lab Tailscale IP not assigned on this machine."
+        }
+        if ($freeMb -lt 7680) { throw "Local inference needs at least 7680 MB free. Current: $freeMb MB. Close unused apps, not simulations." }
+        $localUrl = "http://127.0.0.1:11434"
+        try { $null = Invoke-RestMethod "$localUrl/api/tags" -TimeoutSec 5 }
+        catch { $localUrl = "http://100.69.41.77:11434"; $null = Invoke-RestMethod "$localUrl/api/tags" -TimeoutSec 5 }
+        $loaded = Invoke-RestMethod "$localUrl/api/ps" -TimeoutSec 5
+        if ($loaded.models.Count -gt 0) { throw "Ollama already has a loaded model. No duplicate local inference." }
+        Write-Host "Lab coordinator + local Ollama: $localUrl; $freeMb MB free" -ForegroundColor Green
+    } elseif ($freeMb -lt 1024) { throw "Free RAM $freeMb MB; at least 1024 MB needed to prepare campaign. Close unused apps, never terminate simulations." }
     if (-not (Get-Command node.exe -ErrorAction SilentlyContinue)) { throw "Node.js not found." }
     Write-Host "=== STATIC AND REGRESSION CHECKS (NO INFERENCE) ===" -ForegroundColor Cyan
     python -B $engine --help
@@ -82,7 +105,11 @@ try {
         Assert-Exit
         git -C $source -c core.hooksPath=NUL -c core.fsmonitor=false checkout --detach $base
         Assert-Exit
-        python -B (Join-Path $PSScriptRoot "prepare_granada_recovery.py") $campaign --foamlens
+        if ($LabLocal) {
+            python -B (Join-Path $PSScriptRoot "prepare_granada_recovery.py") $campaign --foamlens --lab-local
+        } else {
+            python -B (Join-Path $PSScriptRoot "prepare_granada_recovery.py") $campaign --foamlens
+        }
         Assert-Exit
     } else {
         $base = git -C $root rev-parse HEAD
