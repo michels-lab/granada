@@ -1075,7 +1075,9 @@ class CliStateMachine(unittest.TestCase):
 
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(buffer):
-            code = cli_module.main(["--root", str(self.fixture.root), *argv])
+            # Exercise internal handlers only against the disposable test fixture.
+            args = cli_module.build_parser().parse_args(["--root", str(self.fixture.root), *argv])
+            code = int(args.func(args))
         return code, buffer.getvalue()
 
     def test_status_pause_stop_state_machine(self):
@@ -1148,25 +1150,9 @@ class CliStateMachine(unittest.TestCase):
         self.assertEqual(payload["enqueued"], ["tracked-task"])
 
     def test_bounded_start_recovers_and_finalizes(self):
-        completed = subprocess.run(
-            [
-                sys.executable,
-                str(ROOT / "tools" / "granada.py"),
-                "--root",
-                str(self.fixture.root),
-                "start",
-                "--foreground",
-                "--max-ticks",
-                "2",
-                "--exit-when-idle",
-                "--json",
-            ],
-            capture_output=True,
-            text=True,
-            cwd=str(ROOT),
-            timeout=120,
-        )
-        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        code, output = self.run_cli("start", "--foreground", "--max-ticks", "2",
+                                    "--exit-when-idle", "--json")
+        self.assertEqual(code, 0, output)
         state = engine_module.load_state(self.fixture.root, config_module.load(self.fixture.root))
         self.assertEqual(state["mode"], "stopped")
         self.assertFalse(pid_alive(state.get("pid")))
