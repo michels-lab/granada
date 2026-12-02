@@ -70,7 +70,7 @@ def main():
         "github": {"publish": "off"},
     }
     if args.lab_local:
-        raw["ram"] = {"reserved_mb": 1536, "max_committed_mb": 8192}
+        raw["engine"]["ram"] = {"reserved_mb": 1536, "max_committed_mb": 8192}
         provider = raw["providers"][0]
         provider.update(base_url=url, local=True)
         provider["models"][0].update(local=True, ram_mb=recovery.LOCAL_RAM_MB)
