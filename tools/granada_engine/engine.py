@@ -345,6 +345,9 @@ class Engine:
                 report["dispatched"] += 1
                 continue
             report["blocked"].append({"task": item.get("id"), "reason": detail})
+            # A permanently blocked item must not starve independent work.
+            if item.get("state") == "blocked":
+                continue
             break
         return report
 
@@ -361,6 +364,11 @@ class Engine:
         ]
 
     def dispatch(self, item: dict, queue_doc: dict) -> tuple[str, str]:
+        from .product_policy import blocked_reason
+        reason = blocked_reason(item.get("repository"))
+        if reason:
+            queue_module.touch(item, state="blocked", reason=reason)
+            return "blocked", reason
         now = self.clock()
         state = self.state
         cooldowns = self._cooldowns(state)
