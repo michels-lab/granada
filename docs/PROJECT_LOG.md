@@ -31,18 +31,20 @@ Implemented and documented in `tools/granada_engine/{store,queue,ledger,control,
 
 ### Validation
 Offline suite and compile green locally. Exact-head GitHub CI run 46788027518
-at `918f11ae8f7e86adc1eb35ce762b23d8dbf86f3c` passed all 4 jobs
+at `918f11ae8f7e86adc1eb35ce762b23d8dbf86f3c` and run 46789758813 at
+`493aee11173bf0e06730a07d6834526a81c59ab4` each passed all 4 jobs
 (windows-latest/ubuntu-latest x Python 3.12/3.14), including the read-only
-ledger/progress metadata smoke.
+ledger/progress metadata smoke. The master sync branch passed the local
+`validate_project_progress.py` and is proposed as
+[Michel-Software-Standards PR #118](https://github.com/michels-lab/Michel-Software-Standards/pull/118).
 
 ### Pending
-Update the master project progress board, confirm the metadata-only follow-up
-commit keeps CI green, then independent integration and rendered-UI/owner
-acceptance. No merge or release.
+Merge standards PR #118 only after its governance checks pass; then independent
+integration and rendered-UI/owner acceptance. No merge or release of Granada.
 
 ### Current status
-Code, local regression and exact-head CI complete; master tracker sync pending;
-production and release holds active.
+Code, local regression and exact-head CI complete; master tracker PR #118 open,
+merge pending; production and release holds active.
 
 ### Global project progress - mandatory per Granada
 - Finite scoped goal: production-readiness block of the standalone engine.

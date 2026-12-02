@@ -10,9 +10,9 @@ verified acceptance milestones; code intent is not progress.
 | Program | Production readiness, branch `granada/production-readiness-20261201` |
 | PR | #1 (draft; no merge) |
 | Progress | 11 / 12 (92%) |
-| Current phase | Code, docs, local regression and exact-head CI complete; master tracker sync in progress |
-| Source SHA | `918f11ae8f7e86adc1eb35ce762b23d8dbf86f3c` |
-| Exact-head CI | Success: [run 46788027518](https://github.com/michels-lab/granada/actions/runs/46788027518), 4/4 jobs |
+| Current phase | Code, docs, local regression and exact-head CI complete; master tracker PR #118 open, merge pending |
+| Source SHA | `493aee11173bf0e06730a07d6834526a81c59ab4` |
+| Exact-head CI | Success: [run 46788027518](https://github.com/michels-lab/granada/actions/runs/46788027518) at `918f11a`; [run 46789758813](https://github.com/michels-lab/granada/actions/runs/46789758813) at `493aee1`; 4/4 jobs each |
 | Owner acceptance | Pending |
 | Production hold | Active |
 | Release hold | Active |
@@ -31,8 +31,8 @@ verified acceptance milestones; code intent is not progress.
 | 8 | Ledger/queue bridge and CLI | 1 | Verified | `promote`/`sync`; CLI round-trip test |
 | 9 | Offline CI hardening and metadata smoke | 1 | Verified | `.github/workflows/granada-ci.yml` |
 | 10 | Full standalone offline suite green | 1 | Verified | 169 tests pass locally |
-| 11 | Exact-head CI on Windows/Linux, Python 3.12/3.14 | 1 | Verified | [Run 46788027518](https://github.com/michels-lab/granada/actions/runs/46788027518) 4/4 green at `918f11a` |
-| 12 | Master progress tracker updated with evidence | 1 | Pending | `michels-lab/Michel-Software-Standards` |
+| 11 | Exact-head CI on Windows/Linux, Python 3.12/3.14 | 1 | Verified | Runs 46788027518 and 46789758813, 4/4 green |
+| 12 | Master progress tracker updated with evidence | 1 | Pending | [Standards PR #118](https://github.com/michels-lab/Michel-Software-Standards/pull/118) open; merge pending |
 
 ## Verified behavior
 
@@ -53,9 +53,9 @@ verified acceptance milestones; code intent is not progress.
 
 ## Pending gates and blockers
 
-1. Update `michels-lab/Michel-Software-Standards` registry and master progress
-   board with this repository and its evidence, without merging governed work.
-2. Confirm the metadata-only follow-up commit keeps the same CI matrix green.
+1. Review and merge `michels-lab/Michel-Software-Standards` PR #118 after its
+   governance checks pass; no merge has been performed.
+2. Independent integration and rendered-UI/runtime acceptance by the owner.
 3. Independent integration, rendered-UI/operator acceptance and explicit owner
    authorization remain outside this block.
 
