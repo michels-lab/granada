@@ -30,26 +30,28 @@ Implemented and documented in `tools/granada_engine/{store,queue,ledger,control,
 `MICHELS_LAB_PROJECT.md`, this log and `docs/PROJECT_PROGRESS.md`.
 
 ### Validation
-Offline suite and compile green locally. Exact-head GitHub CI for the final
-commit is pending at the time of this entry; see the progress file for the
-verified status.
+Offline suite and compile green locally. Exact-head GitHub CI run 46788027518
+at `918f11ae8f7e86adc1eb35ce762b23d8dbf86f3c` passed all 4 jobs
+(windows-latest/ubuntu-latest x Python 3.12/3.14), including the read-only
+ledger/progress metadata smoke.
 
 ### Pending
-Push final commit, confirm exact-head Windows/Linux CI on Python 3.12/3.14,
-update the master project progress board, then independent integration and
-rendered-UI/owner acceptance. No merge or release.
+Update the master project progress board, confirm the metadata-only follow-up
+commit keeps CI green, then independent integration and rendered-UI/owner
+acceptance. No merge or release.
 
 ### Current status
-Code and local regression complete; CI and master tracker sync pending;
+Code, local regression and exact-head CI complete; master tracker sync pending;
 production and release holds active.
 
 ### Global project progress - mandatory per Granada
 - Finite scoped goal: production-readiness block of the standalone engine.
-- Estimated overall completion before -> after: 58% -> 83% (10/12).
-- Verified / total acceptance milestones: 10 / 12.
-- Source SHA, exact-head CI, merged, release, device/owner acceptance: final
-  SHA and CI pending; not merged; not released; owner acceptance pending.
-- Next missing milestones and blocker: exact-head CI and master tracker sync.
+- Estimated overall completion before -> after: 58% -> 92% (11/12).
+- Verified / total acceptance milestones: 11 / 12.
+- Source SHA, exact-head CI, merged, release, device/owner acceptance:
+  `918f11ae8f7e86adc1eb35ce762b23d8dbf86f3c`, run 46788027518 4/4 success;
+  not merged; not released; owner acceptance pending.
+- Next missing milestones and blocker: master tracker sync.
 - Child `docs/PROJECT_PROGRESS.md` + manifest updated: yes.
 - Main `reports/PROJECT_PROGRESS.md` + JSON commit SHA: `MASTER_SYNC_BLOCKED`
   pending push of the standards synchronization branch.

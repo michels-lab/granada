@@ -8,19 +8,21 @@
   "pull_request": 1,
   "pull_request_state": "draft_unmerged",
   "scope": "Production-readiness block for the standalone Granada engine: CI, persistent multi-repository coordination, dependencies and duplicate prevention, worker/host leases, safe dashboard controls and recovery, tests and documentation. No merge, release, deployment or self-development.",
-  "progress_percent": 83,
-  "verified_milestones": 10,
+  "progress_percent": 92,
+  "verified_milestones": 11,
   "total_milestones": 12,
-  "current_phase": "Code, docs and local regression complete; exact-head CI verification and master tracker sync in progress.",
+  "current_phase": "Code, docs, local regression and exact-head CI complete; master tracker sync in progress.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": null,
+  "source_sha": "918f11ae8f7e86adc1eb35ce762b23d8dbf86f3c",
   "exact_head_ci": {
-    "status": "pending",
+    "status": "success",
     "workflow": "granada-ci",
     "matrix": ["windows-latest/py3.12", "windows-latest/py3.14", "ubuntu-latest/py3.12", "ubuntu-latest/py3.14"],
-    "run_url": null
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/46788027518",
+    "successful_jobs": 4,
+    "total_jobs": 4
   },
   "milestones": [
     {"id": 1, "name": "Baseline offline suite green", "verified": true, "evidence": "147 tests before block"},
@@ -33,7 +35,7 @@
     {"id": 8, "name": "Ledger/queue bridge and CLI", "verified": true, "evidence": "promote/sync + CLI round trip"},
     {"id": 9, "name": "Offline CI hardening and metadata smoke", "verified": true, "evidence": ".github/workflows/granada-ci.yml"},
     {"id": 10, "name": "Full standalone offline suite green", "verified": true, "evidence": "169 tests OK locally"},
-    {"id": 11, "name": "Exact-head CI Windows/Linux Python 3.12/3.14", "verified": false, "evidence": "final push pending"},
+    {"id": 11, "name": "Exact-head CI Windows/Linux Python 3.12/3.14", "verified": true, "evidence": "run 46788027518 4/4 success at 918f11a"},
     {"id": 12, "name": "Master progress tracker updated with evidence", "verified": false, "evidence": "standards branch pending"}
   ],
   "tests": {
