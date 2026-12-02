@@ -28,3 +28,16 @@ class ProductionHoldTests(unittest.TestCase):
             with self.subTest(command=command), patch.object(cli, "cmd_" + command, return_value=0) as read:
                 self.assertEqual(cli.main([command]), 0)
                 read.assert_called_once()
+
+    def test_held_repositories_never_reach_provider(self):
+        from granada_engine.engine import Engine
+        from granada_engine.product_policy import blocked_reason
+        for repo in ("michels-lab/granada", "MICHELS-LAB/GRANADA",
+                     "realmichelduarte/LouderMe", "michels-lab/LouderMe-Releases"):
+            item = {"id": "held", "repository": repo, "state": "pending"}
+            outcome, reason = Engine.dispatch(object(), item, {"items": [item]})
+            self.assertEqual(outcome, "blocked")
+            self.assertEqual(item["state"], "blocked")
+            self.assertEqual(reason, blocked_reason(repo))
+        self.assertIsNone(blocked_reason("michels-lab/FoamLens"))
+        self.assertIsNone(blocked_reason("michels-lab/MichelsLife"))
