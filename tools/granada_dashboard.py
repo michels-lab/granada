@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Read-only, loopback-only Granada dashboard. No provider calls or state mutations."""
+"""Loopback-only Granada dashboard.
+
+Journal reads stay read-only. The only mutation is a validated, non-destructive
+pause/resume request written to the engine control inbox; the dashboard never
+starts, stops, repairs or publishes anything itself.
+"""
 from __future__ import annotations
 
 import argparse
@@ -17,6 +22,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from granada_engine import control as control_module
+from granada_engine import ledger as ledger_module
 from granada_engine import resources
 from granada_engine.util import pid_alive, redact
 
@@ -133,6 +140,81 @@ def recent_events(state, root, limit=60):
     return result
 
 
+def ledger_summary(state, root):
+    try:
+        doc = read_json(safe_inside(state / "ledger.json", root))
+    except (OSError, ValueError, TypeError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    try:
+        summary = ledger_module.summary(doc)
+    except (KeyError, TypeError, ValueError):
+        return None
+    counts = summary.get("counts") or {}
+    return {
+        "counts": {key: int(counts.get(key, 0)) for key in ledger_module.STATES},
+        "total": summary.get("total", 0),
+        "ready": summary.get("ready", 0),
+        "waiting": summary.get("waiting", 0),
+        "repositories": summary.get("repositories", []),
+        "workers": summary.get("workers", 0),
+        "active_workers": summary.get("active_workers", 0),
+        "active_leases": summary.get("active_leases", 0),
+    }
+
+
+def control_status(state, root):
+    try:
+        return control_module.status(state, {"state_dir": str(state)})
+    except (OSError, ValueError, TypeError):
+        return {"pending": 0, "recent": [], "actions": list(control_module.ACTIONS)}
+
+
+def recovery_hints(state, root, status, tasks, sessions):
+    """Read-only operator guidance; never repairs or restarts automatically."""
+    hints = []
+    recorded = status.get("recorded_mode")
+    if recorded in ("running", "paused") and not status.get("alive"):
+        hints.append({
+            "kind": "engine_interrupted",
+            "id": recorded,
+            "detail": "El estado dice running/paused pero el proceso no está vivo.",
+            "action": "Revisa la sesión y usa el CLI para recuperar; el dashboard no relanza.",
+        })
+    for session in sessions:
+        if session.get("state") == "running" and not session.get("alive"):
+            hints.append({
+                "kind": "orphan_session",
+                "id": session.get("id"),
+                "detail": f"Sesión {session.get('task_id')} sin proceso verificable.",
+                "action": "Confirma identidad y worktree antes de reanudar.",
+            })
+    for row in tasks:
+        if row.get("recorded_state") == "running" and row.get("state") in ("interrupted", "unconfirmed"):
+            hints.append({
+                "kind": "unconfirmed_task",
+                "id": row.get("id"),
+                "detail": row.get("last_reason") or "Trabajo en ejecución sin evidencia de proceso vivo.",
+                "action": "Verifica el worktree y el journal antes de reintentar.",
+            })
+    lock = state / "engine.lock"
+    if lock.is_file():
+        try:
+            owner = read_json(safe_inside(lock, root), {}) or {}
+        except (OSError, ValueError, TypeError):
+            owner = {}
+        pid = owner.get("pid") if isinstance(owner, dict) else None
+        if not (isinstance(pid, int) and pid_alive(pid)):
+            hints.append({
+                "kind": "stale_engine_lock",
+                "id": str(pid),
+                "detail": "Lock del motor sin proceso propietario vivo.",
+                "action": "El siguiente arranque verificado puede reclamarlo; no borres a mano.",
+            })
+    return hints[:20]
+
+
 def snapshot(orca, key=None):
     root = Path(orca).resolve()
     found = discover(root)
@@ -217,10 +299,16 @@ def snapshot(orca, key=None):
         session["observed_state"] = ("interrupted" if not session["alive"] else
                                      "unconfirmed" if not status["alive"] or status["recorded_mode"] != "running" else "running")
     status["counters"] = select_fields(engine.get("counters") or {}, ("dispatched", "completed", "rotations", "recovered"))
+    control = control_status(state, root)
     result.update(engine=status, counts=counts, recorded_counts=recorded_counts, tasks=queue_rows, active=active,
                   history=history, events=recent_events(state, root),
                   max_developers=(raw.get("engine") or {}).get("max_developers"),
-                  publication=(raw.get("github") or {}).get("publish", "off"))
+                  publication=(raw.get("github") or {}).get("publish", "off"),
+                  control={"pending": control.get("pending", 0),
+                           "actions": control.get("actions", list(control_module.ACTIONS)),
+                           "recent": control.get("recent", [])},
+                  recovery=recovery_hints(state, root, status, queue_rows, session_rows),
+                  ledger=ledger_summary(state, root))
     return result
 
 
@@ -400,7 +488,47 @@ def handler_factory(orca, token, port):
                 return self.reply(503, "application/json", b'{"error":"Journal unavailable or changing; retry shortly."}')
 
         def do_POST(self):
-            return self.reply(405, "text/plain", b"Read only")
+            if self.headers.get("Host") != f"127.0.0.1:{port}":
+                return self.reply(403, "text/plain", b"Forbidden")
+            origin = self.headers.get("Origin")
+            if origin and origin != f"http://127.0.0.1:{port}":
+                return self.reply(403, "text/plain", b"Forbidden origin")
+            uri = urlsplit(self.path)
+            if uri.path != f"/{token}/api/control":
+                return self.reply(404, "text/plain", b"Not found")
+            if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+                return self.reply(415, "text/plain", b"application/json required")
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return self.reply(400, "text/plain", b"Invalid length")
+            if length <= 0 or length > 4096:
+                return self.reply(413, "text/plain", b"Request too large")
+            now = time.monotonic()
+            if now - last_request.get("control", float("-inf")) < 1.5:
+                return self.reply(429, "application/json", b'{"error":"Control rate limited."}')
+            last_request["control"] = now
+            try:
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict):
+                    raise ValueError("body must be an object")
+                action = body.get("action")
+                campaign = body.get("campaign")
+                found = discover(orca)
+                if campaign is None:
+                    campaigns = list(found)
+                    campaign = campaigns[0] if campaigns else None
+                if campaign not in found:
+                    raise ValueError("unknown campaign")
+                entry = control_module.request_action(
+                    orca, {"state_dir": str(found[campaign][1])},
+                    action=action, actor="dashboard", campaign=campaign,
+                )
+                return self.reply(202, "application/json; charset=utf-8",
+                                  json.dumps({"requested": entry}).encode("utf-8"))
+            except (OSError, ValueError, TypeError, KeyError) as error:
+                return self.reply(400, "application/json",
+                                  json.dumps({"error": str(error)[:200]}).encode("utf-8"))
     return Handler
 
 
@@ -420,8 +548,8 @@ def main():
         with dashboard_lock(root):
             with BoundedHTTPServer(("127.0.0.1", args.port), handler_factory(root, token, args.port)) as server:
                 url = f"http://127.0.0.1:{args.port}/{token}/"
-                print(f"Granada Dashboard (SAFE MODE): {url}", flush=True)
-                print("Open the URL manually. No automatic browser or worker launch.", flush=True)
+                print(f"Granada Dashboard (SAFE MODE + control): {url}", flush=True)
+                print("Read-only journals; pause/resume requests only. No worker launch.", flush=True)
                 print("Ctrl+C stops dashboard only.", flush=True)
                 server.serve_forever()
     except KeyboardInterrupt:

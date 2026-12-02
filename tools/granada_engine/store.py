@@ -5,9 +5,31 @@ from __future__ import annotations
 import json
 import os
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from .util import iso, pid_alive
+
+
+@contextmanager
+def file_lock(path: Path):
+    """Cross-process exclusive lock held by the OS file handle.
+
+    The lock is released automatically when the process dies, so a crashed
+    coordinator never leaves a permanent lock behind.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as handle:
+        handle.seek(0)
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
 
 
 def load_json(path: Path, default):

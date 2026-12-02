@@ -24,6 +24,16 @@ no single Windows workstation is assumed to be always available.
   tools and local Orca state. It does not download models, bind ports, start
   workers or publish claims. No public Ollama exposure.
 
+## Durable leases
+
+The local ledger now implements machine coordination without launching work:
+register each execution host/worker, lease a dependency-ready task, heartbeat
+or renew the lease, and reap expired leases. Host exclusivity and worker
+capacity are enforced before a lease is granted, and a live lease cannot be
+stolen. See [LEDGER.md](LEDGER.md) for the commands. The shared master claim
+ledger remains the authority for tracked work, so a local lease is coordination
+evidence, never release permission.
+
 ## Preflight
 
 From an independent Granada checkout, run:

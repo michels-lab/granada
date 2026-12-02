@@ -10,11 +10,31 @@ Requires Python 3.10+, Git and optionally Node.js. Open the local monitor:
 ```powershell
 python -B tools/granada_dashboard.py
 ```
-Read [migration notes](docs/MIGRATION.md), [dashboard guide](docs/GRANADA_DASHBOARD.md), and [roadmap](docs/ROADMAP.md).
+Read [migration notes](docs/MIGRATION.md), [dashboard guide](docs/GRANADA_DASHBOARD.md), [multi-repository ledger](docs/LEDGER.md), and [roadmap](docs/ROADMAP.md).
+
+## Multi-repository coordination
+
+The persistent ledger adds cross-repository tasks, explicit dependencies, priority ordering, semantic duplicate prevention and time-bounded worker/host leases. These commands are local and never launch a provider or publish a release:
+
+```powershell
+python -B tools/granada.py ledger add --id task-1 --title "Fix parser" --repository owner/app --priority P1
+python -B tools/granada.py ledger add --id task-2 --title "Verify parser" --repository owner/app --depends-on task-1
+python -B tools/granada.py ledger worker-register --worker elitebook-1 --host elitebook
+python -B tools/granada.py ledger ready
+python -B tools/granada.py ledger lease --id task-1 --worker elitebook-1 --ttl 900
+python -B tools/granada.py ledger promote --limit 5
+python -B tools/granada.py ledger sync
+```
+
+`ledger promote` only mirrors ready tasks into the durable engine queue; it does not dispatch work. The dashboard can submit an authenticated, rate-limited pause/resume request to the engine control inbox and shows read-only recovery guidance. It still cannot start, stop, repair or publish anything itself.
 
 Run tests:
 ```powershell
 python -B -m unittest discover -s tools -p "test_granada*.py" -v
 ```
 
-Existing operational evidence originates in the former standards repository; it is not fresh QA of this standalone checkout. No automatic release or production cutover. The standalone engine must not claim master-governed work until the authority bridge is implemented and verified. Dashboard development is a first-class project; self-development must target a separate worktree, never the active engine or dashboard.
+Existing operational evidence originates in the former standards repository; it is not fresh QA of this standalone checkout. No automatic release or production cutover. The standalone engine must not claim master-governed work until the authority bridge is implemented and verified. Dashboard development is a first-class project.
+
+## Development hold (owner decision 2026-12-01)
+
+Granada Engine is a product under development, not a production worker. Develop it through GitHub, Orca and Operación Granada. Do not use Granada Engine to develop itself or other real applications before final acceptance. Live CLI entrypoints, including the previous recovery campaign, remain held. Read-only status, queue and report remain available. Offline CI uses synthetic fixtures and mocks, not operator machines. A final release requires exact-head GitHub checks, independent integration and runtime acceptance, and owner approval; no continuous experimental installations.

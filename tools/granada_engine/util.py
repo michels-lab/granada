@@ -47,7 +47,7 @@ def redact(text: str, limit: int = 8000) -> str:
 
 
 def pid_alive(pid: int | None) -> bool:
-    if not pid or pid <= 0:
+    if type(pid) is not int or not 0 < pid <= (0xFFFFFFFF if os.name == "nt" else 0x7FFFFFFF):
         return False
     if os.name == "nt":
         import ctypes
@@ -70,7 +70,7 @@ def pid_alive(pid: int | None) -> bool:
         return False
     except PermissionError:
         return True
-    except OSError:
+    except (OSError, OverflowError):
         return False
     return True
 

@@ -7,10 +7,12 @@
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,sans-serif}header{position:sticky;top:0;background:#111827f5;border-bottom:1px solid var(--line);z-index:2;padding:16px max(20px,calc((100vw - 1400px)/2));display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}h1,h2,h3,p{margin:0}h1{font-size:22px;letter-spacing:-.6px}h2{font-size:17px;margin:22px 0 12px}h3{font-size:15px}small,.muted{color:var(--muted)}main{max-width:1440px;margin:auto;padding:20px}.controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap}select,button{font:inherit;background:var(--card);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:8px 12px;max-width:100%}button{cursor:pointer}button:hover{border-color:var(--blue)}:focus-visible{outline:2px solid var(--blue)}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0;overflow-wrap:anywhere}.num{font-size:29px;font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:-1px}.pill{display:inline-block;border:1px solid currentColor;padding:2px 7px;border-radius:999px;font-size:12px}.running,.done,.finished{color:var(--green)}.pending,.blocked,.paused{color:var(--gold)}.failed,.interrupted,.terminated{color:var(--red)}.stopped,.cancelled,.not_started{color:var(--muted)}.row{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}.worker{min-height:185px}.worker h3{margin:8px 0}.bar{height:6px;background:#344052;border-radius:99px;overflow:hidden;margin-top:10px}.bar div{height:100%;background:var(--blue)}.tag{font:12px ui-monospace,monospace;color:var(--blue);display:block;margin-top:4px;overflow-wrap:anywhere}.scroll{overflow:auto}.table{width:100%;border-collapse:collapse;text-align:left;min-width:650px}.table th{color:var(--muted);font-size:12px;font-weight:600}.table th,.table td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}.table tr:last-child td{border:0}.events{max-height:420px;overflow:auto}.event{padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.event:last-child{border:0}.event time{font-size:12px;color:var(--muted)}.event strong{color:var(--blue);margin-left:10px}.notice{padding:10px 14px;background:var(--card);border:1px solid var(--line);border-radius:8px;margin:12px 0;color:var(--muted)}.notice.error{color:var(--red)}.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}footer{padding:20px 0;color:var(--muted);font-size:12px}#live{color:var(--green)}@media(max-width:850px){.two{grid-template-columns:1fr}header{position:static}.grid{grid-template-columns:repeat(auto-fit,minmax(145px,1fr))}}
 dialog{width:min(1050px,94vw);max-height:86vh;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:20px}dialog::backdrop{background:#0009}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 ui-monospace,monospace;background:var(--bg);padding:12px;border-radius:7px;max-height:50vh;overflow:auto}.diff-add{color:var(--green)}.diff-del{color:var(--red)}.diff-header{color:var(--blue)}button:disabled{opacity:.5;cursor:default}
 </style></head>
-<body><header><div><h1>GRANADA <span style="color:var(--blue);font-weight:400">/ Centro de operaciones</span></h1><small>Michel’s Lab · Modo seguro · Solo lectura</small></div><div class="controls"><label for="campaign">Campaña</label><select id="campaign" aria-label="Seleccionar campaña"></select><button id="refresh">Actualizar</button><button id="pause" aria-pressed="false">Pausar monitor</button></div></header>
+<body><header><div><h1>GRANADA <span style="color:var(--blue);font-weight:400">/ Centro de operaciones</span></h1><small>Michel’s Lab · Registros de solo lectura · Control pause/resume seguro</small></div><div class="controls"><label for="campaign">Campaña</label><select id="campaign" aria-label="Seleccionar campaña"></select><button id="refresh">Actualizar</button><button id="pause" aria-pressed="false">Pausar monitor</button><button id="engine-pause">Pausar motor</button><button id="engine-resume">Reanudar motor</button></div></header>
 <main><div class="row"><div><span id="live">● Conectando</span> <span id="updated" class="muted"></span></div><span id="host" class="muted"></span></div>
 <div class="notice" id="notice" role="status">Buscando campañas locales...</div>
+<div class="notice" id="control-notice" role="status">Control del motor: sin solicitudes pendientes.</div>
 <div class="grid" id="metrics"></div>
+<h2>Recuperación y salud</h2><div class="grid" id="recovery"></div>
 <h2>Laboratorio · Ollama</h2><div class="card"><div class="row"><div id="lab-status" class="muted">Consulta bajo demanda; no genera inferencias.</div><button id="lab-refresh">Consultar laboratorio</button></div><div id="lab-models" class="grid" style="margin-top:10px"></div></div>
 <h2>Trabajadores y sesiones pendientes de recuperación</h2><div id="workers" class="grid"></div>
 <h2>Cola de tareas</h2><div class="card scroll" style="padding:0"><table class="table"><thead><tr><th>Aplicación / tarea</th><th>Estado</th><th>Modelo</th><th>Intentos</th><th>Archivos autorizados / resultado</th></tr></thead><tbody id="tasks"></tbody></table></div>
@@ -36,7 +38,13 @@ function render(d){
  for(const c of d.campaigns){const op=add($('campaign'),'option',c.name);op.value=c.id}
  selected=d.selected; if(selected)$('campaign').value=selected;
  $('updated').textContent=' · '+time(d.at);$('host').textContent='Coordinador: '+d.host;
- $('metrics').replaceChildren();$('workers').replaceChildren();$('tasks').replaceChildren();$('events').replaceChildren();$('history').replaceChildren();
+ $('metrics').replaceChildren();$('workers').replaceChildren();$('tasks').replaceChildren();$('events').replaceChildren();$('history').replaceChildren();$('recovery').replaceChildren();
+ const recovery=d.recovery||[],ctl=d.control||{};
+ if(recovery.length){for(const h of recovery){const card=add($('recovery'),'article',null,'card');add(card,'strong',h.kind||'aviso');add(card,'div',h.id||'','tag');add(card,'div',h.detail||'','muted');add(card,'small',h.action||'')}}
+ else add($('recovery'),'div','Sin incidencias de recuperación detectadas.','card muted');
+ $('control-notice').textContent='Control del motor: '+(ctl.pending?ctl.pending+' solicitud(es) pendiente(s)':'sin solicitudes pendientes')+' · acciones permitidas: '+((ctl.actions||[]).join(', ')||'ninguna');
+ $('engine-pause').disabled=!d.engine||!(ctl.actions||[]).includes('pause');
+ $('engine-resume').disabled=!d.engine||!(ctl.actions||[]).includes('resume');
  if(!d.engine){$('notice').textContent='No se detectó una campaña con registros. Inicia Granada desde su comando habitual.';return}
  const e=d.engine,c=d.counts||{},m=d.ram||{};
  $('notice').textContent=label(e.mode)+' · '+(e.alive?'Proceso activo':'Proceso no activo')+' · '+(e.last_reason||'Sin motivo registrado')+' · GitHub: '+d.publication;
@@ -66,6 +74,18 @@ async function refresh(force=false){
  }catch(e){if(current!==epoch)return;failures++;if(failures>=3){paused=true;$('pause').textContent='Reanudar monitor';$('pause').setAttribute('aria-pressed','true')}$('live').textContent=paused?'● Actualización detenida por seguridad':'● Datos no actualizados';$('live').style.color='var(--red)';$('notice').textContent='No se pudo leer el registro. Se conserva la última lectura, si existe. Actualiza para reintentar.';$('notice').classList.add('error')}
  finally{busy=false}
 }
+async function requestControl(action){
+ const buttons=[$('engine-pause'),$('engine-resume')];buttons.forEach(b=>b.disabled=true);
+ try{const res=await fetch('api/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,campaign:selected}),signal:AbortSignal.timeout(10000)});
+ const data=await res.json().catch(()=>({}));
+ if(!res.ok)throw Error(data.error||('HTTP '+res.status));
+ $('control-notice').textContent='Solicitud '+action+' registrada para el motor; se aplicará en el próximo ciclo.';
+ $('control-notice').classList.remove('error');await refresh(true);
+ }catch(err){$('control-notice').textContent='No se pudo registrar el control: '+err.message;$('control-notice').classList.add('error')}
+ finally{buttons.forEach(b=>b.disabled=false)}
+}
+$('engine-pause').addEventListener('click',()=>requestControl('pause'));
+$('engine-resume').addEventListener('click',()=>requestControl('resume'));
 $('campaign').addEventListener('change',()=>{selected=$('campaign').value;epoch++;refresh(true)});
 $('refresh').addEventListener('click',()=>{refresh(true)});
 $('pause').addEventListener('click',()=>{paused=!paused;$('pause').textContent=paused?'Reanudar monitor':'Pausar monitor';$('pause').setAttribute('aria-pressed',String(paused));if(!paused)refresh(true);else{$('live').textContent='● Monitor pausado';$('live').style.color='var(--gold)'}});
