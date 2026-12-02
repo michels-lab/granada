@@ -13,10 +13,11 @@ class RecoveryTests(TestCase):
     def setUp(self):
         self.tmp = TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name) / "checkout"
+        base = Path(self.tmp.name).resolve(strict=True)
+        self.root = base / "checkout"
         (self.root / ".michelslab").mkdir(parents=True)
         (self.root / ".michelslab" / "standalone-granada.json").write_text("{}")
-        self.campaign = Path(self.tmp.name) / "campaign"
+        self.campaign = base / "campaign"
         self.campaign.mkdir()
         self.cfg = {
             "state_dir": str(self.campaign / "state"),
@@ -256,7 +257,7 @@ class RecoveryTests(TestCase):
         target = "desktop/src/FoamLensDesktop/frontend/v34-hd-photo-annotations.js"
         self.cfg["repositories"] = {repository: str(self.campaign / "source")}
         self.cfg["engine"]["max_local_models"] = 1
-        self.cfg["ram"] = {"reserved_mb": 1536, "max_committed_mb": 8192}
+        self.cfg["engine"]["ram"] = {"reserved_mb": 1536, "max_committed_mb": 8192}
         p = self.cfg["providers"][0]
         p.update(local=True, base_url="http://127.0.0.1:11434")
         p["models"][0].update(id="deepseek-coder:6.7b", local=True, ram_mb=6144)
@@ -274,3 +275,26 @@ class RecoveryTests(TestCase):
             p["base_url"] = "http://192.168.1.2:11434"
             with self.assertRaises(ValueError):
                 self.validate()
+
+    def test_state_and_job_paths_outside_campaign_refused(self):
+        state = self.cfg["state_dir"]
+        self.cfg["state_dir"] = str(self.root / "outside")
+        with self.assertRaisesRegex(ValueError, "unexpected state path"):
+            self.validate()
+        self.cfg["state_dir"] = state
+        self.cfg["worktree_root"] = str(self.root / "outside")
+        with self.assertRaisesRegex(ValueError, "unexpected worktree path"):
+            self.validate()
+
+    def test_lab_ram_config_survives_real_config_loader(self):
+        import json
+        from granada_engine import config
+        raw = dict(self.cfg)
+        raw["engine"] = dict(raw["engine"], ram={"reserved_mb": 1536, "max_committed_mb": 8192})
+        raw["providers"][0].update(command=["python"], cost_model="free", cooldown_seconds=60)
+        raw["providers"][0]["models"][0]["ram_mb"] = 6144
+        path = self.campaign / "config.json"
+        path.write_text(json.dumps(raw), encoding="utf-8")
+        cfg = config.load(self.root, path)
+        self.assertEqual(cfg["engine"]["ram"]["reserved_mb"], 1536)
+        self.assertEqual(cfg["engine"]["ram"]["max_committed_mb"], 8192)
