@@ -614,18 +614,12 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    # Only the narrowly validated, foreground recovery path is available.
-    # Operator approved isolated recovery after quiet Git/worktree/Node and
-    # remote-worker diagnostics. Normal unrestricted launches remain held.
-    if args.command == "start" and args.recovery_once:
-        from .recovery import run_once
-        try:
-            return run_once(args)
-        except (ValueError, OSError, RuntimeError, config_module.ConfigError) as error:
-            print(f"Granada recovery refused: {error}", file=sys.stderr)
-            return 1
-    if args.command in ("start", "resume", "probe", "enqueue", "stop", "pause"):
-        print("GRANADA INCIDENT HOLD: use the controlled recovery launcher only.", file=sys.stderr)
+    # Production cutover requires a separately reviewed final release.
+    # No CLI flag, environment override or recovery campaign bypasses this hold.
+    if args.command in ("start", "resume", "probe", "enqueue", "pause", "stop") or (
+            args.command == "report" and args.post):
+        print("GRANADA DEVELOPMENT HOLD: use GitHub/Orca to develop the application. "
+              "Production execution is disabled until final acceptance.", file=sys.stderr)
         return 1
     try:
         return int(args.func(args))
