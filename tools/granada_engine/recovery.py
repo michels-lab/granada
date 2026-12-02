@@ -109,6 +109,9 @@ def lab_address_is_local():
 
 
 def validate_candidate(root, cfg, campaign, args):
+    # Normalize existing ancestors first (Windows TEMP may use an 8.3 alias).
+    root = Path(root).resolve(strict=True)
+    campaign = Path(campaign).resolve(strict=True)
     if args.detach or not args.exit_when_idle or not (1 <= (args.max_ticks or 0) <= 360):
         raise ValueError("foreground, exit-when-idle and at most 360 ticks required")
     if not (root / ".michelslab" / "standalone-granada.json").is_file():
@@ -139,7 +142,8 @@ def validate_candidate(root, cfg, campaign, args):
         if (ceiling != 900 or not lab_address_is_local() or url not in LOCAL_URLS
                 or not model["local"] or model.get("ram_mb") != LOCAL_RAM_MB
                 or e.get("max_local_models") != 1
-                or cfg.get("ram", {}).get("reserved_mb", 0) < 1536):
+                or e.get("ram", {}).get("reserved_mb", 0) < 1536
+                or e.get("ram", {}).get("max_committed_mb", 0) < LOCAL_RAM_MB):
             raise ValueError("local lab recovery requires verified lab address and RAM reservation")
     elif url != LAB_URL or model["local"]:
         raise ValueError("remote lab endpoint required")
