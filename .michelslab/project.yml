@@ -1,7 +1,7 @@
 schema: michels-lab-project-v1
 name: Granada
 repository: michels-lab/granada
-role: platform
+role: library
 authority_repository: michels-lab/Michel-Software-Standards
 owner: Michel Duarte
 status: in_progress
