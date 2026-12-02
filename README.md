@@ -10,7 +10,23 @@ Requires Python 3.10+, Git and optionally Node.js. Open the local monitor:
 ```powershell
 python -B tools/granada_dashboard.py
 ```
-Read [migration notes](docs/MIGRATION.md), [dashboard guide](docs/GRANADA_DASHBOARD.md), and [roadmap](docs/ROADMAP.md).
+Read [migration notes](docs/MIGRATION.md), [dashboard guide](docs/GRANADA_DASHBOARD.md), [multi-repository ledger](docs/LEDGER.md), and [roadmap](docs/ROADMAP.md).
+
+## Multi-repository coordination
+
+The persistent ledger adds cross-repository tasks, explicit dependencies, priority ordering, semantic duplicate prevention and time-bounded worker/host leases. These commands are local and never launch a provider or publish a release:
+
+```powershell
+python -B tools/granada.py ledger add --id task-1 --title "Fix parser" --repository owner/app --priority P1
+python -B tools/granada.py ledger add --id task-2 --title "Verify parser" --repository owner/app --depends-on task-1
+python -B tools/granada.py ledger worker-register --worker elitebook-1 --host elitebook
+python -B tools/granada.py ledger ready
+python -B tools/granada.py ledger lease --id task-1 --worker elitebook-1 --ttl 900
+python -B tools/granada.py ledger promote --limit 5
+python -B tools/granada.py ledger sync
+```
+
+`ledger promote` only mirrors ready tasks into the durable engine queue; it does not dispatch work. The dashboard can submit an authenticated, rate-limited pause/resume request to the engine control inbox and shows read-only recovery guidance. It still cannot start, stop, repair or publish anything itself.
 
 Run tests:
 ```powershell

@@ -1,0 +1,690 @@
+"""Persistent multi-repository task ledger for Operación Granada.
+
+The ledger is the coordination source of truth that outlives a single machine
+or engine process. It stores:
+
+* repositories and cross-repository tasks with priorities;
+* explicit dependencies and cycle detection;
+* duplicate prevention by semantic fingerprint, not only by task id;
+* worker registration, host exclusivity and time-bounded leases;
+* an append-only coordination history.
+
+Every mutation is written atomically under a cross-process lock. The module is
+deterministic Python and never calls a provider, starts a worker or publishes
+anything.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import re
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from .config import REPO_RE, state_dir
+from .store import file_lock, load_json, save_json
+from .util import iso, parse_iso, utc_now
+
+VERSION = 1
+TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$")
+WORKER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,59}$")
+HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
+PRIORITY_ORDER = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
+STATES = ("pending", "leased", "done", "blocked", "failed", "cancelled")
+TERMINAL = ("done", "failed", "cancelled")
+DEPENDENCY_BLOCKING = ("failed", "cancelled", "blocked")
+DEFAULT_LEASE_SECONDS = 900
+MAX_HISTORY = 500
+
+
+class LedgerError(ValueError):
+    """Raised for an invalid or conflicting ledger mutation."""
+
+
+def path(root: Path, config: dict) -> Path:
+    return state_dir(root, config) / "ledger.json"
+
+
+def load(root: Path, config: dict) -> dict:
+    doc = load_json(path(root, config), _empty())
+    if not isinstance(doc, dict):
+        raise LedgerError(f"corrupt ledger at {path(root, config)}")
+    doc.setdefault("version", VERSION)
+    doc.setdefault("tasks", [])
+    doc.setdefault("workers", {})
+    doc.setdefault("history", [])
+    if not isinstance(doc["tasks"], list) or not isinstance(doc["workers"], dict):
+        raise LedgerError(f"corrupt ledger at {path(root, config)}")
+    return doc
+
+
+def save(root: Path, config: dict, doc: dict) -> None:
+    with file_lock(path(root, config).with_suffix(".lock")):
+        current = load(root, config)
+        known = {task.get("id") for task in doc.get("tasks", [])}
+        appended = [task for task in current.get("tasks", []) if task.get("id") not in known]
+        merged_workers = dict(current.get("workers", {}))
+        merged_workers.update(doc.get("workers", {}))
+        merged_history = []
+        seen = set()
+        for entry in current.get("history", []) + doc.get("history", []):
+            marker = json.dumps(entry, sort_keys=True, ensure_ascii=False)
+            if marker in seen:
+                continue
+            seen.add(marker)
+            merged_history.append(entry)
+        merged = {
+            **doc,
+            "tasks": doc.get("tasks", []) + appended,
+            "workers": merged_workers,
+            "history": merged_history[-MAX_HISTORY:],
+            "updated_at": iso(),
+        }
+        save_json(path(root, config), merged)
+        doc.clear()
+        doc.update(merged)
+
+
+def _empty() -> dict:
+    return {"version": VERSION, "tasks": [], "workers": {}, "history": [], "updated_at": None}
+
+
+def _record(doc: dict, event: str, **fields) -> None:
+    entry = {"at": iso(), "event": event}
+    entry.update(fields)
+    doc.setdefault("history", []).append(entry)
+    del doc["history"][:-MAX_HISTORY]
+
+
+def _now(now: datetime | None) -> datetime:
+    return now or utc_now()
+
+
+def _stamp(now: datetime | None) -> str:
+    return iso(_now(now))
+
+
+def _moment(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return parse_iso(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def fingerprint(repository: str, title: str, source: str | None = None) -> str:
+    """Repository plus normalized title define one unit of work.
+
+    ``source`` is intentionally excluded so a duplicate cannot bypass
+    prevention by arriving under another issue/action id.
+    """
+    normalized = re.sub(r"[^a-z0-9 ]+", "", (title or "").strip().lower())
+    normalized = re.sub(r"\s+", " ", normalized).strip()
+    material = f"{(repository or '').strip().lower()}|{normalized}"
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()[:24]
+
+
+def task(doc: dict, task_id: str) -> dict | None:
+    return next((row for row in doc.get("tasks", []) if row.get("id") == task_id), None)
+
+
+def workers(doc: dict) -> dict:
+    return doc.setdefault("workers", {})
+
+
+def _validate_task_id(task_id: str) -> None:
+    if not isinstance(task_id, str) or not TASK_ID_RE.fullmatch(task_id):
+        raise LedgerError("task id must be 1-120 safe identifier characters")
+    if ".." in task_id:
+        raise LedgerError("task id must not contain '..'")
+
+
+def _branch_fragment(task_id: str) -> str:
+    fragment = re.sub(r"[^A-Za-z0-9._-]+", "-", task_id).strip("-.")
+    return fragment[:60] or "task"
+
+
+def _validate_priority(priority: str) -> None:
+    if priority not in PRIORITY_ORDER:
+        raise LedgerError(f"priority must be one of {sorted(PRIORITY_ORDER)}")
+
+
+def _transitive_dependencies(doc: dict, task_id: str, seen: set[str] | None = None) -> set[str]:
+    seen = seen or set()
+    for row in doc.get("tasks", []):
+        if row.get("id") == task_id:
+            for dependency in row.get("depends_on", []) or []:
+                if dependency in seen:
+                    continue
+                seen.add(dependency)
+                seen |= _transitive_dependencies(doc, dependency, seen)
+    return seen
+
+
+def _check_cycle(doc: dict, task_id: str, depends_on: list[str]) -> None:
+    for dependency in depends_on:
+        if dependency == task_id or task_id in _transitive_dependencies(doc, dependency):
+            raise LedgerError(f"dependency cycle detected through {dependency}")
+
+
+def find_duplicate(doc: dict, *, repository: str, title: str,
+                   source: str | None = None) -> dict | None:
+    marker = fingerprint(repository, title, source)
+    return next(
+        (row for row in doc.get("tasks", [])
+         if row.get("state") not in TERMINAL and row.get("fingerprint") == marker),
+        None,
+    )
+
+
+def add_task(
+    doc: dict,
+    *,
+    task_id: str,
+    title: str,
+    repository: str,
+    priority: str = "P1",
+    brief: str | None = None,
+    source: str | None = None,
+    branch: str | None = None,
+    depends_on: list[str] | None = None,
+    max_attempts: int = 3,
+    allow_duplicate: bool = False,
+    now: datetime | None = None,
+) -> dict:
+    _validate_task_id(task_id)
+    _validate_priority(priority)
+    if not isinstance(repository, str) or not REPO_RE.fullmatch(repository):
+        raise LedgerError("repository must look like owner/name")
+    if not str(title or "").strip():
+        raise LedgerError("task title is required")
+    if task(doc, task_id) is not None:
+        raise LedgerError(f"task {task_id} already exists")
+    dependencies = [str(dep) for dep in (depends_on or []) if str(dep).strip()]
+    if task_id in dependencies:
+        raise LedgerError("a task cannot depend on itself")
+    if len(set(dependencies)) != len(dependencies):
+        raise LedgerError("duplicate dependency")
+    missing = [dep for dep in dependencies if task(doc, dep) is None]
+    if missing:
+        raise LedgerError("unknown dependency: " + ", ".join(missing))
+    _check_cycle(doc, task_id, dependencies)
+    marker = fingerprint(repository, title, source)
+    duplicate = find_duplicate(doc, repository=repository, title=title, source=source)
+    if duplicate is not None and not allow_duplicate:
+        raise LedgerError(
+            f"task {task_id} duplicates active task {duplicate['id']} "
+            f"(same repository/title)"
+        )
+    if not isinstance(max_attempts, int) or isinstance(max_attempts, bool) or max_attempts < 1:
+        raise LedgerError("max_attempts must be a positive integer")
+    stamp = _stamp(now)
+    row = {
+        "id": task_id,
+        "title": str(title).strip(),
+        "repository": repository,
+        "priority": priority,
+        "brief": brief or title,
+        "source": source,
+        "branch": branch,
+        "depends_on": dependencies,
+        "fingerprint": marker,
+        "duplicate_of": duplicate["id"] if duplicate else None,
+        "state": "pending",
+        "attempts": 0,
+        "max_attempts": max_attempts,
+        "lease": None,
+        "created_at": stamp,
+        "updated_at": stamp,
+        "last_reason": None,
+        "outcome": None,
+    }
+    doc.setdefault("tasks", []).append(row)
+    _record(doc, "task.added", task=task_id, repository=repository,
+            priority=priority, duplicate_of=row["duplicate_of"])
+    return row
+
+
+def order_key(row: dict) -> tuple:
+    return (
+        PRIORITY_ORDER.get(row.get("priority", "P3"), 9),
+        row.get("created_at", ""),
+        row.get("id", ""),
+    )
+
+
+def dependency_status(doc: dict, row: dict) -> tuple[str, list[str]]:
+    waiting: list[str] = []
+    blocking: list[str] = []
+    for dependency_id in row.get("depends_on", []) or []:
+        dependency = task(doc, dependency_id)
+        if dependency is None:
+            blocking.append(f"{dependency_id} is missing")
+            continue
+        state = dependency.get("state")
+        if state == "done":
+            continue
+        if state in DEPENDENCY_BLOCKING:
+            blocking.append(f"{dependency_id} is {state}")
+        else:
+            waiting.append(f"{dependency_id} is {state or 'pending'}")
+    if blocking:
+        return "blocked", blocking
+    if waiting:
+        return "waiting", waiting
+    return "ready", []
+
+
+def ready_tasks(doc: dict, *, repository: str | None = None,
+                limit: int | None = None) -> list[dict]:
+    rows = [
+        row for row in doc.get("tasks", [])
+        if row.get("state") == "pending"
+        and not row.get("queued")
+        and (repository is None or row.get("repository") == repository)
+        and dependency_status(doc, row)[0] == "ready"
+    ]
+    rows.sort(key=order_key)
+    return rows[:limit] if limit else rows
+
+
+def list_tasks(doc: dict, *, state: str | None = None,
+               repository: str | None = None) -> list[dict]:
+    rows = [
+        row for row in doc.get("tasks", [])
+        if (state is None or row.get("state") == state)
+        and (repository is None or row.get("repository") == repository)
+    ]
+    rows.sort(key=order_key)
+    return rows
+
+
+def reconcile(doc: dict) -> list[str]:
+    """Block pending tasks whose dependencies can no longer complete."""
+    changed = []
+    for row in list(doc.get("tasks", [])):
+        if row.get("state") != "pending":
+            continue
+        status, details = dependency_status(doc, row)
+        if status == "blocked":
+            row["state"] = "blocked"
+            row["last_reason"] = "dependency cannot complete: " + "; ".join(details)
+            row["outcome"] = "dependency_failed"
+            row["updated_at"] = iso()
+            changed.append(row["id"])
+    if changed:
+        _record(doc, "dependencies.blocked", tasks=changed)
+    return changed
+
+
+def register_worker(
+    doc: dict,
+    *,
+    worker_id: str,
+    host: str,
+    node_id: str | None = None,
+    roles: list[str] | None = None,
+    capacity: int = 1,
+    now: datetime | None = None,
+) -> dict:
+    if not isinstance(worker_id, str) or not WORKER_ID_RE.fullmatch(worker_id):
+        raise LedgerError("worker id must be 1-60 safe identifier characters")
+    if not isinstance(host, str) or not HOST_RE.fullmatch(host):
+        raise LedgerError("host must be a short host name")
+    if not isinstance(capacity, int) or isinstance(capacity, bool) or not 1 <= capacity <= 8:
+        raise LedgerError("capacity must be an integer between 1 and 8")
+    registry = workers(doc)
+    existing = registry.get(worker_id)
+    stamp = _stamp(now)
+    if existing and existing.get("host") != host:
+        active = _worker_leases(doc, worker_id)
+        if active:
+            raise LedgerError(
+                f"worker {worker_id} still holds leases on {existing.get('host')}; release them first"
+            )
+    registry[worker_id] = {
+        "id": worker_id,
+        "host": host,
+        "node_id": node_id,
+        "roles": sorted({str(role) for role in (roles or []) if str(role).strip()}),
+        "capacity": capacity,
+        "state": "active",
+        "registered_at": (existing or {}).get("registered_at") or stamp,
+        "heartbeat_at": stamp,
+        "updated_at": stamp,
+    }
+    _record(doc, "worker.registered", worker=worker_id, host=host, capacity=capacity)
+    return registry[worker_id]
+
+
+def heartbeat_worker(doc: dict, *, worker_id: str, now: datetime | None = None) -> dict:
+    worker = workers(doc).get(worker_id)
+    if worker is None:
+        raise LedgerError(f"unknown worker {worker_id!r}")
+    stamp = _stamp(now)
+    worker["heartbeat_at"] = stamp
+    worker["updated_at"] = stamp
+    worker["state"] = "active"
+    _record(doc, "worker.heartbeat", worker=worker_id)
+    return worker
+
+
+def _worker_leases(doc: dict, worker_id: str) -> list[dict]:
+    return [
+        row for row in doc.get("tasks", [])
+        if row.get("state") == "leased"
+        and (row.get("lease") or {}).get("worker_id") == worker_id
+    ]
+
+
+def _expired(lease: dict, now: datetime) -> bool:
+    expires = _moment((lease or {}).get("expires_at"))
+    return expires is None or expires <= now
+
+
+def sweep_expired(doc: dict, *, now: datetime | None = None) -> list[str]:
+    """Return expired leases to the pending pool without stealing live work."""
+    moment = _now(now)
+    reclaimed = []
+    for row in doc.get("tasks", []):
+        lease = row.get("lease")
+        if not lease or not _expired(lease, moment):
+            continue
+        row["lease"] = None
+        if row.get("state") == "leased":
+            row["state"] = "pending"
+            row["last_reason"] = (
+                f"lease of worker {lease.get('worker_id')} expired at "
+                f"{lease.get('expires_at')}; reclaimed for safe retry"
+            )
+            row["updated_at"] = _stamp(now)
+        reclaimed.append(row["id"])
+    if reclaimed:
+        _record(doc, "leases.expired", tasks=reclaimed)
+    return reclaimed
+
+
+def lease_task(
+    doc: dict,
+    *,
+    task_id: str,
+    worker_id: str,
+    host: str | None = None,
+    ttl_seconds: int = DEFAULT_LEASE_SECONDS,
+    now: datetime | None = None,
+) -> dict:
+    moment = _now(now)
+    sweep_expired(doc, now=moment)
+    row = task(doc, task_id)
+    if row is None:
+        raise LedgerError(f"unknown task {task_id!r}")
+    worker = workers(doc).get(worker_id)
+    if worker is None:
+        raise LedgerError(f"register worker {worker_id!r} before leasing")
+    if host and host != worker.get("host"):
+        raise LedgerError("lease host does not match the registered worker host")
+    if worker.get("state") != "active":
+        raise LedgerError(f"worker {worker_id} is not active")
+    if not isinstance(ttl_seconds, int) or isinstance(ttl_seconds, bool) or not 60 <= ttl_seconds <= 86400:
+        raise LedgerError("lease ttl must be between 60 and 86400 seconds")
+    if row.get("state") != "pending":
+        raise LedgerError(f"task {task_id} is {row.get('state')}, not pending")
+    status, details = dependency_status(doc, row)
+    if status != "ready":
+        raise LedgerError(f"task {task_id} dependencies not ready: {'; '.join(details)}")
+    active = _worker_leases(doc, worker_id)
+    capacity = int(worker.get("capacity", 1))
+    if len(active) >= capacity:
+        raise LedgerError(f"worker {worker_id} already holds {len(active)}/{capacity} lease(s)")
+    host_owner = next(
+        (other for other in doc.get("tasks", [])
+         if other.get("state") == "leased"
+         and (other.get("lease") or {}).get("host") == worker.get("host")),
+        None,
+    )
+    if host_owner is not None:
+        raise LedgerError(
+            f"host {worker.get('host')} is already reserved by task {host_owner['id']}"
+        )
+    lease = {
+        "worker_id": worker_id,
+        "host": worker.get("host"),
+        "acquired_at": _stamp(now),
+        "heartbeat_at": _stamp(now),
+        "expires_at": iso(moment + timedelta(seconds=ttl_seconds)),
+    }
+    row["lease"] = lease
+    row["state"] = "leased"
+    row["updated_at"] = _stamp(now)
+    _record(doc, "task.leased", task=task_id, worker=worker_id,
+            host=worker.get("host"), expires_at=lease["expires_at"])
+    return row
+
+
+def renew_lease(
+    doc: dict,
+    *,
+    task_id: str,
+    worker_id: str,
+    ttl_seconds: int = DEFAULT_LEASE_SECONDS,
+    now: datetime | None = None,
+) -> dict:
+    moment = _now(now)
+    row = task(doc, task_id)
+    if row is None:
+        raise LedgerError(f"unknown task {task_id!r}")
+    lease = row.get("lease") or {}
+    if row.get("state") != "leased" or lease.get("worker_id") != worker_id:
+        raise LedgerError(f"task {task_id} is not leased by {worker_id}")
+    if _expired(lease, moment):
+        raise LedgerError("lease already expired; run the reaper before renewing")
+    if not isinstance(ttl_seconds, int) or isinstance(ttl_seconds, bool) or not 60 <= ttl_seconds <= 86400:
+        raise LedgerError("lease ttl must be between 60 and 86400 seconds")
+    lease["heartbeat_at"] = _stamp(now)
+    lease["expires_at"] = iso(moment + timedelta(seconds=ttl_seconds))
+    row["updated_at"] = _stamp(now)
+    heartbeat_worker(doc, worker_id=worker_id, now=moment)
+    _record(doc, "lease.renewed", task=task_id, worker=worker_id)
+    return row
+
+
+def release_lease(
+    doc: dict,
+    *,
+    task_id: str,
+    worker_id: str,
+    reason: str = "released by worker",
+    now: datetime | None = None,
+) -> dict:
+    row = task(doc, task_id)
+    if row is None:
+        raise LedgerError(f"unknown task {task_id!r}")
+    lease = row.get("lease") or {}
+    if row.get("state") != "leased" or lease.get("worker_id") != worker_id:
+        raise LedgerError(f"task {task_id} is not leased by {worker_id}")
+    row["lease"] = None
+    row["state"] = "pending"
+    row["last_reason"] = reason
+    row["updated_at"] = _stamp(now)
+    _record(doc, "lease.released", task=task_id, worker=worker_id, reason=reason)
+    return row
+
+
+def finish_task(
+    doc: dict,
+    *,
+    task_id: str,
+    state: str,
+    worker_id: str | None = None,
+    outcome: str | None = None,
+    note: str | None = None,
+    now: datetime | None = None,
+) -> dict:
+    if state not in ("done", "failed", "cancelled", "blocked"):
+        raise LedgerError("finish state must be done, failed, cancelled or blocked")
+    row = task(doc, task_id)
+    if row is None:
+        raise LedgerError(f"unknown task {task_id!r}")
+    lease = row.get("lease") or {}
+    if worker_id and lease.get("worker_id") and lease.get("worker_id") != worker_id:
+        raise LedgerError(f"task {task_id} is leased by {lease.get('worker_id')}, not {worker_id}")
+    if row.get("state") in TERMINAL and state != row.get("state"):
+        raise LedgerError(f"task {task_id} is already terminal ({row.get('state')})")
+    row["state"] = state
+    row["lease"] = None
+    row["outcome"] = outcome or state
+    row["last_reason"] = note
+    row["updated_at"] = _stamp(now)
+    _record(doc, "task.finished", task=task_id, state=state,
+            worker=worker_id or lease.get("worker_id"), outcome=row["outcome"])
+    if state in DEPENDENCY_BLOCKING:
+        blocked = _block_descendants(doc, task_id, state=state, note=note, now=now)
+        if blocked:
+            _record(doc, "dependents.blocked", dependency=task_id, tasks=blocked)
+    return row
+
+
+def _block_descendants(doc: dict, task_id: str, *, state: str, note: str | None,
+                       now: datetime | None) -> list[str]:
+    blocked: list[str] = []
+    frontier = [task_id]
+    while frontier:
+        parent = frontier.pop(0)
+        for dependent in doc.get("tasks", []):
+            if dependent.get("state") != "pending":
+                continue
+            if parent not in (dependent.get("depends_on") or []):
+                continue
+            dependent["state"] = "blocked"
+            dependent["last_reason"] = (
+                f"dependency chain from {task_id} ({state}): {note or ''}"
+            ).strip()
+            dependent["outcome"] = "dependency_failed"
+            dependent["updated_at"] = _stamp(now)
+            blocked.append(dependent["id"])
+            frontier.append(dependent["id"])
+    return blocked
+
+
+def summary(doc: dict) -> dict:
+    counts = {state: 0 for state in STATES}
+    for row in doc.get("tasks", []):
+        state = row.get("state", "pending")
+        counts[state] = counts.get(state, 0) + 1
+    ready = ready_tasks(doc)
+    waiting = [row for row in doc.get("tasks", [])
+               if row.get("state") == "pending" and dependency_status(doc, row)[0] == "waiting"]
+    repositories = sorted({row.get("repository") for row in doc.get("tasks", [])
+                           if row.get("repository")})
+    registry = workers(doc)
+    return {
+        "counts": counts,
+        "total": len(doc.get("tasks", [])),
+        "ready": len(ready),
+        "waiting": len(waiting),
+        "blocked_by_dependency": len([
+            row for row in doc.get("tasks", [])
+            if row.get("state") == "blocked" and (row.get("depends_on") or [])
+        ]),
+        "repositories": repositories,
+        "workers": len(registry),
+        "active_workers": sum(1 for worker in registry.values()
+                              if worker.get("state") == "active"),
+        "active_leases": sum(1 for row in doc.get("tasks", [])
+                             if row.get("state") == "leased"),
+        "duplicate_rejections": sum(1 for entry in doc.get("history", [])
+                                    if entry.get("event") == "task.duplicate_rejected"),
+    }
+
+
+def record_duplicate_rejection(doc: dict, *, task_id: str, duplicate_of: str) -> None:
+    _record(doc, "task.duplicate_rejected", task=task_id, duplicate_of=duplicate_of)
+
+
+def enqueue_ready(root: Path, config: dict, doc: dict, queue_doc: dict,
+                  *, limit: int = 10, branch_prefix: str = "granada") -> list[str]:
+    """Mirror ready ledger tasks into the engine queue without dispatching."""
+    from . import queue as queue_module
+
+    created: list[str] = []
+    for row in ready_tasks(doc, limit=limit):
+        existing = queue_module.get(queue_doc, row["id"])
+        if existing is not None:
+            row["queued"] = True
+            continue
+        try:
+            item = queue_module.make_item(
+                item_id=row["id"],
+                title=row["title"],
+                repository=row["repository"],
+                brief=row.get("brief") or row["title"],
+                source=row.get("source"),
+                branch=row.get("branch") or f"{branch_prefix}/{_branch_fragment(row['id'])}",
+                priority=row.get("priority", "P2"),
+                max_attempts=int(row.get("max_attempts", 3)),
+                depends_on=[dep for dep in row.get("depends_on", [])
+                            if queue_module.get(queue_doc, dep) is not None],
+            )
+            queue_module.add(queue_doc, item)
+        except queue_module.QueueError:
+            continue
+        row["queued"] = True
+        row["queued_at"] = iso()
+        row["updated_at"] = iso()
+        created.append(row["id"])
+    if created:
+        _record(doc, "queue.promoted", tasks=created)
+    return created
+
+
+def sync_from_queue(doc: dict, queue_doc: dict) -> list[str]:
+    """Reflect engine queue outcomes back into the ledger exactly once."""
+    from . import queue as queue_module
+
+    changed: list[str] = []
+    mapping = {"done": "done", "failed": "failed", "cancelled": "cancelled",
+               "blocked": "blocked", "running": "leased"}
+    for row in doc.get("tasks", []):
+        if not row.get("queued") and row.get("state") not in ("pending", "leased"):
+            continue
+        item = queue_module.get(queue_doc, row["id"])
+        if item is None:
+            continue
+        target = mapping.get(item.get("state"))
+        if target is None:
+            continue
+        if target == "leased":
+            if row.get("state") != "leased":
+                row["state"] = "leased"
+                row["lease"] = {
+                    "worker_id": "queue-coordinator",
+                    "host": "coordinator",
+                    "acquired_at": iso(),
+                    "heartbeat_at": iso(),
+                    "expires_at": iso(utc_now() + timedelta(seconds=DEFAULT_LEASE_SECONDS)),
+                }
+                row["updated_at"] = iso()
+                changed.append(row["id"])
+            continue
+        if row.get("state") == target:
+            continue
+        row["state"] = target
+        row["lease"] = None
+        row["queued"] = False
+        row["outcome"] = item.get("last_outcome") or target
+        row["last_reason"] = item.get("last_reason")
+        row["updated_at"] = iso()
+        changed.append(row["id"])
+        if target in DEPENDENCY_BLOCKING:
+            changed.extend(_block_descendants(
+                doc, row["id"], state=target, note=row.get("last_reason"), now=None))
+    if changed:
+        _record(doc, "queue.synchronized", tasks=sorted(set(changed)))
+    return sorted(set(changed))
+
+
+def snapshot(doc: dict) -> dict:
+    return copy.deepcopy(doc)

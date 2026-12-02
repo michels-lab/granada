@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 from . import config as config_module
+from . import control as control_module
 from . import dispatch as dispatch_module
 from . import progress
 from . import providers as providers_module
@@ -209,6 +210,7 @@ class Engine:
             raise EngineError(str(error)) from error
         try:
             recovered = self.recover_interrupted()
+            self.reconcile_queue_dependencies()
             state = self.state
             # A pause requested before the start is honoured, never overridden.
             if state.get("mode") not in ("running", "paused"):
@@ -230,6 +232,7 @@ class Engine:
             ticks = 0
             suspended = False
             while True:
+                self.apply_control()
                 state = self.state
                 mode = state.get("mode", "stopped")
                 if mode == "stopped":
@@ -327,9 +330,54 @@ class Engine:
         queue_module.save(self.root, self.config, queue_doc)
         return interrupted
 
+    def reconcile_queue_dependencies(self) -> list[str]:
+        queue_doc = queue_module.load(self.root, self.config)
+        changed = queue_module.reconcile_dependencies(queue_doc)
+        if changed:
+            queue_module.save(self.root, self.config, queue_doc)
+            self._record("queue.dependencies_blocked", tasks=changed)
+        return changed
+
+    # -- operator control -----------------------------------------------------
+    def apply_control(self) -> list[dict]:
+        """Consume validated pause/resume requests from the control inbox."""
+        try:
+            actions = control_module.drain(
+                self.root, self.config, consumer=f"engine:{os.getpid()}"
+            )
+        except (OSError, ValueError) as error:
+            self._record("control.error", detail=clip(redact(str(error), 400), 400))
+            return []
+        applied = []
+        for entry in actions:
+            action = entry.get("action")
+            if action not in control_module.ACTIONS:
+                continue
+            mode = "paused" if action == "pause" else "running"
+            state = self.state
+            previous = state.get("mode", "stopped")
+            state["mode"] = mode
+            state["last_reason"] = (
+                f"control request {action} by {entry.get('actor', 'unknown')} "
+                f"({entry.get('id')})"
+            )
+            save_state(self.root, self.config, state)
+            event = "engine.paused" if action == "pause" else "engine.resumed"
+            self._record(
+                event,
+                source="operator-control",
+                actor=entry.get("actor"),
+                control_id=entry.get("id"),
+                previous_mode=previous,
+            )
+            applied.append(entry)
+        return applied
+
     # -- tick ----------------------------------------------------------------
     def tick(self) -> dict:
-        """One deterministic iteration: poll, heartbeat, then dispatch."""
+        """One deterministic iteration: control, poll, heartbeat, then dispatch."""
+        self.apply_control()
+        self.reconcile_queue_dependencies()
         report = {"polled": 0, "dispatched": 0, "blocked": []}
         report["polled"] = self.poll()
         report.update(self.heartbeat())
@@ -878,6 +926,9 @@ class Engine:
             return note
         if attempts >= limit:
             queue_module.touch(item, state="failed", reason=reason, outcome=outcome)
+            dependents = queue_module.block_dependents(queue_doc, item["id"], reason)
+            if dependents:
+                self._record("queue.dependents_blocked", task=item["id"], tasks=dependents)
             self._close_claim(item, session, action="release", outcome=reason,
                               evidence="blocked", blockers=[reason])
         else:

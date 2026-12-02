@@ -20,6 +20,7 @@ from pathlib import Path
 from . import __version__
 from . import config as config_module
 from . import engine as engine_module
+from . import ledger as ledger_module
 from . import progress
 from . import providers as providers_module
 from . import queue as queue_module
@@ -383,6 +384,7 @@ def cmd_enqueue(args) -> int:
             tracked_task_id=args.tracked_task,
             verify_command=shlex.split(args.verify) if args.verify else None,
             max_attempts=args.max_attempts,
+            depends_on=args.depends_on,
         )
         if args.native_target:
             item["native_target"] = args.native_target
@@ -525,6 +527,152 @@ def redact_report(text: str) -> str:
     return redact(text, 6000)
 
 
+# -- multi-repository ledger ------------------------------------------------
+def _ledger_rows(rows: list[dict]) -> list[str]:
+    lines = []
+    for row in rows:
+        lease = row.get("lease") or {}
+        line = (
+            f"  [{row.get('state', '?'):9}] {row.get('priority', '?')} "
+            f"{row.get('id')} {row.get('repository')}"
+        )
+        if row.get("depends_on"):
+            line += " depends=" + ",".join(row["depends_on"])
+        if lease.get("worker_id"):
+            line += f" worker={lease.get('worker_id')} expires={lease.get('expires_at')}"
+        if row.get("last_reason"):
+            line += f" | {row.get('last_reason')}"
+        lines.append(line)
+    return lines
+
+
+def cmd_ledger(args) -> int:
+    root, config = _load(args)
+    doc = ledger_module.load(root, config)
+    action = args.ledger_action
+    queue_doc = None
+
+    if action == "add":
+        duplicate = ledger_module.find_duplicate(
+            doc, repository=args.repository, title=args.title, source=args.source)
+        if duplicate is not None and not args.allow_duplicate:
+            ledger_module.record_duplicate_rejection(
+                doc, task_id=args.id, duplicate_of=duplicate["id"])
+            ledger_module.save(root, config, doc)
+            raise CliError(
+                f"task {args.id} duplicates active task {duplicate['id']} "
+                "(same repository/title)")
+        row = ledger_module.add_task(
+            doc, task_id=args.id, title=args.title, repository=args.repository,
+            priority=args.priority, brief=args.brief, source=args.source,
+            branch=args.branch, depends_on=args.depends_on,
+            max_attempts=args.max_attempts, allow_duplicate=args.allow_duplicate)
+        ledger_module.save(root, config, doc)
+        _emit({"task": row}, "\n".join(_ledger_rows([row])), args.json)
+        return 0
+
+    if action == "list":
+        rows = ledger_module.list_tasks(
+            doc, state=args.state, repository=args.repository)
+        _emit({"tasks": rows, "summary": ledger_module.summary(doc)},
+              "\n".join([str(ledger_module.summary(doc))] + _ledger_rows(rows)),
+              args.json)
+        return 0
+
+    if action == "ready":
+        rows = ledger_module.ready_tasks(
+            doc, repository=args.repository, limit=args.limit)
+        _emit({"tasks": rows}, "\n".join(_ledger_rows(rows)) or "no ready tasks",
+              args.json)
+        return 0
+
+    if action == "show":
+        row = ledger_module.task(doc, args.id)
+        if row is None:
+            raise CliError(f"unknown task {args.id!r}")
+        _emit({"task": row}, "\n".join(_ledger_rows([row])), args.json)
+        return 0
+
+    if action == "summary":
+        summary = ledger_module.summary(doc)
+        _emit(summary, json.dumps(summary, indent=2), True)
+        return 0
+
+    if action == "worker-register":
+        worker = ledger_module.register_worker(
+            doc, worker_id=args.worker, host=args.host, node_id=args.node,
+            roles=args.role, capacity=args.capacity)
+        ledger_module.save(root, config, doc)
+        _emit({"worker": worker}, json.dumps(worker, indent=2), True)
+        return 0
+
+    if action == "worker-heartbeat":
+        worker = ledger_module.heartbeat_worker(doc, worker_id=args.worker)
+        ledger_module.save(root, config, doc)
+        _emit({"worker": worker}, json.dumps(worker, indent=2), True)
+        return 0
+
+    if action == "lease":
+        row = ledger_module.lease_task(
+            doc, task_id=args.id, worker_id=args.worker,
+            ttl_seconds=args.ttl)
+        ledger_module.save(root, config, doc)
+        _emit({"task": row}, "\n".join(_ledger_rows([row])), args.json)
+        return 0
+
+    if action == "renew":
+        row = ledger_module.renew_lease(
+            doc, task_id=args.id, worker_id=args.worker,
+            ttl_seconds=args.ttl)
+        ledger_module.save(root, config, doc)
+        _emit({"task": row}, "\n".join(_ledger_rows([row])), args.json)
+        return 0
+
+    if action == "release":
+        row = ledger_module.release_lease(
+            doc, task_id=args.id, worker_id=args.worker, reason=args.reason)
+        ledger_module.save(root, config, doc)
+        _emit({"task": row}, "\n".join(_ledger_rows([row])), args.json)
+        return 0
+
+    if action in ("finish", "complete", "fail", "cancel", "block"):
+        state = {"finish": args.state, "complete": "done", "fail": "failed",
+                 "cancel": "cancelled", "block": "blocked"}[action]
+        row = ledger_module.finish_task(
+            doc, task_id=args.id, state=state, worker_id=args.worker,
+            outcome=args.outcome, note=args.note)
+        ledger_module.save(root, config, doc)
+        _emit({"task": row}, "\n".join(_ledger_rows([row])), args.json)
+        return 0
+
+    if action == "reap":
+        reclaimed = ledger_module.sweep_expired(doc)
+        ledger_module.save(root, config, doc)
+        _emit({"reclaimed": reclaimed, "summary": ledger_module.summary(doc)},
+              f"reclaimed {len(reclaimed)} expired lease(s): {reclaimed}", args.json)
+        return 0
+
+    if action == "promote":
+        queue_doc = queue_module.load(root, config)
+        created = ledger_module.enqueue_ready(
+            root, config, doc, queue_doc, limit=args.limit)
+        queue_module.save(root, config, queue_doc)
+        ledger_module.save(root, config, doc)
+        _emit({"promoted": created, "counts": queue_module.counts(queue_doc)},
+              f"promoted {len(created)} ready task(s): {created}", args.json)
+        return 0
+
+    if action == "sync":
+        queue_doc = queue_module.load(root, config)
+        changed = ledger_module.sync_from_queue(doc, queue_doc)
+        ledger_module.save(root, config, doc)
+        _emit({"changed": changed, "summary": ledger_module.summary(doc)},
+              f"synchronized {len(changed)} task(s): {changed}", args.json)
+        return 0
+
+    raise CliError(f"unknown ledger action {action!r}")
+
+
 # -- parser ------------------------------------------------------------------
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -593,6 +741,8 @@ def build_parser() -> argparse.ArgumentParser:
     enqueue.add_argument("--native-extra-target", action="append", default=[], help="additional existing file for coordinated edit (maximum two)")
     enqueue.add_argument("--verify", help="verification command run in the worktree")
     enqueue.add_argument("--max-attempts", type=int, default=3)
+    enqueue.add_argument("--depends-on", action="append", default=[],
+                         help="queue item id that must finish first (repeatable)")
     enqueue.add_argument("--from-action-queue", type=int, metavar="N")
     enqueue.add_argument("--repository-filter")
     enqueue.add_argument("--branch-prefix", default="granada")
@@ -607,6 +757,96 @@ def build_parser() -> argparse.ArgumentParser:
     report.add_argument("--limit", type=int, default=25)
     report.add_argument("--post", action="store_true", help="publish to the tracking issue")
     report.set_defaults(func=cmd_report)
+
+    ledger = sub.add_parser(
+        "ledger", parents=[common],
+        help="persistent multi-repository tasks, dependencies and worker leases")
+    ledger_sub = ledger.add_subparsers(dest="ledger_action", required=True)
+
+    add = ledger_sub.add_parser("add", parents=[common], help="add a task")
+    add.add_argument("--id", required=True)
+    add.add_argument("--title", required=True)
+    add.add_argument("--repository", required=True)
+    add.add_argument("--priority", default="P1", choices=["P0", "P1", "P2", "P3"])
+    add.add_argument("--brief")
+    add.add_argument("--source")
+    add.add_argument("--branch")
+    add.add_argument("--depends-on", action="append", default=[])
+    add.add_argument("--max-attempts", type=int, default=3)
+    add.add_argument("--allow-duplicate", action="store_true")
+    add.set_defaults(func=cmd_ledger)
+
+    listing = ledger_sub.add_parser("list", parents=[common], help="list tasks")
+    listing.add_argument("--state")
+    listing.add_argument("--repository")
+    listing.set_defaults(func=cmd_ledger)
+
+    ready = ledger_sub.add_parser("ready", parents=[common], help="list dependency-ready tasks")
+    ready.add_argument("--repository")
+    ready.add_argument("--limit", type=int, default=50)
+    ready.set_defaults(func=cmd_ledger)
+
+    show = ledger_sub.add_parser("show", parents=[common], help="show one task")
+    show.add_argument("--id", required=True)
+    show.set_defaults(func=cmd_ledger)
+
+    summary = ledger_sub.add_parser("summary", parents=[common], help="coordination summary")
+    summary.set_defaults(func=cmd_ledger)
+
+    register = ledger_sub.add_parser("worker-register", parents=[common], help="register an execution worker")
+    register.add_argument("--worker", required=True)
+    register.add_argument("--host", required=True)
+    register.add_argument("--node")
+    register.add_argument("--role", action="append", default=[])
+    register.add_argument("--capacity", type=int, default=1)
+    register.set_defaults(func=cmd_ledger)
+
+    heartbeat = ledger_sub.add_parser("worker-heartbeat", parents=[common], help="refresh a worker heartbeat")
+    heartbeat.add_argument("--worker", required=True)
+    heartbeat.set_defaults(func=cmd_ledger)
+
+    lease = ledger_sub.add_parser("lease", parents=[common], help="lease a ready task to a worker")
+    lease.add_argument("--id", required=True)
+    lease.add_argument("--worker", required=True)
+    lease.add_argument("--ttl", type=int, default=ledger_module.DEFAULT_LEASE_SECONDS)
+    lease.set_defaults(func=cmd_ledger)
+
+    renew = ledger_sub.add_parser("renew", parents=[common], help="renew a worker lease")
+    renew.add_argument("--id", required=True)
+    renew.add_argument("--worker", required=True)
+    renew.add_argument("--ttl", type=int, default=ledger_module.DEFAULT_LEASE_SECONDS)
+    renew.set_defaults(func=cmd_ledger)
+
+    release = ledger_sub.add_parser("release", parents=[common], help="release a worker lease")
+    release.add_argument("--id", required=True)
+    release.add_argument("--worker", required=True)
+    release.add_argument("--reason", default="released by operator")
+    release.set_defaults(func=cmd_ledger)
+
+    for name, help_text in (("finish", "finish a task with an explicit state"),
+                            ("complete", "mark a task done"),
+                            ("fail", "mark a task failed"),
+                            ("cancel", "cancel a task"),
+                            ("block", "block a task")):
+        finish = ledger_sub.add_parser(name, parents=[common], help=help_text)
+        finish.add_argument("--id", required=True)
+        finish.add_argument("--worker")
+        finish.add_argument("--outcome")
+        finish.add_argument("--note")
+        if name == "finish":
+            finish.add_argument("--state", required=True,
+                                choices=["done", "failed", "cancelled", "blocked"])
+        finish.set_defaults(func=cmd_ledger)
+
+    reap = ledger_sub.add_parser("reap", parents=[common], help="reclaim expired leases")
+    reap.set_defaults(func=cmd_ledger)
+
+    promote = ledger_sub.add_parser("promote", parents=[common], help="mirror ready tasks to the engine queue")
+    promote.add_argument("--limit", type=int, default=10)
+    promote.set_defaults(func=cmd_ledger)
+
+    sync = ledger_sub.add_parser("sync", parents=[common], help="sync terminal queue outcomes into the ledger")
+    sync.set_defaults(func=cmd_ledger)
 
     return parser
 
@@ -623,7 +863,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     try:
         return int(args.func(args))
-    except (CliError, config_module.ConfigError, queue_module.QueueError, DispatchError) as error:
+    except (CliError, config_module.ConfigError, queue_module.QueueError,
+            ledger_module.LedgerError, DispatchError) as error:
         print(f"granada: {error}", file=sys.stderr)
         return 1
 

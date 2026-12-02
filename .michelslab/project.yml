@@ -1,0 +1,34 @@
+schema: michels-lab-project-v1
+name: Granada
+repository: michels-lab/granada
+role: platform
+authority_repository: michels-lab/Michel-Software-Standards
+owner: Michel Duarte
+status: in_progress
+production_hold: true
+release_hold: true
+finite_scope: >
+  Production-readiness program for the standalone Granada engine: offline CI,
+  persistent multi-repository coordination, dependencies and duplicate
+  prevention, worker/host leases, safe dashboard controls and recovery, tests
+  and owner-facing documentation. No merge, release, deployment or
+  self-development work is included.
+primary_documents:
+  project_brief: MICHELS_LAB_PROJECT.md
+  progress: docs/PROJECT_PROGRESS.md
+  log: docs/PROJECT_LOG.md
+  roadmap: docs/ROADMAP.md
+  ledger: docs/LEDGER.md
+  dashboard: docs/GRANADA_DASHBOARD.md
+coordination:
+  worktree_policy: extension branches only; no master or main force pushes
+  claim_authority: michels-lab/Michel-Software-Standards
+  ledger: .michelslab/granada-engine/ledger.json
+  control_inbox: .michelslab/granada-engine/control.json
+  engine_bridge: ledger promote/sync mirrors metadata only, never dispatches
+quality_gates:
+  offline_suite: python -B -m unittest discover -s tools -p "test_granada*.py"
+  compile: python -B -m compileall -q tools
+  ci: .github/workflows/granada-ci.yml
+previous_owner_decision: 2026-12-01 Granada development hold until final acceptance
+last_updated: 2026-12-01

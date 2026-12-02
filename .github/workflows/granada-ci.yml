@@ -6,6 +6,12 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: granada-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  PYTHONUTF8: '1'
+  PYTHONDONTWRITEBYTECODE: '1'
 jobs:
   offline-regression:
     strategy:
@@ -25,6 +31,10 @@ jobs:
           node-version: '22'
       - name: Compile Python
         run: python -m compileall -q tools
+      - name: Ledger and progress metadata smoke (read-only)
+        run: |
+          python -B tools/granada.py ledger summary
+          python -B -c "import json,pathlib; json.loads(pathlib.Path('.michelslab/project-progress.json').read_text(encoding='utf-8'))"
       - name: Offline regression suite
         run: python -B -m unittest discover -s tools -p "test_granada*.py" -v
       - name: Scientific photo contract self-test

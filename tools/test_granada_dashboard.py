@@ -1,11 +1,15 @@
 """Dashboard regression tests: no provider, network or real ledger mutation."""
+import http.client
 import json
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 import granada_dashboard as dashboard
+from granada_engine import control
 
 
 class DashboardTests(unittest.TestCase):
@@ -92,6 +96,78 @@ class DashboardTests(unittest.TestCase):
         events = dashboard.recent_events(self.state, self.root)
         self.assertLessEqual(len(events), 60)
         self.assertEqual(events[-1]["task"], "119")
+
+    def test_snapshot_exposes_recovery_and_safe_control_capabilities(self):
+        with patch.object(dashboard, "pid_alive", return_value=False):
+            doc = dashboard.snapshot(self.root)
+        kinds = {hint["kind"] for hint in doc["recovery"]}
+        self.assertIn("engine_interrupted", kinds)
+        self.assertIn("orphan_session", kinds)
+        self.assertEqual(doc["control"]["actions"], ["pause", "resume"])
+        self.assertEqual(doc["control"]["pending"], 0)
+
+
+class ControlEndpointTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.run = self.root / "real-candidates" / "real-test"
+        self.state = self.run / "state"
+        self.state.mkdir(parents=True)
+        (self.run / "config.json").write_text(json.dumps({"state_dir": str(self.state)}),
+                                              encoding="utf-8")
+        (self.state / "state.json").write_text(json.dumps({"mode": "running", "pid": 1}),
+                                               encoding="utf-8")
+        self.key = next(iter(dashboard.discover(self.root)))
+        import socket
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        self.port = probe.getsockname()[1]
+        probe.close()
+        self.token = "test-token"
+        self.server = dashboard.BoundedHTTPServer(
+            ("127.0.0.1", self.port), dashboard.handler_factory(self.root, self.token, self.port))
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def post(self, payload, content_type="application/json"):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        self.addCleanup(connection.close)
+        connection.request(
+            "POST", f"/{self.token}/api/control",
+            body=json.dumps(payload), headers={"Content-Type": content_type})
+        response = connection.getresponse()
+        return response.status, response.read()
+
+    def test_valid_control_writes_only_the_inbox(self):
+        status, body = self.post({"action": "pause", "campaign": self.key})
+        self.assertEqual(status, 202, body)
+        pending = control.peek(self.state, {"state_dir": str(self.state)})
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(pending[0]["action"], "pause")
+
+    def test_invalid_action_and_content_type_are_rejected(self):
+        status, _ = self.post({"action": "stop", "campaign": self.key})
+        self.assertEqual(status, 400)
+        status, _ = self.post({"action": "pause", "campaign": self.key},
+                              content_type="text/plain")
+        self.assertEqual(status, 415)
+        time.sleep(1.6)
+        status, _ = self.post({"action": "pause", "campaign": "../../outside"})
+        self.assertEqual(status, 400)
+        self.assertEqual(control.peek(self.state, {"state_dir": str(self.state)}), [])
+
+    def test_snapshot_endpoint_stays_readable(self):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        self.addCleanup(connection.close)
+        connection.request("GET", f"/{self.token}/api/snapshot")
+        response = connection.getresponse()
+        self.assertEqual(response.status, 200)
+        doc = json.loads(response.read())
+        self.assertEqual(doc["control"]["actions"], ["pause", "resume"])
 
 
 if __name__ == "__main__":
