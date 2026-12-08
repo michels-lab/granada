@@ -1,5 +1,14 @@
 # Granada - Project Audit Log
 
+## 2026-12-08 — GRANADA GRANDE: candidate convergence, P0 lifecycle, authority, supervisor, lease quarantine
+
+Prior stacked PR #2 merged by fast-forward into draft PR #1 at 7c17044, after exact CI 4/4 (https://github.com/michels-lab/granada/actions/runs/48153352404); main untouched. No claims by another worker on Granada. Global 33% -> 33% (4/12).
+- Lifecycle (045db10): OS guard, durable launch fence, crash reconciliation, no historical PID kill, no unverified completion or retry after failed claim closure.
+- Authority (d2b7c49): serialize clone operations, journal pre-commit/push, re-read exact claim before execution; unconfirmed worker exit retains reservation.
+- Supervisor (9586b9f): persistent one-intent cycle, quota-group hold across restart, correlated settlement and independent task continuation; safe synthetic rehearsal CLI.
+- Lease safety: expired ownership remains quarantined, case-insensitive repository admission across manual/queued work, dashboard API exposes quarantine count; stale token cannot release or regain authority on clock rollback.
+- CI d2b7c49 failed in all four jobs on one legacy cluster mock lacking the new transaction/claim-commit contract (270 tests in Linux; other tests passed). Updated fixture to reflect real API, not bypass production checks. Final combined candidate requires exact-head CI; no release, provider or lab execution. See docs/GRANADA_LIFECYCLE_CAMPAIGN.md and docs/LEDGER.md.
+
 ## 2026-12-08 — Git authority integration and capture delivery
 
 Global 33% -> 33% (4/12). Integrated preflight exact head `9ac8d2c` passed 4/4 CI: https://github.com/michels-lab/granada/actions/runs/48152305571. A separate GitHub connector read observed stable master revision `2cdf41a12b35cc5e2505c2ce27c63d94291a04ad`, matching authority and queue/claims/registry/handoff versions 7/1/2/1; no dispatch authorized. This is not a lab capture. New code `adfb145` adds four actual local Git repository integration tests (dirty worktree preservation, moving remote, replacement refs, transaction preservation) and four output tests; explicit UTF-8, replacement refs disabled, and exclusive JSON capture creation. New CI pending. No runtime launch, claim mutation, schedule, release or accepted milestone.

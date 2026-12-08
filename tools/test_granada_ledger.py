@@ -133,8 +133,10 @@ class LedgerTests(unittest.TestCase):
         now = utc_now() + timedelta(seconds=120)
         reclaimed = ledger.sweep_expired(self.doc, now=now)
         self.assertEqual(reclaimed, ["parent"])
-        self.assertEqual(ledger.task(self.doc, "parent")["state"], "pending")
-        self.assertEqual(ledger.task(self.doc, "parent")["lease"], None)
+        self.assertEqual(ledger.task(self.doc, "parent")["state"], "leased")
+        self.assertEqual(ledger.task(self.doc, "parent")["lease"]["token"], token)
+        self.assertTrue(ledger.task(self.doc, "parent")["lease"]["quarantined_at"])
+        self.assertEqual(ledger.sweep_expired(self.doc, now=now), [])
 
     def test_host_is_exclusive_across_workers(self):
         self.add("one", title="one")
@@ -174,9 +176,14 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(ledger.task(final, "one")["state"], "done")
         self.assertIsNone(ledger.task(final, "two"))
 
-    def test_fencing_rejects_expired_and_reissued_lease(self):
+    def test_expired_lease_retains_host_scope_and_rejects_stale_token(self):
         self.add("one")
+        self.add("same", repository="LAB/APP")
+        self.add("other", repository="lab/other")
+        self.add("independent", repository="lab/independent")
         ledger.register_worker(self.doc, worker_id="w1", host="lab")
+        ledger.register_worker(self.doc, worker_id="w2", host="other")
+        ledger.register_worker(self.doc, worker_id="w3", host="lab")
         now = utc_now()
         old = ledger.lease_task(self.doc, task_id="one", worker_id="w1",
                                 ttl_seconds=60, now=now)["lease"]["token"]
@@ -184,22 +191,58 @@ class LedgerTests(unittest.TestCase):
         with self.assertRaises(ledger.LedgerError):
             ledger.finish_task(self.doc, task_id="one", state="done",
                                worker_id="w1", lease_token=old, now=later)
-        ledger.sweep_expired(self.doc, now=later)
+        self.assertEqual(ledger.sweep_expired(self.doc, now=later), ["one"])
+        self.assertEqual(ledger.summary(self.doc)["quarantined_leases"], 1)
+        # A clock rollback cannot make an explicitly quarantined token live.
+        for operation in (ledger.renew_lease, ledger.release_lease):
+            with self.assertRaises(ledger.LedgerError):
+                operation(self.doc, task_id="one", worker_id="w1",
+                          lease_token=old, now=now)
+        for ident, worker in (("one", "w2"), ("same", "w2"), ("other", "w3")):
+            with self.assertRaises(ledger.LedgerError):
+                ledger.lease_task(self.doc, task_id=ident, worker_id=worker, now=later)
+        self.assertNotIn("same", [r["id"] for r in ledger.ready_tasks(self.doc)])
+        ledger.lease_task(self.doc, task_id="independent", worker_id="w2", now=later)
+        self.assertEqual(ledger.task(self.doc, "one")["lease"]["token"], old)
+
+    def test_explicit_live_release_reissues_new_token(self):
+        self.add("one")
+        ledger.register_worker(self.doc, worker_id="w1", host="lab")
+        now = utc_now()
+        old = ledger.lease_task(self.doc, task_id="one", worker_id="w1",
+                                ttl_seconds=60, now=now)["lease"]["token"]
+        ledger.release_lease(self.doc, task_id="one", worker_id="w1", lease_token=old, now=now)
         new = ledger.lease_task(self.doc, task_id="one", worker_id="w1",
-                                ttl_seconds=60, now=later)["lease"]["token"]
+                                ttl_seconds=60, now=now)["lease"]["token"]
         self.assertNotEqual(old, new)
         for operation in (ledger.renew_lease, ledger.release_lease):
             with self.assertRaises(ledger.LedgerError):
                 operation(self.doc, task_id="one", worker_id="w1",
-                          lease_token=old, now=later)
+                          lease_token=old, now=now)
         with self.assertRaises(ledger.LedgerError):
-            ledger.finish_task(self.doc, task_id="one", state="done",
-                               worker_id="w1", lease_token=old, now=later)
-        with self.assertRaises(ledger.LedgerError):
-            ledger.finish_task(self.doc, task_id="one", state="done", now=later)
+            ledger.finish_task(self.doc, task_id="one", state="done", now=now)
         ledger.finish_task(self.doc, task_id="one", state="done",
-                           worker_id="w1", lease_token=new, now=later)
+                           worker_id="w1", lease_token=new, now=now)
         self.assertEqual(ledger.task(self.doc, "one")["state"], "done")
+
+    def test_promote_does_not_overlap_repository_or_manual_lease(self):
+        self.add("one", priority="P0")
+        self.add("same", repository="LAB/APP")
+        self.add("independent", repository="lab/other")
+        ledger.register_worker(self.doc, worker_id="w1", host="lab")
+        ledger.lease_task(self.doc, task_id="one", worker_id="w1")
+        q = queue_module.load(self.root, self.config)
+        self.assertEqual(ledger.enqueue_ready(self.root, self.config, self.doc, q), ["independent"])
+        self.assertIsNone(queue_module.get(q, "same"))
+
+    def test_promote_admits_one_per_repository(self):
+        self.add("one", priority="P0")
+        self.add("same", repository="LAB/APP")
+        self.add("independent", repository="lab/other")
+        q = queue_module.load(self.root, self.config)
+        self.assertEqual(set(ledger.enqueue_ready(self.root, self.config, self.doc, q)),
+                         {"one", "independent"})
+        self.assertFalse(ledger.task(self.doc, "same")["queued"])
 
     def _race(self, commands):
         ctx = multiprocessing.get_context("spawn")

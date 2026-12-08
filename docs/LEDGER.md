@@ -33,14 +33,13 @@ ready task creates a time-bounded lease (`60`-`86400` seconds):
 - a physical host accepts one active lease at a time (host names are
   case-insensitive; aliases still need operator validation);
 - a live lease cannot be stolen by another worker;
-- expired leases are returned to `pending` by `ledger reap` or automatically
-  before the next lease attempt;
+- expired leases are quarantined by `ledger reap` or on a subsequent lease attempt; the task, host and repository remain reserved until independent exit review. Expiry never grants retry or takeover;
 - Each grant includes a unique lease token, returned in CLI output. Renew, release and worker finish
   require that token and the current unexpired lease. Reissued leases cannot
   be modified by stale workers, even when the worker id is reused. Legacy
-  tokenless grants cannot be renewed or finished; let them expire and reap.
-- `renew` refreshes both lease and worker heartbeat; `release` returns the task
-  to the pool without losing context.
+  tokenless grants cannot be renewed or finished; quarantine for independent review.
+- `renew` refreshes both lease and worker heartbeat; a voluntary release of a still-live token returns the task to the pool. A quarantined token cannot be renewed, released or finished, even after clock rollback.
+- Repository scope is case-insensitive and exclusive across leased and queued work. Independent repositories can still advance; promotion admits at most one task per scope.
 
 The ledger is coordination state, not proof of correctness or release approval.
 

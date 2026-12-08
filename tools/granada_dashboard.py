@@ -161,6 +161,7 @@ def ledger_summary(state, root):
         "workers": summary.get("workers", 0),
         "active_workers": summary.get("active_workers", 0),
         "active_leases": summary.get("active_leases", 0),
+        "quarantined_leases": summary.get("quarantined_leases", 0),
     }
 
 

@@ -276,12 +276,22 @@ def dependency_status(doc: dict, row: dict) -> tuple[str, list[str]]:
     return "ready", []
 
 
+def repository_reserved(doc: dict, row: dict) -> bool:
+    scope = str(row.get("repository", "")).casefold()
+    return any(other.get("id") != row.get("id")
+               and str(other.get("repository", "")).casefold() == scope
+               and (other.get("state") == "leased"
+                    or (other.get("queued") and other.get("state") == "pending"))
+               for other in doc.get("tasks", []))
+
+
 def ready_tasks(doc: dict, *, repository: str | None = None,
                 limit: int | None = None) -> list[dict]:
     rows = [
         row for row in doc.get("tasks", [])
         if row.get("state") == "pending"
         and not row.get("queued")
+        and not repository_reserved(doc, row)
         and (repository is None or row.get("repository") == repository)
         and dependency_status(doc, row)[0] == "ready"
     ]
@@ -381,29 +391,30 @@ def _worker_leases(doc: dict, worker_id: str) -> list[dict]:
 
 def _expired(lease: dict, now: datetime) -> bool:
     expires = _moment((lease or {}).get("expires_at"))
-    return expires is None or expires <= now
+    return bool((lease or {}).get("quarantined_at")) or expires is None or expires <= now
 
 
 def sweep_expired(doc: dict, *, now: datetime | None = None) -> list[str]:
-    """Return expired leases to the pending pool without stealing live work."""
+    """Quarantine expired ownership; elapsed time is not worker exit proof.
+
+    Preserve the lease, its token and physical/repository reservation.
+    Do not reissue until an independently verified recovery adapter exists.
+    Queue-owned tasks are reconciled only by the queue bridge.
+    """
     moment = _now(now)
-    reclaimed = []
+    quarantined = []
     for row in doc.get("tasks", []):
         lease = row.get("lease")
-        if row.get("queued") or not lease or not _expired(lease, moment):
+        if (row.get("queued") or row.get("state") != "leased" or not lease
+                or lease.get("quarantined_at") or not _expired(lease, moment)):
             continue
-        row["lease"] = None
-        if row.get("state") == "leased":
-            row["state"] = "pending"
-            row["last_reason"] = (
-                f"lease of worker {lease.get('worker_id')} expired at "
-                f"{lease.get('expires_at')}; reclaimed for safe retry"
-            )
-            row["updated_at"] = _stamp(now)
-        reclaimed.append(row["id"])
-    if reclaimed:
-        _record(doc, "leases.expired", tasks=reclaimed)
-    return reclaimed
+        lease["quarantined_at"] = _stamp(now)
+        row["last_reason"] = "lease expired; worker exit unconfirmed; reservation preserved"
+        row["updated_at"] = _stamp(now)
+        quarantined.append(row["id"])
+    if quarantined:
+        _record(doc, "leases.quarantined", tasks=quarantined)
+    return quarantined
 
 
 def lease_task(
@@ -436,6 +447,8 @@ def lease_task(
     status, details = dependency_status(doc, row)
     if status != "ready":
         raise LedgerError(f"task {task_id} dependencies not ready: {'; '.join(details)}")
+    if repository_reserved(doc, row):
+        raise LedgerError("repository already reserved; avoid overlapping work")
     active = _worker_leases(doc, worker_id)
     capacity = int(worker.get("capacity", 1))
     if len(active) >= capacity:
@@ -475,7 +488,7 @@ def _require_live_lease(row: dict, worker_id: str | None,
     if row.get("state") != "leased" or not worker_id or lease.get("worker_id") != worker_id:
         raise LedgerError("task is not leased by this worker")
     if _expired(lease, now):
-        raise LedgerError("lease expired; reap before retrying")
+        raise LedgerError("lease expired or quarantined; independent exit review required")
     if not lease_token or not lease.get("token") or lease_token != lease["token"]:
         raise LedgerError("missing or stale lease token")
     return lease
@@ -611,6 +624,9 @@ def summary(doc: dict) -> dict:
                               if worker.get("state") == "active"),
         "active_leases": sum(1 for row in doc.get("tasks", [])
                              if row.get("state") == "leased"),
+        "quarantined_leases": sum(1 for row in doc.get("tasks", [])
+                                  if row.get("state") == "leased" and not row.get("queued")
+                                  and _expired(row.get("lease") or {}, utc_now())),
         "duplicate_rejections": sum(1 for entry in doc.get("history", [])
                                     if entry.get("event") == "task.duplicate_rejected"),
     }
@@ -634,6 +650,8 @@ def enqueue_ready(root: Path, config: dict, doc: dict, queue_doc: dict,
 
     created: list[str] = []
     for row in ready_tasks(doc, limit=limit):
+        if repository_reserved(doc, row):
+            continue
         existing = queue_module.get(queue_doc, row["id"])
         if existing is not None:
             if not queue_matches(row, existing):

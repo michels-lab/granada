@@ -670,10 +670,10 @@ def _cmd_ledger(args, root, config) -> int:
         return 0
 
     if action == "reap":
-        reclaimed = ledger_module.sweep_expired(doc)
+        quarantined = ledger_module.sweep_expired(doc)
         ledger_module.save_locked(root, config, doc)
-        _emit({"reclaimed": reclaimed, "summary": ledger_module.summary(doc)},
-              f"reclaimed {len(reclaimed)} expired lease(s): {reclaimed}", args.json)
+        _emit({"quarantined": quarantined, "reclaimed": [], "summary": ledger_module.summary(doc)},
+              f"quarantined {len(quarantined)} expired lease(s); exit review required: {quarantined}", args.json)
         return 0
 
     if action == "promote":
@@ -929,7 +929,7 @@ def build_parser() -> argparse.ArgumentParser:
                                 choices=["done", "failed", "cancelled", "blocked"])
         finish.set_defaults(func=cmd_ledger)
 
-    reap = ledger_sub.add_parser("reap", parents=[common], help="reclaim expired leases")
+    reap = ledger_sub.add_parser("reap", parents=[common], help="quarantine expired leases; no automatic takeover")
     reap.set_defaults(func=cmd_ledger)
 
     promote = ledger_sub.add_parser("promote", parents=[common], help="mirror ready tasks to the engine queue")

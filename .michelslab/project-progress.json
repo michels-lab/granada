@@ -4,18 +4,18 @@
   "repository": "michels-lab/granada",
   "name": "Granada",
   "state": "measured",
-  "branch": "granada/orca-capture-review-20261208",
-  "pull_request": 2,
+  "branch": "granada/production-readiness-20261201",
+  "pull_request": 1,
   "pull_request_state": "draft_unmerged",
   "scope": "Standalone Granada Engine accepted for safe autonomous multi-repository coordination through Orca on the lab host, with deterministic scheduling, quota failover, claim isolation, recovery, independently accepted operator runtime and authorized stable release.",
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Integrated lab preflight passed exact-head 4/4 offline CI; live master GitHub connector cross-check stable. New local Git integration regressions and non-overwriting capture output implemented; new CI and physical Orca capture pending.",
+  "current_phase": "Consolidated stacked PR #2 into draft PR #1; lifecycle P0 fences, master authority serialization, persistent supervisor cycle and expired lease quarantine implemented. Combined exact-head CI pending; prior 4/4 confirmed, no physical lab/provider acceptance.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "adfb145eafc51d073a0e813c33ad451effd9b576",
+  "source_sha": "9586b9fdae68055f7cca3af7cc83040377512b68",
   "exact_head_ci": {
     "status": "pending",
     "workflow": "granada-ci"
@@ -117,7 +117,8 @@
     "ledger_doc": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/LEDGER.md",
     "master_progress_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/118",
     "evidence_review": "https://github.com/michels-lab/granada/pull/2",
-    "lab_preflight": "https://github.com/michels-lab/granada/blob/bcdc8a644c0bc4f079bd8fbb79cc600668bae275/docs/LAB_PREFLIGHT.md"
+    "lab_preflight": "https://github.com/michels-lab/granada/blob/bcdc8a644c0bc4f079bd8fbb79cc600668bae275/docs/LAB_PREFLIGHT.md",
+    "lifecycle_campaign": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/GRANADA_LIFECYCLE_CAMPAIGN.md"
   },
   "last_updated": "2026-12-08",
   "historical_block": {
@@ -231,14 +232,16 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "adfb145eafc51d073a0e813c33ad451effd9b576",
+    "code_sha": "9586b9fdae68055f7cca3af7cc83040377512b68",
     "ci": "pending",
     "commits": [
-      "adfb145eafc51d073a0e813c33ad451effd9b576"
+      "045db107a1b492b68d1ea62106045bdbbbd12306",
+      "d2b7c49ae8a28a4c9957877189fd1a5d94c3e1ae",
+      "9586b9fdae68055f7cca3af7cc83040377512b68"
     ],
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Preceding 9ac8d2c CI 4/4. Master connector evidence is separate from the lab host. New candidate CI pending."
+    "qualification": "PR #2 merged into candidate only; final combined CI pending. Prior exact 7c17044 passed 4/4; intermediate CI failed legacy mock, corrected. No production acceptance."
   }
 }
