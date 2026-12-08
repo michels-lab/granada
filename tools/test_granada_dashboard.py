@@ -162,6 +162,26 @@ class DashboardTests(unittest.TestCase):
         self.write(path,doc)
         self.assertEqual(dashboard.snapshot(self.root)["coordination"]["request_watch"]["state"],"invalid")
 
+    def test_campaign_projection_only_exposes_historical_slots(self):
+        path=self.state/"request-campaign.json"
+        doc={"schema":1,"fingerprint":"a"*64,"cursor":1,"steps":3,
+             "slots":[{"state":"exit_review","ticks":1},{"state":"observed","ticks":2}]}
+        self.write(path,doc)
+        before=path.read_bytes()
+        result=dashboard.snapshot(self.root)["coordination"]["request_campaign"]
+        self.assertEqual(result["state"],"campaign_history")
+        self.assertEqual(result["slots"][0]["state"],"exit_review")
+        self.assertFalse(result["live_worker_verified"])
+        self.assertFalse(result["dispatch_allowed"])
+        self.assertNotIn(doc["fingerprint"],json.dumps(result))
+        self.assertEqual(path.read_bytes(),before)
+        doc["slots"][1]["state"]="journal_review"
+        self.write(path,doc)
+        self.assertEqual(dashboard.snapshot(self.root)["coordination"]["request_campaign"]["state"],"campaign_held")
+        doc["cursor"]=5
+        self.write(path,doc)
+        self.assertEqual(dashboard.snapshot(self.root)["coordination"]["request_campaign"]["state"],"invalid")
+
     def test_dashboard_coordination_javascript_syntax(self):
         import shutil
         import subprocess
