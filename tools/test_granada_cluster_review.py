@@ -1,6 +1,8 @@
 """Real local Git authority round-trip plus persistent review journal."""
 import json
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -45,14 +47,18 @@ class ReviewFlowTests(unittest.TestCase):
         row = Journal(self.path).doc["active"]
         handoff = {"task_id": row["task_id"], "repository": row["repository"],
                    "from_owner": row["owner"], "branch": row["branch"],
-                   "handoff_id": "fixture-handoff", "status": "completed",
+                   "handoff_id": "fixture-handoff-" + row["task_id"], "status": "completed",
                    "evidence_status": "verified", "commits": [row["result"]["commit"]],
                    "validations": ["independent fixture test"], "blockers": [], **changes}
-        (m.seed / bridge.CLAIMS).write_text(json.dumps(
-            {"version": 1, "claims": {}, "history": []}), encoding="utf-8")
-        (m.seed / bridge.HANDOFFS).write_text(json.dumps(
-            {"version": 1, "latest": {row["task_id"]: handoff}, "history": [handoff]}),
-            encoding="utf-8")
+        claims_path = m.seed / bridge.CLAIMS
+        claims = json.loads(claims_path.read_text(encoding="utf-8"))
+        claims["claims"].pop(row["task_id"])
+        claims_path.write_text(json.dumps(claims), encoding="utf-8")
+        handoffs_path = m.seed / bridge.HANDOFFS
+        handoffs = json.loads(handoffs_path.read_text(encoding="utf-8"))
+        handoffs.setdefault("history", []).append(handoff)
+        handoffs["latest"][row["task_id"]] = handoff
+        handoffs_path.write_text(json.dumps(handoffs), encoding="utf-8")
         m.commit(m.seed)
         m.git("-C", str(m.seed), "push", "origin", "main")
 
@@ -75,6 +81,73 @@ class ReviewFlowTests(unittest.TestCase):
         self.assertEqual(Journal(self.path).doc["history"][0]["external_handoff"]["status"], "completed")
         self.assertEqual(self.cycle(calls).tick()["state"], "idle")
         calls.assert_called_once()
+
+    def test_two_independent_repositories_real_worktree_processes_and_restart(self):
+        # Explicit local fixture: real subprocesses and Git, no AI or external
+        # network. A second repository has a different reviewed base and scope.
+        second = app_fixture.CandidateReviewTests(methodName="test_valid_commit_no_execution_and_dirty_edits_preserved")
+        self.addCleanup(second.doCleanups)
+        second.setUp()
+        other_repo = "michels-lab/IG-Cleaner-Pro"
+        second.git("remote", "set-url", "origin", "https://github.com/" + other_repo + ".git")
+        second_contract = Contract("next", other_repo, second.base, "next.js", "second fixture")
+        m = self.master
+        queue_path = m.seed / bridge.QUEUE
+        queue = json.loads(queue_path.read_text(encoding="utf-8"))
+        queue["items"].append({"id": "next", "repository": other_repo,
+            "priority": "P2", "execution": "ready", "capability": "implementation",
+            "claim_status": "unclaimed"})
+        queue_path.write_text(json.dumps(queue), encoding="utf-8")
+        apps_path = m.seed / bridge.APPS
+        apps = json.loads(apps_path.read_text(encoding="utf-8"))
+        apps["projects"].append({"repository": other_repo, "role": "application"})
+        apps_path.write_text(json.dumps(apps), encoding="utf-8")
+        m.commit(m.seed)
+        m.git("-C", str(m.seed), "push", "origin", "main")
+        contracts = [self.contract, second_contract]
+        apps_by_repo = {self.contract.repository: self.app, other_repo: second}
+        worktrees = {}
+        executed = []
+        def executor(contract, node, claim):
+            source = apps_by_repo[contract.repository]
+            target = self.path.parent / ("worktree-" + contract.task_id)
+            source.git("worktree", "add", "-b", claim["branch"], str(target), contract.base_sha)
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(target),
+                    "-c", "commit.gpgsign=false", *args],
+                    encoding="utf-8", stderr=subprocess.PIPE, timeout=30).strip()
+            proc = subprocess.run([sys.executable, "-I", "-B", "-c",
+                "from pathlib import Path; import sys; Path(sys.argv[1]).write_text('module.exports = 1;', encoding='utf-8')",
+                contract.target], cwd=target, capture_output=True, timeout=15)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            git("add", "--", contract.target)
+            git("commit", "-m", "fixture isolated candidate")
+            sha = git("rev-parse", "HEAD")
+            worktrees[contract.task_id] = target
+            executed.append(contract.task_id)
+            return Result("candidate", "fixture process exited", sha, exit_confirmed=True)
+        def new_cycle():
+            return Cycle(m.checkout, self.node, Journal(self.path), contracts,
+                         lambda _: (True, "fixture"), executor)
+        for contract in contracts:
+            proposal = new_cycle().tick()
+            self.assertEqual(proposal["task_id"], contract.task_id)
+            self.assertEqual(proposal["state"], "review_required")
+            # Repeated ticks or process restart cannot relaunch outstanding work.
+            self.assertEqual(new_cycle().tick()["state"], "reconcile")
+            review = cluster_review.record_candidate(self.path, worktrees[contract.task_id], contract)
+            self.assertEqual(review["candidate"]["status"], "syntax_verified")
+            self.published_handoff()
+            self.assertEqual(cluster_review.reconcile(self.path, m.checkout)["state"], "reconciled")
+        self.assertEqual(new_cycle().tick()["state"], "idle")
+        self.assertEqual(executed, ["photo", "next"])
+        journal = Journal(self.path).doc
+        self.assertEqual(journal["attempted"], executed)
+        self.assertEqual(len(journal["history"]), 2)
+        for contract in contracts:
+            source = apps_by_repo[contract.repository]
+            self.assertFalse((source.root / contract.target).exists())
+            self.assertTrue((worktrees[contract.task_id] / contract.target).is_file())
 
     def test_wrong_handoff_commit_preserves_journal(self):
         self.cycle(self.execute).tick()

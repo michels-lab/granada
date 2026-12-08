@@ -47,3 +47,7 @@ quota account identifiers are included in this projection.
 
 The independent runtime/worker exit adapter, exact Orca receipt normalization,
 real provider quota verification and installed Windows acceptance are still gates.
+
+## Integrated regression
+
+`test_granada_cluster_review.py` exercises real disposable Git authority and application repositories, real linked worktrees, actual local fixture subprocess exits, syntax verification, independent simulated reviewer publication, restart and next-repository continuation. It never contacts GitHub or an AI provider. This is an offline integration test, not actual Orca or owner acceptance.
