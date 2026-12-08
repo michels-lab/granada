@@ -4,30 +4,21 @@
   "repository": "michels-lab/granada",
   "name": "Granada",
   "state": "measured",
-  "branch": "granada/production-readiness-20261201",
-  "pull_request": 1,
+  "branch": "granada/orca-capture-review-20261208",
+  "pull_request": 2,
   "pull_request_state": "draft_unmerged",
   "scope": "Standalone Granada Engine accepted for safe autonomous multi-repository coordination through Orca on the lab host, with deterministic scheduling, quota failover, claim isolation, recovery, independently accepted operator runtime and authorized stable release.",
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Source-pinned Orca v1.4.286 diagnostics verify runtime bookends, pagination/host-scope gaps and task-versus-worker liveness; exact-head offline CI 4/4. Real lab capture, receipt normalization and authority-checked dispatch remain pending.",
+  "current_phase": "Offline Orca capture review passed exact-head CI 4/4; master claim evidence correlation implemented, new CI pending. Actual lab capture, authentic master publication and dispatch integration remain pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "8b7f5aeee32ede9ac305fc650baa06beaf4c84f7",
+  "source_sha": "ba1aa4219d09fdfe5fb849983fa5be60eb68a4c6",
   "exact_head_ci": {
-    "status": "success",
-    "workflow": "granada-ci",
-    "matrix": [
-      "windows-latest/py3.12",
-      "windows-latest/py3.14",
-      "ubuntu-latest/py3.12",
-      "ubuntu-latest/py3.14"
-    ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48135497368",
-    "successful_jobs": 4,
-    "total_jobs": 4
+    "status": "pending",
+    "workflow": "granada-ci"
   },
   "milestones": [
     {
@@ -124,7 +115,8 @@
     "progress": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/PROJECT_PROGRESS.md",
     "log": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/PROJECT_LOG.md",
     "ledger_doc": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/LEDGER.md",
-    "master_progress_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/118"
+    "master_progress_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/118",
+    "evidence_review": "https://github.com/michels-lab/granada/pull/2"
   },
   "last_updated": "2026-12-08",
   "historical_block": {
@@ -238,17 +230,15 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "8b7f5aeee32ede9ac305fc650baa06beaf4c84f7",
-    "ci": "https://github.com/michels-lab/granada/actions/runs/48135497368",
+    "code_sha": "ba1aa4219d09fdfe5fb849983fa5be60eb68a4c6",
+    "ci": "pending",
     "commits": [
-      "9b6806d45702272416655d512a5974015ae6c3f3",
-      "8b7f5aeee32ede9ac305fc650baa06beaf4c84f7"
+      "9ee92eb50fad4db89505ab0257e661fb42ecd189",
+      "ba1aa4219d09fdfe5fb849983fa5be60eb68a4c6"
     ],
-    "upstream_source": "761f5274edab678710c2a97e797de6f827b9e301",
-    "upstream_version": "1.4.286",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Source-pinned offline diagnostic contract, not live acceptance; existing manual session protection preserved."
+    "qualification": "Capture review verified 4/4 at prior code SHA; new authority review CI pending; no live acceptance."
   }
 }

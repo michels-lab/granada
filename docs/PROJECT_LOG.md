@@ -1,5 +1,9 @@
 # Granada - Project Audit Log
 
+## 2026-12-08 — Offline evidence review and master claim correlation
+
+Global 33% -> 33% (4/12). Capture reviewer `9ee92eb` passed 4/4 offline matrix jobs: https://github.com/michels-lab/granada/actions/runs/48136963883. Authority correlation `ba1aa42` adds 13 offline regressions for exact master revision, task/owner/branch identity, stale heartbeat, conflicting repository claims, handoff and registry consistency. New exact-head CI pending. Both modules are diagnostic-only; no claim mutation, live dispatch, release, or new accepted milestone. Stacked draft PR #2; real lab capture and trusted authority adapter still required.
+
 ## 2026-12-08 — Orca v1.4.286 source-contract hardening
 
 Checked upstream release v1.4.286 source commit 761f5274edab678710c2a97e797de6f827b9e301. Its status projection may return ok:true for offline runtime; collector now requires local ready graph, reachable runtime, matching metadata identity, valid app PID/version and matching start/end observations. Added Run/worker inventory, explicit scope/pagination/partial-host diagnostics and privacy-safe source version output. Regression cases cover offline successful envelopes, wrong host target, runtime replacement, incomplete census and different versions. Also added diagnostic liveness classification independent of Task settlement, explicit worker-show receipt correlation and safeguards for transferred/remote/unknown resources. Exact code `8b7f5aeee32ede9ac305fc650baa06beaf4c84f7` passed all four Windows/Linux × Python 3.12/3.14 CI jobs: https://github.com/michels-lab/granada/actions/runs/48135497368. Global 33% (4/12) unchanged. Static source review and offline tests only; actual lab capture still pending. No launch or scheduling authorized.

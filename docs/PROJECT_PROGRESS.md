@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-08 — Offline evidence review and master claim correlation
+
+Global 33% -> 33% (4/12). Capture reviewer `9ee92eb` passed 4/4 offline matrix jobs: https://github.com/michels-lab/granada/actions/runs/48136963883. Authority correlation `ba1aa42` adds 13 offline regressions for exact master revision, task/owner/branch identity, stale heartbeat, conflicting repository claims, handoff and registry consistency. New exact-head CI pending. Both modules are diagnostic-only; no claim mutation, live dispatch, release, or new accepted milestone. Stacked draft PR #2; real lab capture and trusted authority adapter still required.
+
 ## 2026-12-08 — Orca source-contract integration
 
 **33% → 33% (4/12 global milestones).** Source-pinned review of Orca
