@@ -88,3 +88,15 @@ python -B tools/granada.py supervisor-request-watch --selector PRIVATE_SELECTOR.
 ```
 
 All three authority arguments are required together. Each poll matches the exact native spec and fresh published claim before/after observation; changed/missing proof or mismatching accepted task quarantines the journal. Bound journals cannot be reused as generic journals or with a different claim. Exit-review persists across restart. Old truncated journals without the new marker hold for independent review. Do not commit private files. The observer never starts/stops/retries workers or mutates claims; no authenticity or functional acceptance is inferred.
+
+
+### Multi-repository native watch campaign and offline recovery review
+
+Use a private JSON manifest `{"schema":1,"entries":[{"contract":...,"claim":...,"selector":...}]}` containing one to three distinct already-reviewed package contracts (schema 2), corresponding private claims, and native request selectors. Do not generate or infer requests from the queue. Keep the manifest outside Git, with a dedicated existing absolute private state directory (outside master). The first run pins the ordered manifest; never reorder, replace, or reuse its directory for another campaign.
+
+```powershell
+python -B tools/granada.py supervisor-campaign-watch --master-checkout MASTER --manifest PRIVATE_MANIFEST.json --state-dir PRIVATE_STATE --samples 12 --interval 30
+python -B tools/granada.py supervisor-campaign-review --manifest PRIVATE_MANIFEST.json --state-dir PRIVATE_STATE
+```
+
+The first command observes existing native requests round-robin, using fresh authoritative claim and exact spec per sample. Each slot has its own bound journal. A held slot is not repolled; other independent slots continue. The round-robin cursor persists across invocations. If interrupted after a slot journal write, one extra durable observation is reconciled without repolling. Missing or inconsistent records hold for review. The second command is offline and does not mutate any journal, and reports checkpoint recovery or corruption without proving authenticity. Both return 2 intentionally, and accept optional `--output NEW.json` for sanitized output. Neither launches workers, changes claims, retries work, or lifts production hold.
