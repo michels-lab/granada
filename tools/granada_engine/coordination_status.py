@@ -174,3 +174,20 @@ def request_campaign(doc):
                     "preserve_journal" if all_held else "verify_runtime_and_authority"),
             "slots":slots,"total_attempts":doc["steps"],"historical_only":True,
             "exit_confirmed":False}
+
+
+def provider_observation(doc):
+    """Project only reviewed local inventory; never display quota as ready."""
+    from . import lab_provider_review
+    if doc is None:
+        return _base("not_observed","inspect_existing_journal")
+    result=lab_provider_review.review(doc)
+    invalid={"provider_observation_contract_invalid","observation_time_invalid",
+             "observation_time_in_future","native_agent_inventory_invalid",
+             "ollama_observation_invalid"}
+    if invalid.intersection(result["findings"]):
+        return _base("invalid","preserve_journal")
+    return {**_base("provider_observation","verify_runtime_and_authority"),
+            "freshness":result["freshness"],"providers":result["providers"],
+            "local_state":result["local_state"],"entitlement_verified":False,
+            "coordinator_verified":False,"historical_only":True}
