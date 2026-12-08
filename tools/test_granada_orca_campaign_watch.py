@@ -132,3 +132,33 @@ class CampaignTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_campaign()
         self.assertFalse((self.state/"request-campaign.json").exists())
+
+    def test_crash_after_slot_save_recovers_without_polling_again(self):
+        def interrupted(*args,**kwargs):
+            self.watcher(*args,**kwargs)
+            raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_campaign(watcher=interrupted)
+        self.assertEqual(self.calls,["task-photo"])
+        result=self.run_campaign(samples=2)
+        self.assertEqual(self.calls,["task-photo","task-history"])
+        self.assertEqual([s["ticks"] for s in result["slots"]],[1,1])
+
+    def test_report_without_durable_slot_is_quarantined(self):
+        fake={"dispatch_allowed":False,"exit_confirmed":False,"retry_allowed":False,
+              "total_ticks":1,"ticks_this_run":1,"identity_quarantined":False,
+              "exit_review_required":False,"last":{"status":"correlated"}}
+        result=self.run_campaign(watcher=Mock(return_value=fake))
+        self.assertEqual(result["slots"][0]["state"],"journal_review")
+        self.assertEqual(result["slots"][0]["ticks"],0)
+
+    def test_terminal_slot_missing_is_review_required(self):
+        def exited(selector,**kwargs):
+            report,dispatch=watchfx.obs(live="exit_reported_not_authorized")
+            report["native_task_spec_observed"]=True
+            return report,dispatch
+        self.observe=exited
+        self.run_campaign()
+        (self.state/"request-slot-1.json").unlink()
+        result=self.run_campaign()
+        self.assertEqual(result["slots"][0]["state"],"journal_review")
