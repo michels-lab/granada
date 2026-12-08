@@ -101,6 +101,8 @@ def review(document, *, now=None):
                 {k:v for k,v in saved.items() if k!="freshness"}!=
                 {k:v for k,v in provider_review.items() if k!="freshness"}):
             add("stored_provider_review_mismatch")
+        if provider_review["capture_runtime_correlation"]!="matched":
+            add("provider_runtime_not_correlated_to_capture")
         if provider_review["status"]!="structural_checks_passed":
             add("provider_review_requires_attention")
         provider_doc=document.get("provider_capture")
