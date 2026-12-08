@@ -138,14 +138,17 @@ def run(*, master_checkout=None, expected=None, dispatch_ids=(), include_capture
     if expected is not None and master_checkout is None:
         raise PreflightError("expected_claim_requires_master_checkout")
     # The collector enforces read-only commands and lab host independently.
-    capture = orca_observe.inspect(dispatch_ids=dispatch_ids, hostname=host)
+    if include_providers:
+        capture, runtime = orca_observe.inspect(dispatch_ids=dispatch_ids,hostname=host,_private=True)
+    else:
+        capture = orca_observe.inspect(dispatch_ids=dispatch_ids, hostname=host)
     review = orca_capture_review.review(capture)
     result["orca"] = review
     if include_capture:
         result["capture"] = capture
     if include_providers:
         from . import lab_provider_probe, lab_provider_review
-        providers=lab_provider_probe.observe(hostname=host)
+        providers=lab_provider_probe.observe(hostname=host,expected_runtime=runtime)
         result["provider_capture"]=providers
         result["provider_review"]=lab_provider_review.review(providers)
     if master_checkout is None:
