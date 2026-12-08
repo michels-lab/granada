@@ -1,0 +1,89 @@
+"""Read-only structural native task/contract/master binding; disposable Git."""
+import copy
+import json
+import unittest
+from unittest.mock import Mock,patch
+from granada_engine import orca_task_binding as binding, orca_request_receipt as req
+from granada_engine import source_contract as scope, cluster, master_bridge as bridge
+from granada_engine.supervisor import LAB
+import test_granada_authority_git_integration as gitfx
+import test_granada_orca_request_receipt as fx
+
+
+class NativeSpecTests(unittest.TestCase):
+    def test_exact_full_native_task_and_dispatch(self):
+        data=fx.fixture()
+        spec="private reviewed task body"
+        task=fx.env({"runId":fx.SEL["run_id"],"count":1,"tasks":[
+            {"id":fx.SEL["task_id"],"spec":spec,"dispatch_id":fx.DISPATCH}]})
+        data.insert(4,task)
+        runner=fx.run_payloads(data)
+        out=req.observe(fx.SEL,runner=runner,hostname=LAB,expected_spec=spec)
+        self.assertTrue(out["native_task_spec_observed"])
+        self.assertTrue(out["request_binding_observed"])
+        self.assertNotIn(spec,json.dumps(out))
+        cmd=runner.call_args_list[4].args[0]
+        self.assertIn("--full",cmd)
+        self.assertNotIn("--brief",cmd)
+
+    def test_truncated_wrong_dispatch_and_duplicate_task_refused(self):
+        for case in ("truncated","dispatch","duplicate","spec"):
+            task={"id":fx.SEL["task_id"],"spec":"reviewed","dispatch_id":fx.DISPATCH}
+            rows=[task]
+            if case=="truncated":
+                task["spec_truncated"]=True
+            if case=="dispatch":
+                task["dispatch_id"]="different"
+            if case=="duplicate":
+                rows.append(copy.deepcopy(task))
+            if case=="spec":
+                task["spec"]="different"
+            payload=fx.env({"runId":fx.SEL["run_id"],"count":len(rows),"tasks":rows})
+            self.assertFalse(req.native_task_matches(payload,fx.SEL,fx.DISPATCH,"reviewed"))
+
+
+class BoundTests(unittest.TestCase):
+    def setUp(self):
+        self.master=gitfx.LocalGitAuthorityTests(methodName="test_real_claim_roundtrip_and_fresh_verification")
+        self.addCleanup(self.master.doCleanups)
+        self.master.setUp()
+        self.contract=scope.PackageContract("photo","michels-lab/FoamLens","a"*40,
+              (scope.Change("helper.py","add","python"),),"private review brief")
+        self.authority=self.master.checkout
+        self.claim=self.authority.claim("photo","granada-lab-test","granada/test",
+              approved=("photo",),node=cluster.node_profile("lab"),contract=self.contract)
+
+    def observed(self, selector, *, hostname, expected_spec):
+        self.assertEqual(expected_spec,binding.task_spec(self.contract,self.claim))
+        return {"request_binding_observed":True,"native_task_spec_observed":True,
+                "dispatch_allowed":False}
+
+    def test_real_claim_and_native_spec_correlate_no_mutations(self):
+        before=self.authority.git("rev-parse","HEAD")
+        out=binding.review(self.authority,self.contract,self.claim,fx.SEL,hostname=LAB,
+                           observer=self.observed)
+        self.assertEqual(out["status"],"structurally_correlated")
+        self.assertFalse(out["authenticity_verified"])
+        self.assertFalse(out["dispatch_allowed"])
+        self.assertEqual(self.authority.git("rev-parse","HEAD"),before)
+        self.assertNotIn("private review brief",json.dumps(out))
+
+    def test_changed_master_during_native_read_holds(self):
+        def moved(*args,**kwargs):
+            out=self.observed(*args,**kwargs)
+            m=self.master
+            m.git("-C",str(m.seed),"pull","--ff-only","origin","main")
+            (m.seed/"independent.txt").write_text("advance",encoding="utf-8")
+            m.commit(m.seed)
+            m.git("-C",str(m.seed),"push","origin","main")
+            return out
+        out=binding.review(self.authority,self.contract,self.claim,fx.SEL,hostname=LAB,observer=moved)
+        self.assertFalse(out["request_binding_observed"])
+        self.assertIn("master_changed_during_native_observation",out["findings"])
+
+    def test_wrong_claim_digest_refused_before_native_read(self):
+        spy=Mock()
+        with self.assertRaises(ValueError):
+            binding.review(self.authority,self.contract,{**self.claim,"granada_contract":{}},
+                           fx.SEL,hostname=LAB,observer=spy)
+        spy.assert_not_called()

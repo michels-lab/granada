@@ -19,7 +19,7 @@ from .supervisor import LAB, SupervisorError
 from .util import iso
 
 UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
-MAX_DURATION = 125
+MAX_DURATION = 165
 
 
 def validate_selector(doc):
@@ -76,7 +76,7 @@ def request_result(payload, expected):
     return "completed", dispatch
 
 
-def observe(selector, *, runner=None, hostname=None, _private=False):
+def observe(selector, *, runner=None, hostname=None, _private=False, expected_spec=None):
     expected = validate_selector(selector)
     if (hostname or socket.gethostname()).casefold() != LAB:
         raise SupervisorError("request observation must run on lab host")
@@ -111,6 +111,9 @@ def observe(selector, *, runner=None, hostname=None, _private=False):
     state, dispatch = "unverifiable", None
     fleet_state = direct_state = "unverifiable"
     binding = False
+    spec_observed = False
+    if expected_spec is not None and (not isinstance(expected_spec,str) or not 0 < len(expected_spec) <= 16000):
+        raise ValueError("invalid expected native task specification")
     if opening is None or opening[1] != orca.SOURCE_VERSION:
         findings.append("runtime_not_source_pinned")
     else:
@@ -142,6 +145,12 @@ def observe(selector, *, runner=None, hostname=None, _private=False):
                     findings.append("direct_task_run_mismatch")
             if fleet_state != direct_state or direct_state not in ("live", "exit_reported_not_authorized"):
                 findings.append("worker_liveness_unverified")
+            if expected_spec is not None:
+                task_payload = call("native_task", "orchestration", "task-list",
+                                    "--run", expected["run_id"], "--full")
+                spec_observed = native_task_matches(task_payload, expected, dispatch, expected_spec)
+                if not spec_observed:
+                    findings.append("native_task_spec_or_dispatch_mismatch")
             if query("request_end") != (state, dispatch):
                 findings.append("request_changed_during_observation")
             binding = not findings
@@ -160,9 +169,29 @@ def observe(selector, *, runner=None, hostname=None, _private=False):
               "request_state": state, "fleet_liveness": fleet_state,
               "direct_liveness": direct_state, "observations": observations,
               "findings": findings, "request_binding_observed": binding,
+              "native_task_spec_observed": spec_observed and binding,
               "contract_binding_verified": False, "authenticity_verified": False,
               "exit_confirmed": False, "retry_allowed": False,
               "dispatch_allowed": False, "claim_mutation_allowed": False, "production_hold": True}
     # Private in-process correlation for the watcher's monotonic identity check.
     # Never include raw selectors or dispatch IDs in exported reports.
     return (report, dispatch if binding else None) if _private else report
+
+
+def native_task_matches(payload, expected, dispatch, spec):
+    if orca.receipt_runtime(payload) != expected["runtime_id"]:
+        return False
+    result = payload.get("result")
+    if not isinstance(result,dict) or result.get("runId") != expected["run_id"] or result.get("legacyReadOnly"):
+        return False
+    tasks = result.get("tasks")
+    if (not isinstance(tasks,list) or type(result.get("count")) is not int
+            or result["count"] != len(tasks)):
+        return False
+    ids = [t.get("id") if isinstance(t,dict) else None for t in tasks]
+    if (any(not isinstance(i,str) or not orca.RUN_ID.fullmatch(i) for i in ids)
+            or len(set(ids)) != len(ids) or ids.count(expected["task_id"]) != 1):
+        return False
+    row = tasks[ids.index(expected["task_id"])]
+    return (row.get("spec") == spec and row.get("spec_truncated") in (None,False)
+            and row.get("dispatch_id") == dispatch)

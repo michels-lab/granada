@@ -1,0 +1,118 @@
+"""Bind a native Orca task's exact specification to a published reviewed claim.
+
+Reads only. No creation, execution, retry or release. A matching spec is
+structural evidence, not proof of who submitted it or what the agent did.
+"""
+from __future__ import annotations
+
+import json
+import socket
+import subprocess
+from pathlib import Path
+from . import orca_request_receipt as native, candidate_review, source_contract
+from . import master_bridge as bridge, lab_preflight, authority_review
+from .supervisor import LAB, SupervisorError
+
+MAX_EXPECTED = 16000
+
+
+def read_claim(path):
+    with Path(path).open("rb") as stream:
+        raw = stream.read(MAX_EXPECTED+1)
+    if len(raw) > MAX_EXPECTED:
+        raise ValueError("claim selector too large")
+    doc = json.loads(raw.decode("utf-8"),object_pairs_hook=native.worker._unique_pairs)
+    if not isinstance(doc,dict) or set(doc) != {"task_id","repository","owner","branch","claim_commit","granada_contract"}:
+        raise ValueError("invalid private package claim")
+    return doc
+
+
+def _validate(contract,claim):
+    if (not isinstance(contract,source_contract.PackageContract) or not isinstance(claim,dict)
+            or claim.get("task_id") != contract.task_id or claim.get("repository") != contract.repository
+            or claim.get("granada_contract") != contract.claim_metadata()
+            or not authority_review._matches(authority_review.OWNER,claim.get("owner"))
+            or not authority_review._matches(authority_review.BRANCH,claim.get("branch"))
+            or ".." in claim["branch"] or claim["branch"].endswith(".lock")
+            or not authority_review._matches(authority_review.SHA,claim.get("claim_commit"))):
+        raise SupervisorError("reviewed package claim mismatch")
+
+
+def task_spec(contract,claim):
+    """Deterministic exact native task body; no generated command strings."""
+    _validate(contract,claim)
+    from dataclasses import asdict
+    envelope = {"protocol":"granada-reviewed-package-v2","master_task":contract.task_id,
+                "repository":contract.repository,"base_sha":contract.base_sha,
+                "branch":claim["branch"],"claim_commit":claim["claim_commit"],
+                "contract_sha256":contract.digest,"changes":[asdict(c) for c in contract.changes],
+                "brief":contract.brief}
+    return ("Implement only the reviewed package below in its isolated reserved worktree. "
+            "Verify the base before editing; do not change unrelated files, publish, merge, "
+            "release, alter credentials or governance, or use paid services. "
+            "Report the candidate commit, tests and blockers for independent review. "
+            "Stop on scope or base mismatch.\n"+
+            json.dumps(envelope,sort_keys=True,separators=(",",":"),ensure_ascii=False))
+
+
+def _authority_check(authority,contract,claim):
+    # The original claim commit may no longer be the latest main. Verify its
+    # historical reservation and fresh current scope under one authority lock.
+    with authority.transaction():
+        snapshot = lab_preflight._authority_snapshot_locked(authority)
+        authority.git("merge-base","--is-ancestor",claim["claim_commit"],snapshot["sha"])
+        past = bridge.validate_claims(json.loads(authority.git("show",claim["claim_commit"]+":"+bridge.CLAIMS)))
+        original = past.get(contract.task_id,{})
+        active = bridge.validate_claims(snapshot["claims"]).get(contract.task_id,{})
+        fields = ("task_id","repository","owner","branch","granada_contract")
+        if any(original.get(k) != claim[k] or active.get(k) != claim[k] for k in fields):
+            raise SupervisorError("historical_or_active_claim_mismatch")
+        if {k:v for k,v in original.items() if k!="heartbeat_at"} != {
+                k:v for k,v in active.items() if k!="heartbeat_at"}:
+            raise SupervisorError("active_claim_scope_changed")
+        if authority_review.review({**claim,"claim_commit":snapshot["sha"]},snapshot)["status"] != "structural_match":
+            raise SupervisorError("fresh_authority_review_failed")
+        if lab_preflight._remote_head(authority) != snapshot["sha"]:
+            raise SupervisorError("master_changed_during_claim_review")
+        return snapshot["sha"]
+
+
+def review(authority,contract,claim,selector,*,hostname=None,observer=None):
+    _validate(contract,claim)
+    selector = native.validate_selector(selector)
+    host = (hostname or socket.gethostname()).casefold()
+    if host != LAB:
+        raise SupervisorError("bound request review must run on lab")
+    findings = []
+    before = after = None
+    observed = None
+    try:
+        before = _authority_check(authority,contract,claim)
+    except (bridge.BridgeError,OSError,ValueError,TypeError,RecursionError,subprocess.SubprocessError):
+        findings.append("authority_before_unverified")
+    if before:
+        observer = observer or native.observe
+        try:
+            observed = observer(selector,hostname=host,expected_spec=task_spec(contract,claim))
+            if (not isinstance(observed,dict) or observed.get("request_binding_observed") is not True
+                    or observed.get("native_task_spec_observed") is not True
+                    or observed.get("dispatch_allowed") is not False):
+                findings.append("native_task_binding_unverified")
+        except (OSError,ValueError,TypeError,RuntimeError,subprocess.SubprocessError):
+            findings.append("native_task_observation_failed")
+        try:
+            after = _authority_check(authority,contract,claim)
+            if after != before:
+                findings.append("master_changed_during_native_observation")
+        except (bridge.BridgeError,OSError,ValueError,TypeError,RecursionError,subprocess.SubprocessError):
+            findings.append("authority_after_unverified")
+    return {"schema":1,"mode":"development_bound_request_review",
+            "status":"structurally_correlated" if not findings else "review_required",
+            "master_sha":before,"master_bookends_match":before is not None and before==after,
+            "contract_sha256":contract.digest,"file_count":len(contract.changes),
+            "request_binding_observed":not findings,
+            "native_spec_matches_reviewed_contract":not findings,
+            "findings":findings,
+            "authenticity_verified":False,"functional_qa_verified":False,
+            "exit_confirmed":False,"retry_allowed":False,"dispatch_allowed":False,
+            "claim_mutation_allowed":False,"production_hold":True}

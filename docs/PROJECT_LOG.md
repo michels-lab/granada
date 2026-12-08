@@ -164,3 +164,5 @@ Package claim fencing follow-up: exact contract digest and base SHA published in
 33% unchanged. Previous exact 86dc056 CI 4/4 passed. Source-pinned caller-scoped request-show, native UUID/Run/Task/Dispatch correlation, complete fleet/direct identity and liveness checks, request and runtime bookends, redacted CLI. No actual runtime or provider mutation; new CI pending.
 
 Durable observation follow-up: full request-show response (concise view strips runtime metadata), nested native mutation UUID match, persistent bounded lab watch with atomic sample recording, restart and identity quarantine. No mutation or production activation.
+
+Third block: deterministic reviewed native task specification, full task-list exact spec/dispatch correlation, historical and current master claim digest binding, authority bookends, read-only CLI, disposable Git tests. No production permission. Exact candidate CI pending.

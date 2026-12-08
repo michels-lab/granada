@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Prior exact 86dc056 CI 4/4 PASS (371 tests observed). Added pinned native Orca request-show full-envelope correlation, matching UUID/Run/Task/Dispatch, fleet and runtime bookends, persistent bounded watch with restart and identity quarantine. Combined CI pending; live integration and release held.",
+  "current_phase": "Prior exact 86dc056 CI 4/4 PASS (371 tests observed). Added pinned native Orca request-show full-envelope correlation, matching UUID/Run/Task/Dispatch, fleet and runtime bookends, persistent bounded watch with restart and identity quarantine. Combined CI pending; live integration and release held. Third block: native task exact specification + historical/current reviewed package claim, stable master bookends. Structural only; combined candidate CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
