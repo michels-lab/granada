@@ -1,5 +1,14 @@
 # Granada - Project Progress
 
+## 2026-12-08 — GRANADA GRANDE: independent campaign continuity and checkpoint recovery
+
+**33% → 33% (4/12).** Previous exact [c497c80 CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48180832409), 414 tests observed in Ubuntu 3.12. New functional candidate [3f80b51](https://github.com/michels-lab/granada/commit/3f80b5108bd87429bd58bd8b835674015bd92ecd) requires exact-head CI.
+- Multi-repository native request observation: cece1ac/e4eb0a5, explicit private manifest of up to three distinct already-reviewed claims and native requests, bounded round-robin cursor across invocations, per-slot terminal holds without starving other repositories. No worker launch or scheduling.
+- Crash recovery: 35cbffe verifies each bound journal against the campaign summary; one durable sample ahead is recovered without polling again; missing, inconsistent or corrupt evidence is preserved in review rather than recreated.
+- Independent offline inspection: 922e3cf/17b8ada verifies campaign identity, slot correspondence and read bookends without contacting Orca or Git, showing interrupted checkpoints and quarantines; no authority or worker exit is inferred.
+- Dashboard: c620da1 projects fixed campaign summary with sanitized ordinal slots and historical-only states. No new runtime control.
+- 14 new regression cases added (13 campaign cases and one dashboard case); exact CI pending. Prior single-request watch could not maintain independent campaign fairness or reconcile the two durable checkpoints. New tests exercise read-only native fixtures and actual atomic local journal writes, including interruption after slot save. No real lab/provider/claim mutation, product merge, release or acceptance.
+
 ## 2026-12-08 — GRANADA GRANDE: prepared handoff, bound request watch and operator evidence
 
 **33% → 33% (4/12).** Previous exact [d0c7443 CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48179017323); Linux 3.12 logged 400 tests. Candidate code [ddefaad](https://github.com/michels-lab/granada/commit/ddefaad00cceafd6ba745968244fdda25e93e103) requires new exact-head CI. Four related functional blocks:
