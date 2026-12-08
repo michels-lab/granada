@@ -64,46 +64,65 @@ class LockHeldError(RuntimeError):
 
 
 class EngineLock:
-    """Exclusive single-writer lock for the engine run loop.
+    """Hold an OS-backed single-writer fence for the complete engine lifetime.
 
-    A lock whose owner process is gone is stale and is reclaimed, so a
-    machine crash never blocks the next start.
+    The JSON marker remains for operator visibility and legacy compatibility.
+    A separate guard file is never unlinked, avoiding stale-marker unlink races.
     """
 
     def __init__(self, path: Path):
         self.path = path
         self.held = False
+        self._guard = None
 
     def acquire(self) -> None:
+        if self.held:
+            raise LockHeldError("engine lock already held")
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        for _ in range(3):
+        guard = self.path.with_name(self.path.name + ".guard").open("a+b")
+        try:
+            guard.seek(0, 2)
+            if not guard.tell():
+                guard.write(b"0")
+                guard.flush()
+            guard.seek(0)
             try:
-                descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            except FileExistsError:
-                owner = load_json(self.path, {})
-                pid = owner.get("pid")
-                if pid_alive(pid):
-                    raise LockHeldError(
-                        f"engine already running as pid {pid} since {owner.get('started_at')}"
-                    )
-                self.path.unlink(missing_ok=True)
-                continue
-            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-                json.dump({"pid": os.getpid(), "started_at": iso()}, handle)
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(guard.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(guard.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                raise LockHeldError("engine already running or guard unavailable") from exc
+            if self.path.exists():
+                try:
+                    owner = load_json(self.path, {})
+                except ValueError as exc:
+                    raise LockHeldError("invalid engine marker; manual review required") from exc
+                if not isinstance(owner, dict) or type(owner.get("pid")) is not int:
+                    raise LockHeldError("invalid engine marker; manual review required")
+                if pid_alive(owner["pid"]):
+                    raise LockHeldError(f"engine already running as pid {owner['pid']}")
+            save_json(self.path, {"pid": os.getpid(), "started_at": iso()})
+            self._guard = guard
             self.held = True
-            return
-        raise LockHeldError(f"could not acquire {self.path}")
+        except BaseException:
+            guard.close()
+            raise
 
     def release(self) -> None:
         if not self.held:
             return
-        self.held = False
         try:
             owner = load_json(self.path, {})
-            if owner.get("pid") == os.getpid():
+            if isinstance(owner, dict) and owner.get("pid") == os.getpid():
                 self.path.unlink(missing_ok=True)
-        except ValueError:
-            self.path.unlink(missing_ok=True)
+        finally:
+            self.held = False
+            if self._guard is not None:
+                self._guard.close()
+                self._guard = None
 
     def __enter__(self):
         self.acquire()

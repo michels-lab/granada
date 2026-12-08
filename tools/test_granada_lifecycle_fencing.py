@@ -1,0 +1,157 @@
+"""P0 lifecycle integration: disposable worktrees and real stub processes."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from granada_engine import engine as module, queue, sessions, store
+from granada_engine.util import iso
+from test_granada_engine import Fixture, StubAdapter, STUB_SUCCESS, VERIFY_EXISTS, spec, make_item
+
+
+class LifecycleTests(unittest.TestCase):
+    def setUp(self):
+        self.fixture = Fixture()
+        self.addCleanup(self.fixture.cleanup)
+        self.root = self.fixture.root
+        self.cfg = self.fixture.configure([spec("codex")])
+        self.engine = module.Engine(self.root, self.cfg, adapters=[
+            StubAdapter(self.cfg["providers"][0], self.root, self.cfg, STUB_SUCCESS)])
+        self.doc = queue.load(self.root, self.cfg)
+        self.item = make_item("block-1", verify_command=VERIFY_EXISTS)
+        queue.add(self.doc, self.item)
+        queue.save(self.root, self.cfg, self.doc)
+
+    def row(self, **fields):
+        return {"id": "orphan", "task_id": "block-1", "state": "running",
+                "engine_pid": 4000000001, "pid": 4000000002,
+                "provider": "codex", "started_at": iso(), **fields}
+
+    def running(self, **fields):
+        self.item.update(state="running", session_id="orphan", attempts=1, **fields)
+        queue.save(self.root, self.cfg, self.doc)
+
+    def current(self):
+        return queue.get(queue.load(self.root, self.cfg), "block-1")
+
+    def test_launch_intent_persisted_before_process(self):
+        original = module.quiet_process.Popen
+        seen = []
+        def inspect(*args, **kwargs):
+            current = self.current()
+            row = sessions.find(self.root, self.cfg, current["session_id"])
+            seen.append((current["state"], current["attempts"], row["launch_phase"]))
+            return original(*args, **kwargs)
+        with patch.object(module.quiet_process, "Popen", side_effect=inspect):
+            self.engine.tick()
+        self.assertEqual(seen, [("running", 1, "launch_intent")])
+        self.engine._suspend_running("test cleanup")
+
+    def test_restart_between_spawn_and_pid_journal_blocks(self):
+        self.running()
+        sessions.save(self.root, self.cfg, self.row(pid=None, launch_phase="launch_intent"))
+        self.engine.recover_interrupted()
+        self.assertEqual(self.current()["state"], "blocked")
+        self.assertEqual(self.current()["attempts"], 1)
+        self.assertFalse(sessions.find(self.root, self.cfg, "orphan")["recovery_pending"])
+
+    def test_crash_after_journal_before_queue_save_resumes(self):
+        self.running()
+        sessions.save(self.root, self.cfg, self.row(state="interrupted",
+                      launch_phase="spawned", recovery_pending=True))
+        real = queue.save
+        with patch.object(queue, "save", side_effect=OSError("simulated crash")):
+            with self.assertRaises(OSError):
+                self.engine.recover_interrupted()
+        self.assertTrue(sessions.find(self.root, self.cfg, "orphan")["recovery_pending"])
+        self.assertEqual(self.current()["state"], "running")
+        self.assertEqual(len(self.engine.recover_interrupted()), 1)
+        self.assertEqual(self.current()["state"], "blocked")
+        self.assertEqual(self.engine.recover_interrupted(), [])
+
+    def test_historical_live_pid_never_killed_or_released(self):
+        self.running()
+        sessions.save(self.root, self.cfg, self.row(pid=os.getpid()))
+        with patch.object(sessions, "_terminate") as kill, patch.object(self.engine, "reservation") as reservation:
+            with self.assertRaisesRegex(RuntimeError, "historical worker PID"):
+                self.engine.recover_interrupted()
+            self.engine._suspend_running("stop")
+            kill.assert_not_called()
+            reservation.release.assert_not_called()
+        self.assertEqual(sessions.find(self.root, self.cfg, "orphan")["state"], "running")
+        self.assertEqual(self.current()["state"], "blocked")
+
+    def test_unowned_process_logs_cannot_prove_success(self):
+        self.running()
+        sessions.save(self.root, self.cfg, self.row(pid=None))
+        with patch.object(self.engine, "_verify") as verify:
+            with self.assertRaisesRegex(module.EngineError, "unowned worker"):
+                self.engine.poll()
+            verify.assert_not_called()
+        self.assertEqual(self.current()["state"], "blocked")
+
+    def test_no_verification_never_reports_done(self):
+        self.item["verify_command"] = None
+        queue.save(self.root, self.cfg, self.doc)
+        self.engine.tick()
+        proc = next(iter(self.engine._procs.values()))
+        proc.wait(timeout=15)
+        self.engine.poll()
+        self.assertEqual(self.current()["state"], "blocked")
+        self.assertEqual(sessions.load_all(self.root, self.cfg)[0]["outcome"], "review_required")
+        self.assertEqual(self.engine.state["counters"]["completed"], 0)
+
+    def test_failed_claim_close_blocks_even_verified_result(self):
+        self.running(tracked_task_id="tracked")
+        session = self.row(claim_owner="granada-owner", tracked_task_id="tracked")
+        sessions.save(self.root, self.cfg, session)
+        with patch.object(self.engine, "_verify", return_value=("verified", "passed")), \
+             patch.object(self.engine, "reservation") as reservation:
+            reservation.complete.return_value = Mock(ok=False, returncode=1)
+            self.engine._finish(session, self.doc, returncode=0, timed_out=False,
+                                result=module.providers_module.RunResult("codex", "test", 0, stdout="ok"))
+        self.assertEqual(self.current()["state"], "blocked")
+        self.assertEqual(self.engine.state["counters"]["completed"], 0)
+
+    def test_foreign_queue_session_not_overwritten(self):
+        self.running()
+        self.item["session_id"] = "different"
+        queue.save(self.root, self.cfg, self.doc)
+        sessions.save(self.root, self.cfg, self.row(state="interrupted", recovery_pending=True))
+        with self.assertRaisesRegex(module.EngineError, "conflicts"):
+            self.engine.recover_interrupted()
+        self.assertEqual(self.current()["session_id"], "different")
+
+
+class EngineFenceTests(unittest.TestCase):
+    def test_real_process_cannot_take_lock_even_if_marker_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "engine.lock"
+            with store.EngineLock(path):
+                path.unlink()
+                env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parent))
+                code = ("from pathlib import Path; from granada_engine.store import EngineLock, LockHeldError; "
+                        "import sys; p=Path(sys.argv[1]); "
+                        "\ntry:\n with EngineLock(p): pass\nexcept LockHeldError: sys.exit(7)")
+                proc = subprocess.run([sys.executable, "-B", "-c", code, str(path)],
+                                      env=env, capture_output=True, timeout=15)
+                self.assertEqual(proc.returncode, 7, proc.stderr.decode(errors="replace"))
+            with store.EngineLock(path):
+                self.assertTrue(path.exists())
+
+    def test_corrupt_legacy_marker_is_not_destroyed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "engine.lock"
+            path.write_text("{broken", encoding="utf-8")
+            with self.assertRaises(store.LockHeldError):
+                store.EngineLock(path).acquire()
+            self.assertEqual(path.read_text(encoding="utf-8"), "{broken")
+
+
+if __name__ == "__main__":
+    unittest.main()

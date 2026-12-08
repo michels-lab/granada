@@ -102,32 +102,23 @@ def recover(
     current_pid: int,
     grace_seconds: float = 3.0,
 ) -> list[dict]:
-    """Close sessions left behind by a previous engine process.
+    """Journal dead/ambiguous sessions without killing historical PIDs.
 
-    Returns the interrupted sessions so the caller can requeue their items.
-    The worktree and its changes are always preserved.
+    A recorded PID is not a process identity or evidence of descendant exit.
+    First reject any foreign live PID; only then journal interrupted sessions.
+    Queue reconciliation is separately durable and can resume after a crash.
     """
-    recovered: list[dict] = []
-    for session in load_all(root, config):
-        if session.get("state") != "running":
+    active_rows = active(root, config)
+    for session in active_rows:
+        if session.get("engine_pid") != current_pid and pid_alive(session.get("pid")):
+            raise RuntimeError("historical worker PID still alive; manual identity review required")
+    recovered = []
+    for session in active_rows:
+        if session.get("engine_pid") == current_pid and pid_alive(session.get("pid")):
             continue
-        owner = session.get("engine_pid")
-        child = session.get("pid")
-        detail = ""
-        if owner == current_pid and pid_alive(child):
-            continue
-        if pid_alive(child):
-            if (Path(root) / ".michelslab" / "standalone-granada.json").is_file():
-                raise RuntimeError("historical worker PID still alive; manual identity review required")
-            action = _terminate(int(child), grace_seconds)
-            detail = f"orphan worker {child} {action}"
-        else:
-            detail = "worker already gone"
-        session["state"] = "interrupted"
-        session["ended_at"] = iso()
-        session["outcome"] = "interrupted"
-        session["detail"] = clip(f"{detail}; worktree {session.get('worktree')} preserved")
-        session["updated_at"] = iso()
+        session.update(state="interrupted", ended_at=iso(), outcome="interrupted",
+                       detail=clip("worker PID absent or unconfirmed; worktree preserved"),
+                       updated_at=iso(), recovery_pending=True)
         save(root, config, session)
         recovered.append(session)
     return recovered
