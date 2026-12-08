@@ -26,6 +26,7 @@ from . import providers as providers_module
 from . import queue as queue_module
 from . import resources
 from . import supervisor
+from . import orca_observe
 from . import master_bridge
 from . import sessions as sessions_module
 from .dispatch import DispatchError, Reservation
@@ -708,6 +709,12 @@ def cmd_supervisor_preview(args) -> int:
     return 0
 
 
+def cmd_supervisor_inspect_orca(args) -> int:
+    print(json.dumps(orca_observe.inspect(dispatch_ids=args.dispatch),
+                     indent=2, ensure_ascii=False))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="granada",
@@ -728,6 +735,11 @@ def build_parser() -> argparse.ArgumentParser:
                              help="read-only development supervisor decision from a snapshot")
     preview.add_argument("--snapshot", required=True)
     preview.set_defaults(func=cmd_supervisor_preview)
+
+    inspect = sub.add_parser("supervisor-inspect-orca", parents=[common],
+                             help="read-only lab Orca diagnostics; no agent start")
+    inspect.add_argument("--dispatch", action="append", default=[])
+    inspect.set_defaults(func=cmd_supervisor_inspect_orca)
 
     start = sub.add_parser("start", parents=[common], help="recover sessions and run the coordination loop")
     start.add_argument("--recovery-once", action="store_true", help="single native incident recovery candidate")

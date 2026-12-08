@@ -876,13 +876,15 @@ class Engine:
         if session.get("provider") == "ollama-native":
             item["native_previous_model"] = session.get("model")
         if outcome == "quota_exhausted":
-            self._cool_model(state, session, now, reason)
+            # A generic quota error cannot establish model-only scope.
+            # Do not burn the same account's remaining models on retries.
+            self._cool_provider(state, result.provider, now, reason)
             self._bump("quota_events", state=state)
             self._record(
                 "provider.cooldown",
                 provider=result.provider,
                 model=result.model,
-                scope="quota",
+                scope="provider_quota",
                 reason=reason,
             )
         elif outcome == "unavailable":

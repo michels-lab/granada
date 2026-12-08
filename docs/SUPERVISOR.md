@@ -20,8 +20,9 @@ All timestamps must be offset-aware and no more than 300 seconds old.
 Missing/uncertain inventory holds; silence is never proof that a worker exited.
 A worker row contains dispatch_id, runtime_id, state, observed_at, and
 exit_confirmed for stopped workers. Unknown or lost workers block dispatch.
-Existing running or waiting workers are preserved. Any current master claim
-conservatively blocks another proposal; no automatic stale takeover.
+Existing running or waiting workers are preserved. Master claims exclude
+their repository scopes; an unrelated reservation does not starve a distinct
+eligible app. No automatic stale takeover.
 
 Provider rows contain agent, quota_group, state, checked_at, runtime_id,
 no_extra_cost and coordinator_verified. The priority is Grok, Antigravity,
@@ -44,6 +45,16 @@ A timeout, missing response, wrong runtime or unrelated receipt never clears
 it. Fixture receipts can reconcile the local intent; the future adapter must
 authenticate real receipts and ensure live dispatch exit/ownership and master
 claim fencing. It is not a distributed transaction or a substitute for claims.
+
+## Read-only lab diagnostic command
+
+On the lab host only, run `python -B tools/granada.py supervisor-inspect-orca`.
+It executes fixed read-only Orca status, worktree inventory and orchestration
+task-list commands, with optional exact `--dispatch ID` worker-show queries.
+It outputs only an allowlisted structural summary, not raw prompts, credentials,
+or arbitrary receipt text. It stops on a failed runtime status; never reports
+complete scope or authorization. The actual installed Orca version must still
+be tested on the lab. A timeout or empty result does not imply worker exit.
 
 ## Orca integration gates
 

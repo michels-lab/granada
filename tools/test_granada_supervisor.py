@@ -105,6 +105,12 @@ class SupervisorTests(unittest.TestCase):
             "heartbeat_at": "2020-01-01T00:00:00Z"}
         self.assertEqual(self.evaluate()["decision"], "hold")
 
+    def test_unrelated_claim_does_not_starve_independent_task(self):
+        self.s["master"]["claims"]["claims"]["other"] = {
+            "task_id": "other", "repository": "michels-lab/Michel-Software-Standards",
+            "owner": "another"}
+        self.assertEqual(self.evaluate()["task_id"], "photo")
+
     def test_handoff_overrides_queue_and_no_unapproved_work(self):
         self.s["master"]["handoffs"]["latest"]["photo"] = {"evidence_status": "verified"}
         self.assertEqual(self.evaluate()["decision"], "idle")
@@ -122,15 +128,14 @@ class SupervisorTests(unittest.TestCase):
             source = Path(root) / "snapshot.json"
             source.write_text(json.dumps(self.s), encoding="utf-8")
             out = io.StringIO()
+            real_evaluate = supervisor.evaluate
             with patch.object(cli, "_load") as load, patch.object(supervisor, "evaluate",
-                    wraps=lambda snapshot: supervisor.evaluate(snapshot, now=NOW)) as mocked:
-                # Avoid recursion from mocking the module function below.
-                mocked.side_effect = lambda snapshot: {"mode": "development_preview",
-                    "dispatch_allowed": False, "decision": "idle"}
+                    side_effect=lambda snapshot: real_evaluate(snapshot, now=NOW)):
                 with contextlib.redirect_stdout(out):
                     self.assertEqual(cli.main(["supervisor-preview", "--snapshot", str(source)]), 0)
                 load.assert_not_called()
             self.assertFalse(json.loads(out.getvalue())["dispatch_allowed"])
+            self.assertEqual(json.loads(out.getvalue())["coordinator"], "grok")
 
 
 class IntentTests(unittest.TestCase):

@@ -904,6 +904,26 @@ class EngineDispatch(unittest.TestCase):
             (self.fixture.jobs / "Demo" / "block-1" / "WORKED.txt").exists()
         )
 
+    def test_quota_hold_applies_to_all_models_in_provider(self):
+        config = self.fixture.configure([
+            spec("codex", cooldown=600, models=[
+                {"id": "first", "local": False, "ram_mb": 0},
+                {"id": "second", "local": False, "ram_mb": 0}]),
+            spec("opencode", cooldown=600)])
+        adapters = [
+            StubAdapter(config["providers"][0], self.fixture.root, config, STUB_QUOTA),
+            StubAdapter(config["providers"][1], self.fixture.root, config, STUB_SUCCESS)]
+        engine = engine_module.Engine(self.fixture.root, config, adapters=adapters)
+        doc = queue_module.load(self.fixture.root, config)
+        queue_module.add(doc, make_item("block-1", verify_command=VERIFY_EXISTS))
+        queue_module.save(self.fixture.root, config, doc)
+        self.run_to_idle(engine, config, ticks=20)
+        state = engine_module.load_state(self.fixture.root, config)
+        self.assertIn("codex", state["cooldowns"]["providers"])
+        self.assertEqual(state["counters"]["quota_events"], 1)
+        self.assertEqual(queue_module.get(queue_module.load(self.fixture.root, config),
+                                          "block-1")["provider"], "opencode")
+
     def test_unavailable_model_is_cooled_per_model(self):
         config = self.fixture.configure(
             [

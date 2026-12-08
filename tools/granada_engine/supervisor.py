@@ -127,14 +127,15 @@ def evaluate(snapshot: dict, *, now: datetime | None = None) -> dict:
         {**row, **({"last_handoff": latest[ident]} if ident in latest else {})}
         for ident, row in rows.items()]}
     reservations = master_bridge.validate_claims(claims)
-    # Existing claims are never automatically stolen, even if they are old.
-    # A claim on a different app may still represent a live lab worker.
-    if reservations:
-        return _result("hold", "active master claims require reconciliation",
-                       claimed_tasks=sorted(reservations))
+    # The authority planner excludes claimed repositories. A claim on an
+    # independent scope must not starve all other apps after complete local
+    # inventory confirms no workers are active.
     tasks = [r for r in master_bridge.plan(merged, claims, registry, approved, excluded)
              if r["eligible"] and not product_policy.blocked_reason(r["repository"])]
     if not tasks:
+        if reservations:
+            return _result("hold", "no eligible task; existing claims preserved",
+                           claimed_tasks=sorted(reservations), master_sha=sha)
         return _result("idle", "no eligible reviewed task", master_sha=sha)
 
     health = _array(s.get("providers"), "provider health")
