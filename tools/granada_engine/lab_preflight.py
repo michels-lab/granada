@@ -123,7 +123,7 @@ def save_capture(path, report):
 
 
 def run(*, master_checkout=None, expected=None, dispatch_ids=(), include_capture=False,
-        hostname=None):
+        hostname=None, include_providers=False):
     """Return fixed reason codes; preserve all live/manual workers."""
     host = (hostname or socket.gethostname()).casefold()
     if host != LAB:
@@ -143,6 +143,11 @@ def run(*, master_checkout=None, expected=None, dispatch_ids=(), include_capture
     result["orca"] = review
     if include_capture:
         result["capture"] = capture
+    if include_providers:
+        from . import lab_provider_probe, lab_provider_review
+        providers=lab_provider_probe.observe(hostname=host)
+        result["provider_capture"]=providers
+        result["provider_review"]=lab_provider_review.review(providers)
     if master_checkout is None:
         result["findings"].append("master_not_observed")
         result["completed_at"] = datetime.now(timezone.utc).isoformat()
