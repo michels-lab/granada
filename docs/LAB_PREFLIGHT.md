@@ -61,3 +61,17 @@ python -B tools/granada.py supervisor-review-lab PATH_TO_REPORT.json
 ```
 
 This recomputes the Orca structural review, correlates Run/task alias coverage, worker counts, and runtime receipt identity, checks the master summary and observation timestamps, distinguishes fresh from historical evidence, and returns a SHA-256 of the exact input bytes for handoff. The fingerprint is not authentication. Exit 2 is always intentional; no dispatch, claims, provider, or production authorization. A live worker or incomplete scope remains a blocker. Older reports lacking the new fields require recapture. Never commit private captures.
+
+
+## Single combined capture including provider evidence
+
+From the candidate checkout on the lab, select the actual existing dedicated master clone. Use a new output path outside all repos. The additional flag is opt-in; the original capture command remains supported.
+
+```powershell
+$report = Join-Path $env:TEMP ("granada-lab-" + (Get-Date -Format yyyyMMdd-HHmmss) + ".json")
+python -B tools/granada.py supervisor-lab-preflight --master-checkout "ACTUAL_MASTER_CLONE" --include-capture --include-providers --output $report
+python -B tools/granada.py supervisor-review-lab $report
+$report
+```
+
+This checks the same source-pinned Orca runtime identity across primary and provider observations in process, plus installed native agents, fixed loopback Ollama version/model/loaded inventory and RAM. No raw runtime ID, model digest, account, custom model name, command output or secret is exported. It cannot prove cloud entitlement, coordinator capability, actual inference, absence of manual workers or worker exit. Failed or mismatched provider inventory is explicit and independent from master observation. Both commands intentionally return 2. Do not activate any worker or scheduler. The saved bundle is not authentication; share only the sanitized report privately.
