@@ -880,6 +880,21 @@ def cmd_supervisor_request_watch(args) -> int:
     return 2
 
 
+def cmd_supervisor_campaign_watch(args) -> int:
+    from . import orca_campaign_watch
+    try:
+        authority=master_bridge.MasterCheckout(args.master_checkout)
+        rows=orca_campaign_watch.read_manifest(args.manifest)
+        report=orca_campaign_watch.run(authority,rows,args.state_dir,
+                                      samples=args.samples,interval=args.interval)
+        if args.output:
+            lab_preflight.save_capture(args.output,report)
+    except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
+        raise CliError("campaign watch held; preserve existing journals") from None
+    print(json.dumps(report,indent=2,ensure_ascii=False))
+    return 2
+
+
 def cmd_supervisor_request_receipt(args) -> int:
     from . import orca_request_receipt
     try:
@@ -1044,6 +1059,15 @@ def build_parser() -> argparse.ArgumentParser:
     for option in ("master-checkout", "contract", "claim"):
         request_watch.add_argument("--" + option)
     request_watch.set_defaults(func=cmd_supervisor_request_watch)
+
+    campaign_watch = sub.add_parser("supervisor-campaign-watch", parents=[common],
+                                    help="round-robin observe existing reviewed native requests")
+    for option in ("master-checkout","manifest","state-dir"):
+        campaign_watch.add_argument("--"+option,required=True)
+    campaign_watch.add_argument("--samples",type=int,default=12)
+    campaign_watch.add_argument("--interval",type=int,default=30)
+    campaign_watch.add_argument("--output")
+    campaign_watch.set_defaults(func=cmd_supervisor_campaign_watch)
 
     request_receipt = sub.add_parser("supervisor-request-receipt", parents=[common],
                              help="correlate durable Orca request and worker; no retry")
