@@ -85,3 +85,22 @@ class WatchTests(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             self.run_watch(worker)
         self.assertEqual(self.run_watch(Mock(return_value=obs()),ticks=1)["total_ticks"],2)
+
+    def test_exit_review_persists_across_restart(self):
+        self.run_watch(Mock(return_value=obs(live="exit_reported_not_authorized")),ticks=1)
+        worker=Mock(return_value=obs())
+        out=self.run_watch(worker)
+        worker.assert_not_called()
+        self.assertEqual(out["ticks_this_run"],0)
+        self.assertTrue(out["exit_review_required"])
+        self.assertFalse(out["exit_confirmed"])
+
+    def test_legacy_exit_history_migrates_to_hold(self):
+        self.run_watch(Mock(return_value=obs(live="exit_reported_not_authorized")),ticks=1)
+        doc=json.loads(self.path.read_text())
+        del doc["exit_seen"]
+        self.path.write_text(json.dumps(doc))
+        worker=Mock()
+        out=self.run_watch(worker)
+        worker.assert_not_called()
+        self.assertTrue(out["exit_review_required"])
