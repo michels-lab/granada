@@ -77,6 +77,24 @@ class ObserveTests(unittest.TestCase):
         self.assertNotEqual(first["runtimeId"]["alias"],
             second["observations"][0]["shape"]["fields"]["result"]["fields"]["runtimeId"]["alias"])
 
+    def test_middle_receipt_from_wrong_runtime_cannot_be_certified(self):
+        first = ready_status()
+        foreign = ready_status(runtime="foreign-runtime")
+        runner = Mock(side_effect=[output(first), output(foreign)] + [output(first)]*8)
+        report = self.inspect(runner)
+        self.assertTrue(report["runtime_bookends_match"])
+        row = report["observations"][1]
+        self.assertEqual(row["status"], "receipt_runtime_unverified")
+        self.assertNotIn("runtime_alias", row)
+        self.assertNotIn("foreign-runtime", json.dumps(report))
+
+    def test_missing_runtime_envelope_cannot_certify_inventory(self):
+        first = ready_status()
+        runner = Mock(side_effect=[output(first), output({"ok": True, "result": {}})] + [output(first)]*8)
+        report = self.inspect(runner)
+        self.assertEqual(report["observations"][1]["status"], "receipt_runtime_unverified")
+        self.assertFalse(report["dispatch_allowed"])
+
     def test_success_envelope_with_offline_runtime_stops(self):
         payload = ready_status()
         payload["result"]["runtime"].update(reachable=False, state="not_running", runtimeId=None)

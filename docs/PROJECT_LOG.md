@@ -131,3 +131,7 @@ merge pending; production and release holds active.
 - Child `docs/PROJECT_PROGRESS.md` + manifest updated: yes.
 - Main `reports/PROJECT_PROGRESS.md` + JSON commit SHA: `MASTER_SYNC_BLOCKED`
   pending push of the standards synchronization branch.
+
+## 2026-12-08 — Granada: integration evidence integrity
+
+Scope: existing draft PR #1, no product main merge or production execution. Global acceptance remains 4/12 (33%). The prior exact candidate d1b0909 passed all four matrix jobs. Three related packages: bind every successful diagnostic receipt to the opening runtime, independently correlate bounded Run/task aliases and worker counts, and serialize commit-pinned master reads with the same authority transaction lock. Regression cases cover wrong/missing runtime receipts, equal-count wrong identities, omitted Runs, worker count discrepancies and lock coverage using disposable real Git. Candidate CI pending. Real corrected lab capture and authenticated dispatch adapter remain open. No worker termination, claim mutation, schedule or release.

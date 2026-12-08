@@ -4,6 +4,7 @@ import json
 import unittest
 from datetime import datetime, timezone
 from unittest.mock import Mock, patch
+from contextlib import nullcontext
 from granada_engine import cli, lab_preflight as preflight, master_bridge as bridge
 from granada_engine.supervisor import LAB
 from test_granada_orca_capture_review import fixture as capture_fixture
@@ -26,6 +27,7 @@ def docs():
 
 def checkout_fixture(*, remote_end=SHA, fetched=SHA, documents=None):
     obj = Mock()
+    obj.transaction.side_effect = nullcontext
     obj.pending_transaction.return_value = None
     documents = documents or docs()
     heads = iter([SHA, remote_end])
@@ -49,6 +51,7 @@ class LabPreflightTests(unittest.TestCase):
         snap = preflight.authority_snapshot(obj)
         self.assertEqual(snap["sha"], SHA)
         self.assertTrue(snap["fresh_fetch"])
+        obj.transaction.assert_called_once_with()
         self.assertEqual(obj.git.call_count, 8)
         self.assertEqual(obj.pending_transaction.call_count, 2)
         self.assertNotIn("checkout", [c.args[0] for c in obj.git.call_args_list])

@@ -51,6 +51,13 @@ def authority_snapshot(checkout):
     Never reset, check out, reconcile a pending transaction, or change claims.
     An independent trusted checkout and valid Git credentials are prerequisites.
     """
+    # FETCH_HEAD and transaction markers are shared mutable clone state.
+    # Use the same OS lock as the authority writer for the entire observation.
+    with checkout.transaction():
+        return _authority_snapshot_locked(checkout)
+
+
+def _authority_snapshot_locked(checkout):
     if checkout.pending_transaction() is not None:
         raise PreflightError("master_transaction_unresolved")
     start = _remote_head(checkout)

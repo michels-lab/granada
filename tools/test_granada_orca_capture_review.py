@@ -13,16 +13,30 @@ from granada_engine.orca_observe import COMMANDS, SOURCE_VERSION, SOURCE_COMMIT,
 
 def fixture():
     stamp = "2026-12-08T18:00:00Z"
+    runtime = "a"*24
+    run_ids = ["b"*24, "c"*24]
+    def obj(**fields):
+        return {"type": "object", "fields": fields}
+    def arr(items):
+        return {"type": "array", "count": len(items), "truncated": False, "sample": items}
+    def alias(value):
+        return {"type": "string", "alias": value}
     rows = []
     for name in [k for k, _ in COMMANDS] + ["worker_show_1", "status_end"]:
         row = dict(command=name, status="json_observed", returncode=0,
-                   started_at=stamp, finished_at=stamp, shape={"type": "object"},
-                   inventory_flags=[])
+                   started_at=stamp, finished_at=stamp,
+                   shape=obj(_meta=obj(runtimeId=alias(runtime))),
+                   runtime_alias=runtime, inventory_flags=[])
+        if name == "run_list":
+            row["shape"]["fields"]["result"] = obj(runs=arr([obj(id=alias(i)) for i in run_ids]))
         if name == "worker_list":
+            row["shape"]["fields"]["result"] = obj(workers=arr([]))
             row["worker_liveness"] = {"status": "observed_rows_only",
                 "counts": {"live": 0, "unverifiable": 0, "exit_reported_not_authorized": 0}}
         elif name == "task_list":
-            row["task_run_coverage"] = {"requested": 2, "observed": 2, "limit": MAX_TASK_RUNS}
+            row["task_run_coverage"] = {"requested": 2, "observed": 2, "limit": MAX_TASK_RUNS,
+                "requested_aliases": run_ids[:], "observed_aliases": run_ids[:]}
+            row["shape"] = obj(runs=arr([obj(runId=alias(i)) for i in run_ids]))
         elif name == "worker_show_1":
             row["worker_liveness"] = {"status": "exit_reported_not_authorized"}
         rows.append(row)
@@ -87,6 +101,31 @@ class CaptureReviewTests(unittest.TestCase):
             row = next(r for r in report["observations"] if r["command"] == "task_list")
             row["task_run_coverage"] = coverage
             self.check_hold(report, finding)
+
+    def test_mixed_runtime_alias_and_shape_are_rejected(self):
+        report = fixture()
+        report["observations"][2]["runtime_alias"] = "d"*24
+        self.check_hold(report, "receipt_runtime_unverified")
+        self.check_hold(report, "receipt_runtime_shape_mismatch")
+
+    def test_task_census_equal_counts_wrong_identity_is_rejected(self):
+        report = fixture()
+        row = next(r for r in report["observations"] if r["command"] == "task_list")
+        row["task_run_coverage"]["observed_aliases"][0] = "d"*24
+        self.check_hold(report, "task_run_census_mismatch")
+
+    def test_task_census_cannot_omit_a_run_and_report_success(self):
+        report = fixture()
+        row = next(r for r in report["observations"] if r["command"] == "task_list")
+        row["task_run_coverage"].update(requested=0, observed=0,
+                                        requested_aliases=[], observed_aliases=[])
+        self.check_hold(report, "task_run_census_mismatch")
+
+    def test_worker_counts_must_match_observed_array(self):
+        report = fixture()
+        row = next(r for r in report["observations"] if r["command"] == "worker_list")
+        row["worker_liveness"]["counts"]["exit_reported_not_authorized"] = 2
+        self.check_hold(report, "worker_census_count_mismatch")
 
     def test_source_and_runtime(self):
         report = fixture()

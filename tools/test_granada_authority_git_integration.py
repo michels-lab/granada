@@ -77,6 +77,26 @@ class LocalGitAuthorityTests(unittest.TestCase):
         self.assertEqual(self.git("-C", str(self.clone), "status", "--porcelain"), before)
         self.assertEqual(self.git("-C", str(self.clone), "rev-parse", "HEAD"), self.sha)
 
+    def test_observation_uses_same_authority_transaction_guard(self):
+        from contextlib import contextmanager
+        original = self.checkout.transaction
+        events = []
+        @contextmanager
+        def tracked():
+            with original():
+                events.append("entered")
+                yield
+                events.append("exited")
+        git = self.checkout.git
+        def guarded(*args):
+            self.assertEqual(events, ["entered"])
+            return git(*args)
+        with patch.object(self.checkout, "transaction", side_effect=tracked), \
+             patch.object(self.checkout, "git", side_effect=guarded):
+            snapshot = preflight.authority_snapshot(self.checkout)
+        self.assertEqual(snapshot["sha"], self.sha)
+        self.assertEqual(events, ["entered", "exited"])
+
     def test_real_remote_update_holds_instead_of_mixing_revisions(self):
         original = self.checkout.git
         advanced = False

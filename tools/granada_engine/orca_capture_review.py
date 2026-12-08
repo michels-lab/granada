@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -26,6 +27,53 @@ def _stamp(value):
         return dt.astimezone(timezone.utc) if dt.tzinfo else None
     except (ValueError, OverflowError):
         return None
+
+
+ALIAS = re.compile(r"^[0-9a-f]{24}$")
+
+
+def _alias(value):
+    return isinstance(value, str) and ALIAS.fullmatch(value) is not None
+
+
+def _field(node, name):
+    fields = node.get("fields") if isinstance(node, dict) else None
+    return fields.get(name) if isinstance(fields, dict) else None
+
+
+def _array(node, limit):
+    if not isinstance(node, dict) or node.get("type") != "array":
+        return None
+    count, sample = node.get("count"), node.get("sample")
+    if (type(count) is not int or not 0 <= count <= limit
+            or node.get("truncated") is not False or not isinstance(sample, list)
+            or len(sample) != count):
+        return None
+    return sample
+
+
+def _run_aliases(row, *, scoped=False):
+    root = row.get("shape")
+    parent = root if scoped else _field(root, "result")
+    sample = _array(_field(parent, "runs"), MAX_TASK_RUNS)
+    if sample is None:
+        return None
+    aliases = []
+    for item in sample:
+        ident = _field(item, "runId" if scoped else "id")
+        value = ident.get("alias") if isinstance(ident, dict) else None
+        if not _alias(value):
+            return None
+        aliases.append(value)
+    return aliases if len(set(aliases)) == len(aliases) else None
+
+
+def _worker_count(row):
+    node = _field(_field(row.get("shape"), "result"), "workers")
+    if not isinstance(node, dict) or node.get("type") != "array":
+        return None
+    count = node.get("count")
+    return count if type(count) is int and 0 <= count <= 100 else None
 
 
 def review(report):
@@ -64,6 +112,8 @@ def review(report):
         flag("missing_duplicate_or_reordered_commands")
 
     first = previous = None
+    runtime_alias = None
+    run_aliases = None
     for row in rows:
         if not isinstance(row, dict):
             flag("invalid_observation")
@@ -80,6 +130,21 @@ def review(report):
             previous = end
 
         name = row.get("command")
+        alias = row.get("runtime_alias")
+        if name == "status" and _alias(alias):
+            runtime_alias = alias
+        if not _alias(alias) or alias != runtime_alias:
+            flag("receipt_runtime_unverified")
+        # Tie each non-synthetic row to the sanitized receipt itself, not
+        # merely to an asserted report-wide bookend or a copied alias.
+        if name != "task_list":
+            meta = _field(_field(row.get("shape"), "_meta"), "runtimeId")
+            if not isinstance(meta, dict) or meta.get("alias") != alias:
+                flag("receipt_runtime_shape_mismatch")
+        if name == "run_list":
+            run_aliases = _run_aliases(row)
+            if run_aliases is None:
+                flag("run_census_identity_unverified")
         if name in ("terminal_list", "run_list", "worker_list", "task_list"):
             flags = row.get("inventory_flags")
             if not isinstance(flags, list):
@@ -99,6 +164,17 @@ def review(report):
                     flag("explicit_task_run_coverage_invalid")
                 elif observed != requested:
                     flag("explicit_task_run_coverage_partial")
+                wanted = coverage.get("requested_aliases")
+                actual = coverage.get("observed_aliases")
+                scoped = _run_aliases(row, scoped=True)
+                if (not isinstance(wanted, list) or not isinstance(actual, list)
+                        or not all(_alias(a) for a in wanted + actual)
+                        or len(wanted) != requested or len(actual) != observed
+                        or len(set(wanted)) != len(wanted) or len(set(actual)) != len(actual)
+                        or run_aliases is None or wanted != run_aliases
+                        or scoped is None or actual != scoped
+                        or not set(actual).issubset(wanted)):
+                    flag("task_run_census_mismatch")
         if isinstance(name, str) and (name == "worker_list" or name.startswith("worker_show_")):
             liveness = row.get("worker_liveness")
             if not isinstance(liveness, dict):
@@ -111,6 +187,8 @@ def review(report):
                         or any(type(v) is not int or v < 0 for v in counts.values())):
                     flag("worker_evidence_invalid")
                 else:
+                    if sum(counts.values()) != _worker_count(row):
+                        flag("worker_census_count_mismatch")
                     if counts["live"]:
                         flag("live_worker_reported")
                     if counts["unverifiable"]:

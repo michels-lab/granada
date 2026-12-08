@@ -117,6 +117,20 @@ def shape(value, depth=0, *, key="", salt=None, budget=None):
     return {"type": "null" if value is None else "number"}
 
 
+def identity_alias(value, salt):
+    return hmac.new(salt, value.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
+
+
+def receipt_runtime(payload):
+    """Only a successful, explicitly identified runtime receipt is evidence."""
+    meta = payload.get("_meta") if isinstance(payload, dict) else None
+    ident = meta.get("runtimeId") if isinstance(meta, dict) else None
+    if (not isinstance(payload, dict) or payload.get("ok") is not True
+            or not isinstance(ident, str) or not ident):
+        return None
+    return ident
+
+
 def runtime_identity(payload):
     """Orca v1.4.286 status can be ok:true while the runtime is offline.
 
@@ -304,7 +318,9 @@ def observe_scoped_tasks(runner, run_payload, runtime_id, salt):
             "shape": shape({"runs": responses}, salt=salt),
             "inventory_flags": flags,
             "task_run_coverage": {"requested": len(ids), "observed": successful,
-                                  "limit": MAX_TASK_RUNS}}
+                                  "limit": MAX_TASK_RUNS,
+                                  "requested_aliases": [identity_alias(i, salt) for i in ids],
+                                  "observed_aliases": [identity_alias(r["runId"], salt) for r in responses]}}
 
 
 def inspect(*, dispatch_ids=(), runner=None, hostname=None):
@@ -334,6 +350,8 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None):
         if label == "task_list":
             row.update(observe_scoped_tasks(runner, run_payload,
                         opening_identity[0] if opening_identity else None, salt))
+            if opening_identity and row["status"] == "json_observed":
+                row["runtime_alias"] = identity_alias(opening_identity[0], salt)
             row["finished_at"] = iso()
             observations.append(row)
             continue
@@ -365,6 +383,8 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None):
                                 row["status"] = "runtime_changed_during_capture"
                             else:
                                 runtime_stable = True
+                        elif not opening_identity or receipt_runtime(payload) != opening_identity[0]:
+                            row["status"] = "receipt_runtime_unverified"
                         else:
                             row["inventory_flags"] = inventory_flags(label, payload)
                             if label == "run_list":
@@ -373,6 +393,8 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None):
                                 row["worker_liveness"] = worker_summary(payload)
                             elif label.startswith("worker_show_"):
                                 row["worker_liveness"] = worker_summary(payload, dispatch=args[3])
+            if row.get("status") == "json_observed" and opening_identity:
+                row["runtime_alias"] = identity_alias(opening_identity[0], salt)
         except subprocess.TimeoutExpired:
             row["status"] = "timeout"
         except (OSError, ValueError, TypeError):
