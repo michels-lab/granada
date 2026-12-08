@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Local P0 transaction/fencing code passes 4/4 Windows/Linux exact-head CI; independent runtime and master authority bridge remain pending.",
+  "current_phase": "Deterministic supervisor preview, account-wide quota admission, durable dispatch intent and read-only Orca diagnostics pass exact-head offline CI 4/4. Live lab inventory/receipt normalization, cost verification, claim publication and unattended worker dispatch remain pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "4c1365b8ae626081c2004226eadf29dc6bb29c37",
+  "source_sha": "dde0934f5b509828c00e1171db3a39499e75b25d",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,7 +25,7 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48130747667",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48132947001",
     "successful_jobs": 4,
     "total_jobs": 4
   },
@@ -64,7 +64,7 @@
       "id": 6,
       "name": "Authoritative master claim integration",
       "verified": false,
-      "evidence": "Claims bridge and stale-claim rejection not independently validated."
+      "evidence": "Case-insensitive claim scope and authoritative handoff tests pass; live authority publication and dispatch fencing pending."
     },
     {
       "id": 7,
@@ -76,13 +76,13 @@
       "id": 8,
       "name": "Quota exhaustion and multi-provider failover",
       "verified": false,
-      "evidence": "Real provider fallback and quota classification not independently validated."
+      "evidence": "Offline supervisor/provider-wide quota fallback and shared-account admission tests PASS; live provider fallback not certified."
     },
     {
       "id": 9,
       "name": "Continuous deterministic supervision with non-overlapping restart",
       "verified": false,
-      "evidence": "No proven unattended scheduled campaign on the lab host."
+      "evidence": "Deterministic preview, durable intent interlock, confirmed-exit guards and diagnostics implemented; no live scheduler or unattended campaign."
     },
     {
       "id": 10,
@@ -108,7 +108,7 @@
     "result": "success in 4/4 matrix jobs",
     "compile_command": "python -B -m compileall -q tools",
     "compile_result": "success in 4/4 matrix jobs",
-    "kind": "offline fixtures including real local subprocess races; no live provider"
+    "kind": "offline fixtures and mocks, concurrent local intent and ledger interlocks; no live Orca or provider"
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
@@ -118,8 +118,7 @@
     "Continuous deterministic supervision with non-overlapping restart",
     "Host/capacity admission and recovery",
     "Independent end-to-end Windows/dashboard/runtime and owner acceptance",
-    "Stable release and explicit production cutover",
-    "Master tracker PR #118 integration after governance checks"
+    "Stable release and explicit production cutover"
   ],
   "links": {
     "progress": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/PROJECT_PROGRESS.md",
@@ -235,15 +234,21 @@
   },
   "last_granada": {
     "date": "2026-12-08",
-    "progress_before": 25,
+    "progress_before": 33,
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "scope_change_explained": "New explicit overall acceptance route; historical 92% was a narrower block, not directly comparable.",
-    "code_sha": "4c1365b8ae626081c2004226eadf29dc6bb29c37",
-    "ci": "https://github.com/michels-lab/granada/actions/runs/48130747667",
+    "code_sha": "dde0934f5b509828c00e1171db3a39499e75b25d",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/48132947001",
+    "commits": [
+      "53cd593574681332885ed41bcc8f8f9d5ec3a534",
+      "7a68a79a71c7f9cf6e8f328a5d95b9dc5ce4d024",
+      "dde0934f5b509828c00e1171db3a39499e75b25d"
+    ],
     "merged": false,
     "release": false,
-    "owner_acceptance": false
+    "owner_acceptance": false,
+    "master_prior_sync": "c2d70d17b5cc0ed1dc1cedf2694d59fe838fcf7d",
+    "qualification": "Offline components implemented; no additional global runtime milestone certified."
   }
 }

@@ -1,5 +1,21 @@
 # Granada - Project Progress
 
+## 2026-12-08 — Deterministic supervisor block
+
+**33% → 33% (4/12 global milestones).** No new live acceptance milestone is
+claimed. Code `dde0934f5b509828c00e1171db3a39499e75b25d` passed [exact-head CI 4/4](https://github.com/michels-lab/granada/actions/runs/48132947001)
+on Windows/Linux × Python 3.12/3.14. Added deterministic provider selection,
+provider-wide quota cooldown, shared-quota-group admission, local durable
+request/receipt interlock, case-insensitive claim scope and a read-only
+Orca structural diagnostic. No live provider, scheduler or worker was used.
+
+The master tracker PR #118 was merged after 5/5 governance checks at
+`c2d70d17b5cc0ed1dc1cedf2694d59fe838fcf7d`. The prior 33% baseline is now
+registered on master. Remaining: lab runtime receipts, authoritative claim
+and dispatch fencing, live quota failover, unattended scheduling, independent
+acceptance and stable release. Production/self-development hold unchanged.
+
+
 ## 2026-12-08 — Global acceptance baseline
 
 **25% → 33% (3/12 → 4/12).** This is the newly defined overall product route, not a subtraction from the historical 92% engineering block. The route counts independently specified offline and real-runtime milestones; CI does not count as physical acceptance. Scope: Standalone Granada Engine accepted for safe autonomous multi-repository coordination through Orca on the lab host, with deterministic scheduling, quota failover, claim isolation, recovery, independently accepted operator runtime and authorized stable release.
