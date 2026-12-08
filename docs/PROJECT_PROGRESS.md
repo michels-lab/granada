@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-08 — GRANADA: reviewed multi-file source packages
+
+**33% → 33% (4/12).** Previous [afa28b33 CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48173238562). New schema-2 package supports up to six reviewed JS/Python/JSON additions or modifications, exact previous blob pins, no unrelated changes, syntax-only checks, digest binding through scheduler journal, candidate review and external handoff. Legacy contracts retained. New exact-head CI pending; no real lab/provider execution or release.
+
 ## 2026-12-08 — direct worker observation and restart fencing
 
 **33% → 33% (4/12).** Previous exact 13a5f84 passed [4/4 CI](https://github.com/michels-lab/granada/actions/runs/48169004854). New direct worker receipt path compares source-pinned runtime bookends, complete fleet membership and exact worker-show without exposing selectors; never authorizes release or dispatch. Malformed cluster journals fail closed, and interrupted local releases require fresh master reconciliation. New CI pending; no actual lab/provider execution or production release. Follow-up: cycle clock, chronological receipt fencing, and exact stopped-worker census prevent partial or contradictory settlement from triggering failover; new combined CI required.

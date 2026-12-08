@@ -51,6 +51,15 @@ def cluster(doc):
         and proof.get("branch") == active.get("branch")
         and proof.get("target") == active.get("target")
         and proof.get("base_sha") == active.get("base_sha"))
+    if active.get("contract_schema") == 2:
+        files = proof.get("files") if isinstance(proof, dict) else None
+        syntax_recorded = (syntax_recorded and proof.get("schema") == 2
+            and proof.get("contract_sha256") == active.get("contract_sha256")
+            and isinstance(files, list) and all(isinstance(f, dict) for f in files)
+            and [f.get("path") for f in files] == active.get("targets"))
+    elif active.get("contract_schema") is not None or (
+            isinstance(proof, dict) and proof.get("schema") == 2):
+        syntax_recorded = False
     phase = active["phase"]
     if phase == "review_required" and result.get("state") == "candidate":
         if result.get("exit_confirmed") is not True:
@@ -67,6 +76,8 @@ def cluster(doc):
             "repository": active["repository"],
             "candidate_sha": _safe(result.get("commit"), SHA),
             "syntax_review_recorded": bool(syntax_recorded),
+            "reviewed_target_count": len(active["targets"]) if (
+                active.get("contract_schema") == 2 and isinstance(active.get("targets"), list)) else 1,
             "exit_receipt_recorded": result.get("exit_confirmed") is True,
             "attempted": len(doc["attempted"]), "history": len(doc["history"])}
 

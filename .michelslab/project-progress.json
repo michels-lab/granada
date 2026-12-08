@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Prior exact 13a5f84 CI 4/4 passed. Added direct worker observation with scoped census and runtime bookends, strict cluster journal identity/history validation, and restart release quarantine. Candidate exact-head CI pending. Live worker binding, authority and production acceptance remain held. Supervisor receipt chronology, stopped-worker census and failover interlock extended; combined candidate exact-head CI pending.",
+  "current_phase": "Exact afa28b33 previous CI 4/4 PASS. Implemented reviewed source packages (up to six exact additions/edits across JS/Python/JSON), pinned previous blobs, contract digest across journal/review/handoff, and integrated offline tests. New exact-head CI pending. Physical runtime and release hold remain.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "13a5f84b1d58154e53ab4e1cfb1c0464c7ac165a",
+  "source_sha": "afa28b33d7796fe410be6eee2ee90011cd0f4ea4",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,7 +25,7 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48169004854",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48173238562",
     "successful_jobs": 4,
     "total_jobs": 4
   },

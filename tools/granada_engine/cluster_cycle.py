@@ -18,6 +18,7 @@ from typing import Callable
 from .cluster import Node, ClusterError
 from .master_bridge import BridgeError
 from .store import save_json
+from .source_contract import PackageContract
 
 
 @dataclass(frozen=True)
@@ -102,6 +103,9 @@ class Journal:
                               "node_id": node.node_id, "phase": "claim_intent"}
         if contract is not None:
             self.doc["active"].update(base_sha=contract.base_sha, target=contract.target)
+            if isinstance(contract, PackageContract):
+                self.doc["active"].update(contract_schema=2, contract_sha256=contract.digest,
+                                          targets=[c.path for c in contract.changes])
         self.doc["attempted"].append(row["id"])
         self.save()
 
@@ -125,7 +129,7 @@ class Cycle:
         self.authority, self.node, self.journal = authority, node, journal
         self.contracts = {}
         for contract in contracts:
-            if not isinstance(contract, Contract) or contract.task_id in self.contracts:
+            if not isinstance(contract, (Contract, PackageContract)) or contract.task_id in self.contracts:
                 raise ClusterError("invalid or duplicate approved contract")
             self.contracts[contract.task_id] = contract
         self.probe, self.executor = probe, executor
@@ -179,7 +183,7 @@ class Cycle:
                 if self.authority.verify_claim(reservation) is not True:
                     raise BridgeError("fresh claim proof missing")
                 self.journal.phase("executing")
-                # The adapter must honor the pinned base, single target,
+                # The adapter must honor the pinned base and exact reviewed targets,
                 # exact commit scope, quiet execution and runtime lease.
                 result = self.executor(contract, self.node, reservation)
                 if not isinstance(result, Result):

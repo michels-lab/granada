@@ -12,6 +12,7 @@ from pathlib import Path
 from . import candidate_review, master_bridge, recovery
 from .cluster import ClusterError
 from .cluster_cycle import Contract, Journal
+from .source_contract import PackageContract
 
 SHA = re.compile(r"[0-9a-f]{40}")
 
@@ -43,9 +44,15 @@ def record_candidate(path, checkout, contract, *, syntax="commonjs"):
                 or result.get("state") != "candidate" or result.get("exit_confirmed") is not True
                 or not _sha(result.get("commit"))):
             raise ClusterError("candidate worker exit or result not confirmed")
-        if not isinstance(contract, Contract) or any(row.get(k) != getattr(contract, k)
+        if not isinstance(contract, (Contract, PackageContract)) or any(row.get(k) != getattr(contract, k)
                 for k in ("task_id", "repository", "base_sha", "target")):
             raise ClusterError("review contract differs from reserved scope")
+        if isinstance(contract, PackageContract):
+            if (row.get("contract_schema") != 2 or row.get("contract_sha256") != contract.digest
+                    or row.get("targets") != [c.path for c in contract.changes]):
+                raise ClusterError("package contract differs from reserved scope")
+        elif row.get("contract_schema") is not None:
+            raise ClusterError("package cannot be reviewed under legacy scope")
         proof = candidate_review.review(checkout, contract, branch=row["branch"],
                                         candidate_sha=result["commit"], syntax=syntax)
         previous = row.get("candidate_review")
@@ -96,6 +103,17 @@ def handoff_proof(row, snapshot):
                 or proof.get("repository") != row.get("repository")
                 or not isinstance(commits, list) or result.get("commit") not in commits):
             raise master_bridge.BridgeError("candidate review and handoff commit required")
+        if row.get("contract_schema") == 2:
+            files = proof.get("files")
+            if (proof.get("schema") != 2 or proof.get("contract_sha256") != row.get("contract_sha256")
+                    or not isinstance(row.get("contract_sha256"), str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", row["contract_sha256"])
+                    or not isinstance(files, list)
+                    or any(not isinstance(f, dict) for f in files)
+                    or [f.get("path") for f in files] != row.get("targets")):
+                raise master_bridge.BridgeError("package review scope mismatch")
+        elif proof.get("schema") == 2 or row.get("contract_schema") is not None:
+            raise master_bridge.BridgeError("package review requires exact reservation")
         if handoff.get("status") == "completed":
             if (handoff.get("evidence_status") != "verified"
                     or not isinstance(handoff.get("validations"), list)

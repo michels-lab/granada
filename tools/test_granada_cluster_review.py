@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from granada_engine import cluster, cluster_review, master_bridge as bridge
+from granada_engine import cluster, cluster_review, master_bridge as bridge, source_contract
 from granada_engine.cluster_cycle import Contract, Cycle, Journal, Result
 import test_granada_authority_git_integration as git_fixture
 import test_granada_candidate_review as app_fixture
@@ -148,6 +148,33 @@ class ReviewFlowTests(unittest.TestCase):
             source = apps_by_repo[contract.repository]
             self.assertFalse((source.root / contract.target).exists())
             self.assertTrue((worktrees[contract.task_id] / contract.target).is_file())
+
+    def test_package_review_and_handoff_bind_exact_scope(self):
+        changes = (source_contract.Change("first.py", "add", "python"),
+                   source_contract.Change("second.js", "add", "commonjs"))
+        self.contract = source_contract.PackageContract("photo", self.app.contract.repository,
+            self.app.base, changes, "reviewed package")
+        def execute(contract, node, reservation):
+            self.app.git("switch", "-c", reservation["branch"])
+            (self.app.root / "first.py").write_text("x = 1", encoding="utf-8")
+            (self.app.root / "second.js").write_text("module.exports = 1;", encoding="utf-8")
+            self.app.git("add", ".")
+            self.app.git("commit", "-m", "package")
+            return Result("candidate", "fixture", self.app.git("rev-parse", "HEAD"), exit_confirmed=True)
+        self.assertEqual(self.cycle(execute).tick()["state"], "review_required")
+        row = Journal(self.path).doc["active"]
+        self.assertEqual(row["contract_sha256"], self.contract.digest)
+        changed = source_contract.PackageContract("photo", self.contract.repository,
+            self.contract.base_sha, changes, "changed brief")
+        before = self.path.read_bytes()
+        with self.assertRaises(cluster.ClusterError):
+            cluster_review.record_candidate(self.path, self.app.root, changed)
+        self.assertEqual(self.path.read_bytes(), before)
+        proof = cluster_review.record_candidate(self.path, self.app.root, self.contract)["candidate"]
+        self.assertEqual(proof["contract_sha256"], self.contract.digest)
+        self.published_handoff()
+        self.assertEqual(cluster_review.reconcile(self.path, self.master.checkout)["state"], "reconciled")
+        self.assertIsNone(Journal(self.path).doc["active"])
 
     def test_wrong_handoff_commit_preserves_journal(self):
         self.cycle(self.execute).tick()
