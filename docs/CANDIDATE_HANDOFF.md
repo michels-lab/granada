@@ -100,3 +100,14 @@ python -B tools/granada.py supervisor-campaign-review --manifest PRIVATE_MANIFES
 ```
 
 The first command observes existing native requests round-robin, using fresh authoritative claim and exact spec per sample. Each slot has its own bound journal. A held slot is not repolled; other independent slots continue. The round-robin cursor persists across invocations. If interrupted after a slot journal write, one extra durable observation is reconciled without repolling. Missing or inconsistent records hold for review. The second command is offline and does not mutate any journal, and reports checkpoint recovery or corruption without proving authenticity. Both return 2 intentionally, and accept optional `--output NEW.json` for sanitized output. Neither launches workers, changes claims, retries work, or lifts production hold.
+
+
+### Post-exit candidate and published-handoff review
+
+After a bound watch has reached durable exit-review, use an explicitly selected clean reserved linked worktree and full candidate commit SHA. Do not use the original product checkout or a generic watch journal. Both modes reobserve the exact native request with fresh master bookends and check the actual local candidate before/after the read.
+
+```powershell
+python -B tools/granada.py supervisor-post-exit-review --master-checkout MASTER --contract PACKAGE.json --claim CLAIM.json --selector PRIVATE_SELECTOR.json --journal ABSOLUTE_BOUND_WATCH.json --source ABSOLUTE_CLONE --destination ABSOLUTE_WORKTREE --candidate-sha FULL_SHA --output NEW_REPORT.json
+````
+
+The default active-claim mode returns `candidate_ready_for_independent_qa` only for structurally matched native exit projection and syntax-verified candidate. An independent reviewer must still verify actual process exit, run approved functional QA and use the existing master handoff process. After a verified completed handoff is published, repeat with `--published` and a new output file to correlate the historical claim, unique later master handoff and exact candidate commit. If a reservation is active, a previous handoff is reused, the native request is incomplete, dispatch differs, evidence changes, or the worktree is dirty (even ignored files), preserve everything for review. Both modes intentionally return 2; neither confirms exit, grants dispatch or release, mutates master or executes candidate source. Git fetch updates metadata in the trusted dedicated clone only. Keep private inputs and report local.
