@@ -242,7 +242,7 @@ class LedgerTests(unittest.TestCase):
         q = queue_module.load(self.root, self.config)
         self.assertEqual(set(ledger.enqueue_ready(self.root, self.config, self.doc, q)),
                          {"one", "independent"})
-        self.assertFalse(ledger.task(self.doc, "same")["queued"])
+        self.assertFalse(ledger.task(self.doc, "same").get("queued", False))
 
     def _race(self, commands):
         ctx = multiprocessing.get_context("spawn")
