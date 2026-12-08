@@ -45,6 +45,40 @@ def _output(decision, **fields):
             "production_hold": True, **fields}
 
 
+def _stamp(value):
+    if not isinstance(value, str):
+        raise supervisor.SupervisorError("receipt timestamp missing")
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (ValueError, OverflowError):
+        raise supervisor.SupervisorError("invalid receipt timestamp") from None
+    if dt.tzinfo is None:
+        raise supervisor.SupervisorError("receipt timestamp must be timezone aware")
+    return dt
+
+
+def _settlement_worker(snapshot, row, observed, now):
+    # Do not settle against an empty list, duplicate identity, partial scope,
+    # stale census or a receipt that contradicts the target worker.
+    workers = supervisor._array(snapshot.get("workers"), "workers")
+    seen = set()
+    match = None
+    for value in workers:
+        w = supervisor._object(value, "worker")
+        ident = supervisor._id(w.get("dispatch_id"), "dispatch id")
+        if ident in seen:
+            raise supervisor.SupervisorError("duplicate dispatch in settlement census")
+        seen.add(ident)
+        if ident == row.get("dispatch_id"):
+            match = w
+    if (match is None or match.get("runtime_id") != row["runtime_id"]
+            or match.get("state") != "stopped" or match.get("exit_confirmed") is not True
+            or not supervisor._fresh(match.get("observed_at"), now)
+            or _stamp(match["observed_at"]) < observed
+            or _stamp(match["observed_at"]) > _stamp(snapshot["observed_at"])):
+        raise supervisor.SupervisorError("independent stopped-worker observation required")
+
+
 def _receipt(doc, snapshot, receipt, now):
     row = doc["pending"]
     if not isinstance(receipt, dict) or row is None:
@@ -55,10 +89,17 @@ def _receipt(doc, snapshot, receipt, now):
             raise supervisor.SupervisorError("receipt identity mismatch")
     if (receipt.get("source") != "verified_fixture"
             or snapshot.get("runtime_id") != row["runtime_id"]
+            or snapshot.get("scope_complete") is not True
             or not supervisor._fresh(receipt.get("observed_at"), now)
             or not supervisor._fresh(snapshot.get("observed_at"), now)
             or str(snapshot.get("host", "")).casefold() != supervisor.LAB):
         raise supervisor.SupervisorError("receipt observation not verified")
+    observed = _stamp(receipt["observed_at"])
+    created = _stamp(row.get("created_at"))
+    if (receipt.get("created_at") != row.get("created_at")
+            or observed < created or observed > _stamp(snapshot["observed_at"])
+            or (row.get("accepted_at") is not None and observed < _stamp(row["accepted_at"]))):
+        raise supervisor.SupervisorError("receipt chronology contradicts durable intent")
     status = receipt.get("status")
     if status == "rejected_no_effect":
         if receipt.get("no_effect_confirmed") is not True:
@@ -67,6 +108,7 @@ def _receipt(doc, snapshot, receipt, now):
         if reason not in ("quota_exhausted", "billing_required", "rejected"):
             raise supervisor.SupervisorError("unknown rejection reason")
     elif status == "settled_no_live_worker":
+        _settlement_worker(snapshot, row, observed, now)
         master = snapshot.get("master")
         if (not isinstance(master, dict) or master.get("fresh_fetch") is not True
                 or not supervisor._fresh(master.get("observed_at"), now)
@@ -91,6 +133,9 @@ def _receipt(doc, snapshot, receipt, now):
 
     supervisor_intent.reconcile_document(doc, receipt)
     if status == "accepted":
+        # Preserve the first acceptance time; repeated same-dispatch receipt
+        # cannot move the original acceptance boundary forward.
+        row.setdefault("accepted_at", receipt["observed_at"])
         return _output("preserve", request_id=row["request_id"],
                        reason="accepted request remains outstanding")
     if len(doc["history"]) >= LIMIT:
@@ -149,7 +194,7 @@ def tick(path, snapshot, *, receipt=None, now=None):
         if decision["decision"] != "propose_coordinator":
             return _output(decision["decision"], reason=decision["reason"])
         selected = next(p for p in providers if p["agent"] == decision["coordinator"])
-        row = supervisor_intent.reserve_document(doc, decision)
+        row = supervisor_intent.reserve_document(doc, decision, now=now)
         row["quota_group"] = selected["quota_group"]
         save_json(path, doc)
         return _output("proposal_recorded", intent=copy.deepcopy(row))
@@ -206,6 +251,9 @@ def rehearsal():
         snapshot["master"]["handoffs"]["latest"][row["task_id"]] = {
             "task_id": row["task_id"], "repository": row["repository"],
             "status": "completed", "evidence_status": "verified"}
+        snapshot["workers"] = [{"dispatch_id": accepted["dispatch_id"],
+             "runtime_id": row["runtime_id"], "state": "stopped", "exit_confirmed": True,
+             "observed_at": now.isoformat()}]
         tick(path, snapshot, now=now, receipt={**accepted, "status": "settled_no_live_worker",
              "exit_confirmed": True, "master_reconciled": True, "settled_master_sha": "b"*40})
         following = tick(path, snapshot, now=now)["intent"]

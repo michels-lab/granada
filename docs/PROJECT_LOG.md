@@ -144,3 +144,6 @@ Added an offline CLI to independently recompute the Orca evidence gate, verify m
 ## 2026-12-08 — direct worker observation and crash-safe reconciliation
 
 33% (4/12) unchanged. Previous exact 13a5f84 passed CI 4/4. Added direct local worker observation with pinned version/runtime, unique scoped fleet dispatch, exact worker-show, final runtime bookend and private selector. No actual provider/host call in development. Cluster journal rejects inconsistent attempts/history and preserves crashed release until independent master reconciliation. New candidate tests not yet run at this checkpoint. No release or production cutover.
+
+
+Supervisor follow-up: reserve using the cycle clock, reject partial/chronologically contradictory receipts, require a unique independently observed stopped worker before settlement, preserve intent across rejected reconciliation. New offline regressions added; no live acceptance or dispatch.

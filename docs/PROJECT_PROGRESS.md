@@ -2,7 +2,7 @@
 
 ## 2026-12-08 — direct worker observation and restart fencing
 
-**33% → 33% (4/12).** Previous exact 13a5f84 passed [4/4 CI](https://github.com/michels-lab/granada/actions/runs/48169004854). New direct worker receipt path compares source-pinned runtime bookends, complete fleet membership and exact worker-show without exposing selectors; never authorizes release or dispatch. Malformed cluster journals fail closed, and interrupted local releases require fresh master reconciliation. New CI pending; no actual lab/provider execution or production release.
+**33% → 33% (4/12).** Previous exact 13a5f84 passed [4/4 CI](https://github.com/michels-lab/granada/actions/runs/48169004854). New direct worker receipt path compares source-pinned runtime bookends, complete fleet membership and exact worker-show without exposing selectors; never authorizes release or dispatch. Malformed cluster journals fail closed, and interrupted local releases require fresh master reconciliation. New CI pending; no actual lab/provider execution or production release. Follow-up: cycle clock, chronological receipt fencing, and exact stopped-worker census prevent partial or contradictory settlement from triggering failover; new combined CI required.
 
 ## 2026-12-08 — GRANADA GRANDE: lab evidence integrity and authority fencing
 

@@ -22,7 +22,7 @@ def _load(path):
     return doc
 
 
-def reserve_document(doc: dict, decision: dict) -> dict:
+def reserve_document(doc: dict, decision: dict, *, now=None) -> dict:
     """Build one intent inside a caller-owned transaction."""
     if decision.get("mode") != "development_preview" or decision.get("dispatch_allowed") is not False:
         raise SupervisorError("expected development preview")
@@ -37,7 +37,7 @@ def reserve_document(doc: dict, decision: dict) -> dict:
     if doc["pending"] is not None:
         raise SupervisorError("unresolved intent; inspect authoritative receipt")
     row = {k: decision[k] for k in fields}
-    row.update(request_id=uuid.uuid4().hex, created_at=iso())
+    row.update(request_id=uuid.uuid4().hex, created_at=now.isoformat() if now is not None else iso())
     doc["pending"] = row
     return row
 
@@ -77,8 +77,9 @@ def reconcile_document(doc: dict, receipt: dict) -> None:
         row.update(status="accepted", dispatch_id=dispatch)
         return
     if status == "rejected_no_effect":
-        if receipt.get("dispatch_id") is not None or row.get("dispatch_id") is not None:
-            raise SupervisorError("contradictory receipt")
+        if (receipt.get("dispatch_id") is not None or row.get("dispatch_id") is not None
+                or receipt.get("no_effect_confirmed") is not True):
+            raise SupervisorError("contradictory or unconfirmed rejection")
     elif status == "settled_no_live_worker":
         if (row.get("status") != "accepted" or not row.get("dispatch_id")
                 or receipt.get("dispatch_id") != row["dispatch_id"]

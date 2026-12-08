@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Prior exact 13a5f84 CI 4/4 passed. Added direct worker observation with scoped census and runtime bookends, strict cluster journal identity/history validation, and restart release quarantine. Candidate exact-head CI pending. Live worker binding, authority and production acceptance remain held.",
+  "current_phase": "Prior exact 13a5f84 CI 4/4 passed. Added direct worker observation with scoped census and runtime bookends, strict cluster journal identity/history validation, and restart release quarantine. Candidate exact-head CI pending. Live worker binding, authority and production acceptance remain held. Supervisor receipt chronology, stopped-worker census and failover interlock extended; combined candidate exact-head CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,

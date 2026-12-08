@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from granada_engine import cli, supervisor, supervisor_cycle as cycle, store
@@ -85,8 +85,66 @@ class CycleTests(unittest.TestCase):
         with self.assertRaises(supervisor.SupervisorError):
             self.tick(settlement)
         self.snapshot["master"]["claims"]["claims"].clear()
+        self.snapshot["workers"] = [{"dispatch_id": "d1", "runtime_id": row["runtime_id"],
+            "state": "stopped", "exit_confirmed": True, "observed_at": NOW.isoformat()}]
         self.tick(settlement)
         self.assertNotEqual(self.tick()["intent"]["task_id"], row["task_id"])
+
+    def test_settlement_never_clears_live_partial_or_missing_worker(self):
+        row = self.tick()["intent"]
+        accepted = self.receipt(row, status="accepted", dispatch_id="d1")
+        self.tick(accepted)
+        self.snapshot["master"]["sha"] = "b"*40
+        self.snapshot["master"]["handoffs"]["latest"][row["task_id"]] = {
+            "task_id": row["task_id"], "repository": row["repository"],
+            "status": "completed", "evidence_status": "verified"}
+        settled = {**accepted, "status": "settled_no_live_worker", "exit_confirmed": True,
+                   "master_reconciled": True, "settled_master_sha": "b"*40}
+        before = self.path.read_bytes()
+        for state in ("running", "waiting", "unknown", "lost", "stopped"):
+            self.snapshot["workers"] = [{"dispatch_id": "d1", "runtime_id": row["runtime_id"],
+                "state": state, "exit_confirmed": False, "observed_at": NOW.isoformat()}]
+            with self.assertRaises(supervisor.SupervisorError):
+                self.tick(settled)
+            self.assertEqual(self.path.read_bytes(), before)
+        self.snapshot["workers"] = []
+        with self.assertRaises(supervisor.SupervisorError):
+            self.tick(settled)
+        worker = {"dispatch_id": "d1", "runtime_id": row["runtime_id"], "state": "stopped",
+                  "exit_confirmed": True, "observed_at": NOW.isoformat()}
+        self.snapshot["workers"] = [worker, copy.deepcopy(worker)]
+        with self.assertRaises(supervisor.SupervisorError):
+            self.tick(settled)
+        self.snapshot["workers"] = [worker]
+        self.snapshot["scope_complete"] = False
+        with self.assertRaises(supervisor.SupervisorError):
+            self.tick(settled)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.snapshot["scope_complete"] = True
+        self.assertEqual(self.tick(settled)["decision"], "reconciled")
+
+    def test_receipt_before_intent_or_after_snapshot_preserves_request(self):
+        row = self.tick()["intent"]
+        before = self.path.read_bytes()
+        # Both old and future relative to the census can fall inside the
+        # ordinary freshness window; chronology must still reject them.
+        for observed in ((NOW-timedelta(seconds=1)).isoformat(),
+                         (NOW+timedelta(seconds=1)).isoformat()):
+            with self.assertRaises(supervisor.SupervisorError):
+                self.tick(self.receipt(row, status="accepted", dispatch_id="d1",
+                                       observed_at=observed))
+            self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.tick()["decision"], "hold")
+
+    def test_rejection_on_partial_scope_never_triggers_backup(self):
+        row = self.tick()["intent"]
+        self.snapshot["scope_complete"] = False
+        before = self.path.read_bytes()
+        with self.assertRaises(supervisor.SupervisorError):
+            self.tick(self.receipt(row, status="rejected_no_effect",
+                                   no_effect_confirmed=True, reason="quota_exhausted"))
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.tick()["decision"], "hold")
 
     def test_generic_definite_rejection_advances_independent_task(self):
         row = self.tick()["intent"]

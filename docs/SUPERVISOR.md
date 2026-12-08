@@ -118,3 +118,7 @@ never issues a caller-bound task-list, checks each receipt's Run and runtime
 identity and count, and flags missing, partial, failed or over-budget coverage.
 No automatic worker termination, no dispatch or claim changes. The root cause
 of the original CLI exit remains provisional until a new lab capture confirms it.
+
+### Settlement chronology and worker census
+
+The synthetic supervisor journal now reserves using the cycle clock, rejects receipts observed before intent creation or after their census, and preserves the first acceptance timestamp. Settlement requires a unique matching stopped worker in a fresh complete normalized census with separately confirmed exit and correlated master handoff. Empty, duplicate, partial, live, or unknown worker evidence cannot clear the intent or trigger a backup provider. This remains fixture-only; it does not authenticate Orca or enable production.
