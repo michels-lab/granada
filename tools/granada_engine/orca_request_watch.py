@@ -78,10 +78,12 @@ def _read(path, selector):
         if (not isinstance(row,dict) or set(row) != {"tick","at","state","liveness","binding","status"}
                 or row["tick"] != i or row["state"] not in STATES or row["liveness"] not in LIVENESS
                 or type(row["binding"]) is not bool or row["status"] not in
-                ("correlated","review_required","identity_conflict","exit_review_required")):
+                ("correlated","review_required","identity_conflict","exit_review_required","authority_review_required")):
             raise SupervisorError("invalid watch history")
     if any(r["binding"] and r["state"]=="completed" for r in doc["history"]) and not doc["completed_seen"]:
         raise SupervisorError("completion marker missing")
+    if any(r["status"]=="authority_review_required" for r in doc["history"]) and not doc["quarantined"]:
+        raise SupervisorError("authority quarantine marker missing")
     if any(r["status"]=="exit_review_required" for r in doc["history"]) and not doc["exit_seen"]:
         raise SupervisorError("exit review marker missing")
     return doc
@@ -98,7 +100,12 @@ def _record(doc, report, dispatch):
                 or live == "unverifiable")) or (not bound and dispatch is not None)):
         raise SupervisorError("invalid observation; journal preserved")
     status = "correlated" if bound else "review_required"
-    if bound:
+    if report.get("authority_hold") is True:
+        if bound or dispatch is not None or state!="unverifiable" or live!="unverifiable":
+            raise SupervisorError("invalid authority hold observation")
+        doc["quarantined"] = True
+        status = "authority_review_required"
+    elif bound:
         ident = digest(doc["salt"], dispatch)
         if doc["dispatch_digest"] not in (None,ident) or (doc["completed_seen"] and state=="pending_accepted"):
             doc["quarantined"] = True
@@ -121,7 +128,7 @@ def _record(doc, report, dispatch):
     return row
 
 
-def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None, hostname=None):
+def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None, hostname=None, binding_context=None):
     selector = receipt.validate_selector(selector)
     host = (hostname or socket.gethostname()).casefold()
     if host != LAB:
@@ -130,11 +137,14 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
         raise SupervisorError("invalid watch budget")
     observer = observer or (lambda s: receipt.observe(s,hostname=host,_private=True))
     sleep = sleep or time.sleep
+    if binding_context is not None and not _hash(binding_context):
+        raise SupervisorError("invalid watch binding context")
+    identity = selector if binding_context is None else {"selector":selector,"binding":binding_context}
     path = Path(journal).resolve()
     # Dedicated lock file separate from atomic state file, one observer at a
     # time. Do not delete state on interrupt or after a stopped observation.
     with EngineLock(path.with_name(path.name+".owner")):
-        doc = _read(path,selector)
+        doc = _read(path,identity)
         count = 0
         if not doc["quarantined"] and not doc["exit_seen"]:
             for i in range(ticks):
@@ -148,7 +158,7 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
                 row = _record(doc,report,dispatch)
                 save_json(path,doc)
                 count += 1
-                if row["status"] in ("identity_conflict","exit_review_required"):
+                if row["status"] in ("identity_conflict","exit_review_required","authority_review_required"):
                     break
                 if i+1 < ticks:
                     sleep(interval)
