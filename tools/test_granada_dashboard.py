@@ -182,6 +182,26 @@ class DashboardTests(unittest.TestCase):
         self.write(path,doc)
         self.assertEqual(dashboard.snapshot(self.root)["coordination"]["request_campaign"]["state"],"invalid")
 
+    def test_provider_inventory_projection_is_read_only_and_not_readiness(self):
+        import test_granada_lab_provider_probe as fixture
+        path=self.state/"provider-observation.json"
+        doc,_,_=fixture.observe()
+        self.write(path,doc)
+        before=path.read_bytes()
+        result=dashboard.snapshot(self.root)["coordination"]["provider_observation"]
+        self.assertEqual(result["state"],"provider_observation")
+        self.assertEqual(result["local_state"],"local_prerequisites_observed")
+        self.assertFalse(result["entitlement_verified"])
+        self.assertFalse(result["coordinator_verified"])
+        self.assertFalse(result["dispatch_allowed"])
+        self.assertTrue(result["historical_only"])
+        self.assertEqual(path.read_bytes(),before)
+        doc["providers"][0]["quota_verified"]=True
+        self.write(path,doc)
+        result=dashboard.snapshot(self.root)["coordination"]["provider_observation"]
+        self.assertEqual(result["state"],"invalid")
+        self.assertNotIn("providers",result)
+
     def test_dashboard_coordination_javascript_syntax(self):
         import shutil
         import subprocess
