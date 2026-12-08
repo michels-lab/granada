@@ -334,10 +334,11 @@ def register_worker(
         raise LedgerError("host must be a short host name")
     if not isinstance(capacity, int) or isinstance(capacity, bool) or not 1 <= capacity <= 8:
         raise LedgerError("capacity must be an integer between 1 and 8")
+    host = host.casefold()
     registry = workers(doc)
     existing = registry.get(worker_id)
     stamp = _stamp(now)
-    if existing and existing.get("host") != host:
+    if existing and str(existing.get("host", "")).casefold() != host:
         active = _worker_leases(doc, worker_id)
         if active:
             raise LedgerError(
@@ -422,7 +423,7 @@ def lease_task(
     worker = workers(doc).get(worker_id)
     if worker is None:
         raise LedgerError(f"register worker {worker_id!r} before leasing")
-    if host and host != worker.get("host"):
+    if host and host.casefold() != str(worker.get("host", "")).casefold():
         raise LedgerError("lease host does not match the registered worker host")
     if worker.get("state") != "active":
         raise LedgerError(f"worker {worker_id} is not active")
@@ -442,7 +443,8 @@ def lease_task(
     host_owner = next(
         (other for other in doc.get("tasks", [])
          if other.get("state") == "leased"
-         and (other.get("lease") or {}).get("host") == worker.get("host")),
+         and str((other.get("lease") or {}).get("host", "")).casefold()
+         == str(worker.get("host", "")).casefold()),
         None,
     )
     if host_owner is not None:
@@ -683,11 +685,21 @@ def sync_from_queue(doc: dict, queue_doc: dict) -> list[str]:
             raise LedgerError(f"queue identity conflict for {row['id']}; manual reconciliation required")
         if row.get("state") == "leased" and not row.get("queued"):
             raise LedgerError(f"manual lease conflicts with queue item {row['id']}")
+        target = mapping.get(item.get("state"))
+        if row.get("state") == target == "blocked" and not row.get("queued"):
+            continue
         # Recover a queue write completed before its ledger marker was saved.
         if not row.get("queued"):
             row["queued"] = True
+            row["updated_at"] = iso()
             changed.append(row["id"])
-        target = mapping.get(item.get("state"))
+        if item.get("state") == "pending":
+            if row.get("state") == "leased":
+                row["state"] = "pending"
+                row["lease"] = None
+                row["updated_at"] = iso()
+                changed.append(row["id"])
+            continue
         if target is None:
             continue
         if target == "leased":

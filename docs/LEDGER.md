@@ -30,12 +30,12 @@ Workers register with an id, host, optional node/roles and capacity. Leasing a
 ready task creates a time-bounded lease (`60`-`86400` seconds):
 
 - a worker cannot exceed its capacity;
-- a physical host accepts one active lease at a time (three-node cluster
-  admission);
+- a physical host accepts one active lease at a time (host names are
+  case-insensitive; aliases still need operator validation);
 - a live lease cannot be stolen by another worker;
 - expired leases are returned to `pending` by `ledger reap` or automatically
   before the next lease attempt;
-- Each grant includes a unique lease token. Renew, release and worker finish
+- Each grant includes a unique lease token, returned in CLI output. Renew, release and worker finish
   require that token and the current unexpired lease. Reissued leases cannot
   be modified by stale workers, even when the worker id is reused. Legacy
   tokenless grants cannot be renewed or finished; let them expire and reap.

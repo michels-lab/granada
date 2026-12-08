@@ -630,7 +630,8 @@ def _cmd_ledger(args, root, config) -> int:
                 doc, task_id=args.id, worker_id=args.worker,
                 ttl_seconds=args.ttl)
             ledger_module.save_locked(root, config, doc)
-        _emit({"task": row}, "\n".join(_ledger_rows([row])), args.json)
+        _emit({"task": row}, "\n".join(_ledger_rows([row])) +
+              "\nlease token: " + row["lease"]["token"], args.json)
         return 0
 
     if action == "renew":
@@ -652,10 +653,14 @@ def _cmd_ledger(args, root, config) -> int:
     if action in ("finish", "complete", "fail", "cancel", "block"):
         state = {"finish": getattr(args, "state", None), "complete": "done", "fail": "failed",
                  "cancel": "cancelled", "block": "blocked"}[action]
-        row = ledger_module.finish_task(
-            doc, task_id=args.id, state=state, worker_id=args.worker,
-            lease_token=args.lease_token, outcome=args.outcome, note=args.note)
-        ledger_module.save_locked(root, config, doc)
+        with queue_module._writer(root, config):
+            queue_doc = queue_module.load(root, config)
+            if queue_module.get(queue_doc, args.id) is not None:
+                raise CliError("task already exists in engine queue; reconcile before finishing")
+            row = ledger_module.finish_task(
+                doc, task_id=args.id, state=state, worker_id=args.worker,
+                lease_token=args.lease_token, outcome=args.outcome, note=args.note)
+            ledger_module.save_locked(root, config, doc)
         _emit({"task": row}, "\n".join(_ledger_rows([row])), args.json)
         return 0
 

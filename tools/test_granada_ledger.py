@@ -140,7 +140,7 @@ class LedgerTests(unittest.TestCase):
         self.add("one", title="one")
         self.add("two", title="two")
         ledger.register_worker(self.doc, worker_id="w1", host="lab")
-        ledger.register_worker(self.doc, worker_id="w2", host="lab")
+        ledger.register_worker(self.doc, worker_id="w2", host="LAB")
         ledger.lease_task(self.doc, task_id="one", worker_id="w1", ttl_seconds=600)
         with self.assertRaises(ledger.LedgerError):
             ledger.lease_task(self.doc, task_id="two", worker_id="w2", ttl_seconds=600)
@@ -152,10 +152,6 @@ class LedgerTests(unittest.TestCase):
         created = ledger.enqueue_ready(self.root, self.config, self.doc, queue_doc)
         self.assertEqual(created, ["parent"])
         self.assertIsNotNone(queue_module.get(queue_doc, "parent"))
-        queue_module.add(
-            queue_doc, queue_module.make_item(
-                item_id="child", title="child", repository="lab/app",
-                brief="child", depends_on=["parent"]))
         item = queue_module.get(queue_doc, "parent")
         queue_module.touch(item, state="done", reason="verified", outcome="ok")
         changed = ledger.sync_from_queue(self.doc, queue_doc)
@@ -273,9 +269,15 @@ class LedgerTests(unittest.TestCase):
         ledger.sync_from_queue(before, queue_doc)
         self.assertEqual(ledger.sweep_expired(
             before, now=utc_now() + timedelta(days=2)), [])
+        queue_module.touch(queue_module.get(queue_doc, "one"), state="pending")
+        ledger.sync_from_queue(before, queue_doc)
+        self.assertEqual(ledger.task(before, "one")["state"], "pending")
+        self.assertTrue(ledger.task(before, "one")["queued"])
+        self.assertIsNone(ledger.task(before, "one")["lease"])
         queue_module.touch(queue_module.get(queue_doc, "one"), state="done")
         ledger.sync_from_queue(before, queue_doc)
         self.assertEqual(ledger.task(before, "one")["state"], "done")
+        self.assertEqual(ledger.sync_from_queue(before, queue_doc), [])
 
     def test_cli_ledger_round_trip(self):
         code = cli_module.main([
@@ -296,7 +298,14 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(code, 0)
         cli_config = config_module.load(self.root)
         doc = ledger.load(self.root, cli_config)
-        self.assertEqual(ledger.task(doc, "cli-task")["state"], "leased")
+        row = ledger.task(doc, "cli-task")
+        self.assertEqual(row["state"], "leased")
+        self.assertEqual(cli_module.main([
+            "ledger", "complete", "--root", str(self.root), "--id", "cli-task",
+            "--worker", "w1", "--lease-token", row["lease"]["token"],
+        ]), 0)
+        self.assertEqual(ledger.task(ledger.load(self.root, cli_config),
+                                     "cli-task")["state"], "done")
 
 
 class QueueDependencyTests(unittest.TestCase):

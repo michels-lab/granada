@@ -1,5 +1,12 @@
 # Granada - Project Progress
 
+**2026-12-08 correction:** the 11/12 (92%) below is the historical scoped
+block measurement, not the current overall product completion or a fresh
+production-readiness verdict. A P0 concurrency audit invalidated the assumption
+of fully safe reservations. A candidate transaction/fencing patch is under
+review in PR #1. New exact-head CI, independent concurrency review, live
+Orca/provider integration and owner acceptance are pending; do not deploy.
+
 Finite scope: production-readiness block for the standalone engine. No merge,
 release, deployment or self-development is included. Percentages count only
 verified acceptance milestones; code intent is not progress.
