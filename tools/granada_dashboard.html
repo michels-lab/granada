@@ -81,6 +81,13 @@ function renderCoordination(d){
  if(Number.isInteger(watch?.ticks))add(w,'div','Muestras registradas: '+watch.ticks);
  add(w,'div',nextActionLabels[watch?.next_action]||'Verifica la evidencia.','muted');
  add(w,'small','No demuestra liveness actual ni autoriza liberar, repetir o iniciar trabajo.');
+ const campaign=d.coordination?.request_campaign;
+ const multi=add(root,'article',null,'card');add(multi,'strong','Campaña · solicitudes existentes');
+ const campaignLabels={campaign_held:'Todas en revisión',campaign_history:'Historial de observación',not_observed:'Sin registro observado',invalid:'Registro inválido'};
+ const slotLabels={unobserved:'Sin muestra',observed:'Correlación histórica',review_required:'Revisión necesaria',quarantined:'Cuarentena',exit_review:'Salida pendiente de revisión',journal_review:'Registro pendiente de revisión'};
+ add(multi,'h3',campaignLabels[campaign?.state]||'Sin evidencia');
+ for(const slot of campaign?.slots||[])add(multi,'div','Solicitud '+slot.slot+': '+(slotLabels[slot.state]||'Sin evidencia')+' · '+slot.ticks+' muestras');
+ add(multi,'small','Historial únicamente; no inicia, libera ni confirma workers.');
  const l=add(root,'article',null,'card');add(l,'strong','Reservas del ledger');
  add(l,'h3',d.ledger?String(d.ledger.quarantined_leases??0):'Sin datos');
  add(l,'div','En cuarentena: no se reasignan por vencimiento.','muted');
