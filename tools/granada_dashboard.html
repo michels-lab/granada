@@ -74,6 +74,13 @@ function renderCoordination(d){
  if(supervisor?.coordinator)add(s,'div',supervisor.coordinator);
  if(supervisor?.quota_held_providers?.length)add(s,'div','Cuotas retenidas en ensayo: '+supervisor.quota_held_providers.join(', '));
  add(s,'div',nextActionLabels[supervisor?.next_action]||'No demuestra estado real de proveedores.','muted');
+ const w=add(root,'article',null,'card');add(w,'strong','Observación de solicitud Orca');
+ const watch=d.coordination?.request_watch;
+ const watchLabels={watch_quarantined:'Cuarentena · no reintentar',watch_exit_review:'Salida observada · revisión pendiente',watch_observation_recorded:'Observación histórica',not_observed:'Sin registro observado',invalid:'Registro inválido'};
+ add(w,'h3',watchLabels[watch?.state]||'Sin evidencia');
+ if(Number.isInteger(watch?.ticks))add(w,'div','Muestras registradas: '+watch.ticks);
+ add(w,'div',nextActionLabels[watch?.next_action]||'Verifica la evidencia.','muted');
+ add(w,'small','No demuestra liveness actual ni autoriza liberar, repetir o iniciar trabajo.');
  const l=add(root,'article',null,'card');add(l,'strong','Reservas del ledger');
  add(l,'h3',d.ledger?String(d.ledger.quarantined_leases??0):'Sin datos');
  add(l,'div','En cuarentena: no se reasignan por vencimiento.','muted');
