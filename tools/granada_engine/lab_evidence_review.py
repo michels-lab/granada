@@ -89,6 +89,30 @@ def review(document, *, now=None):
                 or (master_at-orca_at).total_seconds() > MAX_CROSS_OBSERVATION_SECONDS):
             add("master_orca_time_correlation_unverified")
 
+    # Optional provider evidence is recomputed, not trusted as a stored
+    # readiness verdict. It remains independent of Orca/master authority.
+    provider_review=None
+    if "provider_capture" in document or "provider_review" in document:
+        from . import lab_provider_review
+        provider_review=lab_provider_review.review(document.get("provider_capture"),now=now)
+        saved=document.get("provider_review")
+        # Freshness can legitimately age between export and offline review.
+        if (not isinstance(saved,dict) or
+                {k:v for k,v in saved.items() if k!="freshness"}!=
+                {k:v for k,v in provider_review.items() if k!="freshness"}):
+            add("stored_provider_review_mismatch")
+        if provider_review["status"]!="structural_checks_passed":
+            add("provider_review_requires_attention")
+        provider_doc=document.get("provider_capture")
+        if isinstance(provider_doc,dict):
+            pstart=lab_provider_review._stamp(provider_doc.get("started_at"))
+            pend=lab_provider_review._stamp(provider_doc.get("completed_at"))
+            if (started is None or completed is None or pstart is None or pend is None
+                    or not started<=pstart<=pend<=completed):
+                add("provider_bundle_time_correlation_unverified")
+        else:
+            add("provider_bundle_time_correlation_unverified")
+
     return {
         "mode": "offline_lab_bundle_review",
         "status": "hold",
@@ -96,6 +120,7 @@ def review(document, *, now=None):
         "freshness": freshness,
         "findings": findings,
         "orca_findings": recomputed["findings"],
+        **({"provider_review":provider_review} if provider_review is not None else {}),
         "authenticity_verified": False,
         "dispatch_allowed": False,
         "claim_mutation_allowed": False,
