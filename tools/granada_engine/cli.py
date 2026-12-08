@@ -27,6 +27,7 @@ from . import queue as queue_module
 from . import resources
 from . import supervisor
 from . import supervisor_cycle
+from . import candidate_review
 from . import orca_observe
 from . import lab_preflight
 from . import master_bridge
@@ -701,6 +702,19 @@ def _cmd_ledger(args, root, config) -> int:
 
 
 # -- parser ------------------------------------------------------------------
+def cmd_candidate_review(args) -> int:
+    try:
+        contract = candidate_review.read_contract(args.contract)
+        report = candidate_review.review(args.checkout, contract, branch=args.branch,
+                                         candidate_sha=args.candidate_sha, syntax=args.syntax)
+        if args.output:
+            lab_preflight.save_capture(args.output, report)
+    except (OSError, ValueError, TypeError, RecursionError):
+        raise CliError("candidate review rejected; no source or state modified") from None
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    return 0
+
+
 def cmd_supervisor_rehearsal(args) -> int:
     print(json.dumps(supervisor_cycle.rehearsal(), indent=2, ensure_ascii=False))
     return 0
@@ -754,6 +768,16 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--config", default=argparse.SUPPRESS)
     common.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest="command", required=True)
+
+    candidate = sub.add_parser("candidate-review", parents=[common],
+                               help="review exact local candidate commit; syntax only")
+    candidate.add_argument("--checkout", required=True)
+    candidate.add_argument("--contract", required=True)
+    candidate.add_argument("--branch", required=True)
+    candidate.add_argument("--candidate-sha", required=True)
+    candidate.add_argument("--syntax", choices=["commonjs", "module"], default="commonjs")
+    candidate.add_argument("--output", help="create a new evidence JSON file")
+    candidate.set_defaults(func=cmd_candidate_review)
 
     rehearsal = sub.add_parser("supervisor-rehearsal", parents=[common],
                                help="temporary synthetic lifecycle rehearsal; no dispatch")
