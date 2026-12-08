@@ -162,3 +162,24 @@ class CampaignTests(unittest.TestCase):
         (self.state/"request-slot-1.json").unlink()
         result=self.run_campaign()
         self.assertEqual(result["slots"][0]["state"],"journal_review")
+
+    def test_offline_review_preserves_files_and_reports_interruption(self):
+        def interrupted(*args,**kwargs):
+            self.watcher(*args,**kwargs)
+            raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_campaign(watcher=interrupted)
+        before={p.name:p.read_bytes() for p in self.state.iterdir() if p.is_file()}
+        report=campaign.review(campaign.decode(self.doc),self.state)
+        self.assertEqual(report["slots"][0]["status"],"checkpoint_recovery_required")
+        self.assertEqual(report["slots"][1]["status"],"no_sample")
+        self.assertFalse(report["dispatch_allowed"])
+        self.assertEqual(before,{p.name:p.read_bytes() for p in self.state.iterdir() if p.is_file()})
+        self.assertEqual(self.calls,["task-photo"])
+
+    def test_offline_review_rejects_corrupt_slot(self):
+        self.run_campaign()
+        (self.state/"request-slot-1.json").write_text("{bad",encoding="utf-8")
+        report=campaign.review(campaign.decode(self.doc),self.state)
+        self.assertEqual(report["slots"][0]["status"],"journal_review")
+        self.assertFalse(report["exit_confirmed"])
