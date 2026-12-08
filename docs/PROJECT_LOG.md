@@ -10,6 +10,7 @@ the supervisor. Empty dispatch lists cannot authorize a wake while manual
 sessions are active or unknown. Added negative and privacy/correlation
 regressions. Live schema/coverage still requires the lab diagnostic.
 No schedules, providers, claims from the app, or dispatches launched.
+Exact code 590011e832511dd28f13d081ebc50ffda4cdbf40 passed all four matrix jobs: https://github.com/michels-lab/granada/actions/runs/48134296280. Global 33% (4/12) unchanged. The next integration gate is actual sanitized lab capture; no provider quota or live dispatch certification.
 
 ## 2026-12-08 — Deterministic supervisor development block
 

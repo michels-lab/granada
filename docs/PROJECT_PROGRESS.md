@@ -1,5 +1,16 @@
 # Granada - Project Progress
 
+## 2026-12-08 — Orca integration collector
+
+**33% → 33% (4/12 global milestones).** Code `590011e832511dd28f13d081ebc50ffda4cdbf40`
+passed [exact code CI 4/4](https://github.com/michels-lab/granada/actions/runs/48134296280) on Windows/Linux × Python 3.12/3.14.
+Added read-only host, agent (manual and installed), terminal, worktree,
+orchestration and automation observation, status bookends, bounded privacy-safe
+aliases, and explicit manual-session admission. No live Orca or agent invoked
+in CI. The next gate requires a real lab diagnostic report, not another
+synthetic inventory. Production/release hold stays active.
+
+
 ## 2026-12-08 — Deterministic supervisor block
 
 **33% → 33% (4/12 global milestones).** No new live acceptance milestone is

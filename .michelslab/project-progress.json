@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Deterministic supervisor preview, account-wide quota admission, durable dispatch intent and read-only Orca diagnostics pass exact-head offline CI 4/4. Live lab inventory/receipt normalization, cost verification, claim publication and unattended worker dispatch remain pending.",
+  "current_phase": "Orca read-only integration collector and manual-session admission pass exact code CI 4/4; actual lab capture, version-specific scope/receipt normalization, authority-checked dispatch and quota verification pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "dde0934f5b509828c00e1171db3a39499e75b25d",
+  "source_sha": "590011e832511dd28f13d081ebc50ffda4cdbf40",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,7 +25,7 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48132947001",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48134296280",
     "successful_jobs": 4,
     "total_jobs": 4
   },
@@ -70,7 +70,7 @@
       "id": 7,
       "name": "Live Orca worker dispatch, isolated edits and verified tests",
       "verified": false,
-      "evidence": "Earlier prototype history is not acceptance of this standalone candidate."
+      "evidence": "Read-only host/agent/terminal/worktree/task/automation diagnostic collector; mock CLI and manual-session negative tests pass. Actual lab capture and real dispatch remain pending."
     },
     {
       "id": 8,
@@ -82,7 +82,7 @@
       "id": 9,
       "name": "Continuous deterministic supervision with non-overlapping restart",
       "verified": false,
-      "evidence": "Deterministic preview, durable intent interlock, confirmed-exit guards and diagnostics implemented; no live scheduler or unattended campaign."
+      "evidence": "Deterministic preview, durable intent interlock and manual-session preservation; no unattended schedule or live campaign."
     },
     {
       "id": 10,
@@ -108,7 +108,7 @@
     "result": "success in 4/4 matrix jobs",
     "compile_command": "python -B -m compileall -q tools",
     "compile_result": "success in 4/4 matrix jobs",
-    "kind": "offline fixtures and mocks, concurrent local intent and ledger interlocks; no live Orca or provider"
+    "kind": "offline fixtures and mocks, privacy-safe correlation, explicit truncation and manual-session protection; no live Orca or provider"
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
@@ -238,17 +238,14 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "dde0934f5b509828c00e1171db3a39499e75b25d",
-    "ci": "https://github.com/michels-lab/granada/actions/runs/48132947001",
+    "code_sha": "590011e832511dd28f13d081ebc50ffda4cdbf40",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/48134296280",
     "commits": [
-      "53cd593574681332885ed41bcc8f8f9d5ec3a534",
-      "7a68a79a71c7f9cf6e8f328a5d95b9dc5ce4d024",
-      "dde0934f5b509828c00e1171db3a39499e75b25d"
+      "590011e832511dd28f13d081ebc50ffda4cdbf40"
     ],
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "master_prior_sync": "c2d70d17b5cc0ed1dc1cedf2694d59fe838fcf7d",
-    "qualification": "Offline components implemented; no additional global runtime milestone certified."
+    "qualification": "New Orca inventory and privacy/correlation code passes offline matrix; no new global runtime milestone certified."
   }
 }
