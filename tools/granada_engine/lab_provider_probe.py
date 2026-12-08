@@ -15,7 +15,7 @@ import time
 import threading
 from datetime import datetime, timezone
 
-from . import orca_observe as orca, resources, quiet_process
+from . import orca_observe as orca, resources, quiet_process, strict_json
 from .config import resolve_command
 from .supervisor import LAB, ORDER, SupervisorError
 
@@ -35,22 +35,12 @@ ENDPOINTS = frozenset(("/api/version","/api/tags","/api/ps"))
 _UNSET = object()
 
 
-def _unique(pairs):
-    result={}
-    for key,value in pairs:
-        if key in result:
-            raise ValueError("duplicate JSON key")
-        result[key]=value
-    return result
-
-
 def _json(raw):
     if isinstance(raw,str):
         raw=raw.encode("utf-8")
     if not isinstance(raw,bytes) or len(raw)>MAX_BYTES:
         raise ValueError("invalid observation size")
-    doc=json.loads(raw.decode("utf-8"),object_pairs_hook=_unique,
-                   parse_constant=lambda _: (_ for _ in ()).throw(ValueError("invalid constant")))
+    doc=strict_json.loads(raw.decode("utf-8"))
     if not isinstance(doc,dict):
         raise ValueError("invalid observation envelope")
     return doc

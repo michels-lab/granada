@@ -310,3 +310,30 @@ class ScopedTaskTests(unittest.TestCase):
         self.assertFalse(report["scope_complete"])
         self.assertEqual([a for a in calls if a[1:3] == ["orchestration", "task-list"]],
                          [["orca", "orchestration", "task-list", "--run", "run_one", "--full", "--brief", "--json"]])
+
+
+class CaptureBudgetAndParsingTests(unittest.TestCase):
+    def test_duplicate_or_nonfinite_native_status_never_starts_observation(self):
+        for raw in ('{"ok":false,"ok":true}', '{"ok":true,"extra":NaN}'):
+            runner=Mock(return_value=subprocess.CompletedProcess([],0,raw,""))
+            report=orca_observe.inspect(hostname="DESKTOP-I00527M",runner=runner)
+            self.assertEqual(report["observations"][0]["status"],"unavailable_or_invalid_json")
+            runner.assert_called_once()
+
+    def test_capture_budget_exhaustion_prevents_more_commands(self):
+        runner=Mock(return_value=output(ready_status()))
+        with patch.object(orca_observe.time,"monotonic",side_effect=[0,0,301,301]):
+            report=orca_observe.inspect(hostname="DESKTOP-I00527M",runner=runner)
+        runner.assert_called_once()
+        self.assertEqual(report["observations"][-1]["status"],"capture_budget_exhausted")
+        self.assertFalse(report["runtime_bookends_match"])
+
+    def test_scoped_tasks_budget_exhaustion_never_retries(self):
+        fixture=ScopedTaskTests()
+        runner=Mock()
+        with patch.object(orca_observe.time,"monotonic",return_value=10):
+            row=orca_observe.observe_scoped_tasks(runner,fixture.run_payload(["run_one"]),
+                    "private-runtime",b"x"*32,deadline=9)
+        runner.assert_not_called()
+        self.assertIn("task_capture_budget_exhausted",row["inventory_flags"])
+        self.assertNotEqual(row["status"],"json_observed")

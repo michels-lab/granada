@@ -45,7 +45,7 @@ def fixture():
         elif name == "task_list":
             row["task_run_coverage"] = {"requested": 2, "observed": 2, "limit": MAX_TASK_RUNS,
                 "requested_aliases": run_ids[:], "observed_aliases": run_ids[:]}
-            row["shape"] = obj(runs=arr([obj(runId=alias(i)) for i in run_ids]))
+            row["shape"] = obj(runs=arr([obj(runId=alias(i),tasks=arr([])) for i in run_ids]))
         elif name == "worker_show_1":
             row["worker_liveness"] = {"status": "exit_reported_not_authorized"}
         rows.append(row)
@@ -140,6 +140,17 @@ class CaptureReviewTests(unittest.TestCase):
                                         requested_aliases=[], observed_aliases=[])
         self.check_hold(report, "task_run_census_mismatch")
 
+    def test_truncated_worker_and_task_samples_cannot_pass(self):
+        report=fixture()
+        worker=next(r for r in report["observations"] if r["command"]=="worker_list")
+        worker["shape"]["fields"]["result"]["fields"]["workers"].update(count=21,truncated=True)
+        worker["worker_liveness"]["counts"]["exit_reported_not_authorized"]=21
+        self.check_hold(report,"worker_row_sample_incomplete")
+        report=fixture()
+        tasks=next(r for r in report["observations"] if r["command"]=="task_list")
+        tasks["shape"]["fields"]["runs"]["sample"][0]["fields"]["tasks"].update(count=21,truncated=True)
+        self.check_hold(report,"task_row_sample_incomplete")
+
     def test_worker_counts_must_match_observed_array(self):
         report = fixture()
         row = next(r for r in report["observations"] if r["command"] == "worker_list")
@@ -194,6 +205,10 @@ class CaptureReviewTests(unittest.TestCase):
             with redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(main([str(path)]), 0)
             self.assertFalse(json.loads(out.getvalue())["dispatch_allowed"])
+            path.write_text('{"mode":"one","mode":"two"}', encoding="utf-8")
+            with redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main([str(path)]),2)
+            self.assertIn("invalid_report",json.loads(out.getvalue())["findings"])
             path.write_text("{invalid", encoding="utf-8")
             with redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(main([str(path)]), 2)

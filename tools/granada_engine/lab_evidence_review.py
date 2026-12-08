@@ -11,26 +11,13 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import orca_capture_review
+from . import orca_capture_review, strict_json
 
 MAX_BYTES = 8_000_000
 MAX_BUNDLE_SECONDS = 600
 MAX_CROSS_OBSERVATION_SECONDS = 300
 MAX_AGE_SECONDS = 300
 SHA = re.compile(r"^[0-9a-f]{40}$")
-
-
-def _unique(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate evidence key")
-        result[key] = value
-    return result
-
-
-def _reject_constant(value):
-    raise ValueError("non-finite evidence value")
 
 
 def review(document, *, now=None):
@@ -154,8 +141,7 @@ def review_file(path, *, now=None):
             raw = stream.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
             raise ValueError("bundle exceeds limit")
-        document = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique,
-                              parse_constant=_reject_constant)
+        document = strict_json.loads(raw.decode("utf-8"))
     except (OSError, ValueError, UnicodeError, RecursionError):
         report = review(None, now=now)
         report["findings"].append("bundle_unreadable_or_oversized")

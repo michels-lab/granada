@@ -12,10 +12,10 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .orca_observe import COMMANDS, SOURCE_VERSION, SOURCE_COMMIT, MAX_TASK_RUNS
+from . import strict_json
+from .orca_observe import COMMANDS, SOURCE_VERSION, SOURCE_COMMIT, MAX_TASK_RUNS, MAX_CAPTURE_SECONDS
 
 MAX_CAPTURE_BYTES = 4_000_000
-MAX_CAPTURE_SECONDS = 300
 MAX_DISPATCH_SHOW = 8
 
 
@@ -97,10 +97,8 @@ def _local_catalog_valid(row):
 
 def _worker_count(row):
     node = _field(_field(row.get("shape"), "result"), "workers")
-    if not isinstance(node, dict) or node.get("type") != "array":
-        return None
-    count = node.get("count")
-    return count if type(count) is int and 0 <= count <= 100 else None
+    sample = _array(node, 20)
+    return len(sample) if sample is not None else None
 
 
 def review(report):
@@ -196,6 +194,10 @@ def review(report):
                 wanted = coverage.get("requested_aliases")
                 actual = coverage.get("observed_aliases")
                 scoped = _run_aliases(row, scoped=True)
+                run_sample = _array(_field(row.get("shape"), "runs"), MAX_TASK_RUNS)
+                if (run_sample is None or any(_array(_field(r, "tasks"), 20) is None
+                                              for r in run_sample)):
+                    flag("task_row_sample_incomplete")
                 if (not isinstance(wanted, list) or not isinstance(actual, list)
                         or not all(_alias(a) for a in wanted + actual)
                         or len(wanted) != requested or len(actual) != observed
@@ -216,6 +218,8 @@ def review(report):
                         or any(type(v) is not int or v < 0 for v in counts.values())):
                     flag("worker_evidence_invalid")
                 else:
+                    if _worker_count(row) is None:
+                        flag("worker_row_sample_incomplete")
                     if sum(counts.values()) != _worker_count(row):
                         flag("worker_census_count_mismatch")
                     if counts["live"]:
@@ -254,7 +258,7 @@ def main(argv=None):
             raw = stream.read(MAX_CAPTURE_BYTES + 1)
         if len(raw) > MAX_CAPTURE_BYTES:
             raise ValueError("size limit")
-        result = review(json.loads(raw))
+        result = review(strict_json.loads(raw))
     except (OSError, ValueError, UnicodeError, RecursionError):
         result = review(None)
     print(json.dumps(result, sort_keys=True))

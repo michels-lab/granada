@@ -12,7 +12,8 @@ import secrets
 import re
 import socket
 import subprocess
-from . import quiet_process
+import time
+from . import quiet_process, strict_json
 from .config import resolve_command
 from .supervisor import LAB, SupervisorError
 from .util import iso
@@ -33,6 +34,7 @@ DISPATCH_ID = re.compile(r"^[A-Za-z0-9_-]{1,120}$")
 MAX_BYTES = 2_000_000
 MAX_SHAPE_NODES = 3000
 MAX_TASK_RUNS = 8
+MAX_CAPTURE_SECONDS = 300
 RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$")
 # Source-pinned contract, not proof of the installed version.
 SOURCE_VERSION = "1.4.286"
@@ -298,24 +300,28 @@ def task_run_scope(payload, runtime_id):
     return ids[:MAX_TASK_RUNS], flags
 
 
-def observe_scoped_tasks(runner, run_payload, runtime_id, salt):
+def observe_scoped_tasks(runner, run_payload, runtime_id, salt, *, deadline=None):
     """Never use caller-bound task-list; preserve bounded per-Run evidence."""
     ids, flags = task_run_scope(run_payload, runtime_id)
     responses = []
     successful = 0
     for ident in ids:
+        remaining = 20 if deadline is None else min(20, deadline-time.monotonic())
+        if remaining <= 0:
+            flags.append("task_capture_budget_exhausted")
+            break
         try:
             proc = runner(resolve_command(["orca", "orchestration", "task-list",
                                            "--run", ident, "--full", "--brief", "--json"]),
-                          capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          timeout=20, stdin=subprocess.DEVNULL)
+                          capture_output=True, text=True, encoding="utf-8", errors="strict",
+                          timeout=remaining, stdin=subprocess.DEVNULL)
             if proc.returncode != 0:
                 flags.append("task_run_command_failed")
                 continue
             if len((proc.stdout or "").encode("utf-8")) > MAX_BYTES:
                 flags.append("task_run_output_too_large")
                 continue
-            payload = json.loads(proc.stdout)
+            payload = strict_json.loads(proc.stdout)
             result = payload.get("result") if isinstance(payload, dict) else None
             meta = payload.get("_meta") if isinstance(payload, dict) else None
             if (not isinstance(result, dict) or not isinstance(meta, dict)
@@ -332,7 +338,7 @@ def observe_scoped_tasks(runner, run_payload, runtime_id, salt):
             responses.append({"runId": ident, "tasks": tasks})
         except subprocess.TimeoutExpired:
             flags.append("task_run_timeout")
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, RecursionError):
             flags.append("task_run_unavailable_or_invalid_json")
     flags = list(dict.fromkeys(flags))
     return {"status": "json_observed" if successful == len(ids) and not flags else "task_scope_requires_review",
@@ -363,15 +369,21 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False):
     # coverage must be reviewed before any normalized snapshot is trusted.
     commands.append(("status_end", ("status", "--json")))
     observations = []
+    deadline = time.monotonic() + MAX_CAPTURE_SECONDS
     salt = secrets.token_bytes(32)
     opening_identity = None
     runtime_stable = False
     run_payload = None
     for label, args in commands:
+        remaining = min(20, deadline-time.monotonic())
+        if remaining <= 0:
+            observations.append({"command": label, "started_at": iso(),
+                                 "finished_at": iso(), "status": "capture_budget_exhausted"})
+            break
         row = {"command": label, "started_at": iso()}
         if label == "task_list":
             row.update(observe_scoped_tasks(runner, run_payload,
-                        opening_identity[0] if opening_identity else None, salt))
+                        opening_identity[0] if opening_identity else None, salt, deadline=deadline))
             if opening_identity and row["status"] == "json_observed":
                 row["runtime_alias"] = identity_alias(opening_identity[0], salt)
             row["finished_at"] = iso()
@@ -379,7 +391,7 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False):
             continue
         try:
             proc = runner(resolve_command(["orca", *args]), capture_output=True,
-                          text=True, encoding="utf-8", errors="replace", timeout=20,
+                          text=True, encoding="utf-8", errors="strict", timeout=remaining,
                           stdin=subprocess.DEVNULL)
             row["returncode"] = proc.returncode
             if proc.returncode != 0:
@@ -387,7 +399,7 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False):
             elif len((proc.stdout or "").encode("utf-8")) > MAX_BYTES:
                 row["status"] = "output_too_large"
             else:
-                payload = json.loads(proc.stdout)
+                payload = strict_json.loads(proc.stdout)
                 if not isinstance(payload, (dict, list)):
                     row["status"] = "unexpected_json"
                 else:
@@ -428,12 +440,14 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False):
                 row["runtime_alias"] = identity_alias(opening_identity[0], salt)
         except subprocess.TimeoutExpired:
             row["status"] = "timeout"
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, RecursionError):
             row["status"] = "unavailable_or_invalid_json"
         row["finished_at"] = iso()
         observations.append(row)
         if label == "status" and row["status"] != "json_observed":
             break
+    if time.monotonic() > deadline:
+        runtime_stable = False
     report = {"mode": "development_diagnostics", "host": host,
             "observed_at": iso(), "scope_complete": False,
             "dispatch_allowed": False, "observations": observations,

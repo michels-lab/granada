@@ -16,7 +16,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import authority_review, master_bridge, orca_capture_review, orca_observe, lab_evidence_review
+from . import authority_review, master_bridge, orca_capture_review, orca_observe, strict_json
 from .supervisor import LAB
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -41,8 +41,7 @@ def _read_doc(checkout, sha, path):
     raw = checkout.git("show", sha + ":" + path)
     if len(raw.encode("utf-8")) > MAX_DOC_BYTES:
         raise PreflightError("master_document_too_large")
-    result = json.loads(raw, object_pairs_hook=lab_evidence_review._unique,
-                        parse_constant=lab_evidence_review._reject_constant)
+    result = strict_json.loads(raw)
     if not isinstance(result, dict):
         raise PreflightError("master_document_invalid")
     return result
@@ -93,8 +92,7 @@ def read_expected(path):
         data = f.read(MAX_EXPECTED_BYTES + 1)
     if len(data) > MAX_EXPECTED_BYTES:
         raise PreflightError("expected_claim_too_large")
-    doc = json.loads(data, object_pairs_hook=lab_evidence_review._unique,
-                     parse_constant=lab_evidence_review._reject_constant)
+    doc = strict_json.loads(data)
     if not isinstance(doc, dict):
         raise PreflightError("expected_claim_invalid")
     return doc
