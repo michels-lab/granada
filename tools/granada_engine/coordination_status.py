@@ -184,7 +184,7 @@ def provider_observation(doc):
     result=lab_provider_review.review(doc)
     invalid={"provider_observation_contract_invalid","observation_time_invalid",
              "observation_time_in_future","native_agent_inventory_invalid",
-             "ollama_observation_invalid"}
+             "ollama_observation_invalid","provider_runtime_correlation_invalid"}
     if invalid.intersection(result["findings"]):
         return _base("invalid","preserve_journal")
     return {**_base("provider_observation","verify_runtime_and_authority"),
