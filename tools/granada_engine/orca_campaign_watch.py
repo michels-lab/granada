@@ -152,6 +152,85 @@ def _result(report, old_ticks):
     return {"state":state,"ticks":report["total_ticks"]}
 
 
+def review(rows, directory):
+    """Inspect existing private journals without Orca, Git, or file changes.
+
+    Structural consistency is not independent worker exit or runtime evidence.
+    A concurrent writer may move the observation; changed bytes are a hold.
+    """
+    root=Path(directory)
+    if not root.is_absolute() or not root.is_dir() or root.is_symlink():
+        raise SupervisorError("existing absolute private state directory required")
+    root=root.resolve()
+    path=root/"request-campaign.json"
+    if path.is_symlink() or not path.is_file():
+        raise SupervisorError("existing campaign journal required")
+    fingerprint=_fingerprint(rows)
+    with path.open("rb") as stream:
+        before=stream.read(MAX_STATE+1)
+    if len(before)>MAX_STATE:
+        raise SupervisorError("campaign state exceeds bound")
+    doc=_load(path,fingerprint,len(rows))
+    slots=[]
+    bookends=[]
+    for i,(c,a,s) in enumerate(rows):
+        slot=doc["slots"][i]
+        journal=root/f"request-slot-{i+1}.json"
+        try:
+            observed=_verify_slot(journal,slot,c,a,s)
+            if observed is None:
+                status="no_sample" if slot["state"]=="unobserved" else "journal_review"
+                count=0
+                bookends.append((journal,None))
+            else:
+                with journal.open("rb") as stream:
+                    raw=stream.read(journal_module.MAX_JOURNAL+1)
+                if len(raw)>journal_module.MAX_JOURNAL:
+                    raise SupervisorError("slot journal exceeds bound")
+                again=_verify_slot(journal,slot,c,a,s)
+                if again!=observed:
+                    raise SupervisorError("slot changed during review")
+                bookends.append((journal,hashlib.sha256(raw).digest()))
+                count=observed["ticks"]
+                if slot["state"]=="journal_review":
+                    status="journal_review"
+                elif count>slot["ticks"]:
+                    status="checkpoint_recovery_required"
+                elif observed["quarantined"]:
+                    status="quarantined"
+                elif observed["exit_seen"]:
+                    status="exit_review"
+                else:
+                    status="historical_consistent"
+        except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
+            status="journal_review"
+            count=slot["ticks"]
+        slots.append({"slot":i+1,"status":status,"recorded_ticks":slot["ticks"],
+                      "observed_ticks":count})
+    with path.open("rb") as stream:
+        stable=stream.read(MAX_STATE+1)==before
+    for journal,expected in bookends:
+        try:
+            if expected is None:
+                stable=stable and not journal.exists()
+            else:
+                if journal.is_symlink():
+                    stable=False
+                else:
+                    with journal.open("rb") as stream:
+                        stable=stable and hashlib.sha256(stream.read(journal_module.MAX_JOURNAL+1)).digest()==expected
+        except OSError:
+            stable=False
+    if not stable:
+        for slot in slots:
+            slot["status"]="concurrent_change_review"
+    return {"schema":1,"mode":"development_request_campaign_review",
+            "status":"structural_review" if stable else "review_required",
+            "bookends_match":stable,"slots":slots,"dispatch_allowed":False,
+            "retry_allowed":False,"exit_confirmed":False,"claim_mutation_allowed":False,
+            "production_hold":True,"authenticity_verified":False}
+
+
 def run(authority, rows, directory, *, samples=12, interval=30,
         hostname=None, watcher=None, sleep=None):
     host=(hostname or socket.gethostname()).casefold()
