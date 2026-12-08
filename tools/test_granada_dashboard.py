@@ -140,6 +140,28 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(result["cluster"]["state"], "invalid")
         self.assertFalse(result["dispatch_allowed"])
 
+    def test_request_watch_projection_is_historical_and_preserves_private_journal(self):
+        path=self.state/"request-watch.json"
+        self.assertEqual(dashboard.snapshot(self.root)["coordination"]["request_watch"]["state"],"not_observed")
+        doc={"schema":1,"salt":"a"*64,"selector_digest":"b"*64,"dispatch_digest":"c"*64,
+             "ticks":1,"quarantined":False,"exit_seen":True,"completed_seen":True,
+             "history":[{"tick":1,"at":"private-time","state":"completed",
+                         "liveness":"exit_reported_not_authorized","binding":True,
+                         "status":"exit_review_required"}]}
+        self.write(path,doc)
+        before=path.read_bytes()
+        result=dashboard.snapshot(self.root)["coordination"]["request_watch"]
+        self.assertEqual(result["state"],"watch_exit_review")
+        self.assertFalse(result["live_worker_verified"])
+        self.assertFalse(result["exit_confirmed"])
+        self.assertFalse(result["dispatch_allowed"])
+        self.assertNotIn(doc["salt"],json.dumps(result))
+        self.assertNotIn("private-time",json.dumps(result))
+        self.assertEqual(before,path.read_bytes())
+        doc["exit_seen"]=False
+        self.write(path,doc)
+        self.assertEqual(dashboard.snapshot(self.root)["coordination"]["request_watch"]["state"],"invalid")
+
     def test_dashboard_coordination_javascript_syntax(self):
         import shutil
         import subprocess
