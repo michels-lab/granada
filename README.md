@@ -26,6 +26,8 @@ python -B tools/granada.py ledger promote --limit 5
 python -B tools/granada.py ledger sync
 ```
 
+**Lease protocol:** the candidate returns a unique token on grant. Renew, release and worker completion must supply `--lease-token TOKEN` for the current unexpired grant; stale snapshots are rejected. See [ledger](docs/LEDGER.md) for migration and queue reconciliation limits. Offline CI is not live dispatch acceptance.
+
 `ledger promote` only mirrors ready tasks into the durable engine queue; it does not dispatch work. The dashboard can submit an authenticated, rate-limited pause/resume request to the engine control inbox and shows read-only recovery guidance. It still cannot start, stop, repair or publish anything itself.
 
 Run tests:

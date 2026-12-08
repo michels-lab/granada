@@ -1,21 +1,21 @@
 {
   "schema": "michels-lab-child-progress-v1",
-  "as_of": "2026-12-01",
+  "as_of": "2026-12-08",
   "repository": "michels-lab/granada",
   "name": "Granada",
   "state": "measured",
   "branch": "granada/production-readiness-20261201",
   "pull_request": 1,
   "pull_request_state": "draft_unmerged",
-  "scope": "Production-readiness block for the standalone Granada engine: CI, persistent multi-repository coordination, dependencies and duplicate prevention, worker/host leases, safe dashboard controls and recovery, tests and documentation. No merge, release, deployment or self-development.",
-  "progress_percent": 92,
-  "verified_milestones": 11,
+  "scope": "Standalone Granada Engine accepted for safe autonomous multi-repository coordination through Orca on the lab host, with deterministic scheduling, quota failover, claim isolation, recovery, independently accepted operator runtime and authorized stable release.",
+  "progress_percent": 33,
+  "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "P0 ledger transaction/fencing candidate under review; previous 11/12 measurement is historical; exact-head CI and independent acceptance required.",
+  "current_phase": "Local P0 transaction/fencing code passes 4/4 Windows/Linux exact-head CI; independent runtime and master authority bridge remain pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "493aee11173bf0e06730a07d6834526a81c59ab4",
+  "source_sha": "4c1365b8ae626081c2004226eadf29dc6bb29c37",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,99 +25,101 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/46789758813",
-    "source_run_url": "https://github.com/michels-lab/granada/actions/runs/46788027518",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48130747667",
     "successful_jobs": 4,
     "total_jobs": 4
   },
   "milestones": [
     {
       "id": 1,
-      "name": "Baseline offline suite green",
+      "name": "Standalone CLI, configuration, read-only status and production hold",
       "verified": true,
-      "evidence": "147 tests before block"
+      "evidence": "Offline suite and CLI smoke; exact code CI 4/4."
     },
     {
       "id": 2,
-      "name": "Atomic persistence with cross-process lock",
+      "name": "Priority/dependency scheduling and semantic duplicate rules",
       "verified": true,
-      "evidence": "store.py file_lock"
+      "evidence": "Offline dependency and duplicate regression; exact code CI 4/4."
     },
     {
       "id": 3,
-      "name": "Queue v2 dependencies and duplicate prevention",
+      "name": "Dashboard read-only and authenticated control inbox",
       "verified": true,
-      "evidence": "queue.py + negative tests"
+      "evidence": "Offline control/dashboard regressions; not rendered or installed acceptance."
     },
     {
       "id": 4,
-      "name": "Engine control and dependency reconciliation",
+      "name": "Local ledger atomic transactions and stale-lease fencing",
       "verified": true,
-      "evidence": "engine.py run/tick integration"
+      "evidence": "Concurrent subprocess, stale snapshot and token regressions in exact code CI 4/4."
     },
     {
       "id": 5,
-      "name": "Dashboard control endpoint and recovery guidance",
-      "verified": true,
-      "evidence": "granada_dashboard.py + tests"
+      "name": "Ledger/queue crash consistency and dispatch fencing in runtime",
+      "verified": false,
+      "evidence": "Offline recovery fixtures pass; independent live restart and stale-worker side effects not certified."
     },
     {
       "id": 6,
-      "name": "Multi-repository ledger core",
-      "verified": true,
-      "evidence": "ledger.py priorities, cycles, dedupe"
+      "name": "Authoritative master claim integration",
+      "verified": false,
+      "evidence": "Claims bridge and stale-claim rejection not independently validated."
     },
     {
       "id": 7,
-      "name": "Worker/host leases and expiry",
-      "verified": true,
-      "evidence": "ledger.py capacity, exclusivity, reap"
+      "name": "Live Orca worker dispatch, isolated edits and verified tests",
+      "verified": false,
+      "evidence": "Earlier prototype history is not acceptance of this standalone candidate."
     },
     {
       "id": 8,
-      "name": "Ledger/queue bridge and CLI",
-      "verified": true,
-      "evidence": "promote/sync + CLI round trip"
+      "name": "Quota exhaustion and multi-provider failover",
+      "verified": false,
+      "evidence": "Real provider fallback and quota classification not independently validated."
     },
     {
       "id": 9,
-      "name": "Offline CI hardening and metadata smoke",
-      "verified": true,
-      "evidence": ".github/workflows/granada-ci.yml"
+      "name": "Continuous deterministic supervision with non-overlapping restart",
+      "verified": false,
+      "evidence": "No proven unattended scheduled campaign on the lab host."
     },
     {
       "id": 10,
-      "name": "Full standalone offline suite green",
-      "verified": true,
-      "evidence": "169 tests OK locally"
+      "name": "Host/capacity admission and recovery",
+      "verified": false,
+      "evidence": "Local lease tests pass; runtime admission and physical-host identity/recovery not certified."
     },
     {
       "id": 11,
-      "name": "Exact-head CI Windows/Linux Python 3.12/3.14",
-      "verified": true,
-      "evidence": "runs 46788027518 and 46789758813, 4/4 success"
+      "name": "Independent end-to-end Windows/dashboard/runtime and owner acceptance",
+      "verified": false,
+      "evidence": "Not performed."
     },
     {
       "id": 12,
-      "name": "Master progress tracker updated with evidence",
+      "name": "Stable release and explicit production cutover",
       "verified": false,
-      "evidence": "standards PR #118 open, merge pending"
+      "evidence": "Held; no release exists."
     }
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "total": 169,
-    "result": "ok",
+    "result": "success in 4/4 matrix jobs",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "ok",
-    "kind": "offline synthetic fixtures and mocks"
+    "compile_result": "success in 4/4 matrix jobs",
+    "kind": "offline fixtures including real local subprocess races; no live provider"
   },
   "pending": [
-    "merge Michel-Software-Standards PR #118 after governance checks",
-    "independent integration and rendered-UI/operator acceptance",
-    "owner authorization",
-    "independent P0 concurrency/fencing verification on patched head",
-    "live Orca/provider integration, cross-machine fencing and recovery"
+    "Ledger/queue crash consistency and dispatch fencing in runtime",
+    "Authoritative master claim integration",
+    "Live Orca worker dispatch, isolated edits and verified tests",
+    "Quota exhaustion and multi-provider failover",
+    "Continuous deterministic supervision with non-overlapping restart",
+    "Host/capacity admission and recovery",
+    "Independent end-to-end Windows/dashboard/runtime and owner acceptance",
+    "Stable release and explicit production cutover",
+    "Master tracker PR #118 integration after governance checks"
   ],
   "links": {
     "progress": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/PROJECT_PROGRESS.md",
@@ -125,5 +127,123 @@
     "ledger_doc": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/LEDGER.md",
     "master_progress_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/118"
   },
-  "last_updated": "2026-12-08"
+  "last_updated": "2026-12-08",
+  "historical_block": {
+    "as_of": "2026-12-01",
+    "scope": "Production-readiness block for the standalone Granada engine: CI, persistent multi-repository coordination, dependencies and duplicate prevention, worker/host leases, safe dashboard controls and recovery, tests and documentation. No merge, release, deployment or self-development.",
+    "progress_percent": 92,
+    "verified_milestones": 11,
+    "total_milestones": 12,
+    "source_sha": "493aee11173bf0e06730a07d6834526a81c59ab4",
+    "exact_head_ci": {
+      "status": "success",
+      "workflow": "granada-ci",
+      "matrix": [
+        "windows-latest/py3.12",
+        "windows-latest/py3.14",
+        "ubuntu-latest/py3.12",
+        "ubuntu-latest/py3.14"
+      ],
+      "run_url": "https://github.com/michels-lab/granada/actions/runs/46789758813",
+      "source_run_url": "https://github.com/michels-lab/granada/actions/runs/46788027518",
+      "successful_jobs": 4,
+      "total_jobs": 4
+    },
+    "milestones": [
+      {
+        "id": 1,
+        "name": "Baseline offline suite green",
+        "verified": true,
+        "evidence": "147 tests before block"
+      },
+      {
+        "id": 2,
+        "name": "Atomic persistence with cross-process lock",
+        "verified": true,
+        "evidence": "store.py file_lock"
+      },
+      {
+        "id": 3,
+        "name": "Queue v2 dependencies and duplicate prevention",
+        "verified": true,
+        "evidence": "queue.py + negative tests"
+      },
+      {
+        "id": 4,
+        "name": "Engine control and dependency reconciliation",
+        "verified": true,
+        "evidence": "engine.py run/tick integration"
+      },
+      {
+        "id": 5,
+        "name": "Dashboard control endpoint and recovery guidance",
+        "verified": true,
+        "evidence": "granada_dashboard.py + tests"
+      },
+      {
+        "id": 6,
+        "name": "Multi-repository ledger core",
+        "verified": true,
+        "evidence": "ledger.py priorities, cycles, dedupe"
+      },
+      {
+        "id": 7,
+        "name": "Worker/host leases and expiry",
+        "verified": true,
+        "evidence": "ledger.py capacity, exclusivity, reap"
+      },
+      {
+        "id": 8,
+        "name": "Ledger/queue bridge and CLI",
+        "verified": true,
+        "evidence": "promote/sync + CLI round trip"
+      },
+      {
+        "id": 9,
+        "name": "Offline CI hardening and metadata smoke",
+        "verified": true,
+        "evidence": ".github/workflows/granada-ci.yml"
+      },
+      {
+        "id": 10,
+        "name": "Full standalone offline suite green",
+        "verified": true,
+        "evidence": "169 tests OK locally"
+      },
+      {
+        "id": 11,
+        "name": "Exact-head CI Windows/Linux Python 3.12/3.14",
+        "verified": true,
+        "evidence": "runs 46788027518 and 46789758813, 4/4 success"
+      },
+      {
+        "id": 12,
+        "name": "Master progress tracker updated with evidence",
+        "verified": false,
+        "evidence": "standards PR #118 open, merge pending"
+      }
+    ],
+    "tests": {
+      "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
+      "total": 169,
+      "result": "ok",
+      "compile_command": "python -B -m compileall -q tools",
+      "compile_result": "ok",
+      "kind": "offline synthetic fixtures and mocks"
+    },
+    "qualification": "Historical engineering block only; concurrency audit invalidated production-safety assumption."
+  },
+  "last_granada": {
+    "date": "2026-12-08",
+    "progress_before": 25,
+    "progress_after": 33,
+    "verified": 4,
+    "total": 12,
+    "scope_change_explained": "New explicit overall acceptance route; historical 92% was a narrower block, not directly comparable.",
+    "code_sha": "4c1365b8ae626081c2004226eadf29dc6bb29c37",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/48130747667",
+    "merged": false,
+    "release": false,
+    "owner_acceptance": false
+  }
 }

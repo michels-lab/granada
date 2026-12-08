@@ -1,11 +1,27 @@
 # Granada - Project Progress
 
-**2026-12-08 correction:** the 11/12 (92%) below is the historical scoped
-block measurement, not the current overall product completion or a fresh
-production-readiness verdict. A P0 concurrency audit invalidated the assumption
-of fully safe reservations. A candidate transaction/fencing patch is under
-review in PR #1. New exact-head CI, independent concurrency review, live
-Orca/provider integration and owner acceptance are pending; do not deploy.
+## 2026-12-08 — Global acceptance baseline
+
+**25% → 33% (3/12 → 4/12).** This is the newly defined overall product route, not a subtraction from the historical 92% engineering block. The route counts independently specified offline and real-runtime milestones; CI does not count as physical acceptance. Scope: Standalone Granada Engine accepted for safe autonomous multi-repository coordination through Orca on the lab host, with deterministic scheduling, quota failover, claim isolation, recovery, independently accepted operator runtime and authorized stable release.
+
+Code candidate `4c1365b8ae626081c2004226eadf29dc6bb29c37`; [exact code CI](https://github.com/michels-lab/granada/actions/runs/48130747667) passed all 4 Windows/Linux × Python 3.12/3.14 jobs. PR #1 remains draft/unmerged, production and release holds active. Documentation-only follow-up has its own CI. Main tracker PR #118 remains pending; do not bypass governance.
+
+| # | Global milestone | State | Evidence |
+|---|---|---|---|
+| 1 | Standalone CLI, configuration, read-only status and production hold | Verified (offline) | Offline suite and CLI smoke; exact code CI 4/4. |
+| 2 | Priority/dependency scheduling and semantic duplicate rules | Verified (offline) | Offline dependency and duplicate regression; exact code CI 4/4. |
+| 3 | Dashboard read-only and authenticated control inbox | Verified (offline) | Offline control/dashboard regressions; not rendered or installed acceptance. |
+| 4 | Local ledger atomic transactions and stale-lease fencing | Verified (offline) | Concurrent subprocess, stale snapshot and token regressions in exact code CI 4/4. |
+| 5 | Ledger/queue crash consistency and dispatch fencing in runtime | Pending | Offline recovery fixtures pass; independent live restart and stale-worker side effects not certified. |
+| 6 | Authoritative master claim integration | Pending | Claims bridge and stale-claim rejection not independently validated. |
+| 7 | Live Orca worker dispatch, isolated edits and verified tests | Pending | Earlier prototype history is not acceptance of this standalone candidate. |
+| 8 | Quota exhaustion and multi-provider failover | Pending | Real provider fallback and quota classification not independently validated. |
+| 9 | Continuous deterministic supervision with non-overlapping restart | Pending | No proven unattended scheduled campaign on the lab host. |
+| 10 | Host/capacity admission and recovery | Pending | Local lease tests pass; runtime admission and physical-host identity/recovery not certified. |
+| 11 | Independent end-to-end Windows/dashboard/runtime and owner acceptance | Pending | Not performed. |
+| 12 | Stable release and explicit production cutover | Pending | Held; no release exists. |
+
+## Historical scoped block (2026-12-01)
 
 Finite scope: production-readiness block for the standalone engine. No merge,
 release, deployment or self-development is included. Percentages count only

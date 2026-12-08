@@ -10,12 +10,12 @@
 | Dashboard | Read-only journals, recovery guidance and safe pause/resume control implemented and regression-tested; visual/owner acceptance pending |
 | Self-development | Prohibited: Orca/GitHub develops Granada Engine |
 | Multi-repository ledger | Implemented: cross-repo tasks, priorities, dependencies, duplicate prevention, persistence and engine bridge |
-| Worker/host coordination | Implemented: registration, heartbeats, capacity, host exclusivity, TTL leases and expiry reaping |
+| Worker/host coordination | Local transaction/fencing correction passed 4/4 offline CI on code 4c1365b; live capacity, identity and recovery acceptance pending |
 | Authority bridge and global worker admission | Pending; prevent conflicting claims and concurrent lab usage |
 | Grok | Installed in Orca per operator; access/cost/CLI verification pending |
 | Cross-review, OS isolation, release automation | Pending |
 
-Priority: convert the ledger/queue bridge into the authority-checked claims path, then independent runtime acceptance. Production hold remains until all product gates pass; CI alone is not acceptance.
+Priority: verify the local P0 correction independently, convert the ledger/queue bridge into the authority-checked claims path, test deterministic Orca supervision and real quota fallback without paid calls, then independent runtime acceptance. See [global acceptance route](PROJECT_PROGRESS.md). Production hold remains until all product gates pass; CI alone is not acceptance.
 
 ## Final release gates
 
