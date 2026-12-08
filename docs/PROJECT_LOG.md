@@ -1,5 +1,16 @@
 # Granada - Project Audit Log
 
+## 2026-12-08 — GRANADA GRANDE: transport fencing, strict evidence, operator acceptance projection
+
+**33% → 33% (4/12).** Latest full exact [8f2c62a CI 4/4](https://github.com/michels-lab/granada/actions/runs/48186027076), 439 tests observed. Previous master [PR #128](https://github.com/michels-lab/Michel-Software-Standards/pull/128) merged [44b11e2](https://github.com/michels-lab/Michel-Software-Standards/commit/44b11e21afa46d414406cc4d5e796429d086220b).
+
+- [7898f12](https://github.com/michels-lab/granada/commit/7898f12b0c09d6f0de4deb1116931b46cfa5302d): exact socket deadline and response framing, duplicate content length, truncated bodies, native agent ID/name/default bookends, remaining observation budget, strict master/expected JSON and primary→provider→master chronology. 8 regression methods, actual disposable loopback HTTP. [Intermediate CI](https://github.com/michels-lab/granada/actions/runs/48189767774) both Linux jobs success (463 tests on 3.12); Windows cancelled by successor.
+- [1d60c63](https://github.com/michels-lab/granada/commit/1d60c635be1be8e667f9ee7061379a2ba483014e): shared strict JSON parser, bounded native collection including per-Run observations, incomplete task/worker sample rejection and standalone review. 4 new regression methods; [intermediate CI](https://github.com/michels-lab/granada/actions/runs/48189996133) both Linux jobs success (467 tests on 3.12); Windows not verified at checkpoint.
+- [4c352a1](https://github.com/michels-lab/granada/commit/4c352a1333ef7954ee542708e75166df361f3634): dashboard reads fixed private lab-preflight.json, independently recomputes Orca/master/provider structural evidence and freshness, displays review/preservation categories, strict JSON and two new regression methods. No raw report or runtime action. [Code CI](https://github.com/michels-lab/granada/actions/runs/48190256416) queued at checkpoint; no result inferred.
+- Root causes: inactivity timeout did not bound slow header/body reads; native ID-only comparison missed changed default/identity; ambiguous JSON and truncated samples could present a structural pass; preflight windows did not enforce actual capture ordering and operator lacked a single combined evidence projection. No physical lab, provider, process exit, remote claim mutation, release, product merge or owner acceptance performed. New exact candidate CI and master progress sync required.
+
+Reentry: verify exact combined candidate matrix, then collect a fresh combined authorized lab report with the existing dedicated master checkout and independently review it. Preserve running/manual sessions. Only controlled runtime acceptance after explicit owner approval can change the global milestones.
+
 ## 2026-12-08 — GRANADA GRANDE: provider inventory and correlated lab evidence
 
 **33% → 33% (4/12).** Previous exact [8f2c62a CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48186027076), 439 tests observed Ubuntu 3.12; [master PR #127](https://github.com/michels-lab/Michel-Software-Standards/pull/127) merged [4a110ec](https://github.com/michels-lab/Michel-Software-Standards/commit/4a110ec9510c432ee5c5daf06ab4e89b712196d9). New code [a252078](https://github.com/michels-lab/granada/commit/a25207816a1983fe13c0b9abbb822114233ef9b9) awaits exact-head CI.
