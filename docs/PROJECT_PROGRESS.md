@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-08 — Real lab diagnostic follow-up
+
+**Global 33% → 33% (4/12).** Owner-provided, sanitized diagnostic observed stable local Orca 1.4.286, eight Runs, six worker rows (one live, five exit reported without authorization), and task-list exit 1. Master was not requested in that capture. No raw machine file committed. Pinned upstream task-list handler selects a coordinator when Run is omitted; root cause remains provisional until recapture. Code [ed448e4](https://github.com/michels-lab/granada/commit/ed448e42de1b3110d21dee6a162e479ebf4e7099) now queries up to eight explicit safe Run IDs, correlates runtime and Run identities and count, retains partial/failure flags, and never calls an unscoped task-list. [c14b128](https://github.com/michels-lab/granada/commit/c14b12873cc92447dafb8fd034d383af0ba50480) rejects missing, partial or malformed scope coverage in offline review. Seven regression cases added. [Candidate CI](https://github.com/michels-lab/granada/actions/runs/48165835132) queued at checkpoint; prior 308-test/4-job code matrix stays verified separately. No new milestone, no process terminated, no claim mutation, no dispatch, no merge/release. Next: corrected lab capture including the actual dedicated master checkout; verify real receipt coverage and retain live-worker quarantine. MASTER_SYNC_BLOCKED pending independent master progress PR and verified main merge.
+
 ## 2026-12-08 — GRANADA GRANDE: exact candidate review, handoff continuity, publication recovery and operator panel
 
 **Global 33% → 33% (4/12).** Prior code bc9a64c8 passed 285 tests per matrix job, 4/4: https://github.com/michels-lab/granada/actions/runs/48156716752. Current exact functional HEAD a5597da7073d2a2a25f63db0b73930bf1b8fa68d passed all 4 Windows/Linux × Python 3.12/3.14 jobs, 308 tests per job: https://github.com/michels-lab/granada/actions/runs/48160262803.

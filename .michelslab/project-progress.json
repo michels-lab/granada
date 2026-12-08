@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Candidate review, durable master handoff reconciliation, published transaction recovery, operator continuity panel and real local two-repository worktree/process integration passed 308 tests × 4 exact-head CI jobs. Live Orca/provider/lab acceptance still pending.",
+  "current_phase": "Real lab read-only capture: Orca 1.4.286 stable, eight Runs, one live worker, five exits reported but unauthorized, unscoped task-list failed. Explicit bounded Run census and independent coverage review committed; candidate CI and new lab capture pending. Production held.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -70,7 +70,7 @@
       "id": 7,
       "name": "Live Orca worker dispatch, isolated edits and verified tests",
       "verified": false,
-      "evidence": "Source-pinned diagnostic validates readiness, runtime identity, worker scope/pagination and liveness. Exact-head offline CI 4/4; live dispatch not certified."
+      "evidence": "Real lab read-only capture: Orca 1.4.286 stable, eight Runs, one live worker, five exits reported but unauthorized, unscoped task-list failed. Explicit bounded Run census and independent coverage review committed; candidate CI and new lab capture pending. Production held."
     },
     {
       "id": 8,
@@ -243,18 +243,21 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "a5597da7073d2a2a25f63db0b73930bf1b8fa68d",
-    "ci": "https://github.com/michels-lab/granada/actions/runs/48160262803",
+    "code_sha": "c14b12873cc92447dafb8fd034d383af0ba50480",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/48165835132",
     "commits": [
-      "04d9fc5fcb2347a26ef18fa567fdd3b1b3ccf948",
-      "bc68270000a85805b36022b8255ce84387bc8419",
-      "e11a0bfcb4cad733f719019b9a44cbca1d715e4b",
-      "f205880276bfea5bd4db3526f29bcf4df80e262a",
-      "a5597da7073d2a2a25f63db0b73930bf1b8fa68d"
+      "ed448e42de1b3110d21dee6a162e479ebf4e7099",
+      "c14b12873cc92447dafb8fd034d383af0ba50480"
     ],
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Exact functional HEAD 4/4 CI, 308 tests per environment. Local real Git and subprocess fixtures, no live provider acceptance. Documentation-only follow-up not additional product milestone."
+    "qualification": "Real diagnostic capture, not live dispatch. Candidate CI queued when recorded; last verified 308-test matrix remains separate."
+  },
+  "master_sync": {
+    "status": "MASTER_SYNC_BLOCKED",
+    "reason": "Master synchronization requires independent governance PR and verified main integration; not yet performed at this checkpoint.",
+    "source_sha": "c14b12873cc92447dafb8fd034d383af0ba50480",
+    "reentry": "Reconcile the latest master main, publish progress-only PR and verify its merge."
   }
 }
