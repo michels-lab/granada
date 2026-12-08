@@ -14,7 +14,7 @@ from . import lab_provider_probe as probe
 from .supervisor import ORDER
 
 TOP={"schema","mode","started_at","completed_at","orca_source_version",
-     "native_inventory_stable","native_agent_count","providers","ollama",
+     "native_inventory_stable","native_agent_count","capture_runtime_correlation","providers","ollama",
      "entitlement_verified","host_idle_verified","coordinator_verified",
      "dispatch_allowed","claim_mutation_allowed","production_hold"}
 LOCAL={"version","model","model_present","catalog_count","running_models",
@@ -62,6 +62,12 @@ def review(doc, *, now=None):
     else:
         freshness="fresh" if (now-end).total_seconds()<=300 else "historical"
 
+    correlation=doc.get("capture_runtime_correlation")
+    if (not isinstance(correlation,str) or correlation not in ("matched","not_requested","unverified")
+            or (correlation=="matched" and doc.get("native_inventory_stable") is not True)):
+        add("provider_runtime_correlation_invalid")
+    elif correlation=="unverified":
+        add("provider_runtime_correlation_unverified")
     stable=doc.get("native_inventory_stable")
     count=doc.get("native_agent_count")
     rows=doc.get("providers")
@@ -111,6 +117,7 @@ def review(doc, *, now=None):
     return {"schema":1,"mode":"offline_provider_observation_review",
             "status":"structural_checks_passed" if not findings else "review_required",
             "freshness":freshness,"findings":findings,
+            "capture_runtime_correlation":correlation if isinstance(correlation,str) and correlation in ("matched","not_requested","unverified") else "unverified",
             "providers":[{"agent":r["agent"],"inventory":r["inventory"]} for r in rows] if valid_rows else [],
             "local_state":local["state"] if local_valid else "inventory_unverified",
             "entitlement_verified":False,"host_idle_verified":False,
