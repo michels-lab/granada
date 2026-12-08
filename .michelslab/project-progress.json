@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Previous exact d0c7443 CI 4/4 PASS (400 tests observed in Linux 3.12). Four linked blocks: persistent exit-review fence, prepared worktree/spec verification, authority-bound native request watch, sanitized operator dashboard projection. New exact candidate CI pending; live lab/provider/production acceptance held.",
+  "current_phase": "Previous exact c497c80 CI 4/4 PASS (414 tests observed in Ubuntu 3.12). Four blocks: bounded multi-repository watch, durable slot checkpoint recovery without replay, independent offline campaign review, sanitized dashboard campaign projection. Exact candidate CI pending; actual lab and provider acceptance held.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "d0c744357253590c7f511ba7b3cb116c819a7e2c",
+  "source_sha": "c497c80800261635a468efab16a7569ddbd26865",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,7 +25,7 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48179017323",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48180832409",
     "successful_jobs": 4,
     "total_jobs": 4
   },
@@ -105,11 +105,11 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "previous exact d0c7443 4/4 matrix PASS; 400 tests observed in Ubuntu Python 3.12; new candidate pending",
+    "result": "previous exact c497c80 4/4 matrix PASS; Ubuntu 3.12 414 tests observed; current exact CI pending",
     "compile_command": "python -B -m compileall -q tools",
     "compile_result": "success in 4/4 matrix jobs",
     "kind": "offline real disposable Git repositories/worktrees and local fixture subprocesses plus deterministic tests; no actual Orca/provider/lab",
-    "total": 400
+    "total": 414
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
@@ -243,23 +243,23 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "ddefaad00cceafd6ba745968244fdda25e93e103",
-    "previous_verified_sha": "d0c744357253590c7f511ba7b3cb116c819a7e2c",
+    "code_sha": "3f80b5108bd87429bd58bd8b835674015bd92ecd",
+    "previous_verified_sha": "c497c80800261635a468efab16a7569ddbd26865",
     "commits": [
-      "86e67b3a32a7dc96a0c0544a1be7a7fc9d2f84aa",
-      "aedaa822f8529745d46fa7818a422ba990bc2e01",
-      "3e8c60ffcd3781fc25c95cb37b46fbec99face6e",
-      "26a6004cbcf487e60f44d3573ba1d49a90b73cdd",
-      "8ab161125099843f21994917116e8619b2706d5a",
-      "ddefaad00cceafd6ba745968244fdda25e93e103"
+      "cece1acc0a7619fa61cd0085538c2302bee5a533",
+      "e4eb0a55474c207ba1c341fc7adf29d184549c84",
+      "c8f669c8049116373405127f03c831d309936f49",
+      "35cbffe2bda5d9b6bbc92b1adf543d1e2a2b3428",
+      "922e3cf3554058ae9637bae633f4b6414616bf9c",
+      "3f80b5108bd87429bd58bd8b835674015bd92ecd"
     ],
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Previous exact d0c7443 CI 4/4 PASS (400 tests observed in Linux 3.12). Four linked blocks: persistent exit-review fence, prepared worktree/spec verification, authority-bound native request watch, sanitized operator dashboard projection. New exact candidate CI pending; live lab/provider/production acceptance held."
+    "qualification": "Previous exact c497c80 CI 4/4 PASS (414 tests observed in Ubuntu 3.12). Four blocks: bounded multi-repository watch, durable slot checkpoint recovery without replay, independent offline campaign review, sanitized dashboard campaign projection. Exact candidate CI pending; actual lab and provider acceptance held."
   },
   "master_sync": {
     "status": "MASTER_SYNC_BLOCKED",
-    "reason": "New candidate progress requires independent master PR and verified main merge; preserve concurrent progress."
+    "reason": "Current campaign progress awaits master PR and exact governance validation; preserve concurrent progress."
   }
 }
