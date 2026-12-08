@@ -11,14 +11,23 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Consolidated stacked PR #2 into draft PR #1; lifecycle P0 fences, master authority serialization, persistent supervisor cycle and expired lease quarantine implemented. Combined exact-head CI pending; prior 4/4 confirmed, no physical lab/provider acceptance.",
+  "current_phase": "Candidate review, durable master handoff reconciliation, published transaction recovery, operator continuity panel and real local two-repository worktree/process integration passed 308 tests × 4 exact-head CI jobs. Live Orca/provider/lab acceptance still pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "9586b9fdae68055f7cca3af7cc83040377512b68",
+  "source_sha": "a5597da7073d2a2a25f63db0b73930bf1b8fa68d",
   "exact_head_ci": {
-    "status": "pending",
-    "workflow": "granada-ci"
+    "status": "success",
+    "workflow": "granada-ci",
+    "matrix": [
+      "windows-latest/py3.12",
+      "windows-latest/py3.14",
+      "ubuntu-latest/py3.12",
+      "ubuntu-latest/py3.14"
+    ],
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48160262803",
+    "successful_jobs": 4,
+    "total_jobs": 4
   },
   "milestones": [
     {
@@ -49,13 +58,13 @@
       "id": 5,
       "name": "Ledger/queue crash consistency and dispatch fencing in runtime",
       "verified": false,
-      "evidence": "Offline recovery fixtures pass; independent live restart and stale-worker side effects not certified."
+      "evidence": "308-test matrix passes real local worktrees, subprocess exits, restart and exact handoff continuation; actual stale worker/Orca runtime side effects not certified."
     },
     {
       "id": 6,
       "name": "Authoritative master claim integration",
       "verified": false,
-      "evidence": "Case-insensitive claim scope and authoritative handoff tests pass; live authority publication and dispatch fencing pending."
+      "evidence": "Real disposable Git master claim, publication recovery and handoff reconciliation exact CI 4/4; live authoritative dispatch pending."
     },
     {
       "id": 7,
@@ -73,7 +82,7 @@
       "id": 9,
       "name": "Continuous deterministic supervision with non-overlapping restart",
       "verified": false,
-      "evidence": "Runtime bookends and unconfirmed worker liveness prevent false idle; supervisor still development-only; no unattended schedule."
+      "evidence": "Persistent fixture cycle and real local two-repository review/handoff continuation pass; no live unattended schedule."
     },
     {
       "id": 10,
@@ -96,10 +105,11 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "success in 4/4 matrix jobs",
+    "result": "success in 4/4 exact-code matrix jobs",
     "compile_command": "python -B -m compileall -q tools",
     "compile_result": "success in 4/4 matrix jobs",
-    "kind": "offline upstream-source-derived contract fixtures and mocks; no actual lab runtime"
+    "kind": "offline real disposable Git repositories/worktrees and local fixture subprocesses plus deterministic tests; no actual Orca/provider/lab",
+    "total": 308
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
@@ -115,10 +125,11 @@
     "progress": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/PROJECT_PROGRESS.md",
     "log": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/PROJECT_LOG.md",
     "ledger_doc": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/LEDGER.md",
-    "master_progress_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/118",
+    "master_progress_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/121",
     "evidence_review": "https://github.com/michels-lab/granada/pull/2",
     "lab_preflight": "https://github.com/michels-lab/granada/blob/bcdc8a644c0bc4f079bd8fbb79cc600668bae275/docs/LAB_PREFLIGHT.md",
-    "lifecycle_campaign": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/GRANADA_LIFECYCLE_CAMPAIGN.md"
+    "lifecycle_campaign": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/GRANADA_LIFECYCLE_CAMPAIGN.md",
+    "candidate_handoff": "https://github.com/michels-lab/granada/blob/a5597da7073d2a2a25f63db0b73930bf1b8fa68d/docs/CANDIDATE_HANDOFF.md"
   },
   "last_updated": "2026-12-08",
   "historical_block": {
@@ -232,16 +243,18 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "9586b9fdae68055f7cca3af7cc83040377512b68",
-    "ci": "pending",
+    "code_sha": "a5597da7073d2a2a25f63db0b73930bf1b8fa68d",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/48160262803",
     "commits": [
-      "045db107a1b492b68d1ea62106045bdbbbd12306",
-      "d2b7c49ae8a28a4c9957877189fd1a5d94c3e1ae",
-      "9586b9fdae68055f7cca3af7cc83040377512b68"
+      "04d9fc5fcb2347a26ef18fa567fdd3b1b3ccf948",
+      "bc68270000a85805b36022b8255ce84387bc8419",
+      "e11a0bfcb4cad733f719019b9a44cbca1d715e4b",
+      "f205880276bfea5bd4db3526f29bcf4df80e262a",
+      "a5597da7073d2a2a25f63db0b73930bf1b8fa68d"
     ],
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "PR #2 merged into candidate only; final combined CI pending. Prior exact 7c17044 passed 4/4; intermediate CI failed legacy mock, corrected. No production acceptance."
+    "qualification": "Exact functional HEAD 4/4 CI, 308 tests per environment. Local real Git and subprocess fixtures, no live provider acceptance. Documentation-only follow-up not additional product milestone."
   }
 }

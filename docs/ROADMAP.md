@@ -15,7 +15,7 @@
 | Grok | Installed in Orca per operator; access/cost/CLI verification pending |
 | Cross-review, OS isolation, release automation | Pending |
 
-Priority: verify the local P0 correction independently, convert the ledger/queue bridge into the authority-checked claims path, test deterministic Orca supervision and real quota fallback without paid calls, then independent runtime acceptance. See [global acceptance route](PROJECT_PROGRESS.md). Production hold remains until all product gates pass; CI alone is not acceptance.
+Priority: the lifecycle and candidate handoff/recovery flow passed 308 offline tests × 4 exact-code matrix jobs. Next: physical lab capture, authenticated Orca receipt adapter, reviewed real task contracts and no-extra-cost provider readiness; then independent runtime acceptance. No activation until final gates. See [global acceptance route](PROJECT_PROGRESS.md). Production hold remains until all product gates pass; CI alone is not acceptance.
 
 | Deterministic supervisor | Development preview, local intent guard, provider-wide quota protection and read-only Orca diagnostics pass 4/4 offline CI at dde0934; source-pinned v1.4.286 readiness/bookends, pagination, liveness and identity diagnostics pass 4/4 at 8b7f5ae; actual lab capture, receipt normalization, readiness and unattended acceptance pending |
 

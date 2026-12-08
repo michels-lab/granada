@@ -1,5 +1,16 @@
 # Granada - Project Audit Log
 
+## 2026-12-08 — GRANADA GRANDE: exact candidate review, handoff continuity, publication recovery and operator panel
+
+**Global 33% → 33% (4/12).** Prior code bc9a64c8 passed 285 tests per matrix job, 4/4: https://github.com/michels-lab/granada/actions/runs/48156716752. Current exact functional HEAD a5597da7073d2a2a25f63db0b73930bf1b8fa68d passed all 4 Windows/Linux × Python 3.12/3.14 jobs, 308 tests per job: https://github.com/michels-lab/granada/actions/runs/48160262803.
+- Candidate gate 04d9fc5fcb2347a26ef18fa567fdd3b1b3ccf948: real Git direct-parent and single new regular JS file, branch bookends, immutable blob hash, Node syntax only; no generated source execution or checkout mutation.
+- Review continuity bc68270000a85805b36022b8255ce84387bc8419: durable local review, master ancestry and exact historical claim/handoff match, independent published evidence before clearing journal, restart-safe continuation.
+- Publication recovery e11a0bfcb4cad733f719019b9a44cbca1d715e4b: prove already published exact transaction scope and reservation delta; no replay, reset or push; ambiguous pre-commit preserved.
+- Operator panel f205880276bfea5bd4db3526f29bcf4df80e262a: fixed local journal projections, quarantine and next action; absent/corrupt records are unknown, fixture supervisor is labelled synthetic, no launch.
+- Integrated regression a5597da7073d2a2a25f63db0b73930bf1b8fa68d: two disposable real application Git repos and linked worktrees, actual local fixture subprocesses, real disposable Git master, independently simulated external reviewer handoff, restart and next task. All pass in Windows and Linux CI. No real provider or lab hardware.
+- Live connector authority read at d865af9f881139dc9e60adf76850c148d07ee47a had matching main bookends, schema versions 7/1/2/1; 16 supported tasks, 5 need reviewed contracts, 8 manual/other, 2 not ready, 1 existing handoff; no active supported claims or implicit approved contracts. This is not lab runtime evidence.
+No main merge or release, no new PR, no self-development, no live execution. Candidate PR #1 remains draft. Physical lab capture, authenticated Orca worker/receipt adapter, actual provider eligibility/failover and acceptance remain outstanding. Master progress PR #121 prepared; concurrent main changes must be preserved. See [CANDIDATE_HANDOFF.md](CANDIDATE_HANDOFF.md).
+
 ## 2026-12-08 — GRANADA GRANDE: candidate convergence, P0 lifecycle, authority, supervisor, lease quarantine
 
 Prior stacked PR #2 merged by fast-forward into draft PR #1 at 7c17044, after exact CI 4/4 (https://github.com/michels-lab/granada/actions/runs/48153352404); main untouched. No claims by another worker on Granada. Global 33% -> 33% (4/12).
