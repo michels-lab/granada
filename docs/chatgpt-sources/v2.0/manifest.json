@@ -1,0 +1,58 @@
+{
+  "project": "Granada_Engine",
+  "repository": "michels-lab/granada",
+  "sources_version": "2.0",
+  "date": "2026-12-08",
+  "files": [
+    {
+      "name": "00_MASTER_CONTEXT.md",
+      "bytes": 5196,
+      "sha256": "457277d29e301ca9053a441ed7a53f0acd78f2e847d05b874ea3495f2b1af87c",
+      "git_blob_sha": "7a3cde7ac1d51b4c08f22d6e4712d6d8594e7c56"
+    },
+    {
+      "name": "01_ARCHITECTURE.md",
+      "bytes": 6391,
+      "sha256": "b22b0879f09489da4fe554223067c98523e2fcd49c6c816be281ebe24ba2ac65",
+      "git_blob_sha": "ef3b5d8801b323eb73baa4809b00ca97860bb451"
+    },
+    {
+      "name": "02_OWNER_REQUIREMENTS.md",
+      "bytes": 5659,
+      "sha256": "cab47860c37e5361317ec7dab2c03d5576eb30c63471d1186819ad284c3582d8",
+      "git_blob_sha": "1f4b1c35c3f6dde8dc69a675068674845b4812f6"
+    },
+    {
+      "name": "03_GRANADA_PROTOCOL.md",
+      "bytes": 7167,
+      "sha256": "70815491dcb5bc84dfbaa05d84cb7d869d335e141ff6ae7e09cd7ccc1465cef1",
+      "git_blob_sha": "962e41c60cb5274a9b3acc217a2ffe2b4a373c18"
+    },
+    {
+      "name": "04_AGENT_COORDINATION.md",
+      "bytes": 5475,
+      "sha256": "5afa0eb29ff24c941b47e5cd9b1238a8a6d6e6b6d3a307f0a4614feb1dd51338",
+      "git_blob_sha": "eb7894bcdaa8449186a45c9feef2c5908d221431"
+    },
+    {
+      "name": "05_QA_AND_RELEASES.md",
+      "bytes": 5991,
+      "sha256": "122b59ab49d9e7c8d5ddfd11cefe421bbb295f7ec70fdbfc26c1d2ed406904fc",
+      "git_blob_sha": "e2073904524d640554056ab6ed59e4b6f7e716ba"
+    },
+    {
+      "name": "06_HISTORICAL_LESSONS.md",
+      "bytes": 5404,
+      "sha256": "27448c5a268393ee08caad85b3a98e86076e3985a41add68f4c0cadbba2f8739",
+      "git_blob_sha": "82e823c26f22624ae0d926e22e7d31bb6e2ffe4d"
+    },
+    {
+      "name": "07_GITHUB_NAVIGATION.md",
+      "bytes": 5365,
+      "sha256": "b2bd7b2dbb602cb007e6b128f7e170261548d758647606740d1a5b531936b305",
+      "git_blob_sha": "d1374c3368c830d464d27098cd09ff556143143f"
+    }
+  ],
+  "words": 3506,
+  "zip_sha256": "14c74387e8f96506c759dd9c6edf3568d85220fa7140a1d6716c6ead83733673"
+}
