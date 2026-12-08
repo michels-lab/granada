@@ -1,5 +1,13 @@
 # Granada - Project Progress
 
+## 2026-12-08 — GRANADA GRANDE: native exit-to-candidate-to-handoff evidence
+
+**33% → 33% (4/12).** Previous exact [b1e76ca CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48183615081), 428 tests observed in Ubuntu 3.14. Prior [master PR #126](https://github.com/michels-lab/Michel-Software-Standards/pull/126) reconciled concurrent unrelated progress without force and merged [149723a](https://github.com/michels-lab/Michel-Software-Standards/commit/149723af5bc1d0f7b4c5bb94c553aa62c4dbbd2a). New functional candidate [85a0c72](https://github.com/michels-lab/granada/commit/85a0c72d20429fe10ef3cf7f15503658ad2fff3f) needs exact-head CI.
+- Native exit-to-candidate bridge: 42f321b requires durable bound exit-review checkpoint, fresh completed request, same HMAC dispatch identity, exact task spec, matching fleet/direct exited projections and stable master bookends. No assertion of independent OS exit or functional QA.
+- Actual isolated candidate verification: exact linked worktree and reserved branch/commit, clean including ignored files, direct parent and reviewed multi-file blob/syntax scope. Recheck before/after native sample; no execution, cleanup or publication.
+- Published-handoff review: historical package claim on master ancestry, absence of competing reservations, unique later completed verified handoff with exact full candidate SHA, validations and chronology. A previous handoff or ambiguous evidence does not pass. No release, task completion or claim mutation.
+- Operator CLI aadadb6 joins the two review modes; 11 new regression cases in 7e48db7/85a0c72, including real linked worktrees and disposable master Git remote claim-to-handoff roundtrip with fixture native observation. No real provider, worker launch, lab acceptance, product merge or release.
+
 ## 2026-12-08 — GRANADA GRANDE: independent campaign continuity and checkpoint recovery
 
 **33% → 33% (4/12).** Previous exact [c497c80 CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48180832409), 414 tests observed in Ubuntu 3.12. New functional candidate [3f80b51](https://github.com/michels-lab/granada/commit/3f80b5108bd87429bd58bd8b835674015bd92ecd) requires exact-head CI.
