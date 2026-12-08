@@ -44,3 +44,8 @@ See [supervisor development protocol](docs/SUPERVISOR.md) for a local, read-only
 ## Development hold (owner decision 2026-12-01)
 
 Granada Engine is a product under development, not a production worker. Develop it through GitHub, Orca and Operación Granada. Do not use Granada Engine to develop itself or other real applications before final acceptance. Live CLI entrypoints, including the previous recovery campaign, remain held. Read-only status, queue and report remain available. Offline CI uses synthetic fixtures and mocks, not operator machines. A final release requires exact-head GitHub checks, independent integration and runtime acceptance, and owner approval; no continuous experimental installations.
+
+
+## Lab-only provider observation (candidate)
+
+`python -B tools/granada.py supervisor-lab-preflight --master-checkout MASTER --include-capture --include-providers --output NEW_REPORT.json` combines read-only runtime, authority and provider observations. See [lab preflight](docs/LAB_PREFLIGHT.md). Installation and local prerequisites never authorize a coordinator or establish quota/cost. Exit 2 is an intentional hold, not readiness.
