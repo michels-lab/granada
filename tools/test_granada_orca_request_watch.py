@@ -1,0 +1,79 @@
+"""Durable watch: repeated samples, restart and identity quarantine."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock
+from granada_engine import orca_request_watch as watch
+from granada_engine.supervisor import LAB
+import test_granada_orca_request_receipt as fx
+
+
+def obs(state="completed",live="live",dispatch=fx.DISPATCH):
+    bound = state == "completed"
+    return ({"request_state":state,"direct_liveness":live if bound else "unverifiable",
+             "request_binding_observed":bound,"dispatch_allowed":False,
+             "retry_allowed":False,"exit_confirmed":False},dispatch if bound else None)
+
+
+class WatchTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name)/"watch.json"
+
+    def run_watch(self, observer, ticks=3, **kwargs):
+        return watch.watch(fx.SEL,self.path,ticks=ticks,interval=15,
+                           observer=observer,sleep=Mock(),hostname=LAB,**kwargs)
+
+    def test_continues_after_pending_and_timeout_then_restart(self):
+        worker = Mock(side_effect=[obs("pending"),OSError("private"),obs()])
+        first = self.run_watch(worker)
+        self.assertEqual(first["ticks_this_run"],3)
+        second = self.run_watch(Mock(return_value=obs()),ticks=2)
+        self.assertEqual(second["total_ticks"],5)
+        self.assertFalse(second["dispatch_allowed"])
+        self.assertNotIn(fx.DISPATCH,self.path.read_text())
+        self.assertNotIn(fx.SEL["request_id"],self.path.read_text())
+
+    def test_exit_stops_observation_budget_without_authorizing_release(self):
+        worker = Mock(side_effect=[obs(),obs(live="exit_reported_not_authorized")])
+        out = self.run_watch(worker,ticks=10)
+        self.assertEqual(out["ticks_this_run"],2)
+        self.assertEqual(out["last"]["status"],"exit_review_required")
+        self.assertFalse(out["exit_confirmed"])
+
+    def test_changed_dispatch_quarantines_and_restart_never_polls(self):
+        self.run_watch(Mock(return_value=obs()),ticks=1)
+        out = self.run_watch(Mock(return_value=obs(dispatch="different")),ticks=3)
+        self.assertTrue(out["identity_quarantined"])
+        worker = Mock()
+        self.assertEqual(self.run_watch(worker)["ticks_this_run"],0)
+        worker.assert_not_called()
+
+    def test_absent_after_completed_preserves_identity(self):
+        self.run_watch(Mock(return_value=obs()),ticks=1)
+        prior = json.loads(self.path.read_text())["dispatch_digest"]
+        out = self.run_watch(Mock(return_value=obs("absent")),ticks=3)
+        self.assertTrue(out["identity_quarantined"])
+        self.assertEqual(json.loads(self.path.read_text())["dispatch_digest"],prior)
+
+    def test_changed_selector_and_corrupt_journal_preserve_bytes(self):
+        self.run_watch(Mock(return_value=obs()),ticks=1)
+        old = self.path.read_bytes()
+        with self.assertRaises(ValueError):
+            watch.watch({**fx.SEL,"task_id":"changed"},self.path,hostname=LAB)
+        self.assertEqual(self.path.read_bytes(),old)
+        doc = json.loads(old)
+        doc["ticks"] = 8
+        self.path.write_text(json.dumps(doc))
+        old = self.path.read_bytes()
+        with self.assertRaises(ValueError):
+            self.run_watch(Mock())
+        self.assertEqual(self.path.read_bytes(),old)
+
+    def test_interrupt_preserves_prior_tick_and_releases_lock(self):
+        worker = Mock(side_effect=[obs(),KeyboardInterrupt()])
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_watch(worker)
+        self.assertEqual(self.run_watch(Mock(return_value=obs()),ticks=1)["total_ticks"],2)

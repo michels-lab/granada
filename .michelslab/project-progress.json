@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Exact afa28b33 previous CI 4/4 PASS. Implemented reviewed source packages (up to six exact additions/edits across JS/Python/JSON), pinned previous blobs, contract digest across journal/review/handoff, and integrated offline tests. New exact-head CI pending. Physical runtime and release hold remain. Campaign preflight validates explicit packages against master and source bookends, ranks independent work and defers same-repository scopes; combined CI pending. Package digest now binds authoritative claim and historical handoff; injected source proof required before/after reservation. Combined candidate CI pending.",
+  "current_phase": "Prior exact 86dc056 CI 4/4 PASS (371 tests observed). Added pinned native Orca request-show full-envelope correlation, matching UUID/Run/Task/Dispatch, fleet and runtime bookends, persistent bounded watch with restart and identity quarantine. Combined CI pending; live integration and release held.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -105,11 +105,11 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "success in 4/4 exact-code matrix jobs",
+    "result": "previous exact 86dc056 4/4 matrix passed; new candidate pending",
     "compile_command": "python -B -m compileall -q tools",
     "compile_result": "success in 4/4 matrix jobs",
     "kind": "offline real disposable Git repositories/worktrees and local fixture subprocesses plus deterministic tests; no actual Orca/provider/lab",
-    "total": 315
+    "total": 371
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
@@ -256,6 +256,6 @@
   },
   "master_sync": {
     "status": "MASTER_SYNC_BLOCKED",
-    "reason": "Master progress PR #122 already open; requires governance checks and verified main integration. No overwrite of concurrent work."
+    "reason": "Main progress PR #123 awaits refreshed base and governance checks; no overwrite of concurrent work."
   }
 }

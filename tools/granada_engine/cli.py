@@ -798,6 +798,19 @@ def cmd_supervisor_inspect_orca(args) -> int:
     return 0
 
 
+def cmd_supervisor_request_watch(args) -> int:
+    from . import orca_request_receipt, orca_request_watch
+    try:
+        selector = orca_request_receipt.read_selector(args.selector)
+        report = orca_request_watch.watch(selector,args.journal,ticks=args.ticks,interval=args.interval)
+        if args.output:
+            lab_preflight.save_capture(args.output,report)
+    except (OSError,ValueError,TypeError,RecursionError,RuntimeError):
+        raise CliError("request watch held; preserve journal and existing workers") from None
+    print(json.dumps(report,indent=2,ensure_ascii=False))
+    return 2
+
+
 def cmd_supervisor_request_receipt(args) -> int:
     from . import orca_request_receipt
     try:
@@ -918,6 +931,15 @@ def build_parser() -> argparse.ArgumentParser:
                              help="read-only lab Orca diagnostics; no agent start")
     inspect.add_argument("--dispatch", action="append", default=[])
     inspect.set_defaults(func=cmd_supervisor_inspect_orca)
+
+    request_watch = sub.add_parser("supervisor-request-watch", parents=[common],
+                             help="bounded read-only lab request watch; no dispatch")
+    request_watch.add_argument("--selector",required=True)
+    request_watch.add_argument("--journal",required=True,help="dedicated private watch journal")
+    request_watch.add_argument("--ticks",type=int,default=6)
+    request_watch.add_argument("--interval",type=int,default=30)
+    request_watch.add_argument("--output",help="create a new sanitized summary")
+    request_watch.set_defaults(func=cmd_supervisor_request_watch)
 
     request_receipt = sub.add_parser("supervisor-request-receipt", parents=[common],
                              help="correlate durable Orca request and worker; no retry")

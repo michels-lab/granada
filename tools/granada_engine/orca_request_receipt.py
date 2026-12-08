@@ -59,6 +59,10 @@ def request_result(payload, expected):
     receipt = result.get("receipt")
     if not isinstance(receipt, dict):
         return "unverifiable", None
+    mutation = receipt.get("mutation")
+    if (not isinstance(mutation, dict) or mutation.get("requestId") != expected["request_id"]
+            or type(mutation.get("replayed")) is not bool):
+        return "unverifiable", None
     run = receipt.get("run")
     nested_run = run.get("id") if isinstance(run, dict) else None
     run_id = receipt.get("runId", nested_run)
@@ -101,7 +105,7 @@ def observe(selector, *, runner=None, hostname=None, _private=False):
 
     def query(label):
         return request_result(call(label, "orchestration", "request-show",
-                                   "--request", expected["request_id"]), expected)
+                                   "--request", expected["request_id"], "--full"), expected)
 
     opening = orca.runtime_identity(call("status", "status"))
     state, dispatch = "unverifiable", None

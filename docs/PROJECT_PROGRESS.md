@@ -174,3 +174,8 @@ verified acceptance milestones; code intent is not progress.
 Local tests use synthetic fixtures and mocks. No live provider, operator
 machine, release, or production path was exercised. Historic campaign evidence
 does not prove current runtime behavior.
+
+
+## 2026-12-08 — native request ledger and continuous observation
+
+33% (4/12) unchanged. Previous 86dc056 CI 4/4 PASS. Added native Orca request lookup, full envelope and mutation UUID checks, Run/Task/Dispatch and fleet correlation, repeated bookends, durable bounded watch with restart and identity quarantine. New candidate CI pending. No live lab execution, production dispatch, or release.

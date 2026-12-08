@@ -1,0 +1,137 @@
+"""Persistent, bounded observer for one existing Orca mutation.
+
+Never dispatch, replay, stop, release, or mutate master. Operator-private
+state contains only a random salt, keyed identity hashes and safe summaries.
+Run explicitly on the lab, not in the legacy production engine.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import secrets
+import socket
+import time
+from pathlib import Path
+
+from . import orca_request_receipt as receipt
+from .store import EngineLock, save_json
+from .supervisor import LAB, SupervisorError
+from .util import iso
+
+MAX_TICKS = 60
+MAX_JOURNAL = 128_000
+MAX_HISTORY = 24
+STATES = {"unverifiable", "absent", "pending", "completed"}
+LIVENESS = {"unverifiable", "live", "exit_reported_not_authorized"}
+
+
+def digest(salt, data):
+    return hmac.new(bytes.fromhex(salt), data.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _selector_digest(salt, selector):
+    return digest(salt, json.dumps(selector,sort_keys=True,separators=(",",":")))
+
+
+def _hash(value):
+    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+
+def _read(path, selector):
+    if not path.exists():
+        salt = secrets.token_hex(32)
+        return {"schema":1,"salt":salt,"selector_digest":_selector_digest(salt,selector),
+                "dispatch_digest":None,"ticks":0,"history":[],"quarantined":False}
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_JOURNAL+1)
+    if len(raw) > MAX_JOURNAL:
+        raise SupervisorError("watch journal exceeds bound")
+    doc = json.loads(raw.decode("utf-8"),object_pairs_hook=receipt.worker._unique_pairs)
+    if (not isinstance(doc,dict) or set(doc) != {"schema","salt","selector_digest",
+            "dispatch_digest","ticks","history","quarantined"} or type(doc["schema"]) is not int
+            or doc["schema"] != 1 or not _hash(doc["salt"]) or not _hash(doc["selector_digest"])
+            or (doc["dispatch_digest"] is not None and not _hash(doc["dispatch_digest"]))
+            or type(doc["ticks"]) is not int or not 0 <= doc["ticks"] <= 10**9
+            or type(doc["quarantined"]) is not bool or not isinstance(doc["history"],list)
+            or len(doc["history"]) != min(doc["ticks"],MAX_HISTORY)):
+        raise SupervisorError("invalid watch journal; preserve for review")
+    if not hmac.compare_digest(doc["selector_digest"], _selector_digest(doc["salt"],selector)):
+        raise SupervisorError("watch selector changed; preserve existing journal")
+    for i,row in enumerate(doc["history"],doc["ticks"]-len(doc["history"])+1):
+        if (not isinstance(row,dict) or set(row) != {"tick","at","state","liveness","binding","status"}
+                or row["tick"] != i or row["state"] not in STATES or row["liveness"] not in LIVENESS
+                or type(row["binding"]) is not bool or row["status"] not in
+                ("correlated","review_required","identity_conflict","exit_review_required")):
+            raise SupervisorError("invalid watch history")
+    return doc
+
+
+def _record(doc, report, dispatch):
+    state, live = report.get("request_state"),report.get("direct_liveness")
+    bound = report.get("request_binding_observed") is True
+    if (state not in STATES or live not in LIVENESS or
+            report.get("dispatch_allowed") is not False or report.get("exit_confirmed") is not False
+            or report.get("retry_allowed") is not False or (bound and (
+                state != "completed" or not isinstance(dispatch,str)
+                or not receipt.orca.DISPATCH_ID.fullmatch(dispatch)
+                or live == "unverifiable")) or (not bound and dispatch is not None)):
+        raise SupervisorError("invalid observation; journal preserved")
+    status = "correlated" if bound else "review_required"
+    if bound:
+        ident = digest(doc["salt"], dispatch)
+        if doc["dispatch_digest"] not in (None,ident):
+            doc["quarantined"] = True
+            status = "identity_conflict"
+        else:
+            doc["dispatch_digest"] = ident
+            if live == "exit_reported_not_authorized":
+                status = "exit_review_required"
+    elif doc["dispatch_digest"] is not None and state in ("absent","pending"):
+        # A durable completed request regressed or was pruned. Never forget
+        # the earlier identity or authorize a new request.
+        doc["quarantined"] = True
+        status = "identity_conflict"
+    doc["ticks"] += 1
+    row = {"tick":doc["ticks"],"at":iso(),"state":state,"liveness":live,
+           "binding":bound,"status":status}
+    doc["history"] = (doc["history"]+[row])[-MAX_HISTORY:]
+    return row
+
+
+def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None, hostname=None):
+    selector = receipt.validate_selector(selector)
+    host = (hostname or socket.gethostname()).casefold()
+    if host != LAB:
+        raise SupervisorError("request watch must run on lab")
+    if type(ticks) is not int or not 1 <= ticks <= MAX_TICKS or type(interval) is not int or not 15 <= interval <= 300:
+        raise SupervisorError("invalid watch budget")
+    observer = observer or (lambda s: receipt.observe(s,hostname=host,_private=True))
+    sleep = sleep or time.sleep
+    path = Path(journal).resolve()
+    # Dedicated lock file separate from atomic state file, one observer at a
+    # time. Do not delete state on interrupt or after a stopped observation.
+    with EngineLock(path.with_name(path.name+".owner")):
+        doc = _read(path,selector)
+        count = 0
+        if not doc["quarantined"]:
+            for i in range(ticks):
+                try:
+                    report, dispatch = observer(selector)
+                except (OSError,ValueError,TypeError,RuntimeError):
+                    report = {"request_state":"unverifiable","direct_liveness":"unverifiable",
+                              "request_binding_observed":False,"dispatch_allowed":False,
+                              "exit_confirmed":False,"retry_allowed":False}
+                    dispatch = None
+                row = _record(doc,report,dispatch)
+                save_json(path,doc)
+                count += 1
+                if row["status"] in ("identity_conflict","exit_review_required"):
+                    break
+                if i+1 < ticks:
+                    sleep(interval)
+        return {"schema":1,"mode":"development_request_watch","ticks_this_run":count,
+                "total_ticks":doc["ticks"],"last":doc["history"][-1] if doc["history"] else None,
+                "identity_quarantined":doc["quarantined"],
+                "dispatch_allowed":False,"retry_allowed":False,"exit_confirmed":False,
+                "claim_mutation_allowed":False,"production_hold":True}

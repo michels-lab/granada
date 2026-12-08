@@ -22,7 +22,8 @@ def fixture():
                   "reachable":True,"state":"ready"}, "graph":{"state":"ready"}})
     request = env({"requestId":SEL["request_id"],"state":"completed",
                    "method":"orchestration.workerStart","receipt":{"runId":SEL["run_id"],
-                   "taskId":SEL["task_id"],"dispatchId":DISPATCH,"state":"ready"}})
+                   "taskId":SEL["task_id"],"dispatchId":DISPATCH,"state":"ready",
+                   "mutation":{"requestId":SEL["request_id"],"replayed":False}}})
     projection = {"liveness":{"verdict":"live"},"host":{"kind":"local"},
                   "resource":{"state":"owned"}}
     fleet = env({"scope":{"source":"all"},"page":{"hasMore":False,"nextCursor":None,"total":1},
@@ -47,6 +48,8 @@ class RequestTests(unittest.TestCase):
             self.assertNotIn("--retry-request",args)
             self.assertIn("--environment",args)
             self.assertIn("local",args)
+            if "request-show" in args:
+                self.assertIn("--full",args)
         return out
 
     def test_completed_request_correlates_exact_run_task_worker(self):
@@ -74,6 +77,11 @@ class RequestTests(unittest.TestCase):
             data[1]["result"]["receipt"][key] = "wrong"
             out = self.observe([data[0],data[1],data[-1]])
             self.assertFalse(out["request_binding_observed"])
+
+    def test_mutation_receipt_must_carry_same_uuid(self):
+        data = fixture()
+        data[1]["result"]["receipt"]["mutation"]["requestId"] = "wrong"
+        self.assertFalse(self.observe([data[0],data[1],data[-1]])["request_binding_observed"])
 
     def test_duplicate_fleet_and_partial_page(self):
         for partial in (True,False):
