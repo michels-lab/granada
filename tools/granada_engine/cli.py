@@ -827,6 +827,23 @@ def cmd_supervisor_verify_handoff(args) -> int:
     return 2
 
 
+def cmd_supervisor_post_exit_review(args) -> int:
+    from . import post_exit_review, orca_task_binding, orca_request_receipt
+    try:
+        contract=candidate_review.read_contract(args.contract)
+        claim=orca_task_binding.read_claim(args.claim)
+        selector=orca_request_receipt.read_selector(args.selector)
+        authority=master_bridge.MasterCheckout(args.master_checkout)
+        report=post_exit_review.review(authority,contract,claim,selector,args.journal,
+                         args.source,args.destination,args.candidate_sha,published=args.published)
+        if args.output:
+            lab_preflight.save_capture(args.output,report)
+    except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
+        raise CliError("post-exit review held; preserve candidate and journal") from None
+    print(json.dumps(report,indent=2,ensure_ascii=False))
+    return 2
+
+
 def cmd_supervisor_prepare_spec(args) -> int:
     from . import orca_task_binding
     try:
@@ -1044,6 +1061,16 @@ def build_parser() -> argparse.ArgumentParser:
         verify_handoff.add_argument("--" + option, required=True)
     verify_handoff.add_argument("--output")
     verify_handoff.set_defaults(func=cmd_supervisor_verify_handoff)
+
+    post_exit = sub.add_parser("supervisor-post-exit-review",parents=[common],
+                               help="correlate existing native exit checkpoint, candidate and handoff")
+    for option in ("master-checkout","contract","claim","selector","journal",
+                   "source","destination","candidate-sha"):
+        post_exit.add_argument("--"+option,required=True)
+    post_exit.add_argument("--published",action="store_true",
+                           help="verify an already published completed handoff instead of active claim")
+    post_exit.add_argument("--output")
+    post_exit.set_defaults(func=cmd_supervisor_post_exit_review)
 
     prepare_spec = sub.add_parser("supervisor-prepare-spec",parents=[common],
                              help="create private exact reviewed native task spec; no launch")
