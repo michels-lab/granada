@@ -97,6 +97,17 @@ function renderCoordination(d){
  for(const item of providers?.providers||[])add(pc,'div',item.agent+': '+(invLabels[item.inventory]||'Sin verificar'));
  if(providers?.local_state)add(pc,'div','Ollama: '+(localLabels[providers.local_state]||'Sin verificar'));
  add(pc,'small','Inventario guardado; no certifica cuota, coste, disponibilidad actual ni lanzamiento.');
+ const lab=d.coordination?.lab_bundle;
+ const lc=add(root,'article',null,'card');add(lc,'strong','Aceptación · evidencia del laboratorio');
+ const labLabels={lab_evidence_structural_only:'Estructura revisada · aceptación pendiente',lab_evidence_review_required:'Revisión necesaria',invalid:'Captura inválida',not_observed:'Sin captura observada'};
+ const labCategories={runtime_capture_review:'Revisar captura de Orca',preserve_live_workers:'Preservar workers activos',worker_liveness_review:'Verificar liveness',master_authority_review:'Revisar autoridad del maestro',provider_capture_missing:'Falta captura de proveedores',provider_capture_review:'Revisar inventario/correlación de proveedores',recapture_required:'Captura histórica: repetir observación autorizada'};
+ add(lc,'h3',labLabels[lab?.state]||'Sin evidencia válida');
+ if(lab?.freshness)add(lc,'div',freshnessLabels[lab.freshness]||'Fecha sin verificar');
+ for(const c of lab?.review_categories||[])add(lc,'div',labCategories[c]||'Revisión necesaria');
+ for(const [key,label] of [['orca_structural_checks','Orca'],['master_structural_checks','Maestro'],['provider_structural_checks','Proveedores']]){
+  if(typeof lab?.[key]==='boolean')add(lc,'div',label+': '+(lab[key]?'Estructura revisada':'Pendiente de revisión'));
+ }
+ add(lc,'small','Solo evidencia guardada. No verifica autenticidad, salida de proceso, disponibilidad ni aceptación; producción bloqueada.');
  const l=add(root,'article',null,'card');add(l,'strong','Reservas del ledger');
  add(l,'h3',d.ledger?String(d.ledger.quarantined_leases??0):'Sin datos');
  add(l,'div','En cuarentena: no se reasignan por vencimiento.','muted');

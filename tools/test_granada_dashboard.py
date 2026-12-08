@@ -202,6 +202,49 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(result["state"],"invalid")
         self.assertNotIn("providers",result)
 
+    def test_lab_bundle_projection_is_recomputed_and_redacted(self):
+        import test_granada_lab_provider_probe as provider_fx
+        import test_granada_lab_evidence_review as bundle_fx
+        from granada_engine import coordination_status
+        doc=bundle_fx.bundle()
+        report,_,_=provider_fx.observe()
+        report.update(capture_runtime_correlation="matched",started_at="2026-12-08T18:00:01Z",
+                      completed_at="2026-12-08T18:00:04Z")
+        doc["provider_capture"]=report
+        doc["provider_review"]=provider_fx.review.review(report,now=bundle_fx.NOW)
+        path=self.state/"lab-preflight.json"
+        self.write(path,doc)
+        before=path.read_bytes()
+        projected=coordination_status.lab_bundle(doc,now=bundle_fx.NOW)
+        self.assertEqual(projected["state"],"lab_evidence_structural_only")
+        self.assertTrue(projected["provider_structural_checks"])
+        self.assertFalse(projected["authenticity_verified"])
+        self.assertFalse(projected["owner_acceptance"])
+        from unittest.mock import patch
+        with patch.object(coordination_status,"lab_bundle",return_value=projected) as project:
+            result=dashboard.snapshot(self.root)["coordination"]["lab_bundle"]
+            project.assert_called_with(doc)
+        self.assertEqual(result,projected)
+        self.assertEqual(path.read_bytes(),before)
+        for secret in ("a"*40,"a"*24,"private-model"):
+            self.assertNotIn(secret,json.dumps(result))
+        doc["provider_capture"]["coordinator_verified"]=True
+        projected=coordination_status.lab_bundle(doc,now=bundle_fx.NOW)
+        self.assertIn("provider_capture_review",projected["review_categories"])
+        self.assertFalse(projected["provider_structural_checks"])
+
+    def test_lab_bundle_missing_provider_and_corrupt_json_hold(self):
+        import test_granada_lab_evidence_review as bundle_fx
+        from granada_engine import coordination_status
+        doc=bundle_fx.bundle()
+        projected=coordination_status.lab_bundle(doc,now=bundle_fx.NOW)
+        self.assertEqual(projected["state"],"lab_evidence_review_required")
+        self.assertIn("provider_capture_missing",projected["review_categories"])
+        path=self.state/"lab-preflight.json"
+        path.write_text('{"mode":"one","mode":"two"}',encoding="utf-8")
+        self.assertEqual(dashboard.snapshot(self.root)["coordination"]["lab_bundle"]["state"],"invalid")
+        self.assertFalse(dashboard.snapshot(self.root)["coordination"]["lab_bundle"]["dispatch_allowed"])
+
     def test_dashboard_coordination_javascript_syntax(self):
         import shutil
         import subprocess

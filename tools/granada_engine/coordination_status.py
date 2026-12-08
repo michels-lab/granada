@@ -191,3 +191,45 @@ def provider_observation(doc):
             "freshness":result["freshness"],"providers":result["providers"],
             "local_state":result["local_state"],"entitlement_verified":False,
             "coordinator_verified":False,"historical_only":True}
+
+
+def lab_bundle(doc, *, now=None):
+    """Independently review saved combined evidence; no runtime calls."""
+    from . import lab_evidence_review
+    if doc is None:
+        return _base("not_observed","capture_lab_evidence")
+    result=lab_evidence_review.review(doc,now=now)
+    findings=set(result["findings"])
+    orca_findings=set(result["orca_findings"])
+    if findings.intersection({"preflight_contract_invalid","preflight_time_window_invalid",
+                              "preflight_time_in_future","review_clock_invalid"}):
+        return _base("invalid","preserve_lab_evidence")
+    categories=[]
+    orca_ok=not findings.intersection({"included_capture_missing",
+                "stored_orca_review_mismatch","orca_review_requires_attention"})
+    master_ok=not findings.intersection({"master_revision_not_observed",
+                "master_summary_invalid","master_orca_time_correlation_unverified",
+                "claim_review_requires_attention"})
+    provider=result.get("provider_review")
+    provider_ok=provider is not None and not findings.intersection({
+                "stored_provider_review_mismatch","provider_runtime_not_correlated_to_capture",
+                "provider_review_requires_attention","provider_bundle_time_correlation_unverified"})
+    if not orca_ok:
+        categories.append("runtime_capture_review")
+    if "live_worker_reported" in orca_findings:
+        categories.append("preserve_live_workers")
+    if "worker_liveness_unverified" in orca_findings:
+        categories.append("worker_liveness_review")
+    if not master_ok:
+        categories.append("master_authority_review")
+    if not provider_ok:
+        categories.append("provider_capture_missing" if provider is None else "provider_capture_review")
+    if result["freshness"]!="fresh":
+        categories.append("recapture_required")
+    state="lab_evidence_review_required" if categories or findings else "lab_evidence_structural_only"
+    return {**_base(state,"preserve_lab_evidence" if categories or findings else
+                    "independent_runtime_acceptance"),
+            "freshness":result["freshness"],"review_categories":categories,
+            "orca_structural_checks":orca_ok,"master_structural_checks":master_ok,
+            "provider_structural_checks":provider_ok,"historical_only":True,
+            "authenticity_verified":False,"owner_acceptance":False}

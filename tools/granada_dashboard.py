@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 
 from granada_engine import control as control_module
 from granada_engine import ledger as ledger_module
-from granada_engine import resources, coordination_status
+from granada_engine import resources, coordination_status, strict_json
 from granada_engine.util import pid_alive, redact
 
 MAX_JSON = 4 * 1024 * 1024
@@ -41,7 +41,7 @@ def safe_inside(path, root):
     return path
 
 
-def read_json(path, default=None):
+def read_json(path, default=None, *, strict=False):
     try:
         with path.open("rb") as handle:
             data = handle.read(MAX_JSON + 1)
@@ -49,7 +49,7 @@ def read_json(path, default=None):
         return default
     if len(data) > MAX_JSON:
         raise ValueError("dashboard input too large")
-    return json.loads(data)
+    return strict_json.loads(data) if strict else json.loads(data)
 
 
 def clean(value, limit=400):
@@ -168,7 +168,7 @@ def ledger_summary(state, root):
 def coordination(state, root):
     def read(name, project):
         try:
-            return project(read_json(safe_inside(state / name, root)))
+            return project(read_json(safe_inside(state / name, root), strict=True))
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
             return project({})
     return {"cluster": read("cluster-journal.json", coordination_status.cluster),
@@ -176,6 +176,7 @@ def coordination(state, root):
             "request_watch": read("request-watch.json", coordination_status.request_watch),
             "request_campaign": read("request-campaign.json", coordination_status.request_campaign),
             "provider_observation": read("provider-observation.json", coordination_status.provider_observation),
+            "lab_bundle": read("lab-preflight.json", coordination_status.lab_bundle),
             "production_hold": True, "dispatch_allowed": False}
 
 
