@@ -51,3 +51,7 @@ real provider quota verification and installed Windows acceptance are still gate
 ## Integrated regression
 
 `test_granada_cluster_review.py` exercises real disposable Git authority and application repositories, real linked worktrees, actual local fixture subprocess exits, syntax verification, independent simulated reviewer publication, restart and next-repository continuation. It never contacts GitHub or an AI provider. This is an offline integration test, not actual Orca or owner acceptance.
+
+## Direct worker observation and crash fence
+
+Use `supervisor-worker-receipt --selector PRIVATE.json --output NEW.json` on the lab host. The private file contains exactly `runtime_id` and `dispatch_id` from independently reviewed local records. The command queries the source-pinned local runtime, full fleet census, exact worker-show and final status; it reports only sanitized consistency, not authority. Exit 2 always means hold. Do not commit the selector or output. A matching exit observation never confirms exit or links a Granada request to an Orca dispatch. A crash after recording a release now requires `cluster-reconcile` with the trusted master checkout; the scheduler does not clear a local release record by itself. Malformed or inconsistent attempt/history records are preserved.

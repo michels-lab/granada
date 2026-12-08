@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-08 — direct worker observation and restart fencing
+
+**33% → 33% (4/12).** Previous exact 13a5f84 passed [4/4 CI](https://github.com/michels-lab/granada/actions/runs/48169004854). New direct worker receipt path compares source-pinned runtime bookends, complete fleet membership and exact worker-show without exposing selectors; never authorizes release or dispatch. Malformed cluster journals fail closed, and interrupted local releases require fresh master reconciliation. New CI pending; no actual lab/provider execution or production release.
+
 ## 2026-12-08 — GRANADA GRANDE: lab evidence integrity and authority fencing
 
 **33% → 33% (4/12).** Prior exact d1b0909 passed 315 tests per job, 4/4: https://github.com/michels-lab/granada/actions/runs/48166043348. Commits df42cf9 and 5601f91 bind runtime receipts, correlate Run/task identity and worker counts, serialize master capture, atomically export evidence and independently review saved bundles. Intermediate CI 48167718919 Windows 3.14 failed (333 tests, two failures and four errors) due to nested authority lock; this checkpoint corrects already-serialized claim/handoff verification. Historical actual lab capture showed host_list alias differs; pinned upstream environment.ts confirms localSuccess uses id/runtimeId local (local pairing store), now validated as separate catalog, never runtime readiness. New CI pending. No new physical capture, dispatch, claim mutation, schedule, product main merge or release. Next: CI, recapture with explicit master, independent review, authenticated Orca receipts. Master PR #122 updated.

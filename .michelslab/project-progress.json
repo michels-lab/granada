@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Receipt integrity, explicit Run/worker census, source-pinned local host catalog, serialized authority, atomic export and independent review implemented; prior d1b0909 315 tests ×4 passed. Intermediate Windows CI 5601f91 detected nested lock; correction pending CI. Physical capture and authenticated dispatch pending.",
+  "current_phase": "Prior exact 13a5f84 CI 4/4 passed. Added direct worker observation with scoped census and runtime bookends, strict cluster journal identity/history validation, and restart release quarantine. Candidate exact-head CI pending. Live worker binding, authority and production acceptance remain held.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "d1b0909e7279b1b19cfa8837323fb27852ace6e0",
+  "source_sha": "13a5f84b1d58154e53ab4e1cfb1c0464c7ac165a",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,7 +25,7 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48166043348",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48169004854",
     "successful_jobs": 4,
     "total_jobs": 4
   },
@@ -256,8 +256,6 @@
   },
   "master_sync": {
     "status": "MASTER_SYNC_BLOCKED",
-    "reason": "Master synchronization requires independent governance PR and verified main integration; not yet performed at this checkpoint.",
-    "source_sha": "c14b12873cc92447dafb8fd034d383af0ba50480",
-    "reentry": "Reconcile the latest master main, publish progress-only PR and verify its merge."
+    "reason": "Master progress PR #122 already open; requires governance checks and verified main integration. No overwrite of concurrent work."
   }
 }

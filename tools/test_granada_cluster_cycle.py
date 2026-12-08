@@ -112,6 +112,34 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(self.cycle().tick()["state"], "reconcile")
         self.assertIsNotNone(Journal(self.path).doc["active"])
 
+    def test_crashed_release_requires_fresh_external_reconciliation(self):
+        self.executor.return_value = Result("blocked", "test failed", exit_confirmed=True)
+        with unittest.mock.patch.object(Journal, "finish", side_effect=SystemExit("crash")):
+            with self.assertRaises(SystemExit):
+                self.cycle().tick()
+        before = self.path.read_bytes()
+        self.assertEqual(Journal(self.path).doc["active"]["phase"], "released")
+        self.assertEqual(self.cycle().tick()["state"], "reconcile")
+        self.assertEqual(self.path.read_bytes(), before)
+        self.executor.assert_called_once()
+        self.authority.release.assert_called_once()
+
+    def test_invalid_attempt_history_rejected_without_dispatch(self):
+        for doc in (
+            {"version": True, "active": None, "attempted": [], "history": []},
+            {"version": 1, "attempted": [], "history": []},
+            {"version": 1, "active": None, "attempted": ["photo"], "history": []},
+            {"version": 1, "active": None, "attempted": ["photo", "photo"], "history": []},
+            {"version": 1, "active": {"phase": "released"}, "attempted": [], "history": []},
+        ):
+            self.path.write_text(json.dumps(doc), encoding="utf-8")
+            before = self.path.read_bytes()
+            with self.assertRaises(cluster.ClusterError):
+                self.cycle()
+            self.assertEqual(self.path.read_bytes(), before)
+        self.executor.assert_not_called()
+        self.authority.claim.assert_not_called()
+
     def test_unsafe_contract_rejected(self):
         for path in ("../helper.js", "x/../../evil.js", "file.py", "x/y.js;cmd"):
             with self.assertRaises(ValueError):

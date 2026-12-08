@@ -139,3 +139,8 @@ Scope: existing draft PR #1, no product main merge or production execution. Glob
 ## 2026-12-08 — Exported lab evidence handoff and atomic capture
 
 Added an offline CLI to independently recompute the Orca evidence gate, verify master summary and timestamp correlation, distinguish historical from fresh evidence, and fingerprint exact report bytes without echoing private values. Export now publishes a flushed complete file without overwrite; concurrency and failed writes tested on fixtures. Production hold and global 4/12 unchanged. Exact candidate CI pending. Requires actual lab capture with dedicated master and independent review; no live execution or release.
+
+
+## 2026-12-08 — direct worker observation and crash-safe reconciliation
+
+33% (4/12) unchanged. Previous exact 13a5f84 passed CI 4/4. Added direct local worker observation with pinned version/runtime, unique scoped fleet dispatch, exact worker-show, final runtime bookend and private selector. No actual provider/host call in development. Cluster journal rejects inconsistent attempts/history and preserves crashed release until independent master reconciliation. New candidate tests not yet run at this checkpoint. No release or production cutover.

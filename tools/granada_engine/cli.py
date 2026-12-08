@@ -30,7 +30,7 @@ from . import supervisor_cycle
 from . import candidate_review
 from . import cluster_review, coordination_status
 from .cluster import ClusterError
-from . import orca_observe
+from . import orca_observe, orca_worker_receipt
 from . import lab_preflight, lab_evidence_review
 from . import master_bridge
 from . import sessions as sessions_module
@@ -785,6 +785,18 @@ def cmd_supervisor_inspect_orca(args) -> int:
     return 0
 
 
+def cmd_supervisor_worker_receipt(args) -> int:
+    try:
+        selector = orca_worker_receipt.read_selector(args.selector)
+        report = orca_worker_receipt.observe(selector)
+        if args.output:
+            lab_preflight.save_capture(args.output, report)
+    except (OSError, ValueError, TypeError, RecursionError):
+        raise CliError("worker receipt input or output rejected; no authorization") from None
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    return 2  # Even consistent local observations never grant dispatch/release.
+
+
 def cmd_supervisor_review_lab(args) -> int:
     result = lab_evidence_review.review_file(args.report)
     print(json.dumps(result, indent=2, ensure_ascii=False))
@@ -873,6 +885,12 @@ def build_parser() -> argparse.ArgumentParser:
                              help="read-only lab Orca diagnostics; no agent start")
     inspect.add_argument("--dispatch", action="append", default=[])
     inspect.set_defaults(func=cmd_supervisor_inspect_orca)
+
+    receipt = sub.add_parser("supervisor-worker-receipt", parents=[common],
+                             help="direct local read-only worker receipt; no release")
+    receipt.add_argument("--selector", required=True, help="private reviewed JSON selector")
+    receipt.add_argument("--output", help="create a new sanitized report; never overwrite")
+    receipt.set_defaults(func=cmd_supervisor_worker_receipt)
 
     preflight = sub.add_parser("supervisor-lab-preflight", parents=[common],
                               help="lab-only Orca/master evidence; no dispatch")

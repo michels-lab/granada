@@ -68,11 +68,28 @@ class Journal:
             self.doc = json.loads(self.path.read_text(encoding="utf-8"))
         else:
             self.doc = {"version": 1, "active": None, "attempted": [], "history": []}
-        if (not isinstance(self.doc, dict) or self.doc.get("version") != 1
+        if (not isinstance(self.doc, dict) or type(self.doc.get("version")) is not int
+                or self.doc["version"] != 1 or "active" not in self.doc
                 or not isinstance(self.doc.get("attempted"), list)
                 or not isinstance(self.doc.get("history"), list)
-                or (self.doc.get("active") is not None and not isinstance(self.doc["active"], dict))):
+                or (self.doc["active"] is not None and not isinstance(self.doc["active"], dict))):
             raise ClusterError("invalid journal; manual recovery required")
+        attempted, history, active = self.doc["attempted"], self.doc["history"], self.doc["active"]
+        if (any(not isinstance(x, str) or not x for x in attempted)
+                or len(set(attempted)) != len(attempted)
+                or any(not isinstance(x, dict) or x.get("phase") != "released"
+                       or not isinstance(x.get("task_id"), str) for x in history)):
+            raise ClusterError("invalid journal history; manual recovery required")
+        completed = [x["task_id"] for x in history]
+        if active is not None:
+            if (not all(isinstance(active.get(k), str) and active[k]
+                        for k in ("task_id", "repository", "owner", "branch", "node_id"))
+                    or active.get("phase") not in ("claim_intent", "claimed", "executing",
+                        "review_required", "release_intent", "released", "reconcile")):
+                raise ClusterError("invalid active transaction; manual recovery required")
+            completed.append(active["task_id"])
+        if attempted != completed:
+            raise ClusterError("journal attempt/history mismatch; manual recovery required")
 
     def save(self):
         save_json(self.path, self.doc)
@@ -124,15 +141,11 @@ class Cycle:
     def _tick_locked(self):
         """Select, claim, execute once, preserve evidence. No blind retry."""
         if self.journal.doc["active"]:
-            # Completion already durably recorded after verified remote release:
-            # a crash between phase and finish may safely finish locally.
+            # A crash may leave a locally recorded release. It is not remote
+            # authority: the claim could have been reacquired or the record
+            # corrupted. Require the existing independent reconciliation path,
+            # rather than blindly clearing the journal and selecting another task.
             row = self.journal.doc["active"]
-            if (row.get("phase") == "released" and
-                    isinstance(row.get("handoff_sha"), str) and
-                    re.fullmatch(r"[0-9a-f]{40}", row["handoff_sha"]) and
-                    (row.get("result") or {}).get("exit_confirmed") is True):
-                self.journal.finish()
-                return {"state": "blocked", "task_id": row["task_id"]}
             return {"state": "reconcile", "active": row}
         ready, reason = self.probe(self.node)
         if not ready:

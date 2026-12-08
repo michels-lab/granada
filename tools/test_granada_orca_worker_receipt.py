@@ -1,0 +1,106 @@
+"""Targeted receipt regressions: fake process responses, no actual Orca."""
+import copy
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from granada_engine import orca_worker_receipt as receipt
+from granada_engine.supervisor import SupervisorError
+from test_granada_orca_observe import ready_status, output
+
+
+class WorkerReceiptTests(unittest.TestCase):
+    def setUp(self):
+        self.selector = {"runtime_id": "private-runtime", "dispatch_id": "private-dispatch"}
+        self.runtime = ready_status()
+        self.row = {"dispatchId": "private-dispatch", "projection": {
+            "host": {"kind": "local"}, "resource": {"state": "owned"},
+            "liveness": {"verdict": "exited"}}}
+        self.fleet = {"ok": True, "_meta": {"runtimeId": "private-runtime"}, "result": {
+            "workers": [copy.deepcopy(self.row)], "scope": {"source": "all"},
+            "page": {"total": 1, "hasMore": False, "nextCursor": None}}}
+        self.worker = {"ok": True, "_meta": {"runtimeId": "private-runtime"}, "result": {
+            "dispatch": {"id": "private-dispatch"}, "worker": {"dispatchId": "private-dispatch"},
+            "projection": copy.deepcopy(self.row["projection"])}}
+
+    def run_observation(self, last=None):
+        runner = Mock(side_effect=[output(p) for p in
+                        (self.runtime, self.fleet, self.worker, last or self.runtime)])
+        with patch.object(receipt, "resolve_command", side_effect=lambda a: a):
+            report = receipt.observe(self.selector, runner=runner, hostname="DESKTOP-I00527M")
+        return report, runner
+
+    def test_consistent_exit_does_not_grant_exit_or_release(self):
+        report, runner = self.run_observation()
+        self.assertEqual(report["status"], "consistent_observation")
+        self.assertEqual(report["direct_liveness"], "exit_reported_not_authorized")
+        for key in ("exit_confirmed", "request_binding_verified", "authenticity_verified",
+                    "dispatch_allowed", "claim_mutation_allowed"):
+            self.assertIs(report[key], False)
+        self.assertNotIn("private-", json.dumps(report))
+        self.assertEqual(runner.call_count, 4)
+        self.assertEqual(runner.call_args_list[2].args[0],
+            ["orca", "orchestration", "worker-show", "--dispatch", "private-dispatch", "--full", "--json"])
+
+    def test_live_never_inferred_from_completed_task(self):
+        self.worker["result"]["projection"]["liveness"]["verdict"] = "live"
+        self.worker["result"]["dispatch"]["status"] = "completed"
+        report, _ = self.run_observation()
+        self.assertIn("worker_observations_disagree", report["findings"])
+        self.assertEqual(report["direct_liveness"], "live")
+
+    def test_duplicate_or_partial_fleet(self):
+        self.fleet["result"]["workers"].append(copy.deepcopy(self.row))
+        self.fleet["result"]["page"]["total"] = 2
+        report, _ = self.run_observation()
+        self.assertIn("fleet_dispatch_not_unique", report["findings"])
+        self.fleet["result"]["page"]["hasMore"] = True
+        report, _ = self.run_observation()
+        self.assertIn("fleet_scope_incomplete", report["findings"])
+
+    def test_runtime_restart_or_wrong_direct_identity(self):
+        changed = ready_status()
+        changed["result"]["app"]["pid"] = 99
+        report, _ = self.run_observation(changed)
+        self.assertIn("runtime_changed_during_observation", report["findings"])
+        self.worker["result"]["worker"]["dispatchId"] = "other"
+        report, _ = self.run_observation()
+        self.assertIn("worker_liveness_unverifiable", report["findings"])
+
+    def test_foreign_runtime_and_version_never_certified(self):
+        self.worker["_meta"]["runtimeId"] = "foreign"
+        report, _ = self.run_observation()
+        self.assertIn("worker_runtime_mismatch", report["findings"])
+        self.runtime = ready_status(version="1.4.999")
+        report, runner = self.run_observation()
+        self.assertEqual(runner.call_count, 1)
+        self.assertIn("opening_runtime_not_source_pinned", report["findings"])
+
+    def test_invalid_selector_or_host_never_calls_process(self):
+        runner = Mock()
+        with self.assertRaises(ValueError):
+            receipt.observe({"runtime_id": "private-runtime", "dispatch_id": "& whoami"}, runner=runner)
+        with self.assertRaises(SupervisorError):
+            receipt.observe(self.selector, runner=runner, hostname="wrong-host")
+        runner.assert_not_called()
+
+    def test_duplicate_selector_json_and_oversized_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "selector.json"
+            path.write_text('{"runtime_id":"a","runtime_id":"b","dispatch_id":"x"}', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                receipt.read_selector(path)
+            path.write_bytes(b"x" * (receipt.MAX_SELECTOR + 1))
+            with self.assertRaises(ValueError):
+                receipt.read_selector(path)
+
+    def test_timeout_preserves_uncertainty(self):
+        runner = Mock(side_effect=[output(self.runtime), subprocess.TimeoutExpired("orca", 20),
+                                   output(self.worker), output(self.runtime)])
+        with patch.object(receipt, "resolve_command", side_effect=lambda a: a):
+            report = receipt.observe(self.selector, runner=runner, hostname="DESKTOP-I00527M")
+        self.assertIn("fleet_unavailable", report["findings"])
+        self.assertFalse(report["exit_confirmed"])
