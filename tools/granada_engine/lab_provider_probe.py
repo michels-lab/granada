@@ -30,6 +30,7 @@ NATIVE_IDS = {a:a for a in ORDER if a not in ("ollama","vibe")}
 NATIVE_IDS["mistral-vibe"] = "vibe"
 AGENT_ID = re.compile(r"[a-z][a-z0-9-]{0,63}")
 ENDPOINTS = frozenset(("/api/version","/api/tags","/api/ps"))
+_UNSET = object()
 
 
 def _unique(pairs):
@@ -166,7 +167,7 @@ def _local_state(local):
     return "local_prerequisites_observed"
 
 
-def observe(*,hostname=None,runner=None,get=None,memory=None):
+def observe(*,hostname=None,runner=None,get=None,memory=None,expected_runtime=_UNSET):
     if (hostname or socket.gethostname()).casefold()!=LAB:
         raise SupervisorError("provider observation must run on lab")
     runner=runner or quiet_process.run
@@ -237,10 +238,14 @@ def observe(*,hostname=None,runner=None,get=None,memory=None):
         local.update(version=None,model_present=False,catalog_count=None,
                      running_models=None,inventory_stable=False,total_mb=None,available_mb=None)
     local["state"]=_local_state(local)
+    correlation=("not_requested" if expected_runtime is _UNSET else
+                 "matched" if native_stable and expected_runtime is not None and opening==expected_runtime
+                 else "unverified")
     return {"schema":1,"mode":"development_provider_observation",
             "started_at":started.isoformat(),"completed_at":completed.isoformat(),
             "orca_source_version":orca.SOURCE_VERSION,
             "native_inventory_stable":native_stable,"native_agent_count":native_count,
+            "capture_runtime_correlation":correlation,
             "providers":_provider_rows(known,native_stable),"ollama":local,
             "entitlement_verified":False,"host_idle_verified":False,
             "coordinator_verified":False,"dispatch_allowed":False,
