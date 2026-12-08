@@ -1,0 +1,134 @@
+"""Campaign watch: real durable per-request journals, fixture Orca/authority."""
+import copy
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock,patch
+
+from granada_engine import orca_campaign_watch as campaign, orca_bound_watch as bound
+from granada_engine import source_contract
+from granada_engine.supervisor import LAB
+import test_granada_orca_request_receipt as fx
+import test_granada_orca_request_watch as watchfx
+
+
+def entry(repo,task,request,native_task):
+    doc={"schema":2,"task_id":task,"repository":repo,"base_sha":"a"*40,
+         "brief":"private reviewed scope","changes":[{"path":"helper.py","action":"add",
+             "syntax":"python","previous_blob":None}]}
+    contract=source_contract.decode(doc)
+    return {"contract":doc,"claim":{"task_id":task,"repository":repo,
+              "owner":"granada-lab-fixture","branch":"granada/"+task,
+              "claim_commit":"b"*40,"granada_contract":contract.claim_metadata()},
+            "selector":{**fx.SEL,"request_id":request,"task_id":native_task}}
+
+
+class CampaignTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root=Path(tmp.name).resolve()
+        self.authority=Mock()
+        self.authority.root=self.root/"master"
+        self.state=self.root/"private"
+        self.state.mkdir()
+        self.doc={"schema":1,"entries":[
+            entry("michels-lab/FoamLens","photo","11111111-1111-4111-8111-111111111111","task-photo"),
+            entry("michels-lab/IG-Cleaner-Pro","history","22222222-2222-4222-8222-222222222222","task-history")]}
+        self.calls=[]
+
+    def observe(self,selector,**kwargs):
+        self.calls.append(selector["task_id"])
+        report,dispatch=watchfx.obs()
+        report["native_task_spec_observed"]=True
+        return report,dispatch
+
+    def watcher(self,*args,**kwargs):
+        return bound.watch(*args,**kwargs,observer=self.observe)
+
+    def run_campaign(self,samples=1,watcher=None,doc=None,host=LAB):
+        with patch.object(bound.binding,"_authority_check",return_value="c"*40):
+            return campaign.run(self.authority,campaign.decode(doc or self.doc),self.state,
+                         samples=samples,interval=15,hostname=host,
+                         watcher=watcher or self.watcher,sleep=Mock())
+
+    def test_round_robin_cursor_persists_across_restarts(self):
+        one=self.run_campaign()
+        self.assertEqual(one["slots"][0]["ticks"],1)
+        two=self.run_campaign(samples=3)
+        self.assertEqual(self.calls,["task-photo","task-history","task-photo","task-history"])
+        self.assertEqual([r["ticks"] for r in two["slots"]],[2,2])
+        self.assertFalse(two["dispatch_allowed"])
+        self.assertNotIn("private reviewed scope",json.dumps(two))
+        self.assertNotIn("task-photo",(self.state/"request-campaign.json").read_text())
+
+    def test_exit_hold_does_not_starve_other_repository(self):
+        original=self.observe
+        def exited(selector,**kwargs):
+            if selector["task_id"]=="task-photo":
+                self.calls.append("task-photo")
+                report,dispatch=watchfx.obs(live="exit_reported_not_authorized")
+                report["native_task_spec_observed"]=True
+                return report,dispatch
+            return original(selector,**kwargs)
+        self.observe=exited
+        result=self.run_campaign(samples=4)
+        self.assertEqual(self.calls,["task-photo","task-history","task-history","task-history"])
+        self.assertEqual(result["slots"][0]["state"],"exit_review")
+        self.assertEqual(result["slots"][1]["ticks"],3)
+        self.assertFalse(result["exit_confirmed"])
+
+    def test_corrupt_slot_does_not_starve_independent_repository(self):
+        self.run_campaign()
+        path=self.state/"request-slot-1.json"
+        path.write_text("{bad",encoding="utf-8")
+        result=self.run_campaign(samples=3)
+        self.assertEqual(result["slots"][0]["state"],"journal_review")
+        self.assertEqual(result["slots"][1]["ticks"],2)
+        self.assertEqual(path.read_text(),"{bad")
+
+    def test_manifest_changed_or_reordered_preserves_state(self):
+        self.run_campaign()
+        path=self.state/"request-campaign.json"
+        before=path.read_bytes()
+        doc=copy.deepcopy(self.doc)
+        doc["entries"].reverse()
+        with self.assertRaises(ValueError):
+            self.run_campaign(doc=doc)
+        self.assertEqual(path.read_bytes(),before)
+
+    def test_duplicate_request_or_repository_refused(self):
+        for field in ("repository","request"):
+            doc=copy.deepcopy(self.doc)
+            if field=="repository":
+                doc["entries"][1]=copy.deepcopy(doc["entries"][0])
+            else:
+                doc["entries"][1]["selector"]["request_id"]=doc["entries"][0]["selector"]["request_id"]
+            with self.assertRaises(ValueError):
+                campaign.decode(doc)
+        self.assertFalse((self.state/"request-campaign.json").exists())
+
+    def test_interruption_keeps_manifest_and_resumes_same_slot(self):
+        fail=Mock(side_effect=KeyboardInterrupt)
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_campaign(watcher=fail)
+        self.assertTrue((self.state/"request-campaign.json").exists())
+        result=self.run_campaign(samples=2)
+        self.assertEqual(self.calls,["task-photo","task-history"])
+        self.assertEqual(result["total_attempts"],2)
+
+    def test_missing_slot_journal_after_recorded_sample_holds(self):
+        self.run_campaign()
+        (self.state/"request-slot-1.json").unlink()
+        result=self.run_campaign(samples=2)
+        self.assertEqual(result["slots"][0]["state"],"journal_review")
+        self.assertFalse((self.state/"request-slot-1.json").exists())
+
+    def test_wrong_host_and_orphaned_journal_hold(self):
+        with self.assertRaises(ValueError):
+            self.run_campaign(host="elsewhere")
+        (self.state/"request-slot-1.json").write_text("{}",encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.run_campaign()
+        self.assertFalse((self.state/"request-campaign.json").exists())
