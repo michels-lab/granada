@@ -20,8 +20,9 @@ Every task records `id`, `title`, `repository` (`owner/name`), `priority`
 - **Duplicate prevention** hashes repository + normalized title, so the same
   work cannot bypass coordination by arriving with a new task id, issue number
   or source. Duplicate rejections are recorded in ledger history.
-- **Persistence**: `ledger save` is lock-protected and merges tasks appended by
-  another process instead of dropping them.
+- **Persistence**: CLI mutations hold one cross-process lock from read through
+  validation and atomic save. Direct snapshot saves use revision checks and
+  reject stale copies; reload and repeat validation rather than merging them.
 
 ## Workers, hosts and leases
 
@@ -34,6 +35,10 @@ ready task creates a time-bounded lease (`60`-`86400` seconds):
 - a live lease cannot be stolen by another worker;
 - expired leases are returned to `pending` by `ledger reap` or automatically
   before the next lease attempt;
+- Each grant includes a unique lease token. Renew, release and worker finish
+  require that token and the current unexpired lease. Reissued leases cannot
+  be modified by stale workers, even when the worker id is reused. Legacy
+  tokenless grants cannot be renewed or finished; let them expire and reap.
 - `renew` refreshes both lease and worker heartbeat; `release` returns the task
   to the pool without losing context.
 
@@ -44,7 +49,12 @@ The ledger is coordination state, not proof of correctness or release approval.
 `ledger promote` mirrors dependency-ready, not-yet-queued tasks into the engine
 queue with the same ids and priorities. It does not dispatch. `ledger sync`
 reflects terminal queue outcomes back to the ledger exactly once and blocks
-descendants of failed work. Duplicate fingerprints apply to both layers.
+descendants of failed work. Promotion locks ledger then queue, tags the queue
+item with its ledger origin and recovers an interrupted marker write on sync.
+Unmarked legacy queue rows or identity conflicts require manual reconciliation;
+never adopt them automatically. Queue-owned tasks cannot receive manual leases
+or be reaped as ordinary worker leases. This is not a distributed two-file
+transaction or proof of live provider fencing.
 
 ## Commands
 
@@ -57,9 +67,10 @@ python -B tools/granada.py ledger summary
 python -B tools/granada.py ledger worker-register --worker w1 --host elitebook --capacity 1
 python -B tools/granada.py ledger worker-heartbeat --worker w1
 python -B tools/granada.py ledger lease --id T1 --worker w1 --ttl 900
-python -B tools/granada.py ledger renew --id T1 --worker w1
-python -B tools/granada.py ledger release --id T1 --worker w1
-python -B tools/granada.py ledger complete|fail|cancel|block --id T1 --note "..."
+python -B tools/granada.py ledger renew --id T1 --worker w1 --lease-token TOKEN
+python -B tools/granada.py ledger release --id T1 --worker w1 --lease-token TOKEN
+python -B tools/granada.py ledger complete --id T1 --worker w1 --lease-token TOKEN
+# For unleased operator-owned tasks only, omit worker/token.
 python -B tools/granada.py ledger reap
 python -B tools/granada.py ledger promote --limit 5
 python -B tools/granada.py ledger sync

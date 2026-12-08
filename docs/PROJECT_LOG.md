@@ -1,5 +1,21 @@
 # Granada - Project Audit Log
 
+## 2026-12-08 — P0 ledger concurrency and stale-worker fencing
+
+Candidate implementation: serialize CLI ledger mutations across read, validation
+and save; reject stale direct snapshots with monotonic revisions; issue unique
+lease tokens and require them for renew/release/worker finish; lock promotion
+against concurrent queue writers, validate queue identity and recover a queue
+write whose ledger marker was not persisted. Reject manual ownership of
+queue-owned work. Correct the CLI finish aliases' missing state argument.
+Added offline regressions for stale snapshots, competing process grants,
+semantic duplicates, expired/reissued tokens, queue identity and interrupted
+promotion. Windows/Linux exact-head CI and independent review remain required.
+Production, release and self-development holds stay active. No provider or
+operator machine was used. The previous 11/12 progress figure is historical;
+no new acceptance milestone is claimed before verification. Live dispatch
+fencing and cross-machine/queue recovery still require integration evidence.
+
 ## 2026-12-01 - Operational block: coordination, controls, tests, CI
 
 ### Change / finding

@@ -5,6 +5,7 @@ No network, provider, worker launch or real coordinator state is touched.
 
 from __future__ import annotations
 
+import multiprocessing
 import tempfile
 import unittest
 from datetime import timedelta
@@ -21,6 +22,15 @@ def ledger_config(root: Path) -> dict:
     config = config_module.default_config()
     config["state_dir"] = str(root / "state")
     return config
+
+
+def concurrent_cli(root, argv, barrier, results):
+    """Spawn-safe top-level worker; no real state or provider."""
+    try:
+        barrier.wait(timeout=20)
+        results.put(cli_module.main(["ledger", *argv, "--root", root]))
+    except BaseException as error:
+        results.put(repr(error))
 
 
 class LedgerTests(unittest.TestCase):
@@ -117,7 +127,9 @@ class LedgerTests(unittest.TestCase):
             ledger.lease_task(self.doc, task_id="child", worker_id="w2")
         with self.assertRaises(ledger.LedgerError):
             ledger.lease_task(self.doc, task_id="child", worker_id="w1")
-        ledger.renew_lease(self.doc, task_id="parent", worker_id="w1", ttl_seconds=60)
+        token = ledger.task(self.doc, "parent")["lease"]["token"]
+        ledger.renew_lease(self.doc, task_id="parent", worker_id="w1",
+                           lease_token=token, ttl_seconds=60)
         now = utc_now() + timedelta(seconds=120)
         reclaimed = ledger.sweep_expired(self.doc, now=now)
         self.assertEqual(reclaimed, ["parent"])
@@ -151,6 +163,119 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(ledger.task(self.doc, "parent")["state"], "done")
         self.assertEqual(ledger.task(self.doc, "child")["state"], "pending")
         self.assertEqual(ledger.ready_tasks(self.doc)[0]["id"], "child")
+
+    def test_stale_snapshots_cannot_overwrite_existing_rows(self):
+        self.add("one")
+        ledger.save(self.root, self.config, self.doc)
+        a = ledger.load(self.root, self.config)
+        b = ledger.load(self.root, self.config)
+        ledger.finish_task(a, task_id="one", state="done")
+        ledger.save(self.root, self.config, a)
+        ledger.add_task(b, task_id="two", title="two", repository="lab/app")
+        with self.assertRaisesRegex(ledger.LedgerError, "stale ledger"):
+            ledger.save(self.root, self.config, b)
+        final = ledger.load(self.root, self.config)
+        self.assertEqual(ledger.task(final, "one")["state"], "done")
+        self.assertIsNone(ledger.task(final, "two"))
+
+    def test_fencing_rejects_expired_and_reissued_lease(self):
+        self.add("one")
+        ledger.register_worker(self.doc, worker_id="w1", host="lab")
+        now = utc_now()
+        old = ledger.lease_task(self.doc, task_id="one", worker_id="w1",
+                                ttl_seconds=60, now=now)["lease"]["token"]
+        later = now + timedelta(seconds=61)
+        with self.assertRaises(ledger.LedgerError):
+            ledger.finish_task(self.doc, task_id="one", state="done",
+                               worker_id="w1", lease_token=old, now=later)
+        ledger.sweep_expired(self.doc, now=later)
+        new = ledger.lease_task(self.doc, task_id="one", worker_id="w1",
+                                ttl_seconds=60, now=later)["lease"]["token"]
+        self.assertNotEqual(old, new)
+        for operation in (ledger.renew_lease, ledger.release_lease):
+            with self.assertRaises(ledger.LedgerError):
+                operation(self.doc, task_id="one", worker_id="w1",
+                          lease_token=old, now=later)
+        with self.assertRaises(ledger.LedgerError):
+            ledger.finish_task(self.doc, task_id="one", state="done",
+                               worker_id="w1", lease_token=old, now=later)
+        with self.assertRaises(ledger.LedgerError):
+            ledger.finish_task(self.doc, task_id="one", state="done", now=later)
+        ledger.finish_task(self.doc, task_id="one", state="done",
+                           worker_id="w1", lease_token=new, now=later)
+        self.assertEqual(ledger.task(self.doc, "one")["state"], "done")
+
+    def _race(self, commands):
+        ctx = multiprocessing.get_context("spawn")
+        barrier = ctx.Barrier(len(commands))
+        results = ctx.Queue()
+        children = [ctx.Process(target=concurrent_cli,
+                    args=(str(self.root), command, barrier, results))
+                    for command in commands]
+        try:
+            for child in children:
+                child.start()
+            outcomes = [results.get(timeout=40) for _ in children]
+            for child in children:
+                child.join(timeout=10)
+                self.assertEqual(child.exitcode, 0)
+            return sorted(outcomes, key=str)
+        finally:
+            for child in children:
+                if child.is_alive():
+                    child.terminate()
+                child.join(timeout=10)
+            results.close()
+            results.join_thread()
+
+    def test_concurrent_cli_same_task_has_one_lease(self):
+        for command in (["add", "--id", "one", "--title", "one",
+                         "--repository", "lab/app"],
+                        ["worker-register", "--worker", "w1", "--host", "lab"],
+                        ["worker-register", "--worker", "w2", "--host", "other"]):
+            self.assertEqual(cli_module.main(["ledger", *command,
+                                             "--root", str(self.root)]), 0)
+        self.assertEqual(self._race([
+            ["lease", "--id", "one", "--worker", "w1"],
+            ["lease", "--id", "one", "--worker", "w2"]]), [0, 1])
+        doc = ledger.load(self.root, config_module.load(self.root))
+        self.assertEqual(ledger.summary(doc)["active_leases"], 1)
+
+    def test_concurrent_cli_semantic_duplicate_has_one_task(self):
+        self.assertEqual(self._race([
+            ["add", "--id", "a", "--title", "same title", "--repository", "lab/app"],
+            ["add", "--id", "b", "--title", "Same Title!", "--repository", "lab/app"]
+        ]), [0, 1])
+        doc = ledger.load(self.root, config_module.load(self.root))
+        self.assertEqual(len(doc["tasks"]), 1)
+
+    def test_queue_identity_conflict_fails_closed(self):
+        self.add("one")
+        queue_doc = queue_module.load(self.root, self.config)
+        queue_module.add(queue_doc, queue_module.make_item(
+            item_id="one", title="unrelated", repository="lab/app", brief="x"))
+        with self.assertRaises(ledger.LedgerError):
+            ledger.enqueue_ready(self.root, self.config, self.doc, queue_doc)
+        with self.assertRaises(ledger.LedgerError):
+            ledger.sync_from_queue(self.doc, queue_doc)
+
+    def test_queue_crash_window_recovers_marker_without_manual_lease(self):
+        self.add("one")
+        ledger.register_worker(self.doc, worker_id="w1", host="lab")
+        before = ledger.snapshot(self.doc)
+        queue_doc = queue_module.load(self.root, self.config)
+        ledger.enqueue_ready(self.root, self.config, self.doc, queue_doc)
+        ledger.sync_from_queue(before, queue_doc)
+        self.assertTrue(ledger.task(before, "one")["queued"])
+        with self.assertRaises(ledger.LedgerError):
+            ledger.lease_task(before, task_id="one", worker_id="w1")
+        queue_module.touch(queue_module.get(queue_doc, "one"), state="running")
+        ledger.sync_from_queue(before, queue_doc)
+        self.assertEqual(ledger.sweep_expired(
+            before, now=utc_now() + timedelta(days=2)), [])
+        queue_module.touch(queue_module.get(queue_doc, "one"), state="done")
+        ledger.sync_from_queue(before, queue_doc)
+        self.assertEqual(ledger.task(before, "one")["state"], "done")
 
     def test_cli_ledger_round_trip(self):
         code = cli_module.main([

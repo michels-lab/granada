@@ -548,6 +548,13 @@ def _ledger_rows(rows: list[dict]) -> list[str]:
 
 def cmd_ledger(args) -> int:
     root, config = _load(args)
+    if args.ledger_action in ("list", "ready", "show", "summary"):
+        return _cmd_ledger(args, root, config)
+    with ledger_module.writer(root, config):
+        return _cmd_ledger(args, root, config)
+
+
+def _cmd_ledger(args, root, config) -> int:
     doc = ledger_module.load(root, config)
     action = args.ledger_action
     queue_doc = None
@@ -558,7 +565,7 @@ def cmd_ledger(args) -> int:
         if duplicate is not None and not args.allow_duplicate:
             ledger_module.record_duplicate_rejection(
                 doc, task_id=args.id, duplicate_of=duplicate["id"])
-            ledger_module.save(root, config, doc)
+            ledger_module.save_locked(root, config, doc)
             raise CliError(
                 f"task {args.id} duplicates active task {duplicate['id']} "
                 "(same repository/title)")
@@ -567,7 +574,7 @@ def cmd_ledger(args) -> int:
             priority=args.priority, brief=args.brief, source=args.source,
             branch=args.branch, depends_on=args.depends_on,
             max_attempts=args.max_attempts, allow_duplicate=args.allow_duplicate)
-        ledger_module.save(root, config, doc)
+        ledger_module.save_locked(root, config, doc)
         _emit({"task": row}, "\n".join(_ledger_rows([row])), args.json)
         return 0
 
@@ -602,70 +609,80 @@ def cmd_ledger(args) -> int:
         worker = ledger_module.register_worker(
             doc, worker_id=args.worker, host=args.host, node_id=args.node,
             roles=args.role, capacity=args.capacity)
-        ledger_module.save(root, config, doc)
+        ledger_module.save_locked(root, config, doc)
         _emit({"worker": worker}, json.dumps(worker, indent=2), True)
         return 0
 
     if action == "worker-heartbeat":
         worker = ledger_module.heartbeat_worker(doc, worker_id=args.worker)
-        ledger_module.save(root, config, doc)
+        ledger_module.save_locked(root, config, doc)
         _emit({"worker": worker}, json.dumps(worker, indent=2), True)
         return 0
 
     if action == "lease":
-        row = ledger_module.lease_task(
-            doc, task_id=args.id, worker_id=args.worker,
-            ttl_seconds=args.ttl)
-        ledger_module.save(root, config, doc)
+        # A queue commit may have survived a crash before the ledger marker.
+        # Reject competing manual ownership, even for an unrelated reused ID.
+        with queue_module._writer(root, config):
+            queue_doc = queue_module.load(root, config)
+            if queue_module.get(queue_doc, args.id) is not None:
+                raise CliError("task already exists in engine queue; reconcile before leasing")
+            row = ledger_module.lease_task(
+                doc, task_id=args.id, worker_id=args.worker,
+                ttl_seconds=args.ttl)
+            ledger_module.save_locked(root, config, doc)
         _emit({"task": row}, "\n".join(_ledger_rows([row])), args.json)
         return 0
 
     if action == "renew":
         row = ledger_module.renew_lease(
             doc, task_id=args.id, worker_id=args.worker,
-            ttl_seconds=args.ttl)
-        ledger_module.save(root, config, doc)
+            lease_token=args.lease_token, ttl_seconds=args.ttl)
+        ledger_module.save_locked(root, config, doc)
         _emit({"task": row}, "\n".join(_ledger_rows([row])), args.json)
         return 0
 
     if action == "release":
         row = ledger_module.release_lease(
-            doc, task_id=args.id, worker_id=args.worker, reason=args.reason)
-        ledger_module.save(root, config, doc)
+            doc, task_id=args.id, worker_id=args.worker,
+            lease_token=args.lease_token, reason=args.reason)
+        ledger_module.save_locked(root, config, doc)
         _emit({"task": row}, "\n".join(_ledger_rows([row])), args.json)
         return 0
 
     if action in ("finish", "complete", "fail", "cancel", "block"):
-        state = {"finish": args.state, "complete": "done", "fail": "failed",
+        state = {"finish": getattr(args, "state", None), "complete": "done", "fail": "failed",
                  "cancel": "cancelled", "block": "blocked"}[action]
         row = ledger_module.finish_task(
             doc, task_id=args.id, state=state, worker_id=args.worker,
-            outcome=args.outcome, note=args.note)
-        ledger_module.save(root, config, doc)
+            lease_token=args.lease_token, outcome=args.outcome, note=args.note)
+        ledger_module.save_locked(root, config, doc)
         _emit({"task": row}, "\n".join(_ledger_rows([row])), args.json)
         return 0
 
     if action == "reap":
         reclaimed = ledger_module.sweep_expired(doc)
-        ledger_module.save(root, config, doc)
+        ledger_module.save_locked(root, config, doc)
         _emit({"reclaimed": reclaimed, "summary": ledger_module.summary(doc)},
               f"reclaimed {len(reclaimed)} expired lease(s): {reclaimed}", args.json)
         return 0
 
     if action == "promote":
-        queue_doc = queue_module.load(root, config)
-        created = ledger_module.enqueue_ready(
-            root, config, doc, queue_doc, limit=args.limit)
-        queue_module.save(root, config, queue_doc)
-        ledger_module.save(root, config, doc)
+        # Lock order is ledger -> queue. Never write a stale queue snapshot.
+        with queue_module._writer(root, config):
+            queue_doc = queue_module.load(root, config)
+            created = ledger_module.enqueue_ready(
+                root, config, doc, queue_doc, limit=args.limit)
+            queue_module.save_json(queue_module.path(root, config), queue_doc)
+            ledger_module.save_locked(root, config, doc)
         _emit({"promoted": created, "counts": queue_module.counts(queue_doc)},
               f"promoted {len(created)} ready task(s): {created}", args.json)
         return 0
 
     if action == "sync":
-        queue_doc = queue_module.load(root, config)
-        changed = ledger_module.sync_from_queue(doc, queue_doc)
-        ledger_module.save(root, config, doc)
+        with queue_module._writer(root, config):
+            queue_doc = queue_module.load(root, config)
+            changed = ledger_module.sync_from_queue(doc, queue_doc)
+            ledger_module.save_locked(root, config, doc)
         _emit({"changed": changed, "summary": ledger_module.summary(doc)},
               f"synchronized {len(changed)} task(s): {changed}", args.json)
         return 0
@@ -814,12 +831,14 @@ def build_parser() -> argparse.ArgumentParser:
     renew = ledger_sub.add_parser("renew", parents=[common], help="renew a worker lease")
     renew.add_argument("--id", required=True)
     renew.add_argument("--worker", required=True)
+    renew.add_argument("--lease-token", required=True)
     renew.add_argument("--ttl", type=int, default=ledger_module.DEFAULT_LEASE_SECONDS)
     renew.set_defaults(func=cmd_ledger)
 
     release = ledger_sub.add_parser("release", parents=[common], help="release a worker lease")
     release.add_argument("--id", required=True)
     release.add_argument("--worker", required=True)
+    release.add_argument("--lease-token", required=True)
     release.add_argument("--reason", default="released by operator")
     release.set_defaults(func=cmd_ledger)
 
@@ -831,6 +850,7 @@ def build_parser() -> argparse.ArgumentParser:
         finish = ledger_sub.add_parser(name, parents=[common], help=help_text)
         finish.add_argument("--id", required=True)
         finish.add_argument("--worker")
+        finish.add_argument("--lease-token")
         finish.add_argument("--outcome")
         finish.add_argument("--note")
         if name == "finish":

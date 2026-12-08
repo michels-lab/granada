@@ -20,6 +20,7 @@ import copy
 import hashlib
 import json
 import re
+import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -52,6 +53,9 @@ def load(root: Path, config: dict) -> dict:
     if not isinstance(doc, dict):
         raise LedgerError(f"corrupt ledger at {path(root, config)}")
     doc.setdefault("version", VERSION)
+    doc.setdefault("revision", 0)
+    if type(doc["revision"]) is not int or doc["revision"] < 0:
+        raise LedgerError("invalid ledger revision")
     doc.setdefault("tasks", [])
     doc.setdefault("workers", {})
     doc.setdefault("history", [])
@@ -60,35 +64,29 @@ def load(root: Path, config: dict) -> dict:
     return doc
 
 
+def writer(root: Path, config: dict):
+    """Serialize read/validate/mutate/write across processes."""
+    return file_lock(path(root, config).with_suffix(".lock"))
+
+
+def save_locked(root: Path, config: dict, doc: dict) -> None:
+    """Persist under writer(); reject stale snapshots, never merge them."""
+    current = load(root, config)
+    revision = doc.get("revision", 0)
+    if revision != current["revision"]:
+        raise LedgerError("stale ledger snapshot; reload and repeat validation")
+    updated = {**doc, "revision": revision + 1, "updated_at": iso()}
+    save_json(path(root, config), updated)
+    doc.update(updated)
+
+
 def save(root: Path, config: dict, doc: dict) -> None:
-    with file_lock(path(root, config).with_suffix(".lock")):
-        current = load(root, config)
-        known = {task.get("id") for task in doc.get("tasks", [])}
-        appended = [task for task in current.get("tasks", []) if task.get("id") not in known]
-        merged_workers = dict(current.get("workers", {}))
-        merged_workers.update(doc.get("workers", {}))
-        merged_history = []
-        seen = set()
-        for entry in current.get("history", []) + doc.get("history", []):
-            marker = json.dumps(entry, sort_keys=True, ensure_ascii=False)
-            if marker in seen:
-                continue
-            seen.add(marker)
-            merged_history.append(entry)
-        merged = {
-            **doc,
-            "tasks": doc.get("tasks", []) + appended,
-            "workers": merged_workers,
-            "history": merged_history[-MAX_HISTORY:],
-            "updated_at": iso(),
-        }
-        save_json(path(root, config), merged)
-        doc.clear()
-        doc.update(merged)
+    with writer(root, config):
+        save_locked(root, config, doc)
 
 
 def _empty() -> dict:
-    return {"version": VERSION, "tasks": [], "workers": {}, "history": [], "updated_at": None}
+    return {"version": VERSION, "revision": 0, "tasks": [], "workers": {}, "history": [], "updated_at": None}
 
 
 def _record(doc: dict, event: str, **fields) -> None:
@@ -391,7 +389,7 @@ def sweep_expired(doc: dict, *, now: datetime | None = None) -> list[str]:
     reclaimed = []
     for row in doc.get("tasks", []):
         lease = row.get("lease")
-        if not lease or not _expired(lease, moment):
+        if row.get("queued") or not lease or not _expired(lease, moment):
             continue
         row["lease"] = None
         if row.get("state") == "leased":
@@ -430,6 +428,8 @@ def lease_task(
         raise LedgerError(f"worker {worker_id} is not active")
     if not isinstance(ttl_seconds, int) or isinstance(ttl_seconds, bool) or not 60 <= ttl_seconds <= 86400:
         raise LedgerError("lease ttl must be between 60 and 86400 seconds")
+    if row.get("queued"):
+        raise LedgerError(f"task {task_id} belongs to the engine queue")
     if row.get("state") != "pending":
         raise LedgerError(f"task {task_id} is {row.get('state')}, not pending")
     status, details = dependency_status(doc, row)
@@ -450,6 +450,7 @@ def lease_task(
             f"host {worker.get('host')} is already reserved by task {host_owner['id']}"
         )
     lease = {
+        "token": uuid.uuid4().hex,
         "worker_id": worker_id,
         "host": worker.get("host"),
         "acquired_at": _stamp(now),
@@ -464,11 +465,26 @@ def lease_task(
     return row
 
 
+def _require_live_lease(row: dict, worker_id: str | None,
+                        lease_token: str | None, now: datetime) -> dict:
+    lease = row.get("lease") or {}
+    if row.get("queued"):
+        raise LedgerError("queue-owned task must be synchronized through the queue")
+    if row.get("state") != "leased" or not worker_id or lease.get("worker_id") != worker_id:
+        raise LedgerError("task is not leased by this worker")
+    if _expired(lease, now):
+        raise LedgerError("lease expired; reap before retrying")
+    if not lease_token or not lease.get("token") or lease_token != lease["token"]:
+        raise LedgerError("missing or stale lease token")
+    return lease
+
+
 def renew_lease(
     doc: dict,
     *,
     task_id: str,
     worker_id: str,
+    lease_token: str,
     ttl_seconds: int = DEFAULT_LEASE_SECONDS,
     now: datetime | None = None,
 ) -> dict:
@@ -476,11 +492,7 @@ def renew_lease(
     row = task(doc, task_id)
     if row is None:
         raise LedgerError(f"unknown task {task_id!r}")
-    lease = row.get("lease") or {}
-    if row.get("state") != "leased" or lease.get("worker_id") != worker_id:
-        raise LedgerError(f"task {task_id} is not leased by {worker_id}")
-    if _expired(lease, moment):
-        raise LedgerError("lease already expired; run the reaper before renewing")
+    lease = _require_live_lease(row, worker_id, lease_token, moment)
     if not isinstance(ttl_seconds, int) or isinstance(ttl_seconds, bool) or not 60 <= ttl_seconds <= 86400:
         raise LedgerError("lease ttl must be between 60 and 86400 seconds")
     lease["heartbeat_at"] = _stamp(now)
@@ -496,15 +508,14 @@ def release_lease(
     *,
     task_id: str,
     worker_id: str,
+    lease_token: str,
     reason: str = "released by worker",
     now: datetime | None = None,
 ) -> dict:
     row = task(doc, task_id)
     if row is None:
         raise LedgerError(f"unknown task {task_id!r}")
-    lease = row.get("lease") or {}
-    if row.get("state") != "leased" or lease.get("worker_id") != worker_id:
-        raise LedgerError(f"task {task_id} is not leased by {worker_id}")
+    _require_live_lease(row, worker_id, lease_token, _now(now))
     row["lease"] = None
     row["state"] = "pending"
     row["last_reason"] = reason
@@ -519,6 +530,7 @@ def finish_task(
     task_id: str,
     state: str,
     worker_id: str | None = None,
+    lease_token: str | None = None,
     outcome: str | None = None,
     note: str | None = None,
     now: datetime | None = None,
@@ -529,8 +541,10 @@ def finish_task(
     if row is None:
         raise LedgerError(f"unknown task {task_id!r}")
     lease = row.get("lease") or {}
-    if worker_id and lease.get("worker_id") and lease.get("worker_id") != worker_id:
-        raise LedgerError(f"task {task_id} is leased by {lease.get('worker_id')}, not {worker_id}")
+    if row.get("queued"):
+        raise LedgerError("queue-owned task must be synchronized through the queue")
+    if row.get("state") == "leased" or worker_id is not None or lease_token is not None:
+        _require_live_lease(row, worker_id, lease_token, _now(now))
     if row.get("state") in TERMINAL and state != row.get("state"):
         raise LedgerError(f"task {task_id} is already terminal ({row.get('state')})")
     row["state"] = state
@@ -604,6 +618,13 @@ def record_duplicate_rejection(doc: dict, *, task_id: str, duplicate_of: str) ->
     _record(doc, "task.duplicate_rejected", task=task_id, duplicate_of=duplicate_of)
 
 
+def queue_matches(row: dict, item: dict) -> bool:
+    return (item.get("ledger_origin") == row["id"]
+            and item.get("id") == row["id"]
+            and item.get("fingerprint") == row.get("fingerprint")
+            and item.get("repository") == row.get("repository"))
+
+
 def enqueue_ready(root: Path, config: dict, doc: dict, queue_doc: dict,
                   *, limit: int = 10, branch_prefix: str = "granada") -> list[str]:
     """Mirror ready ledger tasks into the engine queue without dispatching."""
@@ -613,6 +634,8 @@ def enqueue_ready(root: Path, config: dict, doc: dict, queue_doc: dict,
     for row in ready_tasks(doc, limit=limit):
         existing = queue_module.get(queue_doc, row["id"])
         if existing is not None:
+            if not queue_matches(row, existing):
+                raise LedgerError(f"queue identity conflict for {row['id']}; manual reconciliation required")
             row["queued"] = True
             continue
         try:
@@ -628,6 +651,7 @@ def enqueue_ready(root: Path, config: dict, doc: dict, queue_doc: dict,
                 depends_on=[dep for dep in row.get("depends_on", [])
                             if queue_module.get(queue_doc, dep) is not None],
             )
+            item["ledger_origin"] = row["id"]
             queue_module.add(queue_doc, item)
         except queue_module.QueueError:
             continue
@@ -648,11 +672,21 @@ def sync_from_queue(doc: dict, queue_doc: dict) -> list[str]:
     mapping = {"done": "done", "failed": "failed", "cancelled": "cancelled",
                "blocked": "blocked", "running": "leased"}
     for row in doc.get("tasks", []):
-        if not row.get("queued") and row.get("state") not in ("pending", "leased"):
+        if row.get("state") in TERMINAL:
             continue
         item = queue_module.get(queue_doc, row["id"])
         if item is None:
+            if row.get("queued"):
+                raise LedgerError(f"missing queue item for {row['id']}; manual reconciliation required")
             continue
+        if not queue_matches(row, item):
+            raise LedgerError(f"queue identity conflict for {row['id']}; manual reconciliation required")
+        if row.get("state") == "leased" and not row.get("queued"):
+            raise LedgerError(f"manual lease conflicts with queue item {row['id']}")
+        # Recover a queue write completed before its ledger marker was saved.
+        if not row.get("queued"):
+            row["queued"] = True
+            changed.append(row["id"])
         target = mapping.get(item.get("state"))
         if target is None:
             continue
@@ -669,7 +703,7 @@ def sync_from_queue(doc: dict, queue_doc: dict) -> list[str]:
                 row["updated_at"] = iso()
                 changed.append(row["id"])
             continue
-        if row.get("state") == target:
+        if row.get("state") == target and not row.get("queued"):
             continue
         row["state"] = target
         row["lease"] = None
