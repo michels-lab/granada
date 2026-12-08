@@ -1,0 +1,206 @@
+"""Provider observation: exact native fixtures and actual local HTTP transport."""
+import copy
+import io
+import json
+import tempfile
+import threading
+import unittest
+from contextlib import redirect_stdout
+from datetime import datetime,timedelta,timezone
+from http.server import BaseHTTPRequestHandler,HTTPServer
+from pathlib import Path
+from unittest.mock import Mock,patch
+
+from granada_engine import lab_provider_probe as probe, lab_provider_review as review
+from granada_engine import resources, cli, lab_preflight, lab_evidence_review
+from granada_engine.supervisor import LAB
+import test_granada_orca_request_receipt as fx
+import test_granada_lab_evidence_review as bundle_fx
+import test_granada_lab_preflight as pre_fx
+import test_granada_orca_capture_review as capture_fx
+
+MODEL={"name":probe.MODEL,"model":probe.MODEL,"digest":"a"*64,"size":4200000000}
+OTHER={"name":"private-model","digest":"b"*64,"size":10}
+
+
+def native_rows():
+    status=fx.fixture()[0]
+    agents=fx.env({"agents":[{"id":"grok","name":"private-name","default":True},
+            {"id":"mistral-vibe","name":"Mistral","default":False},
+            {"id":"opencode","name":"OpenCode","default":False},
+            {"id":"muse","name":"private-extra","default":False}]})
+    return [status,agents,copy.deepcopy(agents),copy.deepcopy(status)]
+
+
+def local_rows(*,tags=None,ps=None):
+    tags=[MODEL,OTHER] if tags is None else tags
+    ps=[] if ps is None else ps
+    return [{"version":"0.40.18"},{"models":tags},{"models":ps},
+            {"models":copy.deepcopy(ps)},{"models":copy.deepcopy(tags)},{"version":"0.40.18"}]
+
+
+def observe(*,native=None,local=None,ram=8192):
+    runner=fx.run_payloads(native if native is not None else native_rows())
+    getter=Mock(side_effect=local if local is not None else local_rows())
+    memory=Mock(return_value=resources.MemoryInfo(16384,ram,"fixture","unused"))
+    result=probe.observe(hostname=LAB,runner=runner,get=getter,memory=memory)
+    return result,runner,getter
+
+
+class ProviderTests(unittest.TestCase):
+    def test_native_mapping_and_local_prerequisites_not_ready(self):
+        result,runner,getter=observe()
+        self.assertTrue(result["native_inventory_stable"])
+        self.assertEqual(result["native_agent_count"],4)
+        rows={r["agent"]:r for r in result["providers"]}
+        self.assertEqual(rows["vibe"]["inventory"],"detected_enabled")
+        self.assertEqual(rows["copilot"]["inventory"],"not_listed")
+        self.assertEqual(result["ollama"]["state"],"local_prerequisites_observed")
+        self.assertFalse(result["coordinator_verified"])
+        self.assertFalse(result["entitlement_verified"])
+        self.assertFalse(result["dispatch_allowed"])
+        self.assertEqual([c.args[0] for c in getter.call_args_list],
+                         ["/api/version","/api/tags","/api/ps","/api/ps","/api/tags","/api/version"])
+        for call in runner.call_args_list:
+            self.assertIn("--environment",call.args[0])
+            self.assertIn("local",call.args[0])
+            self.assertNotIn("worker-start",call.args[0])
+        for secret in ("private-model","private-name","private-extra","runtime-private","a"*64):
+            self.assertNotIn(secret,json.dumps(result))
+        self.assertEqual(review.review(result)["status"],"structural_checks_passed")
+
+    def test_loaded_model_and_ram_are_independent_holds(self):
+        for local,ram,state in ((local_rows(ps=[MODEL]),8192,"loaded_models_preserve"),
+                                (local_rows(),2048,"memory_below_threshold"),
+                                (local_rows(),None,"memory_unverified"),
+                                (local_rows(tags=[OTHER]),8192,"reviewed_model_missing")):
+            result,_,_=observe(local=local,ram=ram)
+            self.assertEqual(result["ollama"]["state"],state)
+            self.assertIn(state,review.review(result)["findings"])
+            self.assertFalse(result["dispatch_allowed"])
+
+    def test_catalog_version_or_loaded_inventory_changes_hold(self):
+        for index,value in ((3,{"models":[MODEL]}),(4,{"models":[OTHER]}),
+                            (5,{"version":"0.40.19"})):
+            local=local_rows()
+            local[index]=value
+            result,_,_=observe(local=local)
+            self.assertEqual(result["ollama"]["state"],"inventory_unverified")
+            self.assertFalse(result["ollama"]["model_present"])
+
+    def test_duplicate_and_malformed_models_hold(self):
+        for tags in ([MODEL,MODEL],[{**MODEL,"size":True}],[{**MODEL,"digest":"bad"}]):
+            result,_,_=observe(local=local_rows(tags=tags))
+            self.assertFalse(result["ollama"]["inventory_stable"])
+
+    def test_runtime_changed_or_duplicate_agent_never_detected(self):
+        for field in ("runtime","agent"):
+            rows=native_rows()
+            if field=="runtime":
+                rows[-1]["result"]["app"]["pid"]=43
+            else:
+                rows[1]["result"]["agents"].append(rows[1]["result"]["agents"][0])
+            result,_,_=observe(native=rows)
+            self.assertFalse(result["native_inventory_stable"])
+            self.assertTrue(all(r["inventory"]=="unknown" for r in result["providers"]))
+            self.assertEqual(result["ollama"]["state"],"local_prerequisites_observed")
+
+    def test_failed_orca_does_not_hide_local_observation(self):
+        result=probe.observe(hostname=LAB,runner=Mock(side_effect=OSError("private path")),
+              get=Mock(side_effect=local_rows()),memory=Mock(return_value=resources.MemoryInfo(16384,8192,"fixture","")))
+        self.assertFalse(result["native_inventory_stable"])
+        self.assertTrue(result["ollama"]["inventory_stable"])
+        self.assertNotIn("private path",json.dumps(result))
+
+    def test_wrong_host_rejects_before_any_access(self):
+        runner,get,memory=Mock(),Mock(),Mock()
+        with self.assertRaises(ValueError):
+            probe.observe(hostname="elsewhere",runner=runner,get=get,memory=memory)
+        for fn in (runner,get,memory):
+            fn.assert_not_called()
+
+    def test_forged_ready_and_unbounded_fields_fail_review(self):
+        result,_,_=observe()
+        for changes in ({"coordinator_verified":True},{"native_agent_count":True},
+                        {"private":"must-not-echo"}):
+            out=review.review({**result,**changes})
+            self.assertEqual(out["status"],"review_required")
+            self.assertFalse(out["dispatch_allowed"])
+            self.assertNotIn("must-not-echo",json.dumps(out))
+        result["ollama"]["running_models"]=1
+        self.assertIn("ollama_observation_invalid",review.review(result)["findings"])
+        result["providers"][0]["quota_verified"]=True
+        self.assertIn("native_agent_inventory_invalid",review.review(result)["findings"])
+
+    def test_saved_review_freshness_and_duplicates(self):
+        result,_,_=observe()
+        end=datetime.fromisoformat(result["completed_at"])
+        self.assertEqual(review.review(result,now=end+timedelta(hours=1))["freshness"],"historical")
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/"provider.json"
+            lab_preflight.save_capture(path,result)
+            before=path.read_bytes()
+            with redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(cli.main(["supervisor-provider-review",str(path)]),2)
+            self.assertFalse(json.loads(out.getvalue())["dispatch_allowed"])
+            self.assertEqual(path.read_bytes(),before)
+            path.write_text('{"schema":1,"schema":1}',encoding="utf-8")
+            self.assertIn("provider_report_unreadable_or_oversized",review.review_file(path)["findings"])
+
+    def test_combined_lab_bundle_recomputes_provider_review(self):
+        doc=bundle_fx.bundle()
+        observed,_,_=observe()
+        observed["started_at"]="2026-12-08T18:00:01Z"
+        observed["completed_at"]="2026-12-08T18:00:04Z"
+        doc["provider_capture"]=observed
+        doc["provider_review"]=review.review(observed,now=bundle_fx.NOW)
+        self.assertEqual(lab_evidence_review.review(doc,now=bundle_fx.NOW)["structural_status"],"structural_checks_passed")
+        doc["provider_capture"]["ollama"]["state"]="memory_below_threshold"
+        out=lab_evidence_review.review(doc,now=bundle_fx.NOW)
+        self.assertIn("stored_provider_review_mismatch",out["findings"])
+        self.assertFalse(out["dispatch_allowed"])
+
+    def test_combined_preflight_opt_in_and_cli(self):
+        observed,_,_=observe()
+        with patch.object(lab_preflight.orca_observe,"inspect",return_value=capture_fx.fixture()), \
+             patch.object(lab_preflight.master_bridge,"MasterCheckout",return_value=pre_fx.checkout_fixture()), \
+             patch.object(probe,"observe",return_value=observed) as fn:
+            out=lab_preflight.run(hostname=LAB,master_checkout="fixture",include_capture=True,include_providers=True)
+        fn.assert_called_once_with(hostname=LAB)
+        self.assertIn("provider_capture",out)
+        self.assertFalse(out["dispatch_allowed"])
+        with patch.object(probe,"observe",return_value=observed),redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.main(["supervisor-provider-probe"]),2)
+        self.assertEqual(json.loads(out.getvalue())["mode"],"development_provider_observation")
+
+    def test_actual_loopback_transport_only_get_no_redirect(self):
+        calls=[]
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self,*args):
+                pass
+            def do_GET(self):
+                calls.append(("GET",self.path))
+                if self.path=="/api/ps":
+                    self.send_response(302)
+                    self.send_header("Location","http://127.0.0.1:1/private")
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type","application/json")
+                self.end_headers()
+                self.wfile.write(b'{"version":"0.40.18"}')
+        server=HTTPServer(("127.0.0.1",0),Handler)
+        thread=threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        try:
+            with patch.object(probe,"PORT",server.server_port):
+                self.assertEqual(probe.loopback_get("/api/version"),{"version":"0.40.18"})
+                with self.assertRaises(ValueError):
+                    probe.loopback_get("/api/ps")
+                with self.assertRaises(ValueError):
+                    probe.loopback_get("/api/generate")
+            self.assertEqual(calls,[("GET","/api/version"),("GET","/api/ps")])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
