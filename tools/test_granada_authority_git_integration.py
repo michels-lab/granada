@@ -140,7 +140,10 @@ class LocalGitAuthorityTests(unittest.TestCase):
         remote_sha = self.git("-C", str(self.seed), "ls-remote", "origin",
                               "refs/heads/main").split()[0]
         self.assertEqual(claim["claim_commit"], remote_sha)
-        self.assertTrue(self.checkout.verify_claim(claim))
+        original = self.checkout.transaction
+        with patch.object(self.checkout, "transaction", side_effect=original) as lock:
+            self.assertTrue(self.checkout.verify_claim(claim))
+        lock.assert_called_once_with()
         self.assertIsNone(self.checkout.pending_transaction())
 
     def test_same_checkout_serializes_competing_claims(self):

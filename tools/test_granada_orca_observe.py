@@ -77,13 +77,39 @@ class ObserveTests(unittest.TestCase):
         self.assertNotEqual(first["runtimeId"]["alias"],
             second["observations"][0]["shape"]["fields"]["result"]["fields"]["runtimeId"]["alias"])
 
+    def test_source_pinned_host_list_has_local_envelope_not_runtime_identity(self):
+        first = ready_status()
+        catalog = {"id": "local", "ok": True, "_meta": {"runtimeId": "local"},
+                   "result": {"hosts": [{"kind": "local", "id": "local",
+                       "name": "private-machine"}, {"kind": "ssh", "id": "private-ssh"}]}}
+        runner = Mock(side_effect=[output(first), output(catalog)] + [output(first)]*8)
+        report = self.inspect(runner)
+        row = report["observations"][1]
+        self.assertEqual(row["status"], "json_observed")
+        self.assertEqual(row["receipt_kind"], "local_pairing_store")
+        self.assertNotIn("runtime_alias", row)
+        self.assertEqual(row["host_catalog"]["count"], 2)
+        self.assertFalse(row["host_catalog"]["live_readiness_verified"])
+        self.assertNotIn("private-machine", json.dumps(report))
+        self.assertNotIn("private-ssh", json.dumps(report))
+
+    def test_local_catalog_requires_exact_envelope_and_unique_local_row(self):
+        payload = {"id": "local", "ok": True, "_meta": {"runtimeId": "local"},
+                   "result": {"hosts": [{"kind": "local", "id": "local"}]}}
+        self.assertIsNotNone(orca_observe.local_host_catalog(payload))
+        payload["result"]["hosts"].append({"kind": "local", "id": "local"})
+        self.assertIsNone(orca_observe.local_host_catalog(payload))
+        payload["result"]["hosts"].pop()
+        payload["_meta"]["runtimeId"] = "foreign"
+        self.assertIsNone(orca_observe.local_host_catalog(payload))
+
     def test_middle_receipt_from_wrong_runtime_cannot_be_certified(self):
         first = ready_status()
         foreign = ready_status(runtime="foreign-runtime")
-        runner = Mock(side_effect=[output(first), output(foreign)] + [output(first)]*8)
+        runner = Mock(side_effect=[output(first), output(first), output(foreign)] + [output(first)]*7)
         report = self.inspect(runner)
         self.assertTrue(report["runtime_bookends_match"])
-        row = report["observations"][1]
+        row = report["observations"][2]
         self.assertEqual(row["status"], "receipt_runtime_unverified")
         self.assertNotIn("runtime_alias", row)
         self.assertNotIn("foreign-runtime", json.dumps(report))

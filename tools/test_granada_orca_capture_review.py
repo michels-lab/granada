@@ -27,6 +27,15 @@ def fixture():
                    started_at=stamp, finished_at=stamp,
                    shape=obj(_meta=obj(runtimeId=alias(runtime))),
                    runtime_alias=runtime, inventory_flags=[])
+        if name == "host_list":
+            local = "e"*24
+            row.pop("runtime_alias")
+            row["receipt_kind"] = "local_pairing_store"
+            row["host_catalog"] = {"count": 1, "local_count": 1,
+                                   "live_readiness_verified": False}
+            row["shape"] = obj(id=alias(local), _meta=obj(runtimeId=alias(local)),
+                result=obj(hosts=arr([obj(kind={"type": "string", "enum": "local"},
+                                         id=alias(local))])))
         if name == "run_list":
             row["shape"]["fields"]["result"] = obj(runs=arr([obj(id=alias(i)) for i in run_ids]))
         if name == "worker_list":
@@ -101,6 +110,16 @@ class CaptureReviewTests(unittest.TestCase):
             row = next(r for r in report["observations"] if r["command"] == "task_list")
             row["task_run_coverage"] = coverage
             self.check_hold(report, finding)
+
+    def test_local_pairing_catalog_cannot_certify_readiness(self):
+        report = fixture()
+        row = next(r for r in report["observations"] if r["command"] == "host_list")
+        row["host_catalog"]["live_readiness_verified"] = True
+        self.check_hold(report, "local_host_catalog_unverified")
+        report = fixture()
+        row = next(r for r in report["observations"] if r["command"] == "host_list")
+        row["shape"]["fields"]["id"]["alias"] = "f"*24
+        self.check_hold(report, "local_host_catalog_unverified")
 
     def test_mixed_runtime_alias_and_shape_are_rejected(self):
         report = fixture()

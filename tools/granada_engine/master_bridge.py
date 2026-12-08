@@ -337,9 +337,9 @@ class MasterCheckout:
         Does not grant production authorization; a later remote change still
         requires runtime fencing. Used by the development scheduler contract.
         """
-        from .lab_preflight import authority_snapshot
+        from .lab_preflight import _authority_snapshot_locked
         from .authority_review import review
-        snapshot = authority_snapshot(self)
+        snapshot = _authority_snapshot_locked(self)
         result = review(claim, snapshot)
         if result["status"] != "structural_match":
             raise BridgeError("published claim no longer matches authority")
@@ -351,10 +351,10 @@ class MasterCheckout:
     @serialized
     def verify_handoff(self, row):
         """Read published handoff proof; never write or release a master claim."""
-        from .lab_preflight import authority_snapshot, PreflightError
+        from .lab_preflight import _authority_snapshot_locked, PreflightError
         from .cluster_review import handoff_proof
         try:
-            snapshot = authority_snapshot(self)
+            snapshot = _authority_snapshot_locked(self)
         except PreflightError as exc:
             raise BridgeError("master handoff observation blocked") from exc
         claim_commit = row.get("claim_commit")

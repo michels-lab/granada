@@ -46,12 +46,12 @@ ENUMS = frozenset(("running", "waiting", "idle", "ready", "pending", "completed"
                    "working", "done", "succeeded", "alive", "dead", "enabled", "disabled",
                    "local", "remote", "none", "success", "error", "not_running",
                    "stale_bootstrap", "graph_not_ready", "starting", "bound", "flag", "all",
-                   "environment", "live", "transferred", "owned", "user_owned", "external", "reclaimable", "retained", "release_pending",
+                   "environment", "ssh", "live", "transferred", "owned", "user_owned", "external", "reclaimable", "retained", "release_pending",
                    "release_unknown", "released"))
 KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,45}$")
 KNOWN = frozenset(("ok", "result", "data", "status", "state", "scope", "coverage",
     "complete", "runtime", "runtimeId", "runtime_id", "host", "hostId",
-    "environment", "environmentId", "items", "tasks", "task", "dispatches",
+    "environment", "environmentId", "hosts", "items", "tasks", "task", "dispatches",
     "dispatch", "workers", "worker", "worktrees", "worktree", "sessions",
     "session", "agents", "agent", "processes", "terminals", "id", "taskId",
     "dispatchId", "worktreeId", "stopReason", "liveness", "outcome",
@@ -129,6 +129,28 @@ def receipt_runtime(payload):
             or not isinstance(ident, str) or not ident):
         return None
     return ident
+
+
+def local_host_catalog(payload):
+    """Pinned host list uses localSuccess, not a runtime RPC envelope."""
+    if receipt_runtime(payload) != "local" or payload.get("id") != "local":
+        return None
+    result = payload.get("result")
+    rows = result.get("hosts") if isinstance(result, dict) else None
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 20:
+        return None
+    ids = []
+    for row in rows:
+        if not isinstance(row, dict):
+            return None
+        kind, ident = row.get("kind"), row.get("id")
+        if (kind not in ("local", "ssh", "environment") or not isinstance(ident, str)
+                or not ident or (kind == "local" and ident != "local")):
+            return None
+        ids.append((kind, ident))
+    if ids.count(("local", "local")) != 1 or len(set(ids)) != len(rows):
+        return None
+    return {"count": len(rows), "local_count": 1, "live_readiness_verified": False}
 
 
 def runtime_identity(payload):
@@ -383,6 +405,14 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None):
                                 row["status"] = "runtime_changed_during_capture"
                             else:
                                 runtime_stable = True
+                        elif label == "host_list":
+                            catalog = local_host_catalog(payload)
+                            if catalog is None:
+                                row["status"] = "receipt_runtime_unverified"
+                            else:
+                                row["receipt_kind"] = "local_pairing_store"
+                                row["host_catalog"] = catalog
+                                row["inventory_flags"] = []
                         elif not opening_identity or receipt_runtime(payload) != opening_identity[0]:
                             row["status"] = "receipt_runtime_unverified"
                         else:
@@ -393,7 +423,8 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None):
                                 row["worker_liveness"] = worker_summary(payload)
                             elif label.startswith("worker_show_"):
                                 row["worker_liveness"] = worker_summary(payload, dispatch=args[3])
-            if row.get("status") == "json_observed" and opening_identity:
+            if (row.get("status") == "json_observed" and opening_identity
+                    and label != "host_list"):
                 row["runtime_alias"] = identity_alias(opening_identity[0], salt)
         except subprocess.TimeoutExpired:
             row["status"] = "timeout"

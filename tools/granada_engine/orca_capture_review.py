@@ -68,6 +68,33 @@ def _run_aliases(row, *, scoped=False):
     return aliases if len(set(aliases)) == len(aliases) else None
 
 
+def _local_catalog_valid(row):
+    root = row.get("shape")
+    meta = _field(_field(root, "_meta"), "runtimeId")
+    ident = _field(root, "id")
+    a = meta.get("alias") if isinstance(meta, dict) else None
+    b = ident.get("alias") if isinstance(ident, dict) else None
+    hosts = _array(_field(_field(root, "result"), "hosts"), 20)
+    summary = row.get("host_catalog")
+    if (row.get("receipt_kind") != "local_pairing_store"
+            or "runtime_alias" in row or not _alias(a) or a != b
+            or hosts is None or not isinstance(summary, dict)
+            or type(summary.get("count")) is not int or summary["count"] != len(hosts)
+            or type(summary.get("local_count")) is not int or summary["local_count"] != 1
+            or summary.get("live_readiness_verified") is not False):
+        return False
+    ids = []
+    for host in hosts:
+        kind = _field(host, "kind")
+        ident = _field(host, "id")
+        k = kind.get("enum") if isinstance(kind, dict) else None
+        h = ident.get("alias") if isinstance(ident, dict) else None
+        if k not in ("local", "ssh", "environment") or not _alias(h):
+            return False
+        ids.append((k, h))
+    return len(set(ids)) == len(ids) and ids.count(("local", a)) == 1
+
+
 def _worker_count(row):
     node = _field(_field(row.get("shape"), "result"), "workers")
     if not isinstance(node, dict) or node.get("type") != "array":
@@ -130,17 +157,19 @@ def review(report):
             previous = end
 
         name = row.get("command")
-        alias = row.get("runtime_alias")
-        if name == "status" and _alias(alias):
-            runtime_alias = alias
-        if not _alias(alias) or alias != runtime_alias:
-            flag("receipt_runtime_unverified")
-        # Tie each non-synthetic row to the sanitized receipt itself, not
-        # merely to an asserted report-wide bookend or a copied alias.
-        if name != "task_list":
-            meta = _field(_field(row.get("shape"), "_meta"), "runtimeId")
-            if not isinstance(meta, dict) or meta.get("alias") != alias:
-                flag("receipt_runtime_shape_mismatch")
+        if name == "host_list":
+            if not _local_catalog_valid(row):
+                flag("local_host_catalog_unverified")
+        else:
+            alias = row.get("runtime_alias")
+            if name == "status" and _alias(alias):
+                runtime_alias = alias
+            if not _alias(alias) or alias != runtime_alias:
+                flag("receipt_runtime_unverified")
+            if name != "task_list":
+                meta = _field(_field(row.get("shape"), "_meta"), "runtimeId")
+                if not isinstance(meta, dict) or meta.get("alias") != alias:
+                    flag("receipt_runtime_shape_mismatch")
         if name == "run_list":
             run_aliases = _run_aliases(row)
             if run_aliases is None:

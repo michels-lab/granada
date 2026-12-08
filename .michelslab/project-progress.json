@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Real lab read-only capture: Orca 1.4.286 stable, eight Runs, one live worker, five exits reported but unauthorized, unscoped task-list failed. Explicit bounded Run census and independent coverage review committed; candidate CI and new lab capture pending. Production held.",
+  "current_phase": "Receipt integrity, explicit Run/worker census, source-pinned local host catalog, serialized authority, atomic export and independent review implemented; prior d1b0909 315 tests ×4 passed. Intermediate Windows CI 5601f91 detected nested lock; correction pending CI. Physical capture and authenticated dispatch pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "a5597da7073d2a2a25f63db0b73930bf1b8fa68d",
+  "source_sha": "d1b0909e7279b1b19cfa8837323fb27852ace6e0",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,7 +25,7 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48160262803",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48166043348",
     "successful_jobs": 4,
     "total_jobs": 4
   },
@@ -70,7 +70,7 @@
       "id": 7,
       "name": "Live Orca worker dispatch, isolated edits and verified tests",
       "verified": false,
-      "evidence": "Real lab read-only capture: Orca 1.4.286 stable, eight Runs, one live worker, five exits reported but unauthorized, unscoped task-list failed. Explicit bounded Run census and independent coverage review committed; candidate CI and new lab capture pending. Production held."
+      "evidence": "Actual lab capture: 8 Runs, 6 workers; task-list unscoped failed. Source-pinned localSuccess host catalog handled separately; real recapture with master pending."
     },
     {
       "id": 8,
@@ -109,7 +109,7 @@
     "compile_command": "python -B -m compileall -q tools",
     "compile_result": "success in 4/4 matrix jobs",
     "kind": "offline real disposable Git repositories/worktrees and local fixture subprocesses plus deterministic tests; no actual Orca/provider/lab",
-    "total": 308
+    "total": 315
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
