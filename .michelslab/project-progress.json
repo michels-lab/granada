@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Prior exact 86dc056 CI 4/4 PASS (371 tests observed). Added pinned native Orca request-show full-envelope correlation, matching UUID/Run/Task/Dispatch, fleet and runtime bookends, persistent bounded watch with restart and identity quarantine. Combined CI pending; live integration and release held. Third block: native task exact specification + historical/current reviewed package claim, stable master bookends. Structural only; combined candidate CI pending. Fourth block: pending acceptance checkpoint, monotonic watcher completion, and no-clobber private native task spec preparation. Fifth block: explicit isolated local worktree preparation with fresh source/master proofs, no reuse/cleanup fallback, real disposable Git tests. Combined candidate CI pending.",
+  "current_phase": "Previous exact d0c7443 CI 4/4 PASS (400 tests observed in Linux 3.12). Four linked blocks: persistent exit-review fence, prepared worktree/spec verification, authority-bound native request watch, sanitized operator dashboard projection. New exact candidate CI pending; live lab/provider/production acceptance held.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "afa28b33d7796fe410be6eee2ee90011cd0f4ea4",
+  "source_sha": "d0c744357253590c7f511ba7b3cb116c819a7e2c",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,7 +25,7 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48173238562",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48179017323",
     "successful_jobs": 4,
     "total_jobs": 4
   },
@@ -105,11 +105,11 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "previous exact 86dc056 4/4 matrix passed; new candidate pending",
+    "result": "previous exact d0c7443 4/4 matrix PASS; 400 tests observed in Ubuntu Python 3.12; new candidate pending",
     "compile_command": "python -B -m compileall -q tools",
     "compile_result": "success in 4/4 matrix jobs",
     "kind": "offline real disposable Git repositories/worktrees and local fixture subprocesses plus deterministic tests; no actual Orca/provider/lab",
-    "total": 371
+    "total": 400
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
@@ -243,20 +243,23 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "bdb02ab33ce6cd382b9e419d39dcc0703151c77a",
+    "code_sha": "ddefaad00cceafd6ba745968244fdda25e93e103",
+    "previous_verified_sha": "d0c744357253590c7f511ba7b3cb116c819a7e2c",
     "commits": [
-      "37803c9ed4cc374965ccf64402e4512ddaf767bc",
-      "d57fe0c2db9b1a08b65e281fa78d8b4d2f163787",
-      "63363395fabadb840e2f0257f73d85f20325563f",
-      "bdb02ab33ce6cd382b9e419d39dcc0703151c77a"
+      "86e67b3a32a7dc96a0c0544a1be7a7fc9d2f84aa",
+      "aedaa822f8529745d46fa7818a422ba990bc2e01",
+      "3e8c60ffcd3781fc25c95cb37b46fbec99face6e",
+      "26a6004cbcf487e60f44d3573ba1d49a90b73cdd",
+      "8ab161125099843f21994917116e8619b2706d5a",
+      "ddefaad00cceafd6ba745968244fdda25e93e103"
     ],
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Previous exact 86dc056 4/4 CI passed. Five implementation blocks; latest exact candidate CI pending. No actual lab/provider acceptance."
+    "qualification": "Previous exact d0c7443 CI 4/4 PASS (400 tests observed in Linux 3.12). Four linked blocks: persistent exit-review fence, prepared worktree/spec verification, authority-bound native request watch, sanitized operator dashboard projection. New exact candidate CI pending; live lab/provider/production acceptance held."
   },
   "master_sync": {
     "status": "MASTER_SYNC_BLOCKED",
-    "reason": "Main progress PR #123 awaits refreshed base and governance checks; no overwrite of concurrent work."
+    "reason": "New candidate progress requires independent master PR and verified main merge; preserve concurrent progress."
   }
 }
