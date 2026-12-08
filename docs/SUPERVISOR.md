@@ -106,3 +106,15 @@ This is static upstream-source verification, not a capture from the installed
 lab runtime. A Run task list can be caller-bound; worker-list pagination and
 partial host errors require explicit reconciliation. The collector retains
 scope_complete=false and dispatch_allowed=false unconditionally.
+
+### Real lab capture follow-up (2026-12-08)
+
+The owner-provided diagnostic observed a ready Orca 1.4.286 runtime with stable
+bookends, a live worker, and a failed task-list command. No raw capture is
+committed. The pinned upstream [task-list handler](https://github.com/stablyai/orca/blob/761f5274edab678710c2a97e797de6f827b9e301/src/cli/orchestration/tasks/task-handlers.ts)
+resolves a coordinator when no Run is given. The collector now derives up to
+eight explicit Run selectors from the local runtime's first observed Run page;
+never issues a caller-bound task-list, checks each receipt's Run and runtime
+identity and count, and flags missing, partial, failed or over-budget coverage.
+No automatic worker termination, no dispatch or claim changes. The root cause
+of the original CLI exit remains provisional until a new lab capture confirms it.

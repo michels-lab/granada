@@ -32,7 +32,7 @@ class ObserveTests(unittest.TestCase):
                                  id="secret-id", message="secret-prompt")
         runner = Mock(return_value=output(payload))
         result = self.inspect(runner, dispatch_ids=["dispatch_abc"])
-        self.assertEqual(runner.call_count, 12)
+        self.assertEqual(runner.call_count, 11)  # No verified Run; no unscoped task-list.
         self.assertTrue(result["runtime_bookends_match"])
         self.assertTrue(result["source_contract"]["observed_version_matches"])
         self.assertEqual(runner.call_args_list[0].args[0], ["orca","status","--json"])
@@ -99,7 +99,7 @@ class ObserveTests(unittest.TestCase):
     def test_runtime_change_between_bookends(self):
         first = ready_status()
         changed = ready_status(runtime="new-runtime")
-        runner = Mock(side_effect=[output(first)] + [output(first)]*9 + [output(changed)])
+        runner = Mock(side_effect=[output(first)] + [output(first)]*8 + [output(changed)])
         report = self.inspect(runner)
         self.assertEqual(report["observations"][-1]["status"], "runtime_changed_during_capture")
         self.assertFalse(report["runtime_bookends_match"])
@@ -178,3 +178,76 @@ class ObserveTests(unittest.TestCase):
         report = self.inspect(runner)
         self.assertEqual(report["observations"][0]["status"], "timeout")
         self.assertFalse(report["scope_complete"])
+
+class ScopedTaskTests(unittest.TestCase):
+    def run_payload(self, ids, cursor=None, runtime="private-runtime"):
+        return {"ok": True, "_meta": {"runtimeId": runtime},
+                "result": {"runs": [{"id": ident} for ident in ids], "nextCursor": cursor}}
+
+    def task_payload(self, ident, runtime="private-runtime"):
+        return {"ok": True, "_meta": {"runtimeId": runtime},
+                "result": {"runId": ident, "count": 1,
+                           "tasks": [{"id": "private-task", "spec": "private-prompt", "status": "completed"}]}}
+
+    def scoped(self, runner, payload):
+        with patch.object(orca_observe, "resolve_command", side_effect=lambda a: a):
+            return orca_observe.observe_scoped_tasks(runner, payload, "private-runtime", b"x"*32)
+
+    def test_all_calls_explicitly_run_scoped_and_redacted(self):
+        runner = Mock(side_effect=[output(self.task_payload("run_one")), output(self.task_payload("run_two"))])
+        row = self.scoped(runner, self.run_payload(["run_one", "run_two"]))
+        self.assertEqual(row["status"], "json_observed")
+        self.assertEqual(row["task_run_coverage"]["observed"], 2)
+        self.assertEqual([c.args[0] for c in runner.call_args_list],
+            [["orca", "orchestration", "task-list", "--run", ident, "--full", "--brief", "--json"]
+             for ident in ("run_one", "run_two")])
+        for secret in ("private-task", "private-prompt", "run_one", "run_two"):
+            self.assertNotIn(secret, json.dumps(row))
+
+    def test_no_unscoped_call_when_run_census_is_missing_or_invalid(self):
+        for payload in (None, self.run_payload(["--bad"]), self.run_payload(["run_1", "run_1"]),
+                        self.run_payload(["run_1"], runtime="other")):
+            runner = Mock()
+            row = self.scoped(runner, payload)
+            self.assertNotEqual(row["status"], "json_observed")
+            runner.assert_not_called()
+
+    def test_partial_and_budget_exhaustion_are_not_success(self):
+        ids = ["run_"+str(i) for i in range(12)]
+        runner = Mock(side_effect=[output(self.task_payload(i)) for i in ids[:8]])
+        row = self.scoped(runner, self.run_payload(ids, cursor="private-cursor"))
+        self.assertEqual(runner.call_count, 8)
+        self.assertIn("task_run_budget_exceeded", row["inventory_flags"])
+        self.assertIn("task_run_page_partial_or_unknown", row["inventory_flags"])
+        self.assertNotEqual(row["status"], "json_observed")
+
+    def test_mismatch_count_and_failed_command_never_certify_scope(self):
+        bad_count = self.task_payload("run_3")
+        bad_count["result"]["count"] = 2
+        runner = Mock(side_effect=[output(self.task_payload("other")),
+            subprocess.CompletedProcess([], 1, "", "private-error"), output(bad_count)])
+        row = self.scoped(runner, self.run_payload(["run_1", "run_2", "run_3"]))
+        self.assertEqual(row["task_run_coverage"]["observed"], 0)
+        self.assertEqual(set(row["inventory_flags"]), {"task_run_receipt_identity_unverified",
+            "task_run_command_failed", "task_run_inventory_unverified"})
+        self.assertNotIn("private-error", json.dumps(row))
+
+    def test_integrated_capture_uses_observed_run_and_keeps_hold(self):
+        first = ready_status()
+        calls = []
+        def invoke(args, **kwargs):
+            calls.append(args)
+            if args[1:3] == ["orchestration", "run-list"]:
+                return output(self.run_payload(["run_one"]))
+            if args[1:3] == ["orchestration", "task-list"]:
+                return output(self.task_payload("run_one"))
+            return output(first)
+        with patch.object(orca_observe, "resolve_command", side_effect=lambda a: a):
+            report = orca_observe.inspect(hostname="DESKTOP-I00527M", runner=invoke)
+        row = next(r for r in report["observations"] if r["command"] == "task_list")
+        self.assertEqual(row["task_run_coverage"]["observed"], 1)
+        self.assertTrue(report["runtime_bookends_match"])
+        self.assertFalse(report["dispatch_allowed"])
+        self.assertFalse(report["scope_complete"])
+        self.assertEqual([a for a in calls if a[1:3] == ["orchestration", "task-list"]],
+                         [["orca", "orchestration", "task-list", "--run", "run_one", "--full", "--brief", "--json"]])

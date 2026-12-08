@@ -26,12 +26,14 @@ COMMANDS = (
     ("worktree_ps", ("worktree", "ps", "--json")),
     ("run_list", ("orchestration", "run-list", "--full", "--limit", "100", "--json")),
     ("worker_list", ("orchestration", "worker-list", "--full", "--limit", "100", "--json")),
-    ("task_list", ("orchestration", "task-list", "--full", "--json")),
+    ("task_list", ()),  # Expanded into explicitly scoped read-only calls below.
     ("automation_list", ("automations", "list", "--json")),
 )
 DISPATCH_ID = re.compile(r"^[A-Za-z0-9_-]{1,120}$")
 MAX_BYTES = 2_000_000
 MAX_SHAPE_NODES = 3000
+MAX_TASK_RUNS = 8
+RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$")
 # Source-pinned contract, not proof of the installed version.
 SOURCE_VERSION = "1.4.286"
 SOURCE_COMMIT = "761f5274edab678710c2a97e797de6f827b9e301"
@@ -238,6 +240,73 @@ def inventory_flags(label, payload):
     return []
 
 
+def task_run_scope(payload, runtime_id):
+    """Use only unique, safe Run IDs from the observed local runtime."""
+    result = payload.get("result") if isinstance(payload, dict) else None
+    meta = payload.get("_meta") if isinstance(payload, dict) else None
+    if (not isinstance(result, dict) or not isinstance(meta, dict)
+            or not runtime_id or meta.get("runtimeId") != runtime_id
+            or payload.get("ok") is not True or not isinstance(result.get("runs"), list)):
+        return [], ["task_run_inventory_unverified"]
+    rows = result["runs"]
+    ids = [row.get("id") if isinstance(row, dict) else None for row in rows]
+    if any(not isinstance(ident, str) or not RUN_ID.fullmatch(ident) for ident in ids):
+        return [], ["task_run_identity_invalid"]
+    if len(set(ids)) != len(ids):
+        return [], ["task_run_identity_duplicate"]
+    flags = []
+    if "nextCursor" not in result or result["nextCursor"] is not None:
+        flags.append("task_run_page_partial_or_unknown")
+    if len(ids) > MAX_TASK_RUNS:
+        flags.append("task_run_budget_exceeded")
+    return ids[:MAX_TASK_RUNS], flags
+
+
+def observe_scoped_tasks(runner, run_payload, runtime_id, salt):
+    """Never use caller-bound task-list; preserve bounded per-Run evidence."""
+    ids, flags = task_run_scope(run_payload, runtime_id)
+    responses = []
+    successful = 0
+    for ident in ids:
+        try:
+            proc = runner(resolve_command(["orca", "orchestration", "task-list",
+                                           "--run", ident, "--full", "--brief", "--json"]),
+                          capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          timeout=20, stdin=subprocess.DEVNULL)
+            if proc.returncode != 0:
+                flags.append("task_run_command_failed")
+                continue
+            if len((proc.stdout or "").encode("utf-8")) > MAX_BYTES:
+                flags.append("task_run_output_too_large")
+                continue
+            payload = json.loads(proc.stdout)
+            result = payload.get("result") if isinstance(payload, dict) else None
+            meta = payload.get("_meta") if isinstance(payload, dict) else None
+            if (not isinstance(result, dict) or not isinstance(meta, dict)
+                    or payload.get("ok") is not True
+                    or meta.get("runtimeId") != runtime_id or result.get("runId") != ident):
+                flags.append("task_run_receipt_identity_unverified")
+                continue
+            tasks = result.get("tasks")
+            if (not isinstance(tasks, list) or type(result.get("count")) is not int
+                    or result["count"] != len(tasks)):
+                flags.append("task_run_inventory_unverified")
+                continue
+            successful += 1
+            responses.append({"runId": ident, "tasks": tasks})
+        except subprocess.TimeoutExpired:
+            flags.append("task_run_timeout")
+        except (OSError, ValueError, TypeError):
+            flags.append("task_run_unavailable_or_invalid_json")
+    flags = list(dict.fromkeys(flags))
+    return {"status": "json_observed" if successful == len(ids) and not flags else "task_scope_requires_review",
+            "returncode": 0 if successful == len(ids) and not flags else 1,
+            "shape": shape({"runs": responses}, salt=salt),
+            "inventory_flags": flags,
+            "task_run_coverage": {"requested": len(ids), "observed": successful,
+                                  "limit": MAX_TASK_RUNS}}
+
+
 def inspect(*, dispatch_ids=(), runner=None, hostname=None):
     host = (hostname or socket.gethostname()).casefold()
     if host != LAB:
@@ -259,8 +328,15 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None):
     salt = secrets.token_bytes(32)
     opening_identity = None
     runtime_stable = False
+    run_payload = None
     for label, args in commands:
         row = {"command": label, "started_at": iso()}
+        if label == "task_list":
+            row.update(observe_scoped_tasks(runner, run_payload,
+                        opening_identity[0] if opening_identity else None, salt))
+            row["finished_at"] = iso()
+            observations.append(row)
+            continue
         try:
             proc = runner(resolve_command(["orca", *args]), capture_output=True,
                           text=True, encoding="utf-8", errors="replace", timeout=20,
@@ -291,6 +367,8 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None):
                                 runtime_stable = True
                         else:
                             row["inventory_flags"] = inventory_flags(label, payload)
+                            if label == "run_list":
+                                run_payload = payload
                             if label == "worker_list":
                                 row["worker_liveness"] = worker_summary(payload)
                             elif label.startswith("worker_show_"):
