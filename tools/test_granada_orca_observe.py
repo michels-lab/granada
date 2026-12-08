@@ -46,6 +46,21 @@ class ObserveTests(unittest.TestCase):
         self.assertFalse(result["scope_complete"])
         self.assertFalse(result["dispatch_allowed"])
 
+    def test_private_capture_identity_requires_stable_pinned_bookends(self):
+        for version,expected in (("1.4.286",("private-runtime","1.4.286",42)),
+                                 ("1.4.285",None)):
+            payload=ready_status(version=version)
+            report,identity=self.inspect(Mock(return_value=output(payload)),_private=True)
+            self.assertEqual(identity,expected)
+            self.assertNotIn("private-runtime",json.dumps(report))
+            self.assertFalse(report["dispatch_allowed"])
+        first=ready_status()
+        closing=ready_status(runtime="other-runtime")
+        runner=Mock(side_effect=[output(first)]*9+[output(closing)])
+        report,identity=self.inspect(runner,_private=True)
+        self.assertIsNone(identity)
+        self.assertFalse(report["runtime_bookends_match"])
+
     def test_nonzero_or_reported_error_stops_after_status(self):
         for code, output in ((1, "{}"), (0, '{"ok":false}'), (0, "not json")):
             runner = Mock(return_value=subprocess.CompletedProcess([], code, output, ""))
