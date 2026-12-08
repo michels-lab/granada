@@ -27,7 +27,7 @@ from . import queue as queue_module
 from . import resources
 from . import supervisor
 from . import supervisor_cycle
-from . import candidate_review
+from . import candidate_review, campaign_preflight
 from . import cluster_review, coordination_status
 from .cluster import ClusterError
 from . import orca_observe, orca_worker_receipt
@@ -764,6 +764,19 @@ def cmd_candidate_review(args) -> int:
     return 0
 
 
+def cmd_campaign_preflight(args) -> int:
+    try:
+        entries = campaign_preflight.read_manifest(args.manifest)
+        authority = master_bridge.MasterCheckout(args.master_checkout)
+        report = campaign_preflight.plan(authority, entries)
+        if args.output:
+            lab_preflight.save_capture(args.output, report)
+    except (OSError, ValueError, TypeError, RecursionError, master_bridge.BridgeError):
+        raise CliError("campaign preflight rejected; no dispatch or claim mutation") from None
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    return 2
+
+
 def cmd_supervisor_rehearsal(args) -> int:
     print(json.dumps(supervisor_cycle.rehearsal(), indent=2, ensure_ascii=False))
     return 0
@@ -871,6 +884,13 @@ def build_parser() -> argparse.ArgumentParser:
     candidate.add_argument("--syntax", choices=["commonjs", "module"], default="commonjs")
     candidate.add_argument("--output", help="create a new evidence JSON file")
     candidate.set_defaults(func=cmd_candidate_review)
+
+    campaign = sub.add_parser("campaign-preflight", parents=[common],
+                              help="review bounded packages against current master and source; no dispatch")
+    campaign.add_argument("--master-checkout", required=True)
+    campaign.add_argument("--manifest", required=True)
+    campaign.add_argument("--output", help="create a new private evidence JSON file")
+    campaign.set_defaults(func=cmd_campaign_preflight)
 
     rehearsal = sub.add_parser("supervisor-rehearsal", parents=[common],
                                help="temporary synthetic lifecycle rehearsal; no dispatch")

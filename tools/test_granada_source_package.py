@@ -59,6 +59,12 @@ class PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(review.CandidateError, "outside_contract"):
             self.check(self.candidate(extra="base.txt"))
 
+    def test_case_collision_with_existing_base(self):
+        contract = scope.PackageContract("photo", REPO, self.base,
+            (scope.Change("HELPER.py", "add", "python"),), "case mismatch")
+        with self.assertRaisesRegex(review.CandidateError, "case_collision"):
+            review.verify_package_base(self.root, contract)
+
     def test_wrong_reviewed_blob_fails(self):
         wrong = scope.PackageContract("photo", REPO, self.base,
             (scope.Change("helper.py", "modify", "python", "a"*40), *self.changes[1:]), "scope")
@@ -91,6 +97,12 @@ class PackageScopeTests(unittest.TestCase):
             scope.PackageContract("task", REPO, "a"*40,
                 (scope.Change("file.js", "add", "module"),
                  scope.Change("FILE.js", "add", "module")), "brief")
+
+    def test_directory_case_collision_rejected(self):
+        with self.assertRaises(ValueError):
+            scope.PackageContract("task", REPO, "a"*40,
+                (scope.Change("Src/one.js", "add", "module"),
+                 scope.Change("src/two.py", "add", "python")), "brief")
 
     def test_digest_binds_scope_and_brief_order_independently(self):
         changes = (scope.Change("a.js", "add", "commonjs"), scope.Change("b.py", "add", "python"))

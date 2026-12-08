@@ -1,0 +1,121 @@
+"""Campaign intake with fixture authority and actual local Git base objects."""
+import copy
+import io
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from granada_engine import campaign_preflight as campaign, cli, source_contract as scope
+from test_granada_source_package import PackageTests
+from test_granada_lab_preflight import docs
+from granada_engine import master_bridge as bridge
+
+REPO = "michels-lab/FoamLens"
+OTHER = "michels-lab/IG-Cleaner-Pro"
+SHA = "a"*40
+
+
+def contract(task, repo=REPO):
+    return scope.PackageContract(task, repo, SHA,
+           (scope.Change("source.py", "add", "python"),), "private-brief")
+
+
+def snapshot():
+    d = docs()
+    d[bridge.QUEUE]["items"] = [
+        {"id": task, "repository": repo, "priority": p, "execution": "ready",
+         "claim_status": "unclaimed", "capability": "implementation"}
+        for task, repo, p in (("one", REPO, "P0"), ("two", REPO, "P1"), ("other", OTHER, "P2"))]
+    d[bridge.APPS]["projects"].append({"repository": OTHER, "role": "application"})
+    return {"sha": SHA, "queue": d[bridge.QUEUE], "claims": d[bridge.CLAIMS],
+            "registry": d[bridge.APPS], "handoffs": d[bridge.HANDOFFS]}
+
+
+def proof(path, c):
+    return {"base_sha": c.base_sha, "contract_sha256": c.digest, "file_count": len(c.changes)}
+
+
+class CampaignTests(unittest.TestCase):
+    def test_priorities_same_repo_serial_and_no_private_brief(self):
+        s = snapshot()
+        with patch.object(campaign.lab_preflight, "authority_snapshot", return_value=s):
+            out = campaign.plan(Mock(), [("private-path", contract("other", OTHER)),
+                 ("private-path", contract("two")), ("private-path", contract("one"))],
+                 source_check=proof)
+        self.assertEqual([r["task_id"] for r in out["tasks"]], ["one", "two", "other"])
+        self.assertEqual([r["status"] for r in out["tasks"]], ["source_reviewed", "deferred", "source_reviewed"])
+        self.assertEqual(out["reviewed_count"], 2)
+        self.assertNotIn("private-", json.dumps(out))
+        self.assertFalse(out["dispatch_allowed"])
+
+    def test_source_failure_does_not_starve_other_repo(self):
+        def source(path, c):
+            if c.task_id == "one":
+                raise OSError("secret-path")
+            return proof(path, c)
+        with patch.object(campaign.lab_preflight, "authority_snapshot", return_value=snapshot()):
+            out = campaign.plan(Mock(), [("a", contract("one")), ("b", contract("other", OTHER))],
+                                source_check=source)
+        self.assertEqual([r["status"] for r in out["tasks"]], ["blocked", "source_reviewed"])
+        self.assertNotIn("secret-path", json.dumps(out))
+
+    def test_master_movement_invalidates_all(self):
+        s = snapshot()
+        moved = {**s, "sha": "b"*40}
+        with patch.object(campaign.lab_preflight, "authority_snapshot", side_effect=[s, moved]):
+            out = campaign.plan(Mock(), [("a", contract("one"))], source_check=proof)
+        self.assertFalse(out["master_bookends_match"])
+        self.assertEqual(out["reviewed_count"], 0)
+
+    def test_claimed_scope_or_handoff_is_not_reviewed(self):
+        s = snapshot()
+        s["claims"]["claims"]["two"] = {"task_id":"two","repository":REPO,"owner":"external"}
+        s["handoffs"]["latest"]["other"] = {"evidence_status":"verified"}
+        source = Mock(side_effect=AssertionError("must not inspect"))
+        with patch.object(campaign.lab_preflight, "authority_snapshot", return_value=s):
+            out = campaign.plan(Mock(), [("a", contract("one")), ("b", contract("other", OTHER))],
+                                source_check=source)
+        self.assertEqual(out["reviewed_count"], 0)
+        source.assert_not_called()
+
+    def test_wrong_task_repo_or_source_proof(self):
+        with patch.object(campaign.lab_preflight, "authority_snapshot", return_value=snapshot()):
+            out = campaign.plan(Mock(), [("a", contract("one", OTHER)),
+                ("b", contract("other", OTHER))], source_check=lambda p,c:{})
+        self.assertEqual(out["reviewed_count"], 0)
+
+    def test_manifest_and_cli_hold(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "manifest.json"
+            row = {"checkout": temp, "contract":{"schema":2,"task_id":"one","repository":REPO,
+                 "base_sha":SHA,"brief":"private-brief","changes":[{"path":"source.py",
+                 "action":"add","syntax":"python","previous_blob":None}]}}
+            path.write_text(json.dumps({"schema":1,"entries":[row]}), encoding="utf-8")
+            self.assertEqual(campaign.read_manifest(path)[0][1].task_id, "one")
+            with patch.object(campaign.bridge, "MasterCheckout"), \
+                 patch.object(campaign, "plan", return_value={"dispatch_allowed":False}), \
+                 redirect_stdout(io.StringIO()) as out:
+                code = cli.main(["campaign-preflight","--master-checkout","unused","--manifest",str(path)])
+            self.assertEqual(code, 2)
+            self.assertFalse(json.loads(out.getvalue())["dispatch_allowed"])
+            path.write_text(json.dumps({"schema":1,"entries":[row,row]}), encoding="utf-8")
+            with self.assertRaises(campaign.CampaignError):
+                campaign.read_manifest(path)
+
+
+class SourceTests(unittest.TestCase):
+    def test_real_local_base_with_remote_bookends(self):
+        app = PackageTests(methodName="test_three_files_and_dirty_worktree_preserved")
+        self.addCleanup(app.doCleanups)
+        app.setUp()
+        before = app.app.git("status", "--porcelain")
+        with patch.object(campaign, "_remote", side_effect=[app.base,app.base]):
+            out = campaign.check_source(app.root,app.contract)
+        self.assertEqual(out["contract_sha256"],app.contract.digest)
+        self.assertEqual(app.app.git("status","--porcelain"),before)
+        with patch.object(campaign, "_remote", side_effect=[app.base,"b"*40]):
+            with self.assertRaisesRegex(campaign.CampaignError,"changed_during_review"):
+                campaign.check_source(app.root,app.contract)

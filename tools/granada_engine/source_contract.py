@@ -71,6 +71,18 @@ class PackageContract:
         paths = [c.path.casefold() for c in self.changes]
         if len(set(paths)) != len(paths):
             raise ValueError("duplicate or case-colliding target")
+        # Different files must not introduce two case spellings of a shared
+        # directory (or a file/directory prefix conflict).
+        for i, left in enumerate(self.changes):
+            for right in self.changes[i+1:]:
+                a, b = left.path.split("/"), right.path.split("/")
+                for x, y in zip(a, b):
+                    if x.casefold() != y.casefold():
+                        break
+                    if x != y:
+                        raise ValueError("case-colliding target directory")
+                else:
+                    raise ValueError("file/directory target collision")
         # Deterministic canonical order independent of input ordering.
         object.__setattr__(self, "changes", tuple(sorted(self.changes, key=lambda c: c.path)))
 

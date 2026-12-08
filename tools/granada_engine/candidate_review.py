@@ -221,7 +221,36 @@ def _check_source(raw, text, syntax):
         raise CandidateError("unknown_source_syntax")
 
 
+def verify_package_base(root, contract):
+    """Verify exact reviewed blobs and Windows-portable target spelling."""
+    if not isinstance(contract, source_contract.PackageContract):
+        raise CandidateError("package_contract_required")
+    raw = _git(root, "ls-tree", "-r", "-z", "--name-only", contract.base_sha)
+    try:
+        existing = [p.decode("utf-8", "strict") for p in raw.split(b"\x00") if p]
+    except UnicodeError as exc:
+        raise CandidateError("base_paths_encoding_invalid") from exc
+    for change in contract.changes:
+        parts = change.path.split("/")
+        for path in existing:
+            other = path.split("/")
+            for a, b in zip(parts, other):
+                if a.casefold() != b.casefold():
+                    break
+                if a != b:
+                    raise CandidateError("base_path_case_collision")
+            else:
+                if path != change.path:
+                    # Exact shared prefix through the shorter path: a file
+                    # cannot also be a directory.
+                    raise CandidateError("base_path_prefix_collision")
+        before = _entry(root, contract.base_sha, change.path)
+        if before != change.previous_blob:
+            raise CandidateError("reviewed_base_blob_mismatch")
+
+
 def _review_package(root, contract, branch, candidate_sha):
+    verify_package_base(root, contract)
     raw = _git(root, "diff-tree", "--no-commit-id", "--no-renames",
                "--no-ext-diff", "--no-textconv", "-r", "--name-status", "-z",
                contract.base_sha, candidate_sha, "--")

@@ -2,7 +2,7 @@
 
 ## 2026-12-08 — GRANADA: reviewed multi-file source packages
 
-**33% → 33% (4/12).** Previous [afa28b33 CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48173238562). New schema-2 package supports up to six reviewed JS/Python/JSON additions or modifications, exact previous blob pins, no unrelated changes, syntax-only checks, digest binding through scheduler journal, candidate review and external handoff. Legacy contracts retained. New exact-head CI pending; no real lab/provider execution or release.
+**33% → 33% (4/12).** Previous [afa28b33 CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48173238562). New schema-2 package supports up to six reviewed JS/Python/JSON additions or modifications, exact previous blob pins, no unrelated changes, syntax-only checks, digest binding through scheduler journal, candidate review and external handoff. Legacy contracts retained. Added private campaign manifest, authoritative master/source bookends, prior blob validation, cross-platform path collision checks and priority/independent-repo planning. New exact-head CI pending; no real lab/provider execution or release.
 
 ## 2026-12-08 — direct worker observation and restart fencing
 
