@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 from . import orca_bound_watch as bound, orca_task_binding as binding
-from . import orca_request_receipt as native, source_contract
+from . import orca_request_receipt as native, source_contract, orca_request_watch as journal_module
 from .store import EngineLock, save_json
 from .supervisor import LAB, SupervisorError
 
@@ -95,10 +95,39 @@ def _load(path, fingerprint, count):
         raise SupervisorError("campaign identity or state changed; preserve journal")
     for slot in doc["slots"]:
         if (not isinstance(slot,dict) or set(slot)!={"state","ticks"}
-                or slot["state"] not in STATES or type(slot["ticks"]) is not int
+                or not isinstance(slot["state"],str) or slot["state"] not in STATES or type(slot["ticks"]) is not int
                 or not 0<=slot["ticks"]<=10**9
                 or (slot["state"]=="unobserved" and slot["ticks"]!=0)):
             raise SupervisorError("invalid campaign slot; preserve journal")
+    return doc
+
+
+def _slot_identity(contract,claim,selector):
+    context=hashlib.sha256(_canonical(claim)).hexdigest()
+    return {"selector":selector,"binding":context}
+
+
+def _verify_slot(path,slot,contract,claim,selector):
+    """Read the exact bound journal before and after a campaign sample.
+
+    A crash may leave a slot journal ahead of its campaign summary by one
+    read-only observation. More than one or any regression requires review.
+    """
+    if path.is_symlink():
+        raise SupervisorError("unsafe slot journal")
+    if not path.exists():
+        if slot["ticks"] or slot["state"] not in ("unobserved","journal_review"):
+            raise SupervisorError("missing recorded slot journal")
+        return None
+    if not path.is_file():
+        raise SupervisorError("invalid slot journal type")
+    doc=journal_module._read(path,_slot_identity(contract,claim,selector))
+    if not slot["ticks"]<=doc["ticks"]<=slot["ticks"]+1:
+        raise SupervisorError("slot and campaign counters conflict")
+    if slot["state"]=="quarantined" and not doc["quarantined"]:
+        raise SupervisorError("slot quarantine marker lost")
+    if slot["state"]=="exit_review" and not doc["exit_seen"]:
+        raise SupervisorError("slot exit marker lost")
     return doc
 
 
@@ -141,6 +170,8 @@ def run(authority, rows, directory, *, samples=12, interval=30,
     if root.is_relative_to(Path(authority.root).resolve()):
         raise SupervisorError("campaign state must be outside master checkout")
     path=root/"request-campaign.json"
+    if path.is_symlink():
+        raise SupervisorError("unsafe campaign state path")
     watcher=watcher or bound.watch
     sleep=sleep or time.sleep
     fingerprint=_fingerprint(rows)
@@ -152,6 +183,16 @@ def run(authority, rows, directory, *, samples=12, interval=30,
             if any(root.glob("request-slot-*.json")):
                 raise SupervisorError("orphaned slot journals; preserve for review")
             save_json(path,doc)
+        # Terminal records also need consistency: never silently advertise a
+        # previously held request whose local evidence has gone missing.
+        for idx,slot in enumerate(doc["slots"]):
+            if slot["state"] in TERMINAL and slot["state"]!="journal_review":
+                c,a,s=rows[idx]
+                try:
+                    _verify_slot(root/f"request-slot-{idx+1}.json",slot,c,a,s)
+                except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
+                    slot["state"]="journal_review"
+                    save_json(path,doc)
         attempted=0
         while attempted<samples:
             eligible=[(doc["cursor"]+i)%len(rows) for i in range(len(rows))
@@ -163,10 +204,24 @@ def run(authority, rows, directory, *, samples=12, interval=30,
             c,a,s=rows[idx]
             journal=root/f"request-slot-{idx+1}.json"
             try:
-                if journal.is_symlink() or (slot["ticks"] and not journal.is_file()):
-                    raise SupervisorError("missing or unsafe slot journal")
-                report=watcher(authority,c,a,s,journal,ticks=1,interval=interval,hostname=host)
-                updated=_result(report,slot["ticks"])
+                existing=_verify_slot(journal,slot,c,a,s)
+                # Recovery of an already durable read is not a new poll.
+                if existing is not None and existing["ticks"]>slot["ticks"]:
+                    report={"dispatch_allowed":False,"exit_confirmed":False,"retry_allowed":False,
+                            "total_ticks":existing["ticks"],"ticks_this_run":1,
+                            "identity_quarantined":existing["quarantined"],
+                            "exit_review_required":existing["exit_seen"],
+                            "last":existing["history"][-1]}
+                    updated=_result(report,slot["ticks"])
+                else:
+                    report=watcher(authority,c,a,s,journal,ticks=1,interval=interval,hostname=host)
+                    updated=_result(report,slot["ticks"])
+                    saved=_verify_slot(journal,slot,c,a,s)
+                    if (saved is None or saved["ticks"]!=updated["ticks"]
+                            or saved["quarantined"]!=report["identity_quarantined"]
+                            or saved["exit_seen"]!=report["exit_review_required"]
+                            or (saved["history"][-1] if saved["history"] else None)!=report.get("last")):
+                        raise SupervisorError("watch result does not match durable slot")
             except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
                 updated={"state":"journal_review","ticks":slot["ticks"]}
             doc["slots"][idx]=updated
