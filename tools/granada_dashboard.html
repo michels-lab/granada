@@ -88,6 +88,15 @@ function renderCoordination(d){
  add(multi,'h3',campaignLabels[campaign?.state]||'Sin evidencia');
  for(const slot of campaign?.slots||[])add(multi,'div','Solicitud '+slot.slot+': '+(slotLabels[slot.state]||'Sin evidencia')+' · '+slot.ticks+' muestras');
  add(multi,'small','Historial únicamente; no inicia, libera ni confirma workers.');
+ const providers=d.coordination?.provider_observation;
+ const pc=add(root,'article',null,'card');add(pc,'strong','Inventario de IA · laboratorio');
+ const invLabels={detected_enabled:'Detectado y habilitado',not_listed:'No listado',unknown:'Sin verificar'};
+ const localLabels={inventory_unverified:'Inventario no verificado',reviewed_model_missing:'Modelo revisado no disponible',loaded_models_preserve:'Modelos cargados: preservar',memory_unverified:'RAM sin verificar',memory_below_threshold:'RAM inferior al umbral',local_prerequisites_observed:'Prerrequisitos locales observados'};
+ const freshnessLabels={fresh:'Captura reciente',historical:'Captura histórica',unknown:'Fecha sin verificar'};
+ add(pc,'h3',providers?.state==='provider_observation'?(freshnessLabels[providers.freshness]||'Sin verificar'):'Sin evidencia válida');
+ for(const item of providers?.providers||[])add(pc,'div',item.agent+': '+(invLabels[item.inventory]||'Sin verificar'));
+ if(providers?.local_state)add(pc,'div','Ollama: '+(localLabels[providers.local_state]||'Sin verificar'));
+ add(pc,'small','Inventario guardado; no certifica cuota, coste, disponibilidad actual ni lanzamiento.');
  const l=add(root,'article',null,'card');add(l,'strong','Reservas del ledger');
  add(l,'h3',d.ledger?String(d.ledger.quarantined_leases??0):'Sin datos');
  add(l,'div','En cuarentena: no se reasignan por vencimiento.','muted');
