@@ -20,3 +20,8 @@ The selected campaign displays a read-only panel for fixed local `cluster-journa
 ### Native request watch (historical evidence only)
 
 If the operator explicitly chooses the fixed `request-watch.json` file in the selected private campaign state directory when running the native watcher, the coordination panel reads its bounded sanitized projection. It never reads other arbitrary journals or displays salt, hashes, private request IDs, paths or raw specs. An observed exit requires independent review; quarantine means preserve the journal and do not retry. Missing or invalid journals mean unknown, not idle. No new dashboard control or runtime action is exposed. The current candidate requires exact-head CI and rendered/owner acceptance separately.
+
+
+### Multi-request campaign projection
+
+The selected private campaign state directory may contain the fixed `request-campaign.json` summary. The panel shows ordinal slots, historical states and sample counts, never native selectors, contract fingerprints or current liveness. The separate `supervisor-campaign-review` command checks private slot evidence and interrupted checkpoint recovery; the dashboard summary alone does not certify consistency or worker exit.
