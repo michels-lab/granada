@@ -1,5 +1,17 @@
 # Granada - Project Progress
 
+## 2026-12-08 — Orca source-contract integration
+
+**33% → 33% (4/12 global milestones).** Source-pinned review of Orca
+v1.4.286 (upstream commit 761f5274edab678710c2a97e797de6f827b9e301).
+Code `8b7f5aeee32ede9ac305fc650baa06beaf4c84f7` passed [4/4 exact-head offline CI](https://github.com/michels-lab/granada/actions/runs/48135497368). Added
+local runtime readiness/bookend verification, Run and worker inventory,
+pagination and host-scope gaps, worker liveness independent of Task
+settlement, and explicit dispatch-ID receipt correlation. No actual lab
+runtime, provider or schedule was exercised. The next non-synthetic
+gate is a sanitized lab capture; no production or release.
+
+
 ## 2026-12-08 — Orca integration collector
 
 **33% → 33% (4/12 global milestones).** Code `590011e832511dd28f13d081ebc50ffda4cdbf40`
