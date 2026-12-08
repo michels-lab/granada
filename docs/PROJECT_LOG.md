@@ -1,5 +1,9 @@
 # Granada - Project Audit Log
 
+## 2026-12-08 — Git authority integration and capture delivery
+
+Global 33% -> 33% (4/12). Integrated preflight exact head `9ac8d2c` passed 4/4 CI: https://github.com/michels-lab/granada/actions/runs/48152305571. A separate GitHub connector read observed stable master revision `2cdf41a12b35cc5e2505c2ce27c63d94291a04ad`, matching authority and queue/claims/registry/handoff versions 7/1/2/1; no dispatch authorized. This is not a lab capture. New code `adfb145` adds four actual local Git repository integration tests (dirty worktree preservation, moving remote, replacement refs, transaction preservation) and four output tests; explicit UTF-8, replacement refs disabled, and exclusive JSON capture creation. New CI pending. No runtime launch, claim mutation, schedule, release or accepted milestone.
+
 ## 2026-12-08 — Integrated lab preflight
 
 Global 33% -> 33% (4/12). Prior exact head `f095422` passed 4/4 Windows/Linux CI (https://github.com/michels-lab/granada/actions/runs/48137693904). New code `bcdc8a6` integrates the read-only Orca collector, capture review, commit-pinned master snapshot and optional claim correlation in one CLI. Git metadata fetch only, remote SHA bookends, no implicit task approvals, unresolved transaction hold, sanitized output. 12 new fixture tests; exact-head CI pending. See docs/LAB_PREFLIGHT.md. No actual lab capture, provider launch, schedule, claim mutation or release; production hold remains.

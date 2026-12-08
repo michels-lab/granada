@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Orca capture and master claim reviews passed 4/4 offline CI. Integrated lab-only CLI collects Orca diagnostics and commit-pinned master documents, with production hold; new CI pending and physical lab evidence not yet collected.",
+  "current_phase": "Integrated lab preflight passed exact-head 4/4 offline CI; live master GitHub connector cross-check stable. New local Git integration regressions and non-overwriting capture output implemented; new CI and physical Orca capture pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "bcdc8a644c0bc4f079bd8fbb79cc600668bae275",
+  "source_sha": "adfb145eafc51d073a0e813c33ad451effd9b576",
   "exact_head_ci": {
     "status": "pending",
     "workflow": "granada-ci"
@@ -231,14 +231,14 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "bcdc8a644c0bc4f079bd8fbb79cc600668bae275",
+    "code_sha": "adfb145eafc51d073a0e813c33ad451effd9b576",
     "ci": "pending",
     "commits": [
-      "bcdc8a644c0bc4f079bd8fbb79cc600668bae275"
+      "adfb145eafc51d073a0e813c33ad451effd9b576"
     ],
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Previous f095422 passed offline CI 4/4; lab preflight implementation pending CI and physical acceptance."
+    "qualification": "Preceding 9ac8d2c CI 4/4. Master connector evidence is separate from the lab host. New candidate CI pending."
   }
 }
