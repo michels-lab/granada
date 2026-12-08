@@ -24,19 +24,28 @@ COMMANDS = (
     ("agent_installed", ("agent", "installed", "--json")),
     ("terminal_list", ("terminal", "list", "--json")),
     ("worktree_ps", ("worktree", "ps", "--json")),
+    ("run_list", ("orchestration", "run-list", "--full", "--limit", "100", "--json")),
+    ("worker_list", ("orchestration", "worker-list", "--full", "--limit", "100", "--json")),
     ("task_list", ("orchestration", "task-list", "--full", "--json")),
     ("automation_list", ("automations", "list", "--json")),
 )
 DISPATCH_ID = re.compile(r"^[A-Za-z0-9_-]{1,120}$")
 MAX_BYTES = 2_000_000
 MAX_SHAPE_NODES = 3000
+# Source-pinned contract, not proof of the installed version.
+SOURCE_VERSION = "1.4.286"
+SOURCE_COMMIT = "761f5274edab678710c2a97e797de6f827b9e301"
+VERSION = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,4}$")
 # Only safe status enums are surfaced. Never emit arbitrary prompt text,
 # paths, environment values, credentials or receipt IDs.
 ENUMS = frozenset(("running", "waiting", "idle", "ready", "pending", "completed",
                    "failed", "blocked", "dispatched", "stopped", "lost", "exited",
                    "unknown", "unverifiable", "settled", "active", "inactive",
                    "working", "done", "succeeded", "alive", "dead", "enabled", "disabled",
-                   "local", "remote", "none", "success", "error"))
+                   "local", "remote", "none", "success", "error", "not_running",
+                   "stale_bootstrap", "graph_not_ready", "starting", "bound", "flag", "all",
+                   "environment", "reclaimable", "retained", "release_pending",
+                   "release_unknown", "released"))
 KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,45}$")
 KNOWN = frozenset(("ok", "result", "data", "status", "state", "scope", "coverage",
     "complete", "runtime", "runtimeId", "runtime_id", "host", "hostId",
@@ -48,11 +57,19 @@ KNOWN = frozenset(("ok", "result", "data", "status", "state", "scope", "coverage
     "hostScope", "hostIds", "omittedHostIds", "executionHostId", "sessionId",
     "agentId", "runId", "kind", "version", "runtimeVersion", "truncated",
     "automations", "automation", "enabled", "provider", "providerId",
-    "covered", "omitted", "environments", "terminal", "terminalId"))
+    "covered", "omitted", "environments", "terminal", "terminalId",
+    "_meta", "target", "app", "graph", "reachable", "appVersion", "runs",
+    "page", "partialHostErrors", "warnings", "totalCount", "source",
+    "dispatch_id", "task_id", "run_id", "orcaSessionId", "handle",
+    "agentTerminalHandle", "workerState", "dispatchStatus", "terminalState",
+    "projection", "verdict", "resource", "releaseState", "agentIdentity",
+    "exitCause", "connected", "orphaned", "stage", "activity", "agentWait",
+    "observation", "terminalResource", "dispatchIds", "caller"))
 IDENTITIES = frozenset(("id", "runtimeId", "runtime_id", "hostId",
     "executionHostId", "environmentId", "sessionId", "agentId", "taskId",
     "dispatchId", "worktreeId", "runId", "terminalId", "hostIds",
-    "omittedHostIds"))
+    "omittedHostIds", "dispatch_id", "task_id", "run_id", "orcaSessionId",
+    "handle", "agentTerminalHandle", "dispatchIds"))
 PROVIDERS = frozenset(("codex", "grok", "antigravity", "opencode", "copilot",
     "kiro", "vibe", "ollama", "claude", "gemini"))
 
@@ -89,10 +106,86 @@ def shape(value, depth=0, *, key="", salt=None, budget=None):
         if key in IDENTITIES:
             digest = hmac.new(salt, value.encode("utf-8"), hashlib.sha256).hexdigest()
             return {"type": "string", "alias": digest[:24]}
+        if key == "appVersion" and VERSION.fullmatch(value):
+            return {"type": "string", "version": value}
         if key in ("provider", "providerId", "agent") and value in PROVIDERS:
             return {"type": "string", "enum": value}
         return {"type": "string", **({"enum": value} if value in ENUMS else {})}
     return {"type": "null" if value is None else "number"}
+
+
+def runtime_identity(payload):
+    """Orca v1.4.286 status can be ok:true while the runtime is offline.
+
+    Keep raw runtime/process identity in memory only. Never confuse an
+    environment selected through the CLI with the local lab runtime.
+    """
+    if not isinstance(payload, dict) or payload.get("ok") is not True:
+        return None
+    result = payload.get("result")
+    if not isinstance(result, dict):
+        return None
+    app, runtime, graph, target = (result.get(k) for k in
+                                    ("app", "runtime", "graph", "target"))
+    if not all(isinstance(x, dict) for x in (app, runtime, graph, target)):
+        return None
+    runtime_id, version, pid = runtime.get("runtimeId"), runtime.get("appVersion"), app.get("pid")
+    if (target.get("kind") != "local" or app.get("running") is not True
+            or runtime.get("reachable") is not True or runtime.get("state") != "ready"
+            or graph.get("state") != "ready" or not isinstance(runtime_id, str)
+            or not runtime_id or not isinstance(version, str) or not VERSION.fullmatch(version)
+            or type(pid) is not int or pid <= 0):
+        return None
+    meta = payload.get("_meta")
+    if not isinstance(meta, dict) or meta.get("runtimeId") != runtime_id:
+        return None
+    return (runtime_id, version, pid)
+
+
+def inventory_flags(label, payload):
+    """Report source-contract gaps, not a complete-scope verdict."""
+    result = payload.get("result") if isinstance(payload, dict) else None
+    if not isinstance(result, dict):
+        return ["result_envelope_missing"]
+    if label == "terminal_list":
+        flags = []
+        rows, scope = result.get("terminals"), result.get("hostScope")
+        total = result.get("totalCount")
+        if (not isinstance(rows, list) or type(total) is not int
+                or total != len(rows) or result.get("truncated") is not False):
+            flags.append("terminal_census_partial_or_unknown")
+        if (not isinstance(scope, dict) or not isinstance(scope.get("hostIds"), list)
+                or not scope["hostIds"] or not isinstance(scope.get("omittedHostIds"), list)):
+            flags.append("host_scope_missing_or_unknown")
+        elif scope["omittedHostIds"]:
+            flags.append("omitted_hosts_need_identity_review")
+        if isinstance(rows, list) and any(not isinstance(r, dict) or not r.get("executionHostId")
+                                          for r in rows):
+            flags.append("terminal_host_identity_unknown")
+        return flags
+    if label == "run_list":
+        flags = []
+        if not isinstance(result.get("runs"), list) or "nextCursor" not in result:
+            flags.append("run_page_unknown")
+        elif result["nextCursor"] is not None:
+            flags.append("more_runs")
+        return flags
+    if label == "worker_list":
+        flags = []
+        rows, page, scope = (result.get(k) for k in ("workers", "page", "scope"))
+        if not isinstance(scope, dict) or scope.get("source") != "all":
+            flags.append("worker_list_run_scope_not_all")
+        if (not isinstance(rows, list) or not isinstance(page, dict)
+                or page.get("hasMore") is not False or page.get("nextCursor") is not None
+                or type(page.get("total")) is not int or page["total"] != len(rows)):
+            flags.append("worker_page_partial_or_unknown")
+        if result.get("partialHostErrors") or result.get("warnings"):
+            flags.append("worker_inventory_warning")
+        return flags
+    if label == "task_list":
+        # Without explicit run selectors the CLI can bind to the calling Run.
+        return ["task_list_caller_run_scope_unverified"]
+    return []
 
 
 def inspect(*, dispatch_ids=(), runner=None, hostname=None):
@@ -114,6 +207,8 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None):
     commands.append(("status_end", ("status", "--json")))
     observations = []
     salt = secrets.token_bytes(32)
+    opening_identity = None
+    runtime_stable = False
     for label, args in commands:
         row = {"command": label, "started_at": iso()}
         try:
@@ -133,6 +228,19 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None):
                     row["status"] = ("reported_failure" if isinstance(payload, dict)
                                      and payload.get("ok") is False else "json_observed")
                     row["shape"] = shape(payload, salt=salt)
+                    if row["status"] == "json_observed":
+                        if label in ("status", "status_end"):
+                            identity = runtime_identity(payload)
+                            if identity is None:
+                                row["status"] = "runtime_not_verified_ready"
+                            elif label == "status":
+                                opening_identity = identity
+                            elif identity != opening_identity:
+                                row["status"] = "runtime_changed_during_capture"
+                            else:
+                                runtime_stable = True
+                        else:
+                            row["inventory_flags"] = inventory_flags(label, payload)
         except subprocess.TimeoutExpired:
             row["status"] = "timeout"
         except (OSError, ValueError, TypeError):
@@ -145,4 +253,7 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None):
             "observed_at": iso(), "scope_complete": False,
             "dispatch_allowed": False, "observations": observations,
             "diagnostic_only": True,
+            "runtime_bookends_match": runtime_stable,
+            "source_contract": {"version": SOURCE_VERSION, "commit": SOURCE_COMMIT,
+                "observed_version_matches": bool(opening_identity and opening_identity[1] == SOURCE_VERSION)},
             "note": "aliases are report-local; installed does not prove quota or readiness"}

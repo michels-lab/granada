@@ -1,5 +1,9 @@
 # Granada - Project Audit Log
 
+## 2026-12-08 — Orca v1.4.286 source-contract hardening
+
+Checked upstream release v1.4.286 source commit 761f5274edab678710c2a97e797de6f827b9e301. Its status projection may return ok:true for offline runtime; collector now requires local ready graph, reachable runtime, matching metadata identity, valid app PID/version and matching start/end observations. Added Run/worker inventory, explicit scope/pagination/partial-host diagnostics and privacy-safe source version output. Regression cases cover offline successful envelopes, wrong host target, runtime replacement, incomplete census and different versions. Static source review and offline tests only; actual lab capture still pending. No launch or scheduling authorized.
+
 ## 2026-12-08 — Orca bridge: manual-session coverage and privacy-safe evidence
 
 Expanded the lab-only read-only collector to inventory host, manual agents,

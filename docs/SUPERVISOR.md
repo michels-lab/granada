@@ -58,7 +58,13 @@ On the lab host only, run `python -B tools/granada.py supervisor-inspect-orca`.
 It executes fixed read-only Orca status, host list, agent list, installed
 agents, terminal list, worktree inventory, orchestration task-list and
 automation list, with optional exact `--dispatch ID` worker-show queries.
-It samples status again at the end. It outputs bounded allowlisted structural
+It additionally observes orchestration run-list and worker-list (bounded first
+pages). It samples status again at the end. A successful JSON envelope alone
+is not readiness: the local runtime, graph, PID, reachability, app version
+and runtime ID must agree at both bookends. Source-contract provenance is
+reported separately; a different installed version is diagnostic-only.
+Run pagination, bound worker scope, omitted terminal hosts and partial host
+warnings are flagged, never silently treated as a complete census. It outputs bounded allowlisted structural
 summaries with report-local opaque aliases for IDs, permitting correlation
 across responses without sharing raw session IDs, prompts or credentials.
 Samples are explicitly truncated above 20 rows; they are not complete
@@ -81,3 +87,18 @@ CLI status as proof of worker liveness or quota. Do not activate a schedule
 from the preview or relax the existing production hold.
 
 Offline regressions live in tools/test_granada_supervisor.py.
+
+### Source-pinned compatibility reference
+
+Orca v1.4.286 release source, commit
+`761f5274edab678710c2a97e797de6f827b9e301`:
+
+- [status projection](https://github.com/stablyai/orca/blob/761f5274edab678710c2a97e797de6f827b9e301/src/cli/runtime/status/status.ts)
+- [terminal list contract](https://github.com/stablyai/orca/blob/761f5274edab678710c2a97e797de6f827b9e301/src/shared/terminal/runtime/runtime-terminal-contracts.ts)
+- [worker list scope](https://github.com/stablyai/orca/blob/761f5274edab678710c2a97e797de6f827b9e301/src/cli/orchestration/workers/worker-list-run-scope.ts)
+- [worker observation shape](https://github.com/stablyai/orca/blob/761f5274edab678710c2a97e797de6f827b9e301/src/cli/orchestration/workers/worker-view-results.ts)
+
+This is static upstream-source verification, not a capture from the installed
+lab runtime. A Run task list can be caller-bound; worker-list pagination and
+partial host errors require explicit reconciliation. The collector retains
+scope_complete=false and dispatch_allowed=false unconditionally.

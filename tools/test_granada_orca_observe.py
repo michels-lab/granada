@@ -7,6 +7,19 @@ from granada_engine import orca_observe
 from granada_engine.supervisor import SupervisorError
 
 
+def ready_status(runtime="private-runtime", version="1.4.286"):
+    return {"ok": True, "_meta": {"runtimeId": runtime},
+            "result": {"target": {"kind": "local"},
+                       "app": {"running": True, "pid": 42},
+                       "runtime": {"runtimeId": runtime, "state": "ready",
+                                   "reachable": True, "appVersion": version},
+                       "graph": {"state": "ready"}}}
+
+
+def output(payload):
+    return subprocess.CompletedProcess([], 0, json.dumps(payload), "secret-error")
+
+
 class ObserveTests(unittest.TestCase):
     def inspect(self, runner, **kwargs):
         with patch.object(orca_observe, "resolve_command", side_effect=lambda a: a):
@@ -14,11 +27,14 @@ class ObserveTests(unittest.TestCase):
                                         runner=runner, **kwargs)
 
     def test_fixed_readonly_calls_and_no_sensitive_output(self):
-        runner = Mock(return_value=subprocess.CompletedProcess([], 0,
-            '{"ok":true,"result":{"status":"running","token":"secret-token",'
-            '"id":"secret-id","message":"secret-prompt"}}', "secret-error"))
+        payload = ready_status()
+        payload["result"].update(status="running", token="secret-token",
+                                 id="secret-id", message="secret-prompt")
+        runner = Mock(return_value=output(payload))
         result = self.inspect(runner, dispatch_ids=["dispatch_abc"])
-        self.assertEqual(runner.call_count, 10)
+        self.assertEqual(runner.call_count, 12)
+        self.assertTrue(result["runtime_bookends_match"])
+        self.assertTrue(result["source_contract"]["observed_version_matches"])
         self.assertEqual(runner.call_args_list[0].args[0], ["orca","status","--json"])
         self.assertEqual(runner.call_args_list[-2].args[0],
             ["orca","orchestration","worker-show","--dispatch","dispatch_abc","--full","--json"])
@@ -45,9 +61,10 @@ class ObserveTests(unittest.TestCase):
         runner.assert_not_called()
 
     def test_aliases_correlate_without_leaking_identifiers(self):
-        payload = {"ok": True, "result": {"runtimeId": "private-runtime",
-            "terminal": {"executionHostId": "private-host", "sessionId": "private-session"},
-            "hostScope": {"hostIds": ["private-host"], "omittedHostIds": []}}}
+        payload = ready_status()
+        payload["result"].update(runtimeId="private-runtime",
+            terminal={"executionHostId": "private-host", "sessionId": "private-session"},
+            hostScope={"hostIds": ["private-host"], "omittedHostIds": []})
         runner = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(payload), ""))
         report = self.inspect(runner)
         first = report["observations"][0]["shape"]["fields"]["result"]["fields"]
@@ -59,6 +76,61 @@ class ObserveTests(unittest.TestCase):
         second = self.inspect(runner)
         self.assertNotEqual(first["runtimeId"]["alias"],
             second["observations"][0]["shape"]["fields"]["result"]["fields"]["runtimeId"]["alias"])
+
+    def test_success_envelope_with_offline_runtime_stops(self):
+        payload = ready_status()
+        payload["result"]["runtime"].update(reachable=False, state="not_running", runtimeId=None)
+        runner = Mock(return_value=output(payload))
+        report = self.inspect(runner)
+        self.assertEqual(report["observations"][0]["status"], "runtime_not_verified_ready")
+        self.assertFalse(report["runtime_bookends_match"])
+        runner.assert_called_once()
+
+    def test_remote_target_or_wrong_graph_stops(self):
+        for section, key, value in (("target", "kind", "environment"),
+                                    ("graph", "state", "starting")):
+            payload = ready_status()
+            payload["result"][section][key] = value
+            runner = Mock(return_value=output(payload))
+            self.assertEqual(self.inspect(runner)["observations"][0]["status"],
+                             "runtime_not_verified_ready")
+            runner.assert_called_once()
+
+    def test_runtime_change_between_bookends(self):
+        first = ready_status()
+        changed = ready_status(runtime="new-runtime")
+        runner = Mock(side_effect=[output(first)] + [output(first)]*9 + [output(changed)])
+        report = self.inspect(runner)
+        self.assertEqual(report["observations"][-1]["status"], "runtime_changed_during_capture")
+        self.assertFalse(report["runtime_bookends_match"])
+        self.assertNotIn("new-runtime", json.dumps(report))
+
+    def test_unknown_version_is_diagnostic_only(self):
+        runner = Mock(return_value=output(ready_status(version="1.4.999")))
+        report = self.inspect(runner)
+        self.assertTrue(report["runtime_bookends_match"])
+        self.assertFalse(report["source_contract"]["observed_version_matches"])
+        self.assertFalse(report["scope_complete"])
+
+    def test_partial_pages_and_run_scope_detected(self):
+        result = {"workers": [], "page": {"hasMore": True, "nextCursor": "private", "total": 4},
+                  "scope": {"source": "bound"}, "partialHostErrors": [{"code": "error"}]}
+        flags = orca_observe.inventory_flags("worker_list", {"result": result})
+        self.assertEqual(set(flags), {"worker_list_run_scope_not_all",
+            "worker_page_partial_or_unknown", "worker_inventory_warning"})
+        flags = orca_observe.inventory_flags("terminal_list", {"result": {
+            "terminals": [], "totalCount": 4, "truncated": True}})
+        self.assertIn("terminal_census_partial_or_unknown", flags)
+        self.assertIn("host_scope_missing_or_unknown", flags)
+        self.assertEqual(orca_observe.inventory_flags("run_list", {"result": {
+            "runs": [], "nextCursor": "private"}}), ["more_runs"])
+
+    def test_unscoped_complete_looking_pages_do_not_certify_authority(self):
+        result = {"workers": [], "page": {"hasMore": False, "nextCursor": None, "total": 0},
+                  "scope": {"source": "all"}}
+        self.assertEqual(orca_observe.inventory_flags("worker_list", {"result": result}), [])
+        self.assertEqual(orca_observe.inventory_flags("task_list", {"result": {}}),
+                         ["task_list_caller_run_scope_unverified"])
 
     def test_large_inventory_explicitly_truncated(self):
         result = orca_observe.shape([{"id": str(i)} for i in range(30)])
