@@ -26,6 +26,7 @@ from . import providers as providers_module
 from . import queue as queue_module
 from . import resources
 from . import supervisor
+from . import supervisor_cycle
 from . import orca_observe
 from . import lab_preflight
 from . import master_bridge
@@ -700,6 +701,11 @@ def _cmd_ledger(args, root, config) -> int:
 
 
 # -- parser ------------------------------------------------------------------
+def cmd_supervisor_rehearsal(args) -> int:
+    print(json.dumps(supervisor_cycle.rehearsal(), indent=2, ensure_ascii=False))
+    return 0
+
+
 def cmd_supervisor_preview(args) -> int:
     # Explicit local input only; no network or active engine state.
     try:
@@ -748,6 +754,10 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--config", default=argparse.SUPPRESS)
     common.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest="command", required=True)
+
+    rehearsal = sub.add_parser("supervisor-rehearsal", parents=[common],
+                               help="temporary synthetic lifecycle rehearsal; no dispatch")
+    rehearsal.set_defaults(func=cmd_supervisor_rehearsal)
 
     preview = sub.add_parser("supervisor-preview", parents=[common],
                              help="read-only development supervisor decision from a snapshot")

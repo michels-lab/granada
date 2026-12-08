@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import time
+import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -48,9 +49,22 @@ def load_json(path: Path, default):
 def save_json(path: Path, payload) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    tmp = None
+    try:
+        # Unique per write, including concurrent threads in one process.
+        # Flush the new file before replacing the old atomic snapshot.
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
+                                         dir=path.parent, prefix=path.name + ".",
+                                         suffix=".tmp", delete=False) as handle:
+            tmp = Path(handle.name)
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+        tmp = None
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
 
 
 def append_jsonl(path: Path, payload: dict) -> None:

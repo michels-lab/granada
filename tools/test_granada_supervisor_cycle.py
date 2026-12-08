@@ -1,0 +1,137 @@
+"""End-to-end durable supervisor-cycle fixtures; zero provider calls."""
+import copy
+import io
+import json
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
+from datetime import datetime, timezone
+from pathlib import Path
+
+from granada_engine import cli, supervisor, supervisor_cycle as cycle, store
+
+NOW = datetime(2026, 12, 8, 19, tzinfo=timezone.utc)
+
+
+class CycleTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "cycle.json"
+        self.snapshot = cycle.fixture(NOW)
+
+    def tick(self, receipt=None):
+        result = cycle.tick(self.path, self.snapshot, receipt=receipt, now=NOW)
+        self.assertFalse(result["dispatch_allowed"])
+        return result
+
+    def receipt(self, row, **fields):
+        return {**row, "source": "verified_fixture", "observed_at": NOW.isoformat(), **fields}
+
+    def test_quota_fallback_persists_even_if_health_says_ready(self):
+        row = self.tick()["intent"]
+        self.assertEqual(row["coordinator"], "grok")
+        self.tick(self.receipt(row, status="rejected_no_effect", no_effect_confirmed=True,
+                               reason="quota_exhausted"))
+        self.snapshot["providers"][0]["quota_group"] = "renamed"
+        self.assertEqual(self.tick()["intent"]["coordinator"], "antigravity")
+        self.assertEqual(self.tick()["decision"], "hold")
+
+    def test_shared_group_withheld(self):
+        self.snapshot["providers"][1]["quota_group"] = "grok"
+        row = self.tick()["intent"]
+        self.tick(self.receipt(row, status="rejected_no_effect", no_effect_confirmed=True,
+                               reason="billing_required"))
+        self.assertEqual(self.tick()["intent"]["coordinator"], "codex")
+
+    def test_ambiguous_rejection_cannot_clear(self):
+        row = self.tick()["intent"]
+        before = self.path.read_bytes()
+        with self.assertRaises(supervisor.SupervisorError):
+            self.tick(self.receipt(row, status="rejected_no_effect", reason="quota_exhausted"))
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.tick()["decision"], "hold")
+
+    def test_receipt_wrong_repository_or_revision(self):
+        row = self.tick()["intent"]
+        for field, value in (("repository", "other/repo"), ("master_sha", "b"*40)):
+            with self.assertRaises(supervisor.SupervisorError):
+                self.tick(self.receipt(row, status="accepted", dispatch_id="d1", **{field: value}))
+        self.assertEqual(self.tick()["decision"], "hold")
+
+    def test_stale_receipt_holds(self):
+        row = self.tick()["intent"]
+        with self.assertRaises(supervisor.SupervisorError):
+            self.tick(self.receipt(row, status="accepted", dispatch_id="d1",
+                                   observed_at="2026-12-08T18:00:00Z"))
+        self.assertEqual(self.tick()["decision"], "hold")
+
+    def test_settlement_requires_handoff_and_continues_next_task(self):
+        row = self.tick()["intent"]
+        accepted = self.receipt(row, status="accepted", dispatch_id="d1")
+        self.tick(accepted)
+        self.assertEqual(self.tick()["decision"], "hold")
+        self.snapshot["master"]["sha"] = "b"*40
+        settlement = {**accepted, "status": "settled_no_live_worker", "exit_confirmed": True,
+                      "master_reconciled": True, "settled_master_sha": "b"*40}
+        with self.assertRaises(supervisor.SupervisorError):
+            self.tick(settlement)
+        self.snapshot["master"]["handoffs"]["latest"][row["task_id"]] = {
+            "task_id": row["task_id"], "repository": row["repository"],
+            "status": "completed", "evidence_status": "verified"}
+        self.snapshot["master"]["claims"]["claims"][row["task_id"]] = {
+            "task_id": row["task_id"], "repository": row["repository"], "owner": "fixture"}
+        with self.assertRaises(supervisor.SupervisorError):
+            self.tick(settlement)
+        self.snapshot["master"]["claims"]["claims"].clear()
+        self.tick(settlement)
+        self.assertNotEqual(self.tick()["intent"]["task_id"], row["task_id"])
+
+    def test_generic_definite_rejection_advances_independent_task(self):
+        row = self.tick()["intent"]
+        self.tick(self.receipt(row, status="rejected_no_effect", no_effect_confirmed=True,
+                               reason="rejected"))
+        self.assertNotEqual(self.tick()["intent"]["task_id"], row["task_id"])
+
+    def test_concurrent_proposal_only_one(self):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: self.tick(), range(2)))
+        self.assertCountEqual([r["decision"] for r in results], ["proposal_recorded", "hold"])
+
+    def test_live_manual_and_unpaid_gate(self):
+        self.snapshot["manual_sessions"] = [{"session_id": "fixture-manual",
+            "runtime_id": "fixture-runtime", "state": "running", "observed_at": NOW.isoformat()}]
+        self.assertEqual(self.tick()["decision"], "preserve")
+        self.snapshot["manual_sessions"] = []
+        for provider in self.snapshot["providers"]:
+            provider["no_extra_cost"] = False
+        self.assertEqual(self.tick()["decision"], "wait")
+
+    def test_no_mutation_of_input_and_legacy_journal_refused(self):
+        before = copy.deepcopy(self.snapshot)
+        self.tick()
+        self.assertEqual(self.snapshot, before)
+        store.save_json(self.path, {"version": 1, "pending": None, "last": None})
+        with self.assertRaises(supervisor.SupervisorError):
+            self.tick()
+
+    def test_non_fixture_input_refused(self):
+        self.snapshot.pop("source")
+        with self.assertRaises(supervisor.SupervisorError):
+            self.tick()
+        self.assertFalse(self.path.exists())
+
+    def test_cli_complete_rehearsal(self):
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.main(["supervisor-rehearsal"]), 0)
+        result = json.loads(out.getvalue())
+        self.assertEqual(result["evidence"], "synthetic_only")
+        self.assertFalse(result["dispatch_allowed"])
+        self.assertEqual([e.get("agent") for e in result["events"]],
+                         ["grok", "antigravity", None, "antigravity"])
+        self.assertTrue(result["events"][-1]["different_task"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,214 @@
+"""Persistent supervisor cycle, development-only fixture adapter.
+
+Combines task selection, one outstanding intent, quota-group quarantine and
+settlement into a single OS-locked atomic journal. No provider, GitHub, Orca
+or shell invocation. Real receipt authentication and runtime fencing remain
+production gates; this implementation never grants dispatch permission.
+"""
+from __future__ import annotations
+
+import copy
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import supervisor, supervisor_intent, master_bridge
+from .store import file_lock, load_json, save_json
+
+MODE = "development_supervisor_cycle"
+LIMIT = 1000
+
+
+def _empty():
+    return {"version": 1, "mode": MODE, "pending": None, "last": None,
+            "quota_holds": [], "excluded": [], "history": []}
+
+
+def _load(path):
+    doc = load_json(path, _empty())
+    if (not isinstance(doc, dict) or doc.get("version") != 1 or doc.get("mode") != MODE
+            or "pending" not in doc or "last" not in doc
+            or (doc["pending"] is not None and not isinstance(doc["pending"], dict))
+            or any(not isinstance(doc.get(k), list) for k in ("quota_holds", "excluded", "history"))
+            or any(len(doc[k]) > LIMIT for k in ("quota_holds", "excluded", "history"))):
+        raise supervisor.SupervisorError("invalid cycle journal; preserve for review")
+    if any(not isinstance(r, dict) or not isinstance(r.get("agent"), str)
+           or not isinstance(r.get("group"), str) for r in doc["quota_holds"]):
+        raise supervisor.SupervisorError("invalid quota hold journal")
+    if any(not isinstance(v, str) for v in doc["excluded"]):
+        raise supervisor.SupervisorError("invalid exclusion journal")
+    return doc
+
+
+def _output(decision, **fields):
+    return {"mode": MODE, "decision": decision, "dispatch_allowed": False,
+            "production_hold": True, **fields}
+
+
+def _receipt(doc, snapshot, receipt, now):
+    row = doc["pending"]
+    if not isinstance(receipt, dict) or row is None:
+        raise supervisor.SupervisorError("no matching outstanding request")
+    for key in ("request_id", "runtime_id", "task_id", "repository", "coordinator",
+                "master_sha", "quota_group"):
+        if receipt.get(key) != row.get(key) or not isinstance(row.get(key), str):
+            raise supervisor.SupervisorError("receipt identity mismatch")
+    if (receipt.get("source") != "verified_fixture"
+            or snapshot.get("runtime_id") != row["runtime_id"]
+            or not supervisor._fresh(receipt.get("observed_at"), now)
+            or not supervisor._fresh(snapshot.get("observed_at"), now)
+            or str(snapshot.get("host", "")).casefold() != supervisor.LAB):
+        raise supervisor.SupervisorError("receipt observation not verified")
+    status = receipt.get("status")
+    if status == "rejected_no_effect":
+        if receipt.get("no_effect_confirmed") is not True:
+            raise supervisor.SupervisorError("absence of side effects unconfirmed")
+        reason = receipt.get("reason")
+        if reason not in ("quota_exhausted", "billing_required", "rejected"):
+            raise supervisor.SupervisorError("unknown rejection reason")
+    elif status == "settled_no_live_worker":
+        master = snapshot.get("master")
+        if (not isinstance(master, dict) or master.get("fresh_fetch") is not True
+                or not supervisor._fresh(master.get("observed_at"), now)
+                or not isinstance(master.get("sha"), str)
+                or not supervisor.SHA.fullmatch(master["sha"])
+                or receipt.get("settled_master_sha") != master["sha"]):
+            raise supervisor.SupervisorError("fresh handoff authority missing")
+        active = master_bridge.validate_claims(master.get("claims", {}))
+        if row["task_id"] in active or any(
+                c["repository"].casefold() == row["repository"].casefold()
+                for c in active.values()):
+            raise supervisor.SupervisorError("repository claim remains active")
+        latest = master.get("handoffs", {}).get("latest", {})
+        handoff = latest.get(row["task_id"]) if isinstance(latest, dict) else None
+        if (not isinstance(handoff, dict) or handoff.get("task_id") != row["task_id"]
+                or handoff.get("repository") != row["repository"]
+                or handoff.get("status") not in ("released", "completed")
+                or handoff.get("evidence_status") not in ("verified", "blocked")):
+            raise supervisor.SupervisorError("correlated handoff missing")
+    elif status != "accepted":
+        raise supervisor.SupervisorError("uncertain receipt; preserve intent")
+
+    supervisor_intent.reconcile_document(doc, receipt)
+    if status == "accepted":
+        return _output("preserve", request_id=row["request_id"],
+                       reason="accepted request remains outstanding")
+    if len(doc["history"]) >= LIMIT:
+        raise supervisor.SupervisorError("cycle history full; manual archive required")
+    if status == "rejected_no_effect" and receipt["reason"] in ("quota_exhausted", "billing_required"):
+        if len(doc["quota_holds"]) >= LIMIT:
+            raise supervisor.SupervisorError("quota history full")
+        doc["quota_holds"].append({"agent": row["coordinator"], "group": row["quota_group"],
+                                   "reason": receipt["reason"]})
+    elif row["task_id"] not in doc["excluded"]:
+        if len(doc["excluded"]) >= LIMIT:
+            raise supervisor.SupervisorError("exclusion history full")
+        doc["excluded"].append(row["task_id"])
+    doc["history"].append({"task_id": row["task_id"], "agent": row["coordinator"],
+                           "status": status, "request_id": row["request_id"]})
+    return _output("reconciled", reason=status)
+
+
+def tick(path, snapshot, *, receipt=None, now=None):
+    """One restart-safe transition; an ambiguous request cannot be retried.
+
+    Input is explicitly synthetic. A real adapter must not be allowed to use
+    fixture labels as authority. Persistent quota holds require a future
+    explicit verified reset; no timer or changed group name clears them.
+    """
+    if not isinstance(snapshot, dict) or snapshot.get("source") != "verified_fixture":
+        raise supervisor.SupervisorError("development fixture adapter required")
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        raise supervisor.SupervisorError("clock must be timezone aware")
+    path = Path(path)
+    with file_lock(path.with_suffix(".lock")):
+        doc = _load(path)
+        if receipt is not None:
+            result = _receipt(doc, snapshot, receipt, now)
+            save_json(path, doc)
+            return result
+        if doc["pending"] is not None:
+            return _output("hold", reason="outstanding intent; no duplicate proposal",
+                           request_id=doc["pending"].get("request_id"))
+
+        observed = copy.deepcopy(snapshot)
+        master = observed.get("master")
+        if isinstance(master, dict) and isinstance(master.get("excluded"), list):
+            master["excluded"] = master["excluded"] + doc["excluded"]
+        providers = observed.get("providers")
+        if isinstance(providers, list):
+            for row in providers:
+                if isinstance(row, dict):
+                    hold = next((h for h in doc["quota_holds"] if
+                                 h["agent"] == row.get("agent") or
+                                 h["group"] == row.get("quota_group")), None)
+                    if hold is not None:
+                        row["state"] = hold["reason"]
+        decision = supervisor.evaluate(observed, now=now)
+        if decision["decision"] != "propose_coordinator":
+            return _output(decision["decision"], reason=decision["reason"])
+        selected = next(p for p in providers if p["agent"] == decision["coordinator"])
+        row = supervisor_intent.reserve_document(doc, decision)
+        row["quota_group"] = selected["quota_group"]
+        save_json(path, doc)
+        return _output("proposal_recorded", intent=copy.deepcopy(row))
+
+
+def fixture(now):
+    stamp = now.isoformat()
+    repo = "michels-lab/FoamLens"
+    other = "michels-lab/IG-Cleaner-Pro"
+    return {"source": "verified_fixture", "schema": 1, "host": supervisor.LAB,
+            "scope_complete": True, "observed_at": stamp, "runtime_id": "fixture-runtime",
+            "workers": [], "manual_inventory_complete": True, "manual_sessions": [],
+            "unresolved_intents": [],
+            "providers": [{"agent": agent, "quota_group": agent, "state": "ready",
+                           "checked_at": stamp, "no_extra_cost": True,
+                           "coordinator_verified": True, "runtime_id": "fixture-runtime"}
+                          for agent in ("grok", "antigravity", "codex")],
+            "master": {"fresh_fetch": True, "observed_at": stamp, "sha": "a"*40,
+                       "approved": ["fixture-a", "fixture-b"], "excluded": [],
+                       "queue": {"version": 7, "items": [
+                           {"id": ident, "repository": r, "priority": priority,
+                            "execution": "ready", "claim_status": "unclaimed",
+                            "capability": "qa"}
+                           for ident, r, priority in (("fixture-a", repo, "P0"),
+                                                      ("fixture-b", other, "P1"))]},
+                       "claims": {"version": 1, "claims": {}, "history": []},
+                       "registry": {"version": 2, "authority_repository": master_bridge.MASTER,
+                                    "projects": [{"repository": r, "role": "application"}
+                                                 for r in (repo, other)]},
+                       "handoffs": {"version": 1, "latest": {}}}}
+
+
+def rehearsal():
+    """Run the full fixture cycle in a private temporary journal."""
+    now = datetime.now(timezone.utc)
+    snapshot = fixture(now)
+    events = []
+    with tempfile.TemporaryDirectory(prefix="granada-rehearsal-") as tmp:
+        path = Path(tmp) / "cycle.json"
+        first = tick(path, snapshot, now=now)
+        row = first["intent"]
+        events.append({"decision": first["decision"], "agent": row["coordinator"]})
+        tick(path, snapshot, now=now, receipt={**row, "source": "verified_fixture",
+             "observed_at": now.isoformat(), "status": "rejected_no_effect",
+             "no_effect_confirmed": True, "reason": "quota_exhausted"})
+        backup = tick(path, snapshot, now=now)
+        row = backup["intent"]
+        events.append({"decision": backup["decision"], "agent": row["coordinator"]})
+        accepted = {**row, "source": "verified_fixture", "observed_at": now.isoformat(),
+                    "status": "accepted", "dispatch_id": "fixture-dispatch"}
+        tick(path, snapshot, now=now, receipt=accepted)
+        events.append({"decision": tick(path, snapshot, now=now)["decision"]})
+        snapshot["master"]["sha"] = "b"*40
+        snapshot["master"]["handoffs"]["latest"][row["task_id"]] = {
+            "task_id": row["task_id"], "repository": row["repository"],
+            "status": "completed", "evidence_status": "verified"}
+        tick(path, snapshot, now=now, receipt={**accepted, "status": "settled_no_live_worker",
+             "exit_confirmed": True, "master_reconciled": True, "settled_master_sha": "b"*40})
+        following = tick(path, snapshot, now=now)["intent"]
+        events.append({"decision": "next_task", "agent": following["coordinator"],
+                       "different_task": following["task_id"] != row["task_id"]})
+    return _output("rehearsal_complete", evidence="synthetic_only", events=events)
