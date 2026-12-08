@@ -31,6 +31,17 @@ class AuthorityTests(unittest.TestCase):
                                           "owner": "another"}
         self.assertFalse(self.plan()[0]["eligible"])
 
+    def test_repository_overlap_is_case_insensitive(self):
+        self.claims["claims"]["other"] = {"task_id": "other",
+            "repository": self.repo.upper(), "owner": "another"}
+        self.assertFalse(self.plan()[0]["eligible"])
+
+    def test_invalid_claim_repository_fails_closed(self):
+        self.claims["claims"]["other"] = {"task_id": "other",
+            "repository": ["unexpected"], "owner": "another"}
+        with self.assertRaises(bridge.BridgeError):
+            self.plan()
+
     def test_manual_and_release_not_automated(self):
         self.item["execution"] = "manual"
         self.assertFalse(self.plan()[0]["eligible"])

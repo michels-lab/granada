@@ -166,7 +166,25 @@ class IntentTests(unittest.TestCase):
             supervisor_intent.reserve(self.path, self.decision)
         receipt.update(status="accepted", dispatch_id="dispatch_1")
         supervisor_intent.reconcile(self.path, receipt)
+        self.assertEqual(supervisor_intent.unresolved(self.path)[0]["dispatch_id"], "dispatch_1")
+        with self.assertRaises(supervisor.SupervisorError):
+            supervisor_intent.reserve(self.path, self.decision)
+        receipt.update(status="settled_no_live_worker", exit_confirmed=True)
+        with self.assertRaises(supervisor.SupervisorError):
+            supervisor_intent.reconcile(self.path, receipt)
+        receipt["master_reconciled"] = True
+        supervisor_intent.reconcile(self.path, receipt)
         self.assertEqual(supervisor_intent.unresolved(self.path), [])
+
+    def test_accepted_intent_rejects_contradictory_rejection(self):
+        row = supervisor_intent.reserve(self.path, self.decision)
+        receipt = {**row, "source": "verified_fixture", "status": "accepted",
+                   "dispatch_id": "dispatch_1"}
+        supervisor_intent.reconcile(self.path, receipt)
+        receipt.update(status="rejected_no_effect", dispatch_id=None)
+        with self.assertRaises(supervisor.SupervisorError):
+            supervisor_intent.reconcile(self.path, receipt)
+        self.assertEqual(supervisor_intent.unresolved(self.path)[0]["dispatch_id"], "dispatch_1")
 
     def test_wrong_receipt_cannot_clear(self):
         row = supervisor_intent.reserve(self.path, self.decision)

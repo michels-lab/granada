@@ -54,7 +54,9 @@ def validate_claims(document):
     if not isinstance(document.get("history"), list):
         raise BridgeError("invalid master claim history")
     for key, claim in document["claims"].items():
-        if not isinstance(claim, dict) or claim.get("task_id") != key or not claim.get("repository") or not claim.get("owner"):
+        if (not isinstance(claim, dict) or claim.get("task_id") != key
+                or not isinstance(claim.get("repository"), str) or not claim["repository"]
+                or not isinstance(claim.get("owner"), str) or not claim["owner"]):
             raise BridgeError("invalid claim entry")
     return document["claims"]
 
@@ -84,7 +86,7 @@ def plan(queue, claims, registry, approved=(), excluded=()):
             raise BridgeError("invalid handoff summary")
         if task_id in reservations:
             reason = "claimed; no automatic takeover"
-        elif any(c.get("repository") == repo for c in reservations.values()):
+        elif any(c["repository"].casefold() == repo.casefold() for c in reservations.values()):
             reason = "repository reserved; avoid overlapping work"
         elif item.get("claim_status") != "unclaimed":
             reason = "queue claim status requires reconciliation"

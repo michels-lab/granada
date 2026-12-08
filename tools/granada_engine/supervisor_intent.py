@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 from .store import file_lock, load_json, save_json
 from .util import iso
-from .supervisor import SupervisorError, SAFE_ID
+from .supervisor import SupervisorError, SAFE_ID, SHA, ORDER
 
 
 def _load(path):
@@ -32,6 +32,8 @@ def reserve(path: Path, decision: dict) -> dict:
     for field in fields:
         if not isinstance(decision.get(field), str) or not SAFE_ID.fullmatch(decision[field]):
             raise SupervisorError("invalid intent " + field)
+    if not SHA.fullmatch(decision["master_sha"]) or decision["coordinator"] not in ORDER:
+        raise SupervisorError("invalid authority SHA or coordinator")
     with file_lock(path.with_suffix(".lock")):
         doc = _load(path)
         if doc["pending"] is not None:
@@ -52,10 +54,11 @@ def unresolved(path: Path) -> list[dict]:
 
 
 def reconcile(path: Path, receipt: dict) -> None:
-    """Clear only an exactly correlated, explicit simulation receipt.
+    """Reconcile a correlated fixture receipt without treating acceptance as exit.
 
-    Real-runtime authenticity, dispatch ownership and durable master claims
-    must be checked by a future adapter before calling this API.
+    Accepted requests stay outstanding until confirmed exit and master
+    reconciliation. Real receipt authenticity must be proven by a future
+    adapter. No live-runtime path is enabled here.
     """
     with file_lock(path.with_suffix(".lock")):
         doc = _load(path)
@@ -72,9 +75,20 @@ def reconcile(path: Path, receipt: dict) -> None:
             dispatch = receipt.get("dispatch_id")
             if not isinstance(dispatch, str) or not SAFE_ID.fullmatch(dispatch):
                 raise SupervisorError("accepted receipt needs dispatch id")
-        elif status == "rejected_no_effect":
-            if receipt.get("dispatch_id") is not None:
+            if row.get("dispatch_id") not in (None, dispatch):
+                raise SupervisorError("conflicting dispatch identity")
+            row.update(status="accepted", dispatch_id=dispatch)
+            save_json(path, doc)
+            return
+        if status == "rejected_no_effect":
+            if receipt.get("dispatch_id") is not None or row.get("dispatch_id") is not None:
                 raise SupervisorError("contradictory receipt")
+        elif status == "settled_no_live_worker":
+            if (row.get("status") != "accepted" or not row.get("dispatch_id")
+                    or receipt.get("dispatch_id") != row["dispatch_id"]
+                    or receipt.get("exit_confirmed") is not True
+                    or receipt.get("master_reconciled") is not True):
+                raise SupervisorError("dispatch exit and authority reconciliation required")
         else:
             raise SupervisorError("uncertain receipt; preserve intent")
         doc["last"] = {**row, "status": status,

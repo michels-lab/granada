@@ -42,9 +42,11 @@ Granada and LouderMe cannot be assigned by this planner.
 The development-only supervisor_intent module serializes one outstanding
 request with an OS lock and atomic JSON. Unresolved state survives restart.
 A timeout, missing response, wrong runtime or unrelated receipt never clears
-it. Fixture receipts can reconcile the local intent; the future adapter must
-authenticate real receipts and ensure live dispatch exit/ownership and master
-claim fencing. It is not a distributed transaction or a substitute for claims.
+it. Accepted requests remain outstanding until a matched dispatch receipt
+confirms exit and authority reconciliation. A definite rejection without
+effects is the only alternative clearing path. Fixture receipts exercise
+these rules; the future adapter must authenticate real receipts and ensure
+live dispatch exit/ownership and master claim fencing. It is not a distributed transaction or a substitute for claims.
 
 ## Read-only lab diagnostic command
 
