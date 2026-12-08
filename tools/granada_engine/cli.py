@@ -704,6 +704,15 @@ def _cmd_ledger(args, root, config) -> int:
 
 
 # -- parser ------------------------------------------------------------------
+def cmd_authority_reconcile(args) -> int:
+    try:
+        report = master_bridge.MasterCheckout(args.master_checkout).recover_publication()
+    except (OSError, ValueError, TypeError, RecursionError, master_bridge.BridgeError):
+        raise CliError("authority transaction not proven published; preserve journal") from None
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    return 0
+
+
 def cmd_cluster_review(args) -> int:
     try:
         contract = candidate_review.read_contract(args.contract)
@@ -791,6 +800,11 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--config", default=argparse.SUPPRESS)
     common.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest="command", required=True)
+
+    authority_reconcile = sub.add_parser("authority-reconcile", parents=[common],
+                                         help="prove already published master transaction; no push")
+    authority_reconcile.add_argument("--master-checkout", required=True)
+    authority_reconcile.set_defaults(func=cmd_authority_reconcile)
 
     review = sub.add_parser("cluster-review", parents=[common],
                             help="record local candidate review in existing journal")

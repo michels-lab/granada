@@ -160,22 +160,96 @@ class MasterCheckout:
     def pending_transaction(self):
         if not self.pending_path.exists():
             return None
-        doc = json.loads(self.pending_path.read_text(encoding="utf-8"))
-        if not isinstance(doc, dict) or not all(re.fullmatch(r"[0-9a-f]{40}", str(doc.get(k, ""))) for k in ("base", "commit")):
+        try:
+            with self.pending_path.open("rb") as stream:
+                raw = stream.read(32_001)
+            if len(raw) > 32_000:
+                raise ValueError("oversize transaction")
+            doc = json.loads(raw)
+        except (OSError, ValueError, RecursionError) as exc:
+            raise BridgeError("invalid pending transaction; preserve for review") from exc
+        if not isinstance(doc, dict) or not re.fullmatch(r"[0-9a-f]{40}", str(doc.get("base", ""))):
+            raise BridgeError("invalid pending transaction; manual reconciliation required")
+        if doc.get("phase") == "commit_intent" and doc.get("commit") is None:
+            return doc
+        if not re.fullmatch(r"[0-9a-f]{40}", str(doc.get("commit", ""))):
             raise BridgeError("invalid pending transaction; manual reconciliation required")
         return doc
 
     def reconcile_pending(self, remote_head):
         pending = self.pending_transaction()
         if pending is None:
-            return
-        # A network error may have happened AFTER GitHub accepted the push.
-        # Only a remote ancestry proof permits clearing the durable record.
+            return None
+        # A crash before the local commit has no unambiguous published identity.
+        # Never guess from the current HEAD or replay the transaction.
+        if pending.get("phase") != "push_intent":
+            raise BridgeError("pre-commit or legacy transaction requires independent review")
+        message = pending.get("message")
+        if not isinstance(message, str) or not re.fullmatch(
+                r"(claim|heartbeat|release) [A-Za-z0-9][A-Za-z0-9_.:/-]{0,179}", message):
+            raise BridgeError("unknown transaction scope; preserve journal")
+        base, commit = pending["base"], pending["commit"]
+        if (not isinstance(remote_head, str) or not re.fullmatch(r"[0-9a-f]{40}", remote_head)
+                or base == commit):
+            raise BridgeError("invalid published transaction identity")
         try:
-            self.git("merge-base", "--is-ancestor", pending["commit"], remote_head)
-        except BridgeError as exc:
+            self.git("merge-base", "--is-ancestor", commit, remote_head)
+            if self.git("show", "-s", "--format=%P", commit) != base:
+                raise BridgeError("transaction parent mismatch")
+            if self.git("show", "-s", "--format=%s", commit) != "granada: " + message:
+                raise BridgeError("transaction subject mismatch")
+            paths = set(self.git("diff-tree", "--no-commit-id", "--no-renames",
+                                 "--no-ext-diff", "-r", "--name-only", base, commit).splitlines())
+            expected = {CLAIMS, HANDOFFS} if message.startswith("release ") else {CLAIMS}
+            if paths != expected:
+                raise BridgeError("transaction path scope mismatch")
+            task_id = message.split(" ", 1)[1]
+            before = validate_claims(json.loads(self.git("show", base + ":" + CLAIMS)))
+            after = validate_claims(json.loads(self.git("show", commit + ":" + CLAIMS)))
+            if {k:v for k,v in before.items() if k != task_id} != {
+                    k:v for k,v in after.items() if k != task_id}:
+                raise BridgeError("transaction changed unrelated reservations")
+            action = message.split(" ", 1)[0]
+            old, new = before.get(task_id), after.get(task_id)
+            if action == "claim":
+                if old is not None or not new or not new["owner"].startswith("granada-"):
+                    raise BridgeError("invalid claim transition")
+            elif action == "heartbeat":
+                if not old or not new or {k:v for k,v in old.items() if k != "heartbeat_at"} != {
+                        k:v for k,v in new.items() if k != "heartbeat_at"}:
+                    raise BridgeError("invalid heartbeat transition")
+            else:
+                if not old or new is not None:
+                    raise BridgeError("invalid release transition")
+                handoffs = json.loads(self.git("show", commit + ":" + HANDOFFS))
+                handoff = handoffs.get("latest", {}).get(task_id, {})
+                if (handoff.get("task_id") != task_id or handoff.get("repository") != old["repository"]
+                        or handoff.get("from_owner") != old["owner"]
+                        or handoff.get("branch") != old.get("branch")
+                        or handoff.get("status") != "released"):
+                    raise BridgeError("release handoff mismatch")
+            if self.git("ls-remote", "--exit-code", "origin", "refs/heads/main").split() != [
+                    remote_head, "refs/heads/main"]:
+                raise BridgeError("master moved during publication proof")
+        except (BridgeError, ValueError, TypeError, AttributeError) as exc:
             raise BridgeError("unpublished or ambiguous master transaction; preserve checkout and reconcile") from exc
         self.pending_path.unlink()
+        return {"state": "published_transaction_reconciled", "commit": commit,
+                "master_sha": remote_head, "action": action, "dispatch_allowed": False,
+                "claim_mutation_allowed": False, "production_hold": True}
+
+    @serialized
+    def recover_publication(self):
+        """Prove an already published transaction without checkout/reset/push."""
+        pending = self.pending_transaction()
+        if pending is None:
+            return {"state": "no_pending_transaction", "dispatch_allowed": False,
+                    "claim_mutation_allowed": False, "production_hold": True}
+        if pending.get("phase") != "push_intent":
+            raise BridgeError("pre-commit transaction needs independent review")
+        self.git("fetch", "--no-tags", "--no-recurse-submodules", "origin", "refs/heads/main")
+        remote_head = self.git("rev-parse", "--verify", "FETCH_HEAD")
+        return self.reconcile_pending(remote_head)
 
     def refresh(self):
         if self.git("status", "--porcelain", "--untracked-files=all"):

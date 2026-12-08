@@ -161,6 +161,65 @@ class LocalGitAuthorityTests(unittest.TestCase):
         with self.assertRaises(bridge.BridgeError):
             self.checkout.refresh()
 
+    def test_lost_push_response_recovers_without_repush_or_checkout(self):
+        original = self.checkout.git
+        def lost(*args):
+            result = original(*args)
+            if "push" in args:
+                raise bridge.BridgeError("fixture lost response after push")
+            return result
+        with patch.object(self.checkout, "git", side_effect=lost):
+            with self.assertRaisesRegex(bridge.BridgeError, "lost response"):
+                self.checkout.claim("photo", "granada-test", "granada/photo", approved=("photo",))
+        pending = self.checkout.pending_transaction()
+        self.assertEqual(pending["phase"], "push_intent")
+        local = self.clone / bridge.QUEUE
+        local.write_text("operator edits", encoding="utf-8")
+        def read_only(*args):
+            self.assertNotIn("push", args)
+            self.assertNotIn("checkout", args)
+            self.assertNotIn("reset", args)
+            return original(*args)
+        with patch.object(self.checkout, "git", side_effect=read_only):
+            result = self.checkout.recover_publication()
+        self.assertEqual(result["commit"], pending["commit"])
+        self.assertFalse(result["dispatch_allowed"])
+        self.assertIsNone(self.checkout.pending_transaction())
+        self.assertEqual(local.read_text(encoding="utf-8"), "operator edits")
+
+    def test_unpublished_transaction_is_not_replayed(self):
+        original = self.checkout.git
+        def lost(*args):
+            if "push" in args:
+                raise bridge.BridgeError("fixture push not performed")
+            return original(*args)
+        with patch.object(self.checkout, "git", side_effect=lost):
+            with self.assertRaises(bridge.BridgeError):
+                self.checkout.claim("photo", "granada-test", "granada/photo", approved=("photo",))
+        before = self.checkout.pending_path.read_bytes()
+        with self.assertRaises(bridge.BridgeError):
+            self.checkout.recover_publication()
+        self.assertEqual(self.checkout.pending_path.read_bytes(), before)
+
+    def test_ancestry_alone_cannot_clear_wrong_scope(self):
+        claim = self.checkout.claim("photo", "granada-test", "granada/photo", approved=("photo",))
+        self.checkout.pending_path.write_text(json.dumps({
+            "base": self.sha, "commit": claim["claim_commit"],
+            "message": "heartbeat photo", "phase": "push_intent"}), encoding="utf-8")
+        before = self.checkout.pending_path.read_bytes()
+        with self.assertRaises(bridge.BridgeError):
+            self.checkout.recover_publication()
+        self.assertEqual(self.checkout.pending_path.read_bytes(), before)
+
+    def test_precommit_marker_returns_hold_and_survives(self):
+        self.checkout.pending_path.write_text(json.dumps({
+            "base": self.sha, "commit": None, "message": "claim photo",
+            "phase": "commit_intent"}), encoding="utf-8")
+        before = self.checkout.pending_path.read_bytes()
+        with self.assertRaisesRegex(bridge.BridgeError, "pre-commit"):
+            self.checkout.recover_publication()
+        self.assertEqual(self.checkout.pending_path.read_bytes(), before)
+
 
 if __name__ == "__main__":
     unittest.main()
