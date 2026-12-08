@@ -1,0 +1,49 @@
+# Candidate review, handoff and recovery — development flow
+
+Production hold is unchanged. No real worker launches, provider billing, remote
+claim mutations from the review commands, or release. The scheduler's candidate
+contract is initially restricted to exactly one new regular JavaScript file.
+
+1. Review the already committed candidate using `candidate-review` with an explicit
+   local trusted checkout, contract JSON, branch and full commit SHA. The contract
+   requires exactly task_id, repository, base_sha, target, brief. The reviewed
+   commit must be a direct child of the base, contain only the approved added
+   file, and still be the local branch tip at both bookends. Git replacement refs
+   are disabled; dirty operator edits are not read or changed. Node parses the
+   bounded committed blob from stdin; never executes the candidate. CommonJS is
+   default, specify --syntax module for ESM. Syntax is not functional QA.
+2. For a scheduler-produced candidate with an existing durable journal, run
+   `cluster-review` instead. Requires exact journal task, repo, base, target and
+   recorded worker exit; stores the syntax report atomically, preserving claim.
+3. Independent reviewer verifies functional acceptance outside Granada and
+   publishes the structured master handoff with the exact task, owner, branch,
+   candidate commit and validation evidence (or a blocked handoff with remaining
+   work). Granada does not generate or publish this handoff automatically.
+4. `cluster-reconcile` fetches the trusted master revision, verifies claim ancestry,
+   exact historical owner, matching unique handoff in history, absence of
+   competing repository reservations, and required outcome/commit evidence.
+   It closes only the local journal. A subsequent development cycle can select
+   another eligible task; no automatic runtime start.
+5. If a master push response was lost, `authority-reconcile` proves already
+   published parent, subject, changed paths, reservation transition, remote
+   ancestry and current remote bookend. No retry/push/reset/checkout. It clears
+   only the proved local push-intent marker; pre-commit/unknown transactions
+   remain blocked and require independent review.
+
+```powershell
+python -B tools/granada.py candidate-review --checkout APP --contract CONTRACT.json --branch granada/lab-ID --candidate-sha SHA --output NEW-REPORT.json
+python -B tools/granada.py cluster-review --journal JOURNAL.json --checkout APP --contract CONTRACT.json
+python -B tools/granada.py authority-reconcile --master-checkout MASTER
+python -B tools/granada.py cluster-reconcile --journal JOURNAL.json --master-checkout MASTER
+python -B tools/granada.py coordination-status --journal JOURNAL.json
+```
+
+Use explicit existing paths; these are not activation commands. The dashboard
+looks only for cluster-journal.json and supervisor-cycle.json in the selected
+campaign state directory. Missing/corrupt journal is unknown, not idle;
+supervisor-cycle.json is explicitly synthetic. The CLI can inspect another
+explicit local path. No credentials, raw brief, source, owner, request IDs or
+quota account identifiers are included in this projection.
+
+The independent runtime/worker exit adapter, exact Orca receipt normalization,
+real provider quota verification and installed Windows acceptance are still gates.

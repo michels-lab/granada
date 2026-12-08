@@ -28,7 +28,7 @@ from . import resources
 from . import supervisor
 from . import supervisor_cycle
 from . import candidate_review
-from . import cluster_review
+from . import cluster_review, coordination_status
 from .cluster import ClusterError
 from . import orca_observe
 from . import lab_preflight
@@ -704,6 +704,23 @@ def _cmd_ledger(args, root, config) -> int:
 
 
 # -- parser ------------------------------------------------------------------
+def cmd_coordination_status(args) -> int:
+    try:
+        with Path(args.journal).open("rb") as stream:
+            raw = stream.read(4_000_001)
+        if len(raw) > 4_000_000:
+            raise ValueError("journal too large")
+        doc = json.loads(raw)
+    except FileNotFoundError:
+        doc = None
+    except (OSError, ValueError, RecursionError):
+        doc = {}
+    project = coordination_status.cluster if args.kind == "cluster" else coordination_status.supervisor
+    result = project(doc)
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return 2 if result["state"] in ("invalid", "not_observed") else 0
+
+
 def cmd_authority_reconcile(args) -> int:
     try:
         report = master_bridge.MasterCheckout(args.master_checkout).recover_publication()
@@ -800,6 +817,12 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--config", default=argparse.SUPPRESS)
     common.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest="command", required=True)
+
+    coordination = sub.add_parser("coordination-status", parents=[common],
+                                  help="read safe local coordination journal summary")
+    coordination.add_argument("--journal", required=True)
+    coordination.add_argument("--kind", choices=["cluster", "supervisor"], default="cluster")
+    coordination.set_defaults(func=cmd_coordination_status)
 
     authority_reconcile = sub.add_parser("authority-reconcile", parents=[common],
                                          help="prove already published master transaction; no push")

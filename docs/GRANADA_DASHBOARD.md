@@ -11,3 +11,7 @@ Read-only data is not a coherent transactional snapshot; concurrent journal upda
 Limitations: no live generation tokens, remote RAM measurement, actual Git diff, or production verification claim. Authorized targets are displayed separately from verified modification evidence. Done is only the configured verification result, including syntax-only candidates. No integration with Orca's native visual shell yet.
 
 Regression command: `python -B -m unittest discover -s tools -p test_granada_dashboard.py -v`. Synthetic tests check read-only journal behavior, omission of raw commands/briefs, path allowlist, dead workers, empty root, bounded history, recovery hints, control capabilities and the authenticated control endpoint (valid request, invalid action/content type/campaign). Browser visual acceptance remains pending.
+
+## Coordination and continuity
+
+The selected campaign displays a read-only panel for fixed local `cluster-journal.json` and `supervisor-cycle.json` files and the ledger quarantine count. An absent or invalid journal is unknown; even a recorded executing/empty state is not live liveness proof. The supervisor journal is synthetic-only. Candidate review and reconciliation guidance points to explicit CLI operations, never a dashboard dispatch or claim release. Production remains held. See [candidate handoff](CANDIDATE_HANDOFF.md).

@@ -12,6 +12,7 @@ dialog{width:min(1050px,94vw);max-height:86vh;background:var(--card);color:var(-
 <div class="notice" id="notice" role="status">Buscando campañas locales...</div>
 <div class="notice" id="control-notice" role="status">Control del motor: sin solicitudes pendientes.</div>
 <div class="grid" id="metrics"></div>
+<h2>Coordinación y continuidad</h2><div class="grid" id="coordination"></div>
 <h2>Recuperación y salud</h2><div class="grid" id="recovery"></div>
 <h2>Laboratorio · Ollama</h2><div class="card"><div class="row"><div id="lab-status" class="muted">Consulta bajo demanda; no genera inferencias.</div><button id="lab-refresh">Consultar laboratorio</button></div><div id="lab-models" class="grid" style="margin-top:10px"></div></div>
 <h2>Trabajadores y sesiones pendientes de recuperación</h2><div id="workers" class="grid"></div>
@@ -32,6 +33,51 @@ const time=t=>{const d=new Date(t);return t&&!Number.isNaN(d.getTime())?d.toLoca
 const duration=(a,b,now)=>{const x=Date.parse(a),y=Date.parse(b||now);if(!Number.isFinite(x)||!Number.isFinite(y))return '—';const sec=Math.max(0,Math.floor((y-x)/1000));return Math.floor(sec/3600)+'h '+Math.floor(sec%3600/60)+'m '+sec%60+'s'};
 function metric(name,val,detail){const c=add($('metrics'),'div',null,'card');add(c,'small',name);add(c,'div',val,'num');if(detail)add(c,'small',detail);return c}
 let selected=null,paused=false,busy=false,last=null,epoch=0,failures=0,lastRequest=0;
+const coordinationLabels={
+ not_observed:'Sin registro observado',invalid:'Registro inválido',
+ no_outstanding_record:'Sin solicitud registrada (no demuestra inactividad)',
+ claim_intent:'Reserva pendiente',claimed:'Reserva registrada',
+ executing:'Ejecución registrada (no confirmada)',review_required:'Revisión pendiente',
+ release_intent:'Entrega pendiente',released:'Entrega registrada',
+ reconcile:'Conciliación pendiente',fixture_pending:'Solicitud de ensayo pendiente',
+ fixture_no_outstanding_record:'Ensayo sin solicitud pendiente'
+};
+const nextActionLabels={
+ inspect_existing_journal:'Selecciona un journal existente; no inicia trabajo.',
+ preserve_journal:'Conserva el journal para revisión independiente.',
+ verify_runtime_and_authority:'Verifica Orca y el maestro antes de cualquier despacho.',
+ verify_worker_exit:'Confirma la salida del trabajador.',
+ independent_review_and_published_handoff:'Revisión funcional independiente y entrega publicada en el maestro.',
+ record_exact_candidate_review:'Revisa el commit exacto con cluster-review.',
+ reconcile_authority_and_worker:'Comprueba la entrega mediante cluster-reconcile; no repitas la tarea.',
+ verify_worker_and_preserve_claim:'Verifica trabajador y conserva reserva.',
+ no_fixture_journal:'No hay registro de ensayo disponible.',
+ fixture_receipt_required:'Solo ensayo: requiere recibo correlacionado.',
+ fixture_next_tick:'Solo ensayo: siguiente ciclo simulado.'
+};
+function renderCoordination(d){
+ const root=$('coordination');root.replaceChildren();
+ const cluster=d.coordination?.cluster;
+ const supervisor=d.coordination?.supervisor;
+ const hold=add(root,'article',null,'card');
+ add(hold,'strong','Producción bloqueada');
+ add(hold,'div','No se inicia ningún agente desde este panel.','muted');
+ const c=add(root,'article',null,'card');add(c,'strong','Campaña / revisión');
+ add(c,'h3',coordinationLabels[cluster?.state]||'Sin evidencia');
+ if(cluster?.repository)add(c,'div',cluster.repository);
+ if(cluster?.task_id)add(c,'small',cluster.task_id);
+ if(cluster?.candidate_sha)add(c,'div','Commit: '+cluster.candidate_sha.slice(0,12),'tag');
+ if(cluster?.syntax_review_recorded)add(c,'small','Sintaxis registrada; QA funcional no demostrada.');
+ add(c,'div',nextActionLabels[cluster?.next_action]||'Verifica la evidencia.','muted');
+ const s=add(root,'article',null,'card');add(s,'strong','Supervisor · solo ensayo');
+ add(s,'h3',coordinationLabels[supervisor?.state]||'Sin evidencia');
+ if(supervisor?.coordinator)add(s,'div',supervisor.coordinator);
+ if(supervisor?.quota_held_providers?.length)add(s,'div','Cuotas retenidas en ensayo: '+supervisor.quota_held_providers.join(', '));
+ add(s,'div',nextActionLabels[supervisor?.next_action]||'No demuestra estado real de proveedores.','muted');
+ const l=add(root,'article',null,'card');add(l,'strong','Reservas del ledger');
+ add(l,'h3',d.ledger?String(d.ledger.quarantined_leases??0):'Sin datos');
+ add(l,'div','En cuarentena: no se reasignan por vencimiento.','muted');
+}
 function render(d){
  last=d;
  const existing=$('campaign').value; $('campaign').replaceChildren();
@@ -39,13 +85,14 @@ function render(d){
  selected=d.selected; if(selected)$('campaign').value=selected;
  $('updated').textContent=' · '+time(d.at);$('host').textContent='Coordinador: '+d.host;
  $('metrics').replaceChildren();$('workers').replaceChildren();$('tasks').replaceChildren();$('events').replaceChildren();$('history').replaceChildren();$('recovery').replaceChildren();
+ renderCoordination(d);
  const recovery=d.recovery||[],ctl=d.control||{};
  if(recovery.length){for(const h of recovery){const card=add($('recovery'),'article',null,'card');add(card,'strong',h.kind||'aviso');add(card,'div',h.id||'','tag');add(card,'div',h.detail||'','muted');add(card,'small',h.action||'')}}
  else add($('recovery'),'div','Sin incidencias de recuperación detectadas.','card muted');
  $('control-notice').textContent='Control del motor: '+(ctl.pending?ctl.pending+' solicitud(es) pendiente(s)':'sin solicitudes pendientes')+' · acciones permitidas: '+((ctl.actions||[]).join(', ')||'ninguna');
  $('engine-pause').disabled=!d.engine||!(ctl.actions||[]).includes('pause');
  $('engine-resume').disabled=!d.engine||!(ctl.actions||[]).includes('resume');
- if(!d.engine){$('notice').textContent='No se detectó una campaña con registros. Inicia Granada desde su comando habitual.';return}
+ if(!d.engine){$('notice').textContent='No se detectó una campaña con registros. Producción bloqueada; verifica el checkout y los registros.';return}
  const e=d.engine,c=d.counts||{},m=d.ram||{};
  $('notice').textContent=label(e.mode)+' · '+(e.alive?'Proceso activo':'Proceso no activo')+' · '+(e.last_reason||'Sin motivo registrado')+' · GitHub: '+d.publication;
  metric('Motor',label(e.mode),e.pid?'PID '+e.pid:'Sin PID');

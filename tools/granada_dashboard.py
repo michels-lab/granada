@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 
 from granada_engine import control as control_module
 from granada_engine import ledger as ledger_module
-from granada_engine import resources
+from granada_engine import resources, coordination_status
 from granada_engine.util import pid_alive, redact
 
 MAX_JSON = 4 * 1024 * 1024
@@ -163,6 +163,17 @@ def ledger_summary(state, root):
         "active_leases": summary.get("active_leases", 0),
         "quarantined_leases": summary.get("quarantined_leases", 0),
     }
+
+
+def coordination(state, root):
+    def read(name, project):
+        try:
+            return project(read_json(safe_inside(state / name, root)))
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            return project({})
+    return {"cluster": read("cluster-journal.json", coordination_status.cluster),
+            "supervisor": read("supervisor-cycle.json", coordination_status.supervisor),
+            "production_hold": True, "dispatch_allowed": False}
 
 
 def control_status(state, root):
@@ -309,7 +320,7 @@ def snapshot(orca, key=None):
                            "actions": control.get("actions", list(control_module.ACTIONS)),
                            "recent": control.get("recent", [])},
                   recovery=recovery_hints(state, root, status, queue_rows, session_rows),
-                  ledger=ledger_summary(state, root))
+                  ledger=ledger_summary(state, root), coordination=coordination(state, root))
     return result
 
 

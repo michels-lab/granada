@@ -107,6 +107,52 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(doc["control"]["pending"], 0)
 
 
+    def test_coordination_projection_is_read_only_and_omits_secret_fields(self):
+        active = {"task_id": "photo", "repository": "michels-lab/FoamLens",
+                  "phase": "review_required", "owner": "private-owner",
+                  "branch": "granada/lab-x", "base_sha": "a"*40, "target": "a.js",
+                  "result": {"state": "candidate", "commit": "b"*40,
+                             "exit_confirmed": True, "detail": "private-detail"}}
+        self.write(self.state / "cluster-journal.json", {"version": 1, "active": active,
+                   "attempted": ["photo"], "history": []})
+        self.write(self.state / "supervisor-cycle.json", {"version": 1,
+                   "mode": "development_supervisor_cycle",
+                   "pending": {"task_id": "photo", "coordinator": "grok",
+                               "request_id": "private-request"}, "history": [], "excluded": [],
+                   "quota_holds": [{"agent": "codex", "group": "private-account",
+                                    "reason": "quota_exhausted"}]})
+        before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+        result = dashboard.snapshot(self.root)["coordination"]
+        self.assertEqual(result["cluster"]["next_action"], "record_exact_candidate_review")
+        self.assertEqual(result["supervisor"]["quota_held_providers"], ["codex"])
+        self.assertTrue(result["supervisor"]["fixture_only"])
+        self.assertFalse(result["dispatch_allowed"])
+        self.assertFalse(result["cluster"]["live_worker_verified"])
+        self.assertNotIn("private-", json.dumps(result))
+        after = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+        self.assertEqual(before, after)
+
+    def test_missing_or_corrupt_coordination_never_says_idle(self):
+        result = dashboard.snapshot(self.root)["coordination"]
+        self.assertEqual(result["cluster"]["state"], "not_observed")
+        (self.state / "cluster-journal.json").write_text("{broken", encoding="utf-8")
+        result = dashboard.snapshot(self.root)["coordination"]
+        self.assertEqual(result["cluster"]["state"], "invalid")
+        self.assertFalse(result["dispatch_allowed"])
+
+    def test_dashboard_coordination_javascript_syntax(self):
+        import shutil
+        import subprocess
+        if not shutil.which("node"):
+            self.skipTest("Node required")
+        html = dashboard.HTML.read_text(encoding="utf-8")
+        script = html.split("<script>", 1)[1].split("</script>", 1)[0]
+        self.assertIn('id="coordination"', html)
+        self.assertIn("renderCoordination(d);", script)
+        result = subprocess.run(["node", "--check", "-"], input=script,
+                                text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
 class ControlEndpointTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
