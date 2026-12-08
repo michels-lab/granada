@@ -11,7 +11,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .orca_observe import COMMANDS, SOURCE_VERSION, SOURCE_COMMIT
+from .orca_observe import COMMANDS, SOURCE_VERSION, SOURCE_COMMIT, MAX_TASK_RUNS
 
 MAX_CAPTURE_BYTES = 4_000_000
 MAX_CAPTURE_SECONDS = 300
@@ -86,6 +86,19 @@ def review(report):
                 flag("inventory_flags_missing")
             elif flags:
                 flag("inventory_scope_requires_review")
+        if name == "task_list":
+            coverage = row.get("task_run_coverage")
+            if not isinstance(coverage, dict):
+                flag("explicit_task_run_coverage_missing")
+            else:
+                requested, observed, limit = (coverage.get(k) for k in
+                                              ("requested", "observed", "limit"))
+                if (type(requested) is not int or type(observed) is not int
+                        or type(limit) is not int or limit != MAX_TASK_RUNS
+                        or not 0 <= observed <= requested <= limit):
+                    flag("explicit_task_run_coverage_invalid")
+                elif observed != requested:
+                    flag("explicit_task_run_coverage_partial")
         if isinstance(name, str) and (name == "worker_list" or name.startswith("worker_show_")):
             liveness = row.get("worker_liveness")
             if not isinstance(liveness, dict):

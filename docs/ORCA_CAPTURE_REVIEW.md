@@ -36,3 +36,10 @@ quota entitlement, or master authority.
   collector, runtime, claims, production hold, or release configuration.
 - Validation: new exact-head CI required; physical lab capture and authority
   correlation remain open. No provider calls or schedules authorized.
+
+### Explicit Run scope (lab follow-up)
+
+Current captures report requested/observed bounded Run counts for task-list.
+The reviewer rejects absent, malformed or partial counts, including older
+captures without this evidence. A clean empty Run page is not proof of idle
+workers. The independent worker-liveness finding remains a separate hold.

@@ -8,7 +8,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 from granada_engine.orca_capture_review import review, main
-from granada_engine.orca_observe import COMMANDS, SOURCE_VERSION, SOURCE_COMMIT
+from granada_engine.orca_observe import COMMANDS, SOURCE_VERSION, SOURCE_COMMIT, MAX_TASK_RUNS
 
 
 def fixture():
@@ -21,6 +21,8 @@ def fixture():
         if name == "worker_list":
             row["worker_liveness"] = {"status": "observed_rows_only",
                 "counts": {"live": 0, "unverifiable": 0, "exit_reported_not_authorized": 0}}
+        elif name == "task_list":
+            row["task_run_coverage"] = {"requested": 2, "observed": 2, "limit": MAX_TASK_RUNS}
         elif name == "worker_show_1":
             row["worker_liveness"] = {"status": "exit_reported_not_authorized"}
         rows.append(row)
@@ -67,6 +69,24 @@ class CaptureReviewTests(unittest.TestCase):
                 else:
                     rows[1], rows[2] = rows[2], rows[1]
                 self.check_hold(report, "missing_duplicate_or_reordered_commands")
+
+    def test_legacy_capture_without_scoped_task_coverage_requires_review(self):
+        report = fixture()
+        row = next(r for r in report["observations"] if r["command"] == "task_list")
+        row.pop("task_run_coverage")
+        self.check_hold(report, "explicit_task_run_coverage_missing")
+
+    def test_explicit_coverage_rejects_partial_and_malformed_counts(self):
+        for coverage, finding in (
+            ({"requested": 2, "observed": 1, "limit": MAX_TASK_RUNS}, "explicit_task_run_coverage_partial"),
+            ({"requested": 1, "observed": True, "limit": MAX_TASK_RUNS}, "explicit_task_run_coverage_invalid"),
+            ({"requested": 9, "observed": 9, "limit": MAX_TASK_RUNS}, "explicit_task_run_coverage_invalid"),
+            ({"requested": 0, "observed": 1, "limit": MAX_TASK_RUNS}, "explicit_task_run_coverage_invalid"),
+        ):
+            report = fixture()
+            row = next(r for r in report["observations"] if r["command"] == "task_list")
+            row["task_run_coverage"] = coverage
+            self.check_hold(report, finding)
 
     def test_source_and_runtime(self):
         report = fixture()
