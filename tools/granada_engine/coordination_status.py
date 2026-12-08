@@ -144,3 +144,33 @@ def request_watch(doc):
     return {**_base(state,action),"ticks":doc["ticks"],
             "last_state":doc["history"][-1]["state"] if doc["history"] else None,
             "historical_only":True,"exit_confirmed":False}
+
+
+def request_campaign(doc):
+    """Read-only campaign summary, no manifest fingerprint or slot identifiers."""
+    from . import orca_campaign_watch as campaign
+    from . import orca_request_watch as watch
+    if doc is None:
+        return _base("not_observed","inspect_existing_journal")
+    invalid=_base("invalid","preserve_journal")
+    if (not isinstance(doc,dict) or set(doc)!={"schema","fingerprint","cursor","steps","slots"}
+            or not isinstance(doc.get("slots"),list)
+            or not 1<=len(doc["slots"])<=campaign.MAX_ENTRIES
+            or not watch._hash(doc.get("fingerprint"))
+            or type(doc.get("schema")) is not int or doc["schema"]!=1
+            or type(doc.get("cursor")) is not int or not 0<=doc["cursor"]<len(doc["slots"])
+            or type(doc.get("steps")) is not int or not 0<=doc["steps"]<=10**9):
+        return invalid
+    slots=[]
+    for i,row in enumerate(doc["slots"]):
+        if (not isinstance(row,dict) or set(row)!={"state","ticks"}
+                or not isinstance(row["state"],str) or row["state"] not in campaign.STATES
+                or type(row["ticks"]) is not int or not 0<=row["ticks"]<=10**9
+                or (row["state"]=="unobserved" and row["ticks"])):
+            return invalid
+        slots.append({"slot":i+1,"state":row["state"],"ticks":row["ticks"]})
+    all_held=all(row["state"] in campaign.TERMINAL for row in slots)
+    return {**_base("campaign_held" if all_held else "campaign_history",
+                    "preserve_journal" if all_held else "verify_runtime_and_authority"),
+            "slots":slots,"total_attempts":doc["steps"],"historical_only":True,
+            "exit_confirmed":False}
