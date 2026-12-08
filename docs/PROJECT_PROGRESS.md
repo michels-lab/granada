@@ -1,5 +1,13 @@
 # Granada - Project Progress
 
+## 2026-12-08 — GRANADA GRANDE: provider inventory and correlated lab evidence
+
+**33% → 33% (4/12).** Previous exact [8f2c62a CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48186027076), 439 tests observed Ubuntu 3.12; [master PR #127](https://github.com/michels-lab/Michel-Software-Standards/pull/127) merged [4a110ec](https://github.com/michels-lab/Michel-Software-Standards/commit/4a110ec9510c432ee5c5daf06ab4e89b712196d9). New code [a252078](https://github.com/michels-lab/granada/commit/a25207816a1983fe13c0b9abbb822114233ef9b9) awaits exact-head CI.
+- Native agent inventory from source-pinned Orca 1.4.286: explicit local environment, status and installed-agent bookends, canonical mistral-vibe mapping, no unsupported or unknown agent treated as ready. Fixed output, no private name or raw identity.
+- Ollama: fixed loopback HTTP GET version/tags/ps, no proxies or redirects; bounded JSON; exact reviewed local model, catalog/loaded-model bookends and minimum measured RAM. Loaded model or unavailable/changed inventory holds. No generation, pull, login, unload or cost inference.
+- Independent provider review and optional combined lab preflight: stable private runtime identity compared in memory, exported only as correlation verdict, strict schema and chronology with recomputed structural result. Standalone or changed-runtime evidence cannot satisfy combined review.
+- Dashboard projects sanitized fixed provider-observation.json with freshness and inventory/hold labels, no action or readiness promotion. 16 new regression cases (14 provider, one primary identity, one dashboard), real loopback HTTP test and fixture Orca/model responses; no actual lab/provider or production validation. Existing CLI default test updated.
+
 ## 2026-12-08 — GRANADA GRANDE: native exit-to-candidate-to-handoff evidence
 
 **33% → 33% (4/12).** Previous exact [b1e76ca CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48183615081), 428 tests observed in Ubuntu 3.14. Prior [master PR #126](https://github.com/michels-lab/Michel-Software-Standards/pull/126) reconciled concurrent unrelated progress without force and merged [149723a](https://github.com/michels-lab/Michel-Software-Standards/commit/149723af5bc1d0f7b4c5bb94c553aa62c4dbbd2a). New functional candidate [85a0c72](https://github.com/michels-lab/granada/commit/85a0c72d20429fe10ef3cf7f15503658ad2fff3f) needs exact-head CI.
