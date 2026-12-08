@@ -147,7 +147,7 @@ class LabPreflightTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertFalse(json.loads(out.getvalue())["dispatch_allowed"])
         run.assert_called_once_with(master_checkout="unused", expected=None,
-                                    dispatch_ids=["d1"], include_capture=True)
+                                    dispatch_ids=["d1"], include_capture=True, include_providers=False)
 
 
 if __name__ == "__main__":
