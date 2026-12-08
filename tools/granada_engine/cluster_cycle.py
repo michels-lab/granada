@@ -125,7 +125,7 @@ class Journal:
 
 class Cycle:
     def __init__(self, authority, node: Node, journal: Journal, contracts,
-                 probe: Callable, executor: Callable):
+                 probe: Callable, executor: Callable, *, source_check: Callable | None = None):
         self.authority, self.node, self.journal = authority, node, journal
         self.contracts = {}
         for contract in contracts:
@@ -133,6 +133,17 @@ class Cycle:
                 raise ClusterError("invalid or duplicate approved contract")
             self.contracts[contract.task_id] = contract
         self.probe, self.executor = probe, executor
+        self.source_check = source_check
+
+    def _source_ready(self, contract):
+        if not isinstance(contract, PackageContract):
+            return True
+        if self.source_check is None:
+            return False
+        try:
+            return self.source_check(contract) == contract.source_proof()
+        except (OSError, ValueError, TypeError, RuntimeError):
+            return False
 
     def tick(self):
         """Lock the local node before reading or changing its durable intent."""
@@ -156,10 +167,13 @@ class Cycle:
             return {"state": "unavailable", "reason": reason}
         snapshot = self.authority.read_plan(
             approved=tuple(self.contracts), excluded=self.journal.doc["attempted"], fetch=True)
-        selected = next((row for row in snapshot["tasks"]
-                         if row["eligible"] and row["id"] in self.contracts
-                         and row["repository"] == self.contracts[row["id"]].repository), None)
+        eligible = [row for row in snapshot["tasks"]
+                    if row["eligible"] and row["id"] in self.contracts
+                    and row["repository"] == self.contracts[row["id"]].repository]
+        selected = next((row for row in eligible if self._source_ready(self.contracts[row["id"]])), None)
         if selected is None:
+            if eligible:
+                return {"state": "unavailable", "reason": "reviewed source proof unavailable"}
             return {"state": "idle", "reason": "no eligible approved tasks"}
         contract = self.contracts[selected["id"]]
         suffix = uuid.uuid4().hex
@@ -167,16 +181,21 @@ class Cycle:
         branch = "granada/" + self.node.node_id + "-" + suffix
         self.journal.begin(selected, owner, branch, self.node, contract)
         try:
+            extra = {"contract": contract} if isinstance(contract, PackageContract) else {}
             reservation = self.authority.claim(contract.task_id, owner, branch,
-                       approved=(contract.task_id,), node=self.node)
+                       approved=(contract.task_id,), node=self.node, **extra)
             if (reservation.get("owner") != owner or reservation.get("task_id") != contract.task_id
                     or reservation.get("repository") != contract.repository
                     or reservation.get("branch") != branch
                     or not re.fullmatch(r"[0-9a-f]{40}", reservation.get("claim_commit") or "")
                     or reservation.get("granada_cluster") != self.node.claim_metadata()):
                 raise ClusterError("unexpected published claim identity")
+            if isinstance(contract, PackageContract) and reservation.get("granada_contract") != contract.claim_metadata():
+                raise ClusterError("published package claim mismatch")
             self.journal.phase("claimed", claim_commit=reservation["claim_commit"])
             ready, reason = self.probe(self.node)
+            if ready and not self._source_ready(contract):
+                ready, reason = False, "reviewed source changed before execution"
             if not ready:
                 result = Result("blocked", reason, exit_confirmed=True)
             else:

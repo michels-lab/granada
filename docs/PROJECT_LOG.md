@@ -155,3 +155,5 @@ Supervisor follow-up: reserve using the cycle clock, reject partial/chronologica
 
 
 Campaign follow-up: explicit private multi-package manifest, master and source bookends, ranked independent scopes, same-repository serialization, source origin/base blob checks and case-collision protection; read-only CLI and offline regression cases. No dispatch or approval inferred from a successful preflight.
+
+Package claim fencing follow-up: exact contract digest and base SHA published in fixture authoritative claim, revalidated before execution and during historical handoff; source proof required before and after claim, no launch on mismatch. No real master claim or provider call.

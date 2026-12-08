@@ -51,6 +51,7 @@ def index_items(document):
 
 
 def validate_claims(document):
+    from .source_contract import valid_claim_metadata
     if document.get("version") != 1 or not isinstance(document.get("claims"), dict):
         raise BridgeError("invalid master claims")
     if not isinstance(document.get("history"), list):
@@ -60,6 +61,8 @@ def validate_claims(document):
                 or not isinstance(claim.get("repository"), str) or not claim["repository"]
                 or not isinstance(claim.get("owner"), str) or not claim["owner"]):
             raise BridgeError("invalid claim entry")
+        if "granada_contract" in claim and not valid_claim_metadata(claim["granada_contract"]):
+            raise BridgeError("invalid reviewed package claim")
     return document["claims"]
 
 
@@ -301,7 +304,7 @@ class MasterCheckout:
                                  for task_id, c in sorted(active.items())]}
 
     @serialized
-    def claim(self, task_id, owner, branch, *, approved, node=None):
+    def claim(self, task_id, owner, branch, *, approved, node=None, contract=None):
         if not re.fullmatch(r"granada-[A-Za-z0-9_.-]{1,100}", owner):
             raise BridgeError("unique Granada owner required")
         if not re.fullmatch(r"granada/[A-Za-z0-9_.-]{1,120}", branch) or branch.endswith(".lock") or ".." in branch:
@@ -311,6 +314,12 @@ class MasterCheckout:
         eligible = {r["id"]: r for r in plan(queue, doc, apps, approved) if r["eligible"]}
         if task_id not in eligible:
             raise BridgeError("task not eligible; no claim published")
+        if contract is not None:
+            from .source_contract import PackageContract
+            if (not isinstance(contract, PackageContract) or node is None
+                    or contract.task_id != task_id
+                    or contract.repository != eligible[task_id]["repository"]):
+                raise BridgeError("package claim scope mismatch")
         timestamp = now_iso()
         claim = {"task_id": task_id, "repository": eligible[task_id]["repository"],
                  "owner": owner, "role": "app-maintainer", "branch": branch,
@@ -321,6 +330,8 @@ class MasterCheckout:
                 raise BridgeError("cluster owner must identify its execution node")
             assert_capacity(node, validate_claims(doc))
             claim["granada_cluster"] = node.claim_metadata()
+        if contract is not None:
+            claim["granada_contract"] = contract.claim_metadata()
         doc["claims"][task_id] = claim
         commit = self.publish_claims(doc, base, "claim " + task_id)
         if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
@@ -346,6 +357,8 @@ class MasterCheckout:
         active = snapshot["claims"]["claims"].get(claim["task_id"], {})
         if active.get("granada_cluster") != claim.get("granada_cluster"):
             raise BridgeError("claim host identity changed")
+        if active.get("granada_contract") != claim.get("granada_contract"):
+            raise BridgeError("reviewed package claim changed")
         return True
 
     @serialized
@@ -367,6 +380,14 @@ class MasterCheckout:
                 or original.get("branch") != row.get("branch")
                 or original.get("repository") != row.get("repository")):
             raise BridgeError("historical claim identity mismatch")
+        if row.get("contract_schema") == 2:
+            from .source_contract import valid_claim_metadata
+            expected = {"schema": 2, "sha256": row.get("contract_sha256"),
+                        "base_sha": row.get("base_sha")}
+            if not valid_claim_metadata(expected) or original.get("granada_contract") != expected:
+                raise BridgeError("historical package claim mismatch")
+        elif "granada_contract" in original or row.get("contract_schema") is not None:
+            raise BridgeError("package claim cannot use legacy reconciliation")
         proof = handoff_proof(row, snapshot)
         if self.git("ls-remote", "--exit-code", "origin", "refs/heads/main").split() != [
                 snapshot["sha"], "refs/heads/main"]:

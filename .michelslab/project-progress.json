@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Exact afa28b33 previous CI 4/4 PASS. Implemented reviewed source packages (up to six exact additions/edits across JS/Python/JSON), pinned previous blobs, contract digest across journal/review/handoff, and integrated offline tests. New exact-head CI pending. Physical runtime and release hold remain. Campaign preflight validates explicit packages against master and source bookends, ranks independent work and defers same-repository scopes; combined CI pending.",
+  "current_phase": "Exact afa28b33 previous CI 4/4 PASS. Implemented reviewed source packages (up to six exact additions/edits across JS/Python/JSON), pinned previous blobs, contract digest across journal/review/handoff, and integrated offline tests. New exact-head CI pending. Physical runtime and release hold remain. Campaign preflight validates explicit packages against master and source bookends, ranks independent work and defers same-repository scopes; combined CI pending. Package digest now binds authoritative claim and historical handoff; injected source proof required before/after reservation. Combined candidate CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,

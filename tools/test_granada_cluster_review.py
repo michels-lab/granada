@@ -32,7 +32,8 @@ class ReviewFlowTests(unittest.TestCase):
 
     def cycle(self, executor):
         return Cycle(self.master.checkout, self.node, Journal(self.path),
-                     [self.contract], lambda _: (True, "fixture"), executor)
+                     [self.contract], lambda _: (True, "fixture"), executor,
+                     source_check=lambda c: c.source_proof())
 
     def execute(self, contract, node, reservation):
         self.claim = reservation
@@ -164,6 +165,9 @@ class ReviewFlowTests(unittest.TestCase):
         self.assertEqual(self.cycle(execute).tick()["state"], "review_required")
         row = Journal(self.path).doc["active"]
         self.assertEqual(row["contract_sha256"], self.contract.digest)
+        observed = self.master.checkout.git("show", row["claim_commit"] + ":" + bridge.CLAIMS)
+        self.assertEqual(json.loads(observed)["claims"]["photo"]["granada_contract"],
+                         self.contract.claim_metadata())
         changed = source_contract.PackageContract("photo", self.contract.repository,
             self.contract.base_sha, changes, "changed brief")
         before = self.path.read_bytes()
@@ -175,6 +179,16 @@ class ReviewFlowTests(unittest.TestCase):
         self.published_handoff()
         self.assertEqual(cluster_review.reconcile(self.path, self.master.checkout)["state"], "reconciled")
         self.assertIsNone(Journal(self.path).doc["active"])
+
+    def test_package_missing_source_proof_does_not_claim(self):
+        self.contract = source_contract.PackageContract("photo", self.app.contract.repository,
+            self.app.base, (source_contract.Change("first.py", "add", "python"),), "scope")
+        worker = Mock()
+        cycle = Cycle(self.master.checkout, self.node, Journal(self.path),
+                      [self.contract], lambda _: (True, "fixture"), worker)
+        self.assertEqual(cycle.tick()["state"], "unavailable")
+        self.assertFalse(self.path.exists())
+        worker.assert_not_called()
 
     def test_wrong_handoff_commit_preserves_journal(self):
         self.cycle(self.execute).tick()

@@ -93,6 +93,13 @@ class PackageContract:
                          ensure_ascii=False, allow_nan=False).encode("utf-8")
         return hashlib.sha256(raw).hexdigest()
 
+    def claim_metadata(self):
+        return {"schema": 2, "sha256": self.digest, "base_sha": self.base_sha}
+
+    def source_proof(self):
+        return {"base_sha": self.base_sha, "contract_sha256": self.digest,
+                "file_count": len(self.changes)}
+
     @property
     def target(self):
         # Legacy UI field, not authority for package review.
@@ -113,3 +120,10 @@ def decode(doc):
         raise ValueError("invalid change fields")
     return PackageContract(doc["task_id"], doc["repository"], doc["base_sha"],
                            tuple(Change(**c) for c in changes), doc["brief"])
+
+
+def valid_claim_metadata(value):
+    return (isinstance(value, dict) and set(value) == {"schema", "sha256", "base_sha"}
+            and type(value["schema"]) is int and value["schema"] == 2
+            and isinstance(value["sha256"], str) and re.fullmatch(r"[0-9a-f]{64}", value["sha256"]) is not None
+            and isinstance(value["base_sha"], str) and SHA.fullmatch(value["base_sha"]) is not None)

@@ -93,6 +93,8 @@ def review(expected, snapshot, *, now=None):
                 add("claim_identity_mismatch")
             elif not _fresh(claim.get("heartbeat_at"), now):
                 add("claim_heartbeat_unverified")
+            if claim and claim.get("granada_contract") != expected.get("granada_contract"):
+                add("claim_package_scope_mismatch")
             if any(k != task and c["repository"].casefold() == repo.casefold()
                    for k, c in active.items()):
                 add("competing_repository_claim")

@@ -6,13 +6,14 @@ from pathlib import Path
 from unittest.mock import patch
 import shutil
 from granada_engine import candidate_review as review, source_contract as scope
-from test_granada_candidate_review import CandidateReviewTests, REPO, BRANCH
+import test_granada_candidate_review as app_fixture
+from test_granada_candidate_review import REPO, BRANCH
 
 
 @unittest.skipUnless(shutil.which("git") and shutil.which("node"), "Git and Node required")
 class PackageTests(unittest.TestCase):
     def setUp(self):
-        self.app = CandidateReviewTests(methodName="test_valid_commit_no_execution_and_dirty_edits_preserved")
+        self.app = app_fixture.CandidateReviewTests(methodName="test_valid_commit_no_execution_and_dirty_edits_preserved")
         self.addCleanup(self.app.doCleanups)
         self.app.setUp()
         self.root = self.app.root

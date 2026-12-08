@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from granada_engine import campaign_preflight as campaign, cli, source_contract as scope
-from test_granada_source_package import PackageTests
+import test_granada_source_package as package_fixture
 from test_granada_lab_preflight import docs
 from granada_engine import master_bridge as bridge
 
@@ -108,7 +108,7 @@ class CampaignTests(unittest.TestCase):
 
 class SourceTests(unittest.TestCase):
     def test_real_local_base_with_remote_bookends(self):
-        app = PackageTests(methodName="test_three_files_and_dirty_worktree_preserved")
+        app = package_fixture.PackageTests(methodName="test_three_files_and_dirty_worktree_preserved")
         self.addCleanup(app.doCleanups)
         app.setUp()
         before = app.app.git("status", "--porcelain")

@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
-from granada_engine import cluster, master_bridge as bridge
+from granada_engine import cluster, master_bridge as bridge, source_contract
 from granada_engine.cluster_cycle import Contract, Result, Journal, Cycle, run_bounded
 
 A = "a" * 40
@@ -139,6 +139,29 @@ class CycleTests(unittest.TestCase):
             self.assertEqual(self.path.read_bytes(), before)
         self.executor.assert_not_called()
         self.authority.claim.assert_not_called()
+
+    def test_package_source_moves_after_claim_no_worker_launch(self):
+        package = source_contract.PackageContract("photo", REPO, A,
+            (source_contract.Change("helper.py", "add", "python"),), "scope")
+        original = self.authority.claim.side_effect
+        def claim(*args, **kwargs):
+            return {**original(*args, **kwargs), "granada_contract": package.claim_metadata()}
+        self.authority.claim.side_effect = claim
+        check = Mock(side_effect=[package.source_proof(), {}])
+        cycle = Cycle(self.authority, self.node, Journal(self.path), [package],
+                      self.probe, self.executor, source_check=check)
+        self.assertEqual(cycle.tick()["state"], "blocked")
+        self.executor.assert_not_called()
+        self.authority.release.assert_called_once()
+
+    def test_package_mismatched_published_digest_never_launches(self):
+        package = source_contract.PackageContract("photo", REPO, A,
+            (source_contract.Change("helper.py", "add", "python"),), "scope")
+        cycle = Cycle(self.authority, self.node, Journal(self.path), [package],
+                      self.probe, self.executor, source_check=lambda c: c.source_proof())
+        self.assertEqual(cycle.tick()["state"], "reconcile")
+        self.executor.assert_not_called()
+        self.authority.release.assert_not_called()
 
     def test_unsafe_contract_rejected(self):
         for path in ("../helper.js", "x/../../evil.js", "file.py", "x/y.js;cmd"):

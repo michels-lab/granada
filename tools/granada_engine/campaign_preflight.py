@@ -70,8 +70,7 @@ def check_source(checkout, contract):
     review.verify_package_base(root, contract)
     if _remote(root) != contract.base_sha:
         raise CampaignError("source_main_changed_during_review")
-    return {"base_sha": contract.base_sha, "contract_sha256": contract.digest,
-            "file_count": len(contract.changes)}
+    return contract.source_proof()
 
 
 def plan(authority, entries, *, source_check=None):
@@ -108,8 +107,7 @@ def plan(authority, entries, *, source_check=None):
         else:
             try:
                 proof = source_check(path, contract)
-                if proof != {"base_sha": contract.base_sha, "contract_sha256": contract.digest,
-                             "file_count": len(contract.changes)}:
+                if proof != contract.source_proof():
                     raise CampaignError("source_proof_mismatch")
                 entry.update(status="source_reviewed", reason="scope_and_base_observed")
             except (OSError, ValueError, TypeError, RecursionError, subprocess.SubprocessError):
