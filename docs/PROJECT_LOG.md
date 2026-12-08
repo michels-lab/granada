@@ -157,3 +157,8 @@ Supervisor follow-up: reserve using the cycle clock, reject partial/chronologica
 Campaign follow-up: explicit private multi-package manifest, master and source bookends, ranked independent scopes, same-repository serialization, source origin/base blob checks and case-collision protection; read-only CLI and offline regression cases. No dispatch or approval inferred from a successful preflight.
 
 Package claim fencing follow-up: exact contract digest and base SHA published in fixture authoritative claim, revalidated before execution and during historical handoff; source proof required before and after claim, no launch on mismatch. No real master claim or provider call.
+
+
+## 2026-12-08 — native Orca request correlation
+
+33% unchanged. Previous exact 86dc056 CI 4/4 passed. Source-pinned caller-scoped request-show, native UUID/Run/Task/Dispatch correlation, complete fleet/direct identity and liveness checks, request and runtime bookends, redacted CLI. No actual runtime or provider mutation; new CI pending.

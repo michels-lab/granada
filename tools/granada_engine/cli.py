@@ -798,6 +798,19 @@ def cmd_supervisor_inspect_orca(args) -> int:
     return 0
 
 
+def cmd_supervisor_request_receipt(args) -> int:
+    from . import orca_request_receipt
+    try:
+        selector = orca_request_receipt.read_selector(args.selector)
+        report = orca_request_receipt.observe(selector)
+        if args.output:
+            lab_preflight.save_capture(args.output, report)
+    except (OSError, ValueError, TypeError, RecursionError):
+        raise CliError("request receipt rejected; no authorization") from None
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    return 2
+
+
 def cmd_supervisor_worker_receipt(args) -> int:
     try:
         selector = orca_worker_receipt.read_selector(args.selector)
@@ -905,6 +918,12 @@ def build_parser() -> argparse.ArgumentParser:
                              help="read-only lab Orca diagnostics; no agent start")
     inspect.add_argument("--dispatch", action="append", default=[])
     inspect.set_defaults(func=cmd_supervisor_inspect_orca)
+
+    request_receipt = sub.add_parser("supervisor-request-receipt", parents=[common],
+                             help="correlate durable Orca request and worker; no retry")
+    request_receipt.add_argument("--selector", required=True)
+    request_receipt.add_argument("--output", help="create a new sanitized report")
+    request_receipt.set_defaults(func=cmd_supervisor_request_receipt)
 
     receipt = sub.add_parser("supervisor-worker-receipt", parents=[common],
                              help="direct local read-only worker receipt; no release")

@@ -1,0 +1,164 @@
+"""Read-only request-to-dispatch correlation using Orca's durable request ledger.
+
+Pinned to v1.4.286. The runtime's caller-scoped request-show lookup is not
+an independent attestation of the original task contract or worker exit.
+Never retry a mutation, start a worker, or consume a manual terminal.
+"""
+from __future__ import annotations
+
+import json
+import re
+import socket
+import subprocess
+import time
+from pathlib import Path
+
+from . import orca_observe as orca, orca_worker_receipt as worker, quiet_process
+from .config import resolve_command
+from .supervisor import LAB, SupervisorError
+from .util import iso
+
+UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+MAX_DURATION = 125
+
+
+def validate_selector(doc):
+    if (not isinstance(doc, dict) or set(doc) != {"runtime_id", "request_id", "run_id", "task_id"}
+            or not isinstance(doc["request_id"], str) or not UUID.fullmatch(doc["request_id"])
+            or not isinstance(doc["runtime_id"], str) or not worker.ID.fullmatch(doc["runtime_id"])
+            or any(not isinstance(doc[k], str) or not orca.RUN_ID.fullmatch(doc[k])
+                   for k in ("run_id", "task_id"))):
+        raise ValueError("invalid private request selector")
+    return dict(doc)
+
+
+def read_selector(path):
+    with Path(path).open("rb") as stream:
+        raw = stream.read(worker.MAX_SELECTOR + 1)
+    if len(raw) > worker.MAX_SELECTOR:
+        raise ValueError("request selector too large")
+    return validate_selector(json.loads(raw.decode("utf-8"), object_pairs_hook=worker._unique_pairs))
+
+
+def request_result(payload, expected):
+    if orca.receipt_runtime(payload) != expected["runtime_id"]:
+        return "unverifiable", None
+    result = payload.get("result")
+    if not isinstance(result, dict) or result.get("requestId") != expected["request_id"]:
+        return "unverifiable", None
+    state = result.get("state")
+    if state == "absent":
+        return "absent", None
+    if result.get("method") != "orchestration.workerStart":
+        return "unverifiable", None
+    if state == "pending":
+        # Even an accepted checkpoint is not a completed mutation receipt.
+        return "pending", None
+    if state != "completed":
+        return "unverifiable", None
+    receipt = result.get("receipt")
+    if not isinstance(receipt, dict):
+        return "unverifiable", None
+    run = receipt.get("run")
+    nested_run = run.get("id") if isinstance(run, dict) else None
+    run_id = receipt.get("runId", nested_run)
+    dispatch = receipt.get("dispatchId")
+    if (run_id != expected["run_id"] or (nested_run is not None and nested_run != run_id)
+            or receipt.get("taskId") != expected["task_id"]
+            or not isinstance(dispatch, str) or not orca.DISPATCH_ID.fullmatch(dispatch)):
+        return "unverifiable", None
+    # Completed records may contain a failed launch or residual resources.
+    # Preserve its dispatch identity without granting any exit or retry.
+    return "completed", dispatch
+
+
+def observe(selector, *, runner=None, hostname=None, _private=False):
+    expected = validate_selector(selector)
+    if (hostname or socket.gethostname()).casefold() != LAB:
+        raise SupervisorError("request observation must run on lab host")
+    runner = runner or quiet_process.run
+    start = time.monotonic()
+    findings, observations = [], []
+
+    def call(label, *args):
+        try:
+            proc = runner(resolve_command(["orca", *args, "--environment", "local", "--json"]),
+                          capture_output=True, text=True, encoding="utf-8", errors="strict",
+                          stdin=subprocess.DEVNULL, timeout=20)
+            if (proc.returncode != 0 or not isinstance(proc.stdout, str)
+                    or len(proc.stdout.encode("utf-8")) > orca.MAX_BYTES):
+                findings.append(label + "_command_failed")
+                return None
+            data = json.loads(proc.stdout, object_pairs_hook=worker._unique_pairs)
+            if orca.receipt_runtime(data) != expected["runtime_id"]:
+                findings.append(label + "_runtime_mismatch")
+                return None
+            observations.append(label)
+            return data
+        except (OSError, ValueError, TypeError, RecursionError, subprocess.SubprocessError):
+            findings.append(label + "_unavailable")
+            return None
+
+    def query(label):
+        return request_result(call(label, "orchestration", "request-show",
+                                   "--request", expected["request_id"]), expected)
+
+    opening = orca.runtime_identity(call("status", "status"))
+    state, dispatch = "unverifiable", None
+    fleet_state = direct_state = "unverifiable"
+    binding = False
+    if opening is None or opening[1] != orca.SOURCE_VERSION:
+        findings.append("runtime_not_source_pinned")
+    else:
+        state, dispatch = query("request")
+        if state == "completed":
+            fleet = call("fleet", "orchestration", "worker-list", "--full", "--limit", "100")
+            if fleet is not None and not orca.inventory_flags("worker_list", fleet):
+                rows = fleet["result"]["workers"]
+                ids = [r.get("dispatchId") if isinstance(r, dict) else None for r in rows]
+                if (all(isinstance(i, str) and orca.DISPATCH_ID.fullmatch(i) for i in ids)
+                        and len(set(ids)) == len(ids) and ids.count(dispatch) == 1):
+                    row = rows[ids.index(dispatch)]
+                    if row.get("taskId") == expected["task_id"] and row.get("runId") == expected["run_id"]:
+                        fleet_state = orca.worker_observation(row)
+                    else:
+                        findings.append("fleet_task_run_mismatch")
+                else:
+                    findings.append("fleet_dispatch_not_unique")
+            else:
+                findings.append("fleet_scope_incomplete")
+            direct = call("worker", "orchestration", "worker-show", "--dispatch", dispatch, "--full")
+            if direct is not None:
+                result = direct.get("result")
+                row = result.get("dispatch") if isinstance(result, dict) else None
+                if (isinstance(row, dict) and row.get("taskId") == expected["task_id"]
+                        and row.get("runId") == expected["run_id"]):
+                    direct_state = orca.worker_summary(direct, dispatch=dispatch)["status"]
+                else:
+                    findings.append("direct_task_run_mismatch")
+            if fleet_state != direct_state or direct_state not in ("live", "exit_reported_not_authorized"):
+                findings.append("worker_liveness_unverified")
+            if query("request_end") != (state, dispatch):
+                findings.append("request_changed_during_observation")
+            binding = not findings
+        else:
+            findings.append("request_" + state + "_preserve_intent")
+        closing = orca.runtime_identity(call("status_end", "status"))
+        if closing != opening:
+            findings.append("runtime_changed_during_observation")
+            binding = False
+    if time.monotonic() - start > MAX_DURATION:
+        findings.append("observation_window_exceeded")
+        binding = False
+    report = {"schema": 1, "mode": "development_request_correlation",
+              "observed_at": iso(), "source_contract": orca.SOURCE_COMMIT,
+              "status": "correlated_observation" if binding else "review_required",
+              "request_state": state, "fleet_liveness": fleet_state,
+              "direct_liveness": direct_state, "observations": observations,
+              "findings": findings, "request_binding_observed": binding,
+              "contract_binding_verified": False, "authenticity_verified": False,
+              "exit_confirmed": False, "retry_allowed": False,
+              "dispatch_allowed": False, "claim_mutation_allowed": False, "production_hold": True}
+    # Private in-process correlation for the watcher's monotonic identity check.
+    # Never include raw selectors or dispatch IDs in exported reports.
+    return (report, dispatch if binding else None) if _private else report

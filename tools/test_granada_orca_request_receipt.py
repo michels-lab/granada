@@ -1,0 +1,115 @@
+"""Pinned Orca request ledger + worker correlation; no live CLI calls."""
+import copy
+import json
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock
+from granada_engine import orca_request_receipt as req, orca_observe as orca
+from granada_engine.supervisor import LAB
+
+SEL = {"runtime_id":"runtime-private", "request_id":"01234567-1234-1234-1234-0123456789ab",
+       "run_id":"run-private", "task_id":"task-private"}
+DISPATCH = "dispatch-private"
+
+
+def env(result):
+    return {"ok":True, "_meta":{"runtimeId":SEL["runtime_id"]}, "result":result}
+
+
+def fixture():
+    status = env({"target":{"kind":"local"}, "app":{"running":True,"pid":42},
+                  "runtime":{"runtimeId":SEL["runtime_id"],"appVersion":orca.SOURCE_VERSION,
+                  "reachable":True,"state":"ready"}, "graph":{"state":"ready"}})
+    request = env({"requestId":SEL["request_id"],"state":"completed",
+                   "method":"orchestration.workerStart","receipt":{"runId":SEL["run_id"],
+                   "taskId":SEL["task_id"],"dispatchId":DISPATCH,"state":"ready"}})
+    projection = {"liveness":{"verdict":"live"},"host":{"kind":"local"},
+                  "resource":{"state":"owned"}}
+    fleet = env({"scope":{"source":"all"},"page":{"hasMore":False,"nextCursor":None,"total":1},
+                 "workers":[{"dispatchId":DISPATCH,"taskId":SEL["task_id"],
+                 "runId":SEL["run_id"],"projection":projection}]})
+    direct = env({"dispatch":{"id":DISPATCH,"taskId":SEL["task_id"],"runId":SEL["run_id"]},
+                  "worker":{"dispatchId":DISPATCH},"projection":projection})
+    return [status,request,fleet,direct,copy.deepcopy(request),copy.deepcopy(status)]
+
+
+def run_payloads(payloads):
+    return Mock(side_effect=[SimpleNamespace(returncode=0,stdout=json.dumps(p)) for p in payloads])
+
+
+class RequestTests(unittest.TestCase):
+    def observe(self, payloads):
+        runner = run_payloads(payloads)
+        out = req.observe(SEL,runner=runner,hostname=LAB)
+        for call in runner.call_args_list:
+            args = call.args[0]
+            self.assertNotIn("worker-start",args)
+            self.assertNotIn("--retry-request",args)
+            self.assertIn("--environment",args)
+            self.assertIn("local",args)
+        return out
+
+    def test_completed_request_correlates_exact_run_task_worker(self):
+        out = self.observe(fixture())
+        self.assertTrue(out["request_binding_observed"])
+        self.assertEqual(out["direct_liveness"],"live")
+        for key in ("authenticity_verified","contract_binding_verified","exit_confirmed",
+                    "retry_allowed","dispatch_allowed","claim_mutation_allowed"):
+            self.assertFalse(out[key])
+        for secret in (*SEL.values(),DISPATCH):
+            self.assertNotIn(secret,json.dumps(out))
+
+    def test_pending_absent_and_wrong_method_never_retry(self):
+        for state in ("pending","absent","completed"):
+            data = fixture()
+            data[1]["result"]["state"] = state
+            data[1]["result"]["method"] = "orchestration.taskCreate"
+            out = self.observe([data[0],data[1],data[-1]])
+            self.assertFalse(out["request_binding_observed"])
+            self.assertFalse(out["retry_allowed"])
+
+    def test_receipt_run_and_task_mismatch(self):
+        for key in ("runId","taskId"):
+            data = fixture()
+            data[1]["result"]["receipt"][key] = "wrong"
+            out = self.observe([data[0],data[1],data[-1]])
+            self.assertFalse(out["request_binding_observed"])
+
+    def test_duplicate_fleet_and_partial_page(self):
+        for partial in (True,False):
+            data = fixture()
+            if partial:
+                data[2]["result"]["page"]["hasMore"] = True
+            else:
+                data[2]["result"]["workers"] *= 2
+                data[2]["result"]["page"]["total"] = 2
+            self.assertFalse(self.observe(data)["request_binding_observed"])
+
+    def test_worker_identity_and_runtime_bookends(self):
+        for idx in (3,4,5):
+            data = fixture()
+            if idx == 3:
+                data[3]["result"]["dispatch"]["runId"] = "wrong"
+            elif idx == 4:
+                data[4]["result"]["receipt"]["dispatchId"] = "wrong"
+            else:
+                data[5]["result"]["app"]["pid"] = 99
+            self.assertFalse(self.observe(data)["request_binding_observed"])
+
+    def test_exit_observation_never_authorizes_release(self):
+        data = fixture()
+        for idx in (2,3):
+            row = data[idx]["result"]["workers"][0] if idx == 2 else data[idx]["result"]
+            row["projection"]["liveness"]["verdict"] = "exited"
+        out = self.observe(data)
+        self.assertTrue(out["request_binding_observed"])
+        self.assertEqual(out["direct_liveness"],"exit_reported_not_authorized")
+        self.assertFalse(out["exit_confirmed"])
+
+    def test_invalid_selector_and_wrong_host_never_invoke(self):
+        runner = Mock()
+        with self.assertRaises(ValueError):
+            req.observe({**SEL,"request_id":"bad"},runner=runner,hostname=LAB)
+        with self.assertRaises(ValueError):
+            req.observe(SEL,runner=runner,hostname="other")
+        runner.assert_not_called()
