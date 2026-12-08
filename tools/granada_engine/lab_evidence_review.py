@@ -20,6 +20,19 @@ MAX_AGE_SECONDS = 300
 SHA = re.compile(r"^[0-9a-f]{40}$")
 
 
+def _unique(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate evidence key")
+        result[key] = value
+    return result
+
+
+def _reject_constant(value):
+    raise ValueError("non-finite evidence value")
+
+
 def review(document, *, now=None):
     now = now or datetime.now(timezone.utc)
     findings = []
@@ -30,6 +43,8 @@ def review(document, *, now=None):
     if not isinstance(document, dict):
         document = {}
         add("invalid_preflight")
+    if now.tzinfo is None:
+        add("review_clock_invalid")
     if (document.get("mode") != "development_lab_preflight"
             or type(document.get("schema")) is not int or document["schema"] != 1
             or document.get("status") != "hold"
@@ -55,14 +70,16 @@ def review(document, *, now=None):
     else:
         sha = master.get("sha")
         counts = [master.get(k) for k in ("supported_tasks", "active_reservations", "approved_tasks")]
-        if (not isinstance(sha, str) or SHA.fullmatch(sha) is None
+        if (set(master)-{"status","sha","supported_tasks","active_reservations","approved_tasks","observed_at","claim_review"}
+                or not isinstance(sha, str) or SHA.fullmatch(sha) is None
                 or any(type(n) is not int or n < 0 for n in counts)
                 or counts[2] != 0):
             add("master_summary_invalid")
         master_at = orca_capture_review._stamp(master.get("observed_at"))
         claim = master.get("claim_review")
-        if claim is not None:
+        if "claim_review" in master:
             if (not isinstance(claim, dict)
+                    or set(claim)!={"mode","status","findings","authenticity_verified","dispatch_allowed","claim_mutation_allowed"}
                     or any(claim.get(k) is not False for k in
                            ("authenticity_verified", "dispatch_allowed", "claim_mutation_allowed"))
                     or claim.get("mode") != "offline_authority_review"
@@ -78,7 +95,7 @@ def review(document, *, now=None):
             or not started <= orca_at <= completed
             or (completed-started).total_seconds() > MAX_BUNDLE_SECONDS):
         add("preflight_time_window_invalid")
-    else:
+    elif now.tzinfo is not None:
         age = (now-completed).total_seconds()
         if age < 0:
             freshness = "future"
@@ -109,8 +126,9 @@ def review(document, *, now=None):
         if isinstance(provider_doc,dict):
             pstart=lab_provider_review._stamp(provider_doc.get("started_at"))
             pend=lab_provider_review._stamp(provider_doc.get("completed_at"))
-            if (started is None or completed is None or pstart is None or pend is None
-                    or not started<=pstart<=pend<=completed):
+            if (started is None or completed is None or orca_at is None
+                    or pstart is None or pend is None or master_at is None
+                    or not started<=orca_at<=pstart<=pend<=master_at<=completed):
                 add("provider_bundle_time_correlation_unverified")
         else:
             add("provider_bundle_time_correlation_unverified")
@@ -136,7 +154,8 @@ def review_file(path, *, now=None):
             raw = stream.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
             raise ValueError("bundle exceeds limit")
-        document = json.loads(raw.decode("utf-8"))
+        document = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique,
+                              parse_constant=_reject_constant)
     except (OSError, ValueError, UnicodeError, RecursionError):
         report = review(None, now=now)
         report["findings"].append("bundle_unreadable_or_oversized")

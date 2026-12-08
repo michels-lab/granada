@@ -233,3 +233,73 @@ class ProviderTests(unittest.TestCase):
         result=lab_evidence_review.review(doc,now=bundle_fx.NOW)
         self.assertIn("provider_runtime_not_correlated_to_capture",result["findings"])
         self.assertFalse(result["dispatch_allowed"])
+
+
+class ProviderTransportFencingTests(unittest.TestCase):
+    def test_native_default_and_name_changes_hold(self):
+        for change in ("default", "name"):
+            rows=native_rows()
+            if change=="default":
+                rows[2]["result"]["agents"][0]["default"]=False
+                rows[2]["result"]["agents"][1]["default"]=True
+            else:
+                rows[2]["result"]["agents"][0]["name"]="changed-private-name"
+            report,_,_=observe(native=rows)
+            self.assertFalse(report["native_inventory_stable"])
+            self.assertNotIn("changed-private-name",json.dumps(report))
+
+    def test_observation_budget_prevents_further_native_commands(self):
+        runner=fx.run_payloads(native_rows())
+        getter=Mock(side_effect=local_rows())
+        memory=Mock(return_value=resources.MemoryInfo(16384,8192,"fixture",""))
+        with patch.object(probe.time,"monotonic",side_effect=[0,121,121,121]):
+            result=probe.observe(hostname=LAB,runner=runner,get=getter,memory=memory)
+        runner.assert_not_called()
+        getter.assert_not_called()
+        self.assertFalse(result["native_inventory_stable"])
+        self.assertFalse(result["ollama"]["inventory_stable"])
+
+    def test_http_truncation_conflicting_headers_and_deadline(self):
+        import time
+        body=b'{"version":"0.40.18"}'
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self,*args):
+                pass
+            def do_GET(self):
+                if self.path=="/api/ps":
+                    time.sleep(0.35)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type","application/json")
+                self.send_header("Content-Length",str(len(body)+1))
+                if self.path=="/api/tags":
+                    self.send_header("Content-Length",str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+        server=HTTPServer(("127.0.0.1",0),Handler)
+        thread=threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        try:
+            with patch.object(probe,"PORT",server.server_port):
+                for endpoint in ("/api/version","/api/tags"):
+                    with self.assertRaises((ValueError,OSError)):
+                        probe.loopback_get(endpoint)
+                with patch.object(probe,"HTTP_DEADLINE_SECONDS",0.1):
+                    with self.assertRaises((OSError,probe.http.client.HTTPException)):
+                        probe.loopback_get("/api/ps")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+    def test_provider_window_must_follow_primary_and_precede_master(self):
+        for start,end in (("2026-12-08T17:59:56Z","2026-12-08T18:00:01Z"),
+                          ("2026-12-08T18:00:01Z","2026-12-08T18:00:06Z")):
+            doc=bundle_fx.bundle()
+            observed,_,_=observe()
+            observed.update(capture_runtime_correlation="matched",started_at=start,completed_at=end)
+            doc["provider_capture"]=observed
+            doc["provider_review"]=review.review(observed,now=bundle_fx.NOW)
+            result=lab_evidence_review.review(doc,now=bundle_fx.NOW)
+            self.assertIn("provider_bundle_time_correlation_unverified",result["findings"])
+            self.assertFalse(result["dispatch_allowed"])

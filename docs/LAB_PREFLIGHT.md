@@ -75,3 +75,7 @@ $report
 ```
 
 This checks the same source-pinned Orca runtime identity across primary and provider observations in process, plus installed native agents, fixed loopback Ollama version/model/loaded inventory and RAM. No raw runtime ID, model digest, account, custom model name, command output or secret is exported. It cannot prove cloud entitlement, coordinator capability, actual inference, absence of manual workers or worker exit. Failed or mismatched provider inventory is explicit and independent from master observation. Both commands intentionally return 2. Do not activate any worker or scheduler. The saved bundle is not authentication; share only the sanitized report privately.
+
+## Observation integrity and bounded transport
+
+Native agent bookends compare IDs, names and the default assignment in memory; no names or identities are added to the exported schema. The local HTTP reader rejects ambiguous framing and truncated bodies, and interrupts a stalled connection at a fixed deadline. A depleted observation budget prevents further native calls. Offline bundles require Orca observation, provider start/end, then master observation in chronological order. Duplicate JSON keys and non-finite constants are rejected in saved evidence, authority documents and expected claim files. These remain structural checks, not authentication, dispatch or quota evidence.

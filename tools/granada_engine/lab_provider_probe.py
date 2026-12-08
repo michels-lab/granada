@@ -12,6 +12,7 @@ import re
 import socket
 import subprocess
 import time
+import threading
 from datetime import datetime, timezone
 
 from . import orca_observe as orca, resources, quiet_process
@@ -24,6 +25,7 @@ MIN_AVAILABLE_MB = 6144
 MAX_BYTES = 1_000_000
 MAX_ROWS = 100
 MAX_SECONDS = 120
+HTTP_DEADLINE_SECONDS = 10
 VERSION = re.compile(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,4}")
 DIGEST = re.compile(r"(?:sha256:)?[a-f0-9]{64}")
 NATIVE_IDS = {a:a for a in ORDER if a not in ("ollama","vibe")}
@@ -59,15 +61,45 @@ def loopback_get(path):
     if path not in ENDPOINTS:
         raise ValueError("unapproved local observation endpoint")
     conn=http.client.HTTPConnection("127.0.0.1",PORT,timeout=5)
-    deadline=time.monotonic()+10
+    deadline=time.monotonic()+HTTP_DEADLINE_SECONDS
+    timer=None
     try:
+        conn.connect()
+        transport=conn.sock
+        remaining=deadline-time.monotonic()
+        if remaining<=0:
+            raise TimeoutError("local connection exceeded deadline")
+        # A socket inactivity timeout alone permits a peer to drip headers or
+        # body forever. Interrupt the exact connected socket at the deadline,
+        # even if HTTPConnection relinquishes ownership to HTTPResponse.
+        def interrupt():
+            try:
+                transport.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        timer=threading.Timer(remaining,interrupt)
+        timer.daemon=True
+        timer.start()
         conn.request("GET",path,headers={"Accept":"application/json","Connection":"close"})
         response=conn.getresponse()
         if response.status!=200:
             raise ValueError("local endpoint did not return success")
-        content_type=response.getheader("Content-Type","").split(";",1)[0].strip().lower()
-        if content_type!="application/json":
+        types=response.headers.get_all("Content-Type",[])
+        if len(types)!=1 or types[0].split(";",1)[0].strip().lower()!="application/json":
             raise ValueError("local endpoint did not return JSON")
+        lengths=response.headers.get_all("Content-Length",[])
+        encodings=response.headers.get_all("Transfer-Encoding",[])
+        if len(lengths)>1 or len(encodings)>1 or (lengths and encodings):
+            raise ValueError("ambiguous local HTTP framing")
+        if encodings and encodings[0].strip().lower()!="chunked":
+            raise ValueError("unsupported local transfer encoding")
+        expected=None
+        if lengths:
+            if not re.fullmatch(r"[0-9]{1,10}",lengths[0].strip()):
+                raise ValueError("invalid local content length")
+            expected=int(lengths[0])
+            if expected>MAX_BYTES:
+                raise ValueError("local observation exceeds bound")
         chunks=[]
         count=0
         while True:
@@ -80,8 +112,15 @@ def loopback_get(path):
             if count>MAX_BYTES:
                 raise ValueError("local observation exceeds bound")
             chunks.append(chunk)
+        if time.monotonic()>deadline:
+            raise TimeoutError("local observation window exceeded")
+        if expected is not None and count!=expected:
+            raise ValueError("truncated local observation")
         return _json(b"".join(chunks))
     finally:
+        if timer is not None:
+            timer.cancel()
+            timer.join()
         conn.close()
 
 
@@ -131,14 +170,18 @@ def _installed(payload, identity):
     rows=result.get("agents") if isinstance(result,dict) else None
     if not isinstance(rows,list) or len(rows)>MAX_ROWS:
         raise ValueError("invalid native agent inventory")
-    ids=set()
+    ids={}
     defaults=0
     for row in rows:
         if (not isinstance(row,dict) or not isinstance(row.get("id"),str)
                 or not AGENT_ID.fullmatch(row["id"]) or row["id"] in ids
                 or not isinstance(row.get("name"),str) or type(row.get("default")) is not bool):
             raise ValueError("invalid native agent row")
-        ids.add(row["id"])
+        if not 1<=len(row["name"])<=256:
+            raise ValueError("invalid native agent name")
+        # Keep the complete reviewed identity in memory only. A changed
+        # default or display identity is not a stable native inventory.
+        ids[row["id"]]=(row["name"],row["default"])
         defaults+=int(row["default"])
     if defaults>1:
         raise ValueError("conflicting native default agent")
@@ -177,12 +220,20 @@ def observe(*,hostname=None,runner=None,get=None,memory=None,expected_runtime=_U
     clock=time.monotonic()
 
     def call(*args):
+        remaining=MAX_SECONDS-(time.monotonic()-clock)
+        if remaining<=0:
+            raise TimeoutError("provider observation budget exhausted")
         proc=runner(resolve_command(["orca",*args,"--environment","local","--json"]),
                     capture_output=True, text=True,encoding="utf-8",errors="strict",
-                    stdin=subprocess.DEVNULL,timeout=20)
+                    stdin=subprocess.DEVNULL,timeout=min(20,remaining))
         if proc.returncode!=0:
             raise ValueError("native observation failed")
         return _json(proc.stdout)
+
+    def local_get(path):
+        if time.monotonic()-clock>=MAX_SECONDS:
+            raise TimeoutError("provider observation budget exhausted")
+        return get(path)
 
     native_stable=False
     known=set()
@@ -202,12 +253,12 @@ def observe(*,hostname=None,runner=None,get=None,memory=None,expected_runtime=_U
            "catalog_count":None,"running_models":None,"inventory_stable":False,
            "total_mb":None,"available_mb":None,"threshold_mb":MIN_AVAILABLE_MB}
     try:
-        v1=_version(get("/api/version"))
-        tags1=_catalog(get("/api/tags"))
-        ps1=_catalog(get("/api/ps"))
-        ps2=_catalog(get("/api/ps"))
-        tags2=_catalog(get("/api/tags"))
-        v2=_version(get("/api/version"))
+        v1=_version(local_get("/api/version"))
+        tags1=_catalog(local_get("/api/tags"))
+        ps1=_catalog(local_get("/api/ps"))
+        ps2=_catalog(local_get("/api/ps"))
+        tags2=_catalog(local_get("/api/tags"))
+        v2=_version(local_get("/api/version"))
         # Running rows must be a subset of matching catalog identities; a
         # loaded/removed model is a hold, not proof of idle resources.
         same=(v1==v2 and tags1==tags2 and ps1==ps2

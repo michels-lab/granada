@@ -99,6 +99,28 @@ class LabBundleReviewTests(unittest.TestCase):
             self.assertIn("bundle_unreadable_or_oversized", invalid["findings"])
             self.assertFalse(invalid["dispatch_allowed"])
 
+    def test_duplicate_and_nonfinite_json_cannot_be_reviewed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"bundle.json"
+            for raw in (b'{"schema":1,"schema":1}',b'{"extra":NaN}',b'{"nested":{"value":1,"value":2}}'):
+                path.write_bytes(raw)
+                self.assertIn("bundle_unreadable_or_oversized",review.review_file(path,now=NOW)["findings"])
+
+    def test_naive_review_clock_and_null_claim_fail_closed(self):
+        report=bundle()
+        report["master"]["claim_review"]=None
+        result=review.review(report,now=NOW.replace(tzinfo=None))
+        self.assertIn("review_clock_invalid",result["findings"])
+        self.assertIn("claim_review_requires_attention",result["findings"])
+        self.assertFalse(result["dispatch_allowed"])
+
+    def test_master_summary_rejects_unreviewed_fields(self):
+        report=bundle()
+        report["master"]["unknown"]="private-value"
+        result=review.review(report,now=NOW)
+        self.assertIn("master_summary_invalid",result["findings"])
+        self.assertNotIn("private-value",json.dumps(result))
+
     def test_review_does_not_modify_input(self):
         report = bundle()
         old = copy.deepcopy(report)

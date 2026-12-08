@@ -2,6 +2,8 @@
 import copy
 import json
 import unittest
+import tempfile
+from pathlib import Path
 from datetime import datetime, timezone
 from unittest.mock import Mock, patch
 from contextlib import nullcontext
@@ -46,6 +48,18 @@ def checkout_fixture(*, remote_end=SHA, fetched=SHA, documents=None):
 
 
 class LabPreflightTests(unittest.TestCase):
+    def test_ambiguous_master_json_and_expected_contract_rejected(self):
+        obj=Mock()
+        obj.git.return_value='{"version":1,"version":2}'
+        with self.assertRaises(ValueError):
+            preflight._read_doc(obj,SHA,bridge.QUEUE)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"claim.json"
+            for raw in ('{"task_id":"one","task_id":"two"}','{"claim_commit":NaN}'):
+                path.write_text(raw,encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    preflight.read_expected(path)
+
     def test_single_revision_and_readonly_calls(self):
         obj = checkout_fixture()
         snap = preflight.authority_snapshot(obj)
