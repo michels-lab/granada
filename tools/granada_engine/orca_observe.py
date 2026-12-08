@@ -345,7 +345,7 @@ def observe_scoped_tasks(runner, run_payload, runtime_id, salt):
                                   "observed_aliases": [identity_alias(r["runId"], salt) for r in responses]}}
 
 
-def inspect(*, dispatch_ids=(), runner=None, hostname=None):
+def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False):
     host = (hostname or socket.gethostname()).casefold()
     if host != LAB:
         raise SupervisorError("Orca diagnostics must run on the lab host")
@@ -434,7 +434,7 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None):
         observations.append(row)
         if label == "status" and row["status"] != "json_observed":
             break
-    return {"mode": "development_diagnostics", "host": host,
+    report = {"mode": "development_diagnostics", "host": host,
             "observed_at": iso(), "scope_complete": False,
             "dispatch_allowed": False, "observations": observations,
             "diagnostic_only": True,
@@ -442,3 +442,7 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None):
             "source_contract": {"version": SOURCE_VERSION, "commit": SOURCE_COMMIT,
                 "observed_version_matches": bool(opening_identity and opening_identity[1] == SOURCE_VERSION)},
             "note": "aliases are report-local; installed does not prove quota or readiness"}
+    if _private:
+        identity=opening_identity if runtime_stable and opening_identity[1]==SOURCE_VERSION else None
+        return report,identity
+    return report
