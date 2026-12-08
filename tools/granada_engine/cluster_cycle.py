@@ -77,12 +77,14 @@ class Journal:
     def save(self):
         save_json(self.path, self.doc)
 
-    def begin(self, row, owner, branch, node):
+    def begin(self, row, owner, branch, node, contract=None):
         if self.doc["active"] or row["id"] in self.doc["attempted"]:
             raise ClusterError("work already active or attempted")
         self.doc["active"] = {"task_id": row["id"], "repository": row["repository"],
                               "owner": owner, "branch": branch,
                               "node_id": node.node_id, "phase": "claim_intent"}
+        if contract is not None:
+            self.doc["active"].update(base_sha=contract.base_sha, target=contract.target)
         self.doc["attempted"].append(row["id"])
         self.save()
 
@@ -122,7 +124,16 @@ class Cycle:
     def _tick_locked(self):
         """Select, claim, execute once, preserve evidence. No blind retry."""
         if self.journal.doc["active"]:
-            return {"state": "reconcile", "active": self.journal.doc["active"]}
+            # Completion already durably recorded after verified remote release:
+            # a crash between phase and finish may safely finish locally.
+            row = self.journal.doc["active"]
+            if (row.get("phase") == "released" and
+                    isinstance(row.get("handoff_sha"), str) and
+                    re.fullmatch(r"[0-9a-f]{40}", row["handoff_sha"]) and
+                    (row.get("result") or {}).get("exit_confirmed") is True):
+                self.journal.finish()
+                return {"state": "blocked", "task_id": row["task_id"]}
+            return {"state": "reconcile", "active": row}
         ready, reason = self.probe(self.node)
         if not ready:
             return {"state": "unavailable", "reason": reason}
@@ -137,7 +148,7 @@ class Cycle:
         suffix = uuid.uuid4().hex
         owner = "granada-" + self.node.node_id + "-" + suffix
         branch = "granada/" + self.node.node_id + "-" + suffix
-        self.journal.begin(selected, owner, branch, self.node)
+        self.journal.begin(selected, owner, branch, self.node, contract)
         try:
             reservation = self.authority.claim(contract.task_id, owner, branch,
                        approved=(contract.task_id,), node=self.node)
@@ -182,7 +193,8 @@ class Cycle:
         except Exception as exc:
             # Do not release or retry on ambiguous worker/transport failure.
             # The node might still be running or the remote push may have won.
-            self.journal.phase("reconcile", error=type(exc).__name__)
+            previous_phase = self.journal.doc["active"].get("phase")
+            self.journal.phase("reconcile", error=type(exc).__name__, prior_phase=previous_phase)
             return {"state": "reconcile", "task_id": contract.task_id}
 
 

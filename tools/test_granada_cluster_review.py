@@ -1,0 +1,111 @@
+"""Real local Git authority round-trip plus persistent review journal."""
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from granada_engine import cluster, cluster_review, master_bridge as bridge
+from granada_engine.cluster_cycle import Contract, Cycle, Journal, Result
+import test_granada_authority_git_integration as git_fixture
+import test_granada_candidate_review as app_fixture
+
+
+@unittest.skipUnless(shutil.which("git") and shutil.which("node"), "Git and Node required")
+class ReviewFlowTests(unittest.TestCase):
+    def setUp(self):
+        self.master = git_fixture.LocalGitAuthorityTests(methodName="test_real_claim_roundtrip_and_fresh_verification")
+        self.addCleanup(self.master.doCleanups)
+        self.master.setUp()
+        self.app = app_fixture.CandidateReviewTests(methodName="test_valid_commit_no_execution_and_dirty_edits_preserved")
+        self.addCleanup(self.app.doCleanups)
+        self.app.setUp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "cluster.json"
+        self.contract = self.app.contract
+        self.node = cluster.node_profile("lab")
+        self.claim = None
+
+    def cycle(self, executor):
+        return Cycle(self.master.checkout, self.node, Journal(self.path),
+                     [self.contract], lambda _: (True, "fixture"), executor)
+
+    def execute(self, contract, node, reservation):
+        self.claim = reservation
+        self.app.git("switch", "-c", reservation["branch"])
+        sha = self.app.commit("throw new Error('never execute');")
+        return Result("candidate", "fixture candidate", sha, exit_confirmed=True)
+
+    def published_handoff(self, **changes):
+        """External reviewer fixture writes a real commit to disposable remote."""
+        m = self.master
+        m.git("-C", str(m.seed), "pull", "--ff-only", "origin", "main")
+        row = Journal(self.path).doc["active"]
+        handoff = {"task_id": row["task_id"], "repository": row["repository"],
+                   "from_owner": row["owner"], "branch": row["branch"],
+                   "handoff_id": "fixture-handoff", "status": "completed",
+                   "evidence_status": "verified", "commits": [row["result"]["commit"]],
+                   "validations": ["independent fixture test"], "blockers": [], **changes}
+        (m.seed / bridge.CLAIMS).write_text(json.dumps(
+            {"version": 1, "claims": {}, "history": []}), encoding="utf-8")
+        (m.seed / bridge.HANDOFFS).write_text(json.dumps(
+            {"version": 1, "latest": {row["task_id"]: handoff}, "history": [handoff]}),
+            encoding="utf-8")
+        m.commit(m.seed)
+        m.git("-C", str(m.seed), "push", "origin", "main")
+
+    def test_real_claim_candidate_review_external_handoff_restart(self):
+        calls = Mock(side_effect=self.execute)
+        self.assertEqual(self.cycle(calls).tick()["state"], "review_required")
+        self.assertEqual(self.cycle(calls).tick()["state"], "reconcile")
+        before = self.path.read_bytes()
+        with self.assertRaises(bridge.BridgeError):
+            cluster_review.reconcile(self.path, self.master.checkout)
+        self.assertEqual(self.path.read_bytes(), before)
+        report = cluster_review.record_candidate(self.path, self.app.root, self.contract)
+        self.assertEqual(report["candidate"]["status"], "syntax_verified")
+        self.assertFalse(report["claim_mutation_allowed"])
+        self.published_handoff()
+        result = cluster_review.reconcile(self.path, self.master.checkout)
+        self.assertEqual(result["state"], "reconciled")
+        self.assertFalse(result["dispatch_allowed"])
+        self.assertIsNone(Journal(self.path).doc["active"])
+        self.assertEqual(Journal(self.path).doc["history"][0]["external_handoff"]["status"], "completed")
+        self.assertEqual(self.cycle(calls).tick()["state"], "idle")
+        calls.assert_called_once()
+
+    def test_wrong_handoff_commit_preserves_journal(self):
+        self.cycle(self.execute).tick()
+        cluster_review.record_candidate(self.path, self.app.root, self.contract)
+        self.published_handoff(commits=["f"*40])
+        before = self.path.read_bytes()
+        with self.assertRaises(bridge.BridgeError):
+            cluster_review.reconcile(self.path, self.master.checkout)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_wrong_owner_preserves_journal(self):
+        self.cycle(self.execute).tick()
+        cluster_review.record_candidate(self.path, self.app.root, self.contract)
+        self.published_handoff(from_owner="granada-other")
+        before = self.path.read_bytes()
+        with self.assertRaises(bridge.BridgeError):
+            cluster_review.reconcile(self.path, self.master.checkout)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_unconfirmed_exit_cannot_review_or_settle(self):
+        def uncertain(*args):
+            result = self.execute(*args)
+            return Result(result.state, result.detail, result.commit)
+        self.cycle(uncertain).tick()
+        before = self.path.read_bytes()
+        with self.assertRaises(cluster.ClusterError):
+            cluster_review.record_candidate(self.path, self.app.root, self.contract)
+        with self.assertRaises(cluster.ClusterError):
+            cluster_review.reconcile(self.path, self.master.checkout)
+        self.assertEqual(self.path.read_bytes(), before)
+
+
+if __name__ == "__main__":
+    unittest.main()

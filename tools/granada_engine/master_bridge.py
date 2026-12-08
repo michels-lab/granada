@@ -275,6 +275,31 @@ class MasterCheckout:
         return True
 
     @serialized
+    def verify_handoff(self, row):
+        """Read published handoff proof; never write or release a master claim."""
+        from .lab_preflight import authority_snapshot, PreflightError
+        from .cluster_review import handoff_proof
+        try:
+            snapshot = authority_snapshot(self)
+        except PreflightError as exc:
+            raise BridgeError("master handoff observation blocked") from exc
+        claim_commit = row.get("claim_commit")
+        if not isinstance(claim_commit, str) or not re.fullmatch(r"[0-9a-f]{40}", claim_commit):
+            raise BridgeError("invalid historical claim commit")
+        self.git("merge-base", "--is-ancestor", claim_commit, snapshot["sha"])
+        prior = validate_claims(json.loads(self.git("show", claim_commit + ":" + CLAIMS)))
+        original = prior.get(row.get("task_id"), {})
+        if (original.get("owner") != row.get("owner")
+                or original.get("branch") != row.get("branch")
+                or original.get("repository") != row.get("repository")):
+            raise BridgeError("historical claim identity mismatch")
+        proof = handoff_proof(row, snapshot)
+        if self.git("ls-remote", "--exit-code", "origin", "refs/heads/main").split() != [
+                snapshot["sha"], "refs/heads/main"]:
+            raise BridgeError("master moved during handoff verification")
+        return proof
+
+    @serialized
     def heartbeat(self, task_id, owner):
         base = self.refresh()
         doc = self.document(CLAIMS)

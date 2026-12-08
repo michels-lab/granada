@@ -28,6 +28,8 @@ from . import resources
 from . import supervisor
 from . import supervisor_cycle
 from . import candidate_review
+from . import cluster_review
+from .cluster import ClusterError
 from . import orca_observe
 from . import lab_preflight
 from . import master_bridge
@@ -702,6 +704,27 @@ def _cmd_ledger(args, root, config) -> int:
 
 
 # -- parser ------------------------------------------------------------------
+def cmd_cluster_review(args) -> int:
+    try:
+        contract = candidate_review.read_contract(args.contract)
+        result = cluster_review.record_candidate(args.journal, args.checkout, contract,
+                                                 syntax=args.syntax)
+    except (OSError, ValueError, TypeError, RecursionError, ClusterError):
+        raise CliError("cluster review rejected; reservation preserved") from None
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_cluster_reconcile(args) -> int:
+    try:
+        authority = master_bridge.MasterCheckout(args.master_checkout)
+        result = cluster_review.reconcile(args.journal, authority)
+    except (OSError, ValueError, TypeError, RecursionError, ClusterError, master_bridge.BridgeError):
+        raise CliError("cluster reconciliation blocked; reservation preserved") from None
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return 0
+
+
 def cmd_candidate_review(args) -> int:
     try:
         contract = candidate_review.read_contract(args.contract)
@@ -768,6 +791,20 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--config", default=argparse.SUPPRESS)
     common.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest="command", required=True)
+
+    review = sub.add_parser("cluster-review", parents=[common],
+                            help="record local candidate review in existing journal")
+    review.add_argument("--journal", required=True)
+    review.add_argument("--checkout", required=True)
+    review.add_argument("--contract", required=True)
+    review.add_argument("--syntax", choices=["commonjs", "module"], default="commonjs")
+    review.set_defaults(func=cmd_cluster_review)
+
+    settle = sub.add_parser("cluster-reconcile", parents=[common],
+                            help="reconcile local journal against already published handoff")
+    settle.add_argument("--journal", required=True)
+    settle.add_argument("--master-checkout", required=True)
+    settle.set_defaults(func=cmd_cluster_reconcile)
 
     candidate = sub.add_parser("candidate-review", parents=[common],
                                help="review exact local candidate commit; syntax only")
