@@ -150,6 +150,7 @@ class ProviderTests(unittest.TestCase):
     def test_combined_lab_bundle_recomputes_provider_review(self):
         doc=bundle_fx.bundle()
         observed,_,_=observe()
+        observed["capture_runtime_correlation"]="matched"
         observed["started_at"]="2026-12-08T18:00:01Z"
         observed["completed_at"]="2026-12-08T18:00:04Z"
         doc["provider_capture"]=observed
@@ -162,11 +163,13 @@ class ProviderTests(unittest.TestCase):
 
     def test_combined_preflight_opt_in_and_cli(self):
         observed,_,_=observe()
-        with patch.object(lab_preflight.orca_observe,"inspect",return_value=capture_fx.fixture()), \
+        identity=(fx.SEL["runtime_id"],probe.orca.SOURCE_VERSION,42)
+        observed["capture_runtime_correlation"]="matched"
+        with patch.object(lab_preflight.orca_observe,"inspect",return_value=(capture_fx.fixture(),identity)), \
              patch.object(lab_preflight.master_bridge,"MasterCheckout",return_value=pre_fx.checkout_fixture()), \
              patch.object(probe,"observe",return_value=observed) as fn:
             out=lab_preflight.run(hostname=LAB,master_checkout="fixture",include_capture=True,include_providers=True)
-        fn.assert_called_once_with(hostname=LAB)
+        fn.assert_called_once_with(hostname=LAB,expected_runtime=identity)
         self.assertIn("provider_capture",out)
         self.assertFalse(out["dispatch_allowed"])
         with patch.object(probe,"observe",return_value=observed),redirect_stdout(io.StringIO()) as out:
@@ -204,3 +207,29 @@ class ProviderTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join(timeout=5)
+
+
+    def test_native_runtime_must_match_primary_lab_capture(self):
+        for expected,correlation in (((fx.SEL["runtime_id"],probe.orca.SOURCE_VERSION,42),"matched"),
+                                     (("different",probe.orca.SOURCE_VERSION,42),"unverified"),
+                                     (None,"unverified")):
+            result=probe.observe(hostname=LAB,runner=fx.run_payloads(native_rows()),
+                          get=Mock(side_effect=local_rows()),
+                          memory=Mock(return_value=resources.MemoryInfo(16384,8192,"fixture","")),
+                          expected_runtime=expected)
+            self.assertEqual(result["capture_runtime_correlation"],correlation)
+            self.assertNotIn("runtime-private",json.dumps(result))
+            if correlation!="matched":
+                self.assertIn("provider_runtime_correlation_unverified",review.review(result)["findings"])
+            self.assertFalse(result["dispatch_allowed"])
+
+    def test_bundle_cannot_use_standalone_provider_report_as_correlated(self):
+        doc=bundle_fx.bundle()
+        observed,_,_=observe()
+        observed["started_at"]="2026-12-08T18:00:01Z"
+        observed["completed_at"]="2026-12-08T18:00:04Z"
+        doc["provider_capture"]=observed
+        doc["provider_review"]=review.review(observed,now=bundle_fx.NOW)
+        result=lab_evidence_review.review(doc,now=bundle_fx.NOW)
+        self.assertIn("provider_runtime_not_correlated_to_capture",result["findings"])
+        self.assertFalse(result["dispatch_allowed"])
