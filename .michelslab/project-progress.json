@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Prior exact 86dc056 CI 4/4 PASS (371 tests observed). Added pinned native Orca request-show full-envelope correlation, matching UUID/Run/Task/Dispatch, fleet and runtime bookends, persistent bounded watch with restart and identity quarantine. Combined CI pending; live integration and release held. Third block: native task exact specification + historical/current reviewed package claim, stable master bookends. Structural only; combined candidate CI pending. Fourth block: pending acceptance checkpoint, monotonic watcher completion, and no-clobber private native task spec preparation.",
+  "current_phase": "Prior exact 86dc056 CI 4/4 PASS (371 tests observed). Added pinned native Orca request-show full-envelope correlation, matching UUID/Run/Task/Dispatch, fleet and runtime bookends, persistent bounded watch with restart and identity quarantine. Combined CI pending; live integration and release held. Third block: native task exact specification + historical/current reviewed package claim, stable master bookends. Structural only; combined candidate CI pending. Fourth block: pending acceptance checkpoint, monotonic watcher completion, and no-clobber private native task spec preparation. Fifth block: explicit isolated local worktree preparation with fresh source/master proofs, no reuse/cleanup fallback, real disposable Git tests. Combined candidate CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -243,16 +243,17 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "63363395fabadb840e2f0257f73d85f20325563f",
+    "code_sha": "bdb02ab33ce6cd382b9e419d39dcc0703151c77a",
     "commits": [
       "37803c9ed4cc374965ccf64402e4512ddaf767bc",
       "d57fe0c2db9b1a08b65e281fa78d8b4d2f163787",
-      "63363395fabadb840e2f0257f73d85f20325563f"
+      "63363395fabadb840e2f0257f73d85f20325563f",
+      "bdb02ab33ce6cd382b9e419d39dcc0703151c77a"
     ],
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Previous exact 86dc056 4/4 CI passed; latest implementation and combined CI pending. No physical lab acceptance."
+    "qualification": "Previous exact 86dc056 4/4 CI passed. Five implementation blocks; latest exact candidate CI pending. No actual lab/provider acceptance."
   },
   "master_sync": {
     "status": "MASTER_SYNC_BLOCKED",

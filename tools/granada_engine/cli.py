@@ -798,6 +798,19 @@ def cmd_supervisor_inspect_orca(args) -> int:
     return 0
 
 
+def cmd_supervisor_prepare_worktree(args) -> int:
+    from . import workspace_preparation, orca_task_binding
+    try:
+        contract = candidate_review.read_contract(args.contract)
+        claim = orca_task_binding.read_claim(args.claim)
+        authority = master_bridge.MasterCheckout(args.master_checkout)
+        report = workspace_preparation.prepare(authority,contract,claim,args.source,args.destination)
+    except (OSError,ValueError,TypeError,RecursionError,RuntimeError):
+        raise CliError("worktree preparation held; preserve any local path or branch for review") from None
+    print(json.dumps(report,indent=2,ensure_ascii=False))
+    return 2
+
+
 def cmd_supervisor_prepare_spec(args) -> int:
     from . import orca_task_binding
     try:
@@ -960,6 +973,15 @@ def build_parser() -> argparse.ArgumentParser:
                              help="read-only lab Orca diagnostics; no agent start")
     inspect.add_argument("--dispatch", action="append", default=[])
     inspect.set_defaults(func=cmd_supervisor_inspect_orca)
+
+    prepare_workspace = sub.add_parser("supervisor-prepare-worktree",parents=[common],
+                             help="create one reserved isolated local worktree; no worker launch")
+    prepare_workspace.add_argument("--master-checkout",required=True)
+    prepare_workspace.add_argument("--contract",required=True)
+    prepare_workspace.add_argument("--claim",required=True)
+    prepare_workspace.add_argument("--source",required=True)
+    prepare_workspace.add_argument("--destination",required=True)
+    prepare_workspace.set_defaults(func=cmd_supervisor_prepare_worktree)
 
     prepare_spec = sub.add_parser("supervisor-prepare-spec",parents=[common],
                              help="create private exact reviewed native task spec; no launch")

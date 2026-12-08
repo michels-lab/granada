@@ -168,3 +168,5 @@ Durable observation follow-up: full request-show response (concise view strips r
 Third block: deterministic reviewed native task specification, full task-list exact spec/dispatch correlation, historical and current master claim digest binding, authority bookends, read-only CLI, disposable Git tests. No production permission. Exact candidate CI pending.
 
 Fourth block: native pending accepted checkpoint and monotonic completion handling, exact private task spec materialization without clobber or task launch, fresh authority bookends. New combined CI pending.
+
+Fifth block: explicit lab-only local worktree preparation at reviewed base and reserved branch; unique Git registration, no clobber, source and master bookends, preserve dirty source and any partial effects, quiet one-step Git creation. Real disposable Git worktree tests; no real lab mutation or agent launch. Combined CI pending.

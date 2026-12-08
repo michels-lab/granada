@@ -183,3 +183,5 @@ does not prove current runtime behavior.
 Third block correlates reviewed package spec with historical/current master reservation and native Run/Task/Dispatch through full task-list, without creating or launching tasks. Structural correlation only.
 
 Fourth block handles atomic pending acceptance and monotonic request completion, and prepares exact private task specs against fresh published authority. No launch or release.
+
+Fifth block adds explicit local isolated worktree creation at pinned base/branch with fresh master and source proofs and no reuse or destructive cleanup. Offline real Git tests, physical lab validation pending.
