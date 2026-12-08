@@ -957,11 +957,31 @@ def cmd_supervisor_review_lab(args) -> int:
     return 2
 
 
+def cmd_supervisor_provider_probe(args) -> int:
+    from . import lab_provider_probe
+    try:
+        report=lab_provider_probe.observe()
+        if args.output:
+            lab_preflight.save_capture(args.output,report)
+    except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
+        raise CliError("provider observation held; no provider launched") from None
+    print(json.dumps(report,indent=2,ensure_ascii=False))
+    return 2
+
+
+def cmd_supervisor_provider_review(args) -> int:
+    from . import lab_provider_review
+    report=lab_provider_review.review_file(args.report)
+    print(json.dumps(report,indent=2,ensure_ascii=False))
+    return 2
+
+
 def cmd_supervisor_lab_preflight(args) -> int:
     try:
         expected = lab_preflight.read_expected(args.expected_claim) if args.expected_claim else None
         payload = lab_preflight.run(master_checkout=args.master_checkout, expected=expected,
-                                    dispatch_ids=args.dispatch, include_capture=args.include_capture)
+                                    dispatch_ids=args.dispatch, include_capture=args.include_capture,
+                                    include_providers=args.include_providers)
     except (OSError, ValueError, TypeError, RecursionError, lab_preflight.PreflightError):
         raise CliError("lab preflight input or host rejected; no dispatch") from None
     if args.output:
@@ -1128,6 +1148,15 @@ def build_parser() -> argparse.ArgumentParser:
     receipt.add_argument("--output", help="create a new sanitized report; never overwrite")
     receipt.set_defaults(func=cmd_supervisor_worker_receipt)
 
+    provider_probe = sub.add_parser("supervisor-provider-probe",parents=[common],
+                                    help="read-only local provider inventory on lab")
+    provider_probe.add_argument("--output")
+    provider_probe.set_defaults(func=cmd_supervisor_provider_probe)
+    provider_review = sub.add_parser("supervisor-provider-review",parents=[common],
+                                     help="independently review a saved provider observation")
+    provider_review.add_argument("report")
+    provider_review.set_defaults(func=cmd_supervisor_provider_review)
+
     preflight = sub.add_parser("supervisor-lab-preflight", parents=[common],
                               help="lab-only Orca/master evidence; no dispatch")
     preflight.add_argument("--master-checkout", help="explicit dedicated master clone")
@@ -1135,6 +1164,7 @@ def build_parser() -> argparse.ArgumentParser:
     preflight.add_argument("--dispatch", action="append", default=[])
     preflight.add_argument("--include-capture", action="store_true")
     preflight.add_argument("--output", help="create a new UTF-8 JSON report; never overwrite")
+    preflight.add_argument("--include-providers",action="store_true",help="include read-only provider evidence")
     preflight.set_defaults(func=cmd_supervisor_lab_preflight)
 
     review_lab = sub.add_parser("supervisor-review-lab", parents=[common],
