@@ -5,7 +5,10 @@ summary is returned; real schema/coverage must be verified separately.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
+import secrets
 import re
 import socket
 import subprocess
@@ -16,16 +19,23 @@ from .util import iso
 
 COMMANDS = (
     ("status", ("status", "--json")),
+    ("host_list", ("host", "list", "--json")),
+    ("agent_list", ("agent", "list", "--json")),
+    ("agent_installed", ("agent", "installed", "--json")),
+    ("terminal_list", ("terminal", "list", "--json")),
     ("worktree_ps", ("worktree", "ps", "--json")),
     ("task_list", ("orchestration", "task-list", "--full", "--json")),
+    ("automation_list", ("automations", "list", "--json")),
 )
 DISPATCH_ID = re.compile(r"^[A-Za-z0-9_-]{1,120}$")
 MAX_BYTES = 2_000_000
+MAX_SHAPE_NODES = 3000
 # Only safe status enums are surfaced. Never emit arbitrary prompt text,
 # paths, environment values, credentials or receipt IDs.
 ENUMS = frozenset(("running", "waiting", "idle", "ready", "pending", "completed",
                    "failed", "blocked", "dispatched", "stopped", "lost", "exited",
                    "unknown", "unverifiable", "settled", "active", "inactive",
+                   "working", "done", "succeeded", "alive", "dead", "enabled", "disabled",
                    "local", "remote", "none", "success", "error"))
 KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,45}$")
 KNOWN = frozenset(("ok", "result", "data", "status", "state", "scope", "coverage",
@@ -34,24 +44,53 @@ KNOWN = frozenset(("ok", "result", "data", "status", "state", "scope", "coverage
     "dispatch", "workers", "worker", "worktrees", "worktree", "sessions",
     "session", "agents", "agent", "processes", "terminals", "id", "taskId",
     "dispatchId", "worktreeId", "stopReason", "liveness", "outcome",
-    "nextCursor", "hasMore", "total", "count", "message", "error", "code"))
+    "nextCursor", "hasMore", "total", "count", "message", "error", "code",
+    "hostScope", "hostIds", "omittedHostIds", "executionHostId", "sessionId",
+    "agentId", "runId", "kind", "version", "runtimeVersion", "truncated",
+    "automations", "automation", "enabled", "provider", "providerId",
+    "covered", "omitted", "environments", "terminal", "terminalId"))
+IDENTITIES = frozenset(("id", "runtimeId", "runtime_id", "hostId",
+    "executionHostId", "environmentId", "sessionId", "agentId", "taskId",
+    "dispatchId", "worktreeId", "runId", "terminalId", "hostIds",
+    "omittedHostIds"))
+PROVIDERS = frozenset(("codex", "grok", "antigravity", "opencode", "copilot",
+    "kiro", "vibe", "ollama", "claude", "gemini"))
 
 
-def shape(value, depth=0):
-    if depth >= 7:
+def shape(value, depth=0, *, key="", salt=None, budget=None):
+    """Bounded, privacy-preserving shape; correlate opaque IDs only per report."""
+    if salt is None:
+        salt = secrets.token_bytes(32)
+    if budget is None:
+        budget = [MAX_SHAPE_NODES]
+    budget[0] -= 1
+    if depth >= 9 or budget[0] < 0:
         return {"type": "truncated"}
     if isinstance(value, dict):
-        # Unknown keys are counted, not printed (object keys can be IDs or
-        # arbitrary sensitive strings). Preserve only allowlisted field names.
-        fields = {k: shape(v, depth+1) for k, v in value.items() if k in KNOWN}
+        fields = {}
+        for k, v in value.items():
+            if k in KNOWN and budget[0] > 0:
+                fields[k] = shape(v, depth+1, key=k, salt=salt, budget=budget)
         return {"type": "object", "fields": fields,
                 "unknown_field_count": len(value)-len(fields)}
     if isinstance(value, list):
+        # Report up to 20 rows, with explicit truncation. Never infer full
+        # inventory from a bounded diagnostic sample.
+        sample = []
+        for v in value[:20]:
+            if budget[0] <= 0:
+                break
+            sample.append(shape(v, depth+1, key=key, salt=salt, budget=budget))
         return {"type": "array", "count": len(value),
-                "sample": [shape(v, depth+1) for v in value[:2]]}
+                "truncated": len(sample) < len(value), "sample": sample}
     if type(value) is bool:
         return {"type": "boolean", "value": value}
     if isinstance(value, str):
+        if key in IDENTITIES:
+            digest = hmac.new(salt, value.encode("utf-8"), hashlib.sha256).hexdigest()
+            return {"type": "string", "alias": digest[:24]}
+        if key in ("provider", "providerId", "agent") and value in PROVIDERS:
+            return {"type": "string", "enum": value}
         return {"type": "string", **({"enum": value} if value in ENUMS else {})}
     return {"type": "null" if value is None else "number"}
 
@@ -70,9 +109,13 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None):
         ("worker_show_" + str(i+1),
          ("orchestration", "worker-show", "--dispatch", ident, "--full", "--json"))
         for i, ident in enumerate(dispatch_ids)]
+    # Status is sampled again at the end; version/runtime changes and partial
+    # coverage must be reviewed before any normalized snapshot is trusted.
+    commands.append(("status_end", ("status", "--json")))
     observations = []
+    salt = secrets.token_bytes(32)
     for label, args in commands:
-        row = {"command": label}
+        row = {"command": label, "started_at": iso()}
         try:
             proc = runner(resolve_command(["orca", *args]), capture_output=True,
                           text=True, encoding="utf-8", errors="replace", timeout=20,
@@ -89,14 +132,17 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None):
                 else:
                     row["status"] = ("reported_failure" if isinstance(payload, dict)
                                      and payload.get("ok") is False else "json_observed")
-                    row["shape"] = shape(payload)
+                    row["shape"] = shape(payload, salt=salt)
         except subprocess.TimeoutExpired:
             row["status"] = "timeout"
         except (OSError, ValueError, TypeError):
             row["status"] = "unavailable_or_invalid_json"
+        row["finished_at"] = iso()
         observations.append(row)
         if label == "status" and row["status"] != "json_observed":
             break
     return {"mode": "development_diagnostics", "host": host,
             "observed_at": iso(), "scope_complete": False,
-            "dispatch_allowed": False, "observations": observations}
+            "dispatch_allowed": False, "observations": observations,
+            "diagnostic_only": True,
+            "note": "aliases are report-local; installed does not prove quota or readiness"}

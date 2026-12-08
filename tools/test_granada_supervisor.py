@@ -28,6 +28,7 @@ def fixture():
     return {"schema": 1, "host": "DESKTOP-I00527M", "scope_complete": True,
             "observed_at": STAMP, "runtime_id": "lab-fixture",
             "workers": [], "unresolved_intents": [],
+            "manual_inventory_complete": True, "manual_sessions": [],
             "providers": [provider("grok"), provider("antigravity"), provider("codex")],
             "master": {"fresh_fetch": True, "observed_at": STAMP, "sha": "a"*40,
                        "approved": ["photo"], "excluded": [],
@@ -85,6 +86,18 @@ class SupervisorTests(unittest.TestCase):
             self.s["workers"] = [{"dispatch_id": "d1", "runtime_id": "lab-fixture",
                                  "observed_at": STAMP, "state": state}]
             self.assertEqual(self.evaluate()["decision"], "preserve")
+
+    def test_manual_work_is_not_ignored_by_empty_dispatch_list(self):
+        self.s["manual_inventory_complete"] = False
+        self.assertEqual(self.evaluate()["decision"], "hold")
+        self.s["manual_inventory_complete"] = True
+        self.s["manual_sessions"] = [{"session_id": "manual-1",
+            "runtime_id": "lab-fixture", "observed_at": STAMP, "state": "running"}]
+        self.assertEqual(self.evaluate()["decision"], "preserve")
+        self.s["manual_sessions"][0]["state"] = "stopped"
+        self.assertEqual(self.evaluate()["decision"], "hold")
+        self.s["manual_sessions"][0]["exit_confirmed"] = True
+        self.assertEqual(self.evaluate()["decision"], "propose_coordinator")
 
     def test_wrong_host_stale_and_incomplete_inventory(self):
         for key, value in (("host", "Michel-DuarteHP"), ("scope_complete", False),

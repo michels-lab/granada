@@ -108,6 +108,30 @@ def evaluate(snapshot: dict, *, now: datetime | None = None) -> dict:
     if active:
         return _result("preserve", "existing worker or coordinator is active/waiting",
                        active_dispatches=sorted(active))
+    # Orca also hosts manual sessions outside supervised dispatches. Never
+    # treat an empty orchestration task list as an idle execution host.
+    if s.get("manual_inventory_complete") is not True:
+        return _result("hold", "manual Orca session inventory not verified")
+    manual = _array(s.get("manual_sessions"), "manual sessions")
+    manual_seen = set()
+    manual_active = []
+    for value in manual:
+        row = _object(value, "manual session")
+        ident = _id(row.get("session_id"), "manual session id")
+        if ident in manual_seen:
+            raise SupervisorError("duplicate manual session id")
+        manual_seen.add(ident)
+        state = row.get("state")
+        if (row.get("runtime_id") != runtime or
+                not _fresh(row.get("observed_at"), now) or
+                state not in ("running", "waiting", "stopped") or
+                (state == "stopped" and row.get("exit_confirmed") is not True)):
+            return _result("hold", "manual session liveness unconfirmed")
+        if state in ("running", "waiting"):
+            manual_active.append(ident)
+    if manual_active:
+        return _result("preserve", "manual Orca session active or waiting",
+                       active_sessions=sorted(manual_active))
     if s.get("unresolved_intents") != []:
         return _result("hold", "dispatch intent unresolved or inventory missing")
 

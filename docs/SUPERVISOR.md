@@ -20,6 +20,10 @@ All timestamps must be offset-aware and no more than 300 seconds old.
 Missing/uncertain inventory holds; silence is never proof that a worker exited.
 A worker row contains dispatch_id, runtime_id, state, observed_at, and
 exit_confirmed for stopped workers. Unknown or lost workers block dispatch.
+The snapshot additionally requires manual_inventory_complete: true and a
+manual_sessions list (session_id, runtime_id, state, observed_at, exit_confirmed
+for stopped sessions). Manual Orca work is preserved even with no supervised
+dispatches. The raw diagnostic cannot certify either inventory.
 Existing running or waiting workers are preserved. Master claims exclude
 their repository scopes; an unrelated reservation does not starve a distinct
 eligible app. No automatic stale takeover.
@@ -51,10 +55,15 @@ live dispatch exit/ownership and master claim fencing. It is not a distributed t
 ## Read-only lab diagnostic command
 
 On the lab host only, run `python -B tools/granada.py supervisor-inspect-orca`.
-It executes fixed read-only Orca status, worktree inventory and orchestration
-task-list commands, with optional exact `--dispatch ID` worker-show queries.
-It outputs only an allowlisted structural summary, not raw prompts, credentials,
-or arbitrary receipt text. It stops on a failed runtime status; never reports
+It executes fixed read-only Orca status, host list, agent list, installed
+agents, terminal list, worktree inventory, orchestration task-list and
+automation list, with optional exact `--dispatch ID` worker-show queries.
+It samples status again at the end. It outputs bounded allowlisted structural
+summaries with report-local opaque aliases for IDs, permitting correlation
+across responses without sharing raw session IDs, prompts or credentials.
+Samples are explicitly truncated above 20 rows; they are not complete
+inventories. Terminal hostScope/omittedHostIds must be reviewed. An installed
+agent is not evidence of a usable quota. It stops on a failed runtime status; never reports
 complete scope or authorization. The actual installed Orca version must still
 be tested on the lab. A timeout or empty result does not imply worker exit.
 
