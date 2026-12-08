@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Offline Orca capture review passed exact-head CI 4/4; master claim evidence correlation implemented, new CI pending. Actual lab capture, authentic master publication and dispatch integration remain pending.",
+  "current_phase": "Orca capture and master claim reviews passed 4/4 offline CI. Integrated lab-only CLI collects Orca diagnostics and commit-pinned master documents, with production hold; new CI pending and physical lab evidence not yet collected.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "ba1aa4219d09fdfe5fb849983fa5be60eb68a4c6",
+  "source_sha": "bcdc8a644c0bc4f079bd8fbb79cc600668bae275",
   "exact_head_ci": {
     "status": "pending",
     "workflow": "granada-ci"
@@ -116,7 +116,8 @@
     "log": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/PROJECT_LOG.md",
     "ledger_doc": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/LEDGER.md",
     "master_progress_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/118",
-    "evidence_review": "https://github.com/michels-lab/granada/pull/2"
+    "evidence_review": "https://github.com/michels-lab/granada/pull/2",
+    "lab_preflight": "https://github.com/michels-lab/granada/blob/bcdc8a644c0bc4f079bd8fbb79cc600668bae275/docs/LAB_PREFLIGHT.md"
   },
   "last_updated": "2026-12-08",
   "historical_block": {
@@ -230,15 +231,14 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "ba1aa4219d09fdfe5fb849983fa5be60eb68a4c6",
+    "code_sha": "bcdc8a644c0bc4f079bd8fbb79cc600668bae275",
     "ci": "pending",
     "commits": [
-      "9ee92eb50fad4db89505ab0257e661fb42ecd189",
-      "ba1aa4219d09fdfe5fb849983fa5be60eb68a4c6"
+      "bcdc8a644c0bc4f079bd8fbb79cc600668bae275"
     ],
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Capture review verified 4/4 at prior code SHA; new authority review CI pending; no live acceptance."
+    "qualification": "Previous f095422 passed offline CI 4/4; lab preflight implementation pending CI and physical acceptance."
   }
 }

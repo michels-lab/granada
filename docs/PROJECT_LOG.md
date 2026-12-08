@@ -1,5 +1,9 @@
 # Granada - Project Audit Log
 
+## 2026-12-08 — Integrated lab preflight
+
+Global 33% -> 33% (4/12). Prior exact head `f095422` passed 4/4 Windows/Linux CI (https://github.com/michels-lab/granada/actions/runs/48137693904). New code `bcdc8a6` integrates the read-only Orca collector, capture review, commit-pinned master snapshot and optional claim correlation in one CLI. Git metadata fetch only, remote SHA bookends, no implicit task approvals, unresolved transaction hold, sanitized output. 12 new fixture tests; exact-head CI pending. See docs/LAB_PREFLIGHT.md. No actual lab capture, provider launch, schedule, claim mutation or release; production hold remains.
+
 ## 2026-12-08 — Offline evidence review and master claim correlation
 
 Global 33% -> 33% (4/12). Capture reviewer `9ee92eb` passed 4/4 offline matrix jobs: https://github.com/michels-lab/granada/actions/runs/48136963883. Authority correlation `ba1aa42` adds 13 offline regressions for exact master revision, task/owner/branch identity, stale heartbeat, conflicting repository claims, handoff and registry consistency. New exact-head CI pending. Both modules are diagnostic-only; no claim mutation, live dispatch, release, or new accepted milestone. Stacked draft PR #2; real lab capture and trusted authority adapter still required.
