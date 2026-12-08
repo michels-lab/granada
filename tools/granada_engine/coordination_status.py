@@ -103,3 +103,44 @@ def supervisor(doc):
             "fixture_only": True, "coordinator": pending.get("coordinator") if pending else None,
             "quota_held_providers": sorted({h["agent"] for h in doc["quota_holds"]}),
             "history": len(doc["history"]), "excluded": len(doc["excluded"])}
+
+
+def request_watch(doc):
+    """Project only fixed, non-authoritative historical watch information."""
+    from . import orca_request_watch as watch
+    if doc is None:
+        return _base("not_observed", "inspect_existing_journal")
+    invalid = _base("invalid", "preserve_journal")
+    if (not isinstance(doc,dict) or type(doc.get("schema")) is not int or doc["schema"]!=1
+            or type(doc.get("ticks")) is not int or not 0<=doc["ticks"]<=10**9
+            or not isinstance(doc.get("history"),list)
+            or len(doc["history"])!=min(doc["ticks"],watch.MAX_HISTORY)
+            or not watch._hash(doc.get("selector_digest")) or not watch._hash(doc.get("salt"))
+            or type(doc.get("quarantined")) is not bool or type(doc.get("exit_seen")) is not bool
+            or type(doc.get("completed_seen")) is not bool
+            or (doc.get("dispatch_digest") is not None and not watch._hash(doc["dispatch_digest"]))
+            or ((doc["completed_seen"] or doc["exit_seen"]) and doc.get("dispatch_digest") is None)):
+        return invalid
+    allowed={"correlated","review_required","identity_conflict","exit_review_required","authority_review_required"}
+    for i,row in enumerate(doc["history"],doc["ticks"]-len(doc["history"])+1):
+        if (not isinstance(row,dict) or row.get("tick")!=i or row.get("state") not in watch.STATES
+                or row.get("liveness") not in watch.LIVENESS or type(row.get("binding")) is not bool
+                or row.get("status") not in allowed):
+            return invalid
+        if row["status"]=="exit_review_required" and not doc["exit_seen"]:
+            return invalid
+        if row["status"] in ("identity_conflict","authority_review_required") and not doc["quarantined"]:
+            return invalid
+        if row["binding"] and row["state"]=="completed" and not doc["completed_seen"]:
+            return invalid
+    if doc["quarantined"]:
+        state,action="watch_quarantined","preserve_journal"
+    elif doc["exit_seen"]:
+        state,action="watch_exit_review","verify_worker_exit"
+    elif not doc["history"]:
+        state,action="not_observed","inspect_existing_journal"
+    else:
+        state,action="watch_observation_recorded","verify_runtime_and_authority"
+    return {**_base(state,action),"ticks":doc["ticks"],
+            "last_state":doc["history"][-1]["state"] if doc["history"] else None,
+            "historical_only":True,"exit_confirmed":False}
