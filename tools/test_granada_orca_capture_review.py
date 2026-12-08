@@ -1,0 +1,126 @@
+"""Offline tests for the sanitized-capture gate (no Orca invocation)."""
+import copy
+import io
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+from granada_engine.orca_capture_review import review, main
+from granada_engine.orca_observe import COMMANDS, SOURCE_VERSION, SOURCE_COMMIT
+
+
+def fixture():
+    stamp = "2026-12-08T18:00:00Z"
+    rows = []
+    for name in [k for k, _ in COMMANDS] + ["worker_show_1", "status_end"]:
+        row = dict(command=name, status="json_observed", returncode=0,
+                   started_at=stamp, finished_at=stamp, shape={"type": "object"},
+                   inventory_flags=[])
+        if name == "worker_list":
+            row["worker_liveness"] = {"status": "observed_rows_only",
+                "counts": {"live": 0, "unverifiable": 0, "exit_reported_not_authorized": 0}}
+        elif name == "worker_show_1":
+            row["worker_liveness"] = {"status": "exit_reported_not_authorized"}
+        rows.append(row)
+    return dict(mode="development_diagnostics", diagnostic_only=True,
+                scope_complete=False, dispatch_allowed=False, observed_at=stamp,
+                runtime_bookends_match=True, observations=rows,
+                source_contract={"version": SOURCE_VERSION, "commit": SOURCE_COMMIT,
+                                 "observed_version_matches": True})
+
+
+class CaptureReviewTests(unittest.TestCase):
+    def check_hold(self, report, code):
+        result = review(report)
+        self.assertEqual(result["status"], "review_required")
+        self.assertIn(code, result["findings"])
+        self.assertFalse(result["dispatch_allowed"])
+        self.assertFalse(result["claim_mutation_allowed"])
+        self.assertFalse(result["scope_complete"])
+
+    def test_clean_structure_is_not_authorization(self):
+        result = review(fixture())
+        self.assertEqual(result["status"], "structural_checks_passed")
+        for field in ("authenticity_verified", "manual_inventory_complete",
+                      "scope_complete", "dispatch_allowed", "claim_mutation_allowed"):
+            self.assertIs(result[field], False)
+
+    def test_scope_warning_and_live_worker(self):
+        report = fixture()
+        row = next(r for r in report["observations"] if r["command"] == "worker_list")
+        row["inventory_flags"] = ["worker_page_partial_or_unknown"]
+        row["worker_liveness"]["counts"]["live"] = 1
+        self.check_hold(report, "inventory_scope_requires_review")
+        self.check_hold(report, "live_worker_reported")
+
+    def test_missing_duplicate_and_reordered(self):
+        for change in ("missing", "duplicate", "reorder"):
+            with self.subTest(change=change):
+                report = fixture()
+                rows = report["observations"]
+                if change == "missing":
+                    rows.pop(2)
+                elif change == "duplicate":
+                    rows[2] = copy.deepcopy(rows[1])
+                else:
+                    rows[1], rows[2] = rows[2], rows[1]
+                self.check_hold(report, "missing_duplicate_or_reordered_commands")
+
+    def test_source_and_runtime(self):
+        report = fixture()
+        report["source_contract"]["commit"] = "wrong"
+        report["runtime_bookends_match"] = False
+        self.check_hold(report, "source_contract_unverified")
+        self.check_hold(report, "runtime_bookends_unverified")
+
+    def test_failed_command_and_wrong_receipt(self):
+        report = fixture()
+        report["observations"][0]["returncode"] = True
+        report["observations"][-2]["worker_liveness"]["status"] = "dispatch_identity_mismatch"
+        self.check_hold(report, "command_not_successfully_observed")
+        self.check_hold(report, "worker_receipt_unverified")
+
+    def test_invalid_and_long_capture_times(self):
+        report = fixture()
+        report["observations"][2]["started_at"] = "2026-12-08T17:59:59Z"
+        self.check_hold(report, "observation_time_invalid")
+        report = fixture()
+        report["observed_at"] = "2026-12-08T18:05:01Z"
+        self.check_hold(report, "capture_window_invalid")
+
+    def test_invalid_worker_count(self):
+        report = fixture()
+        row = next(r for r in report["observations"] if r["command"] == "worker_list")
+        row["worker_liveness"]["counts"]["live"] = True
+        self.check_hold(report, "worker_evidence_invalid")
+
+    def test_privacy_and_no_mutation(self):
+        report = fixture()
+        report["token"] = "SECRET_SENTINEL"
+        report["observations"][0]["shape"]["raw"] = "SECRET_SENTINEL"
+        original = copy.deepcopy(report)
+        self.assertNotIn("SECRET_SENTINEL", json.dumps(review(report)))
+        self.assertEqual(report, original)
+
+    def test_unsafe_contract(self):
+        report = fixture()
+        report["dispatch_allowed"] = True
+        self.check_hold(report, "unsafe_or_unknown_report_contract")
+
+    def test_cli_and_invalid_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "capture.json"
+            path.write_text(json.dumps(fixture()), encoding="utf-8")
+            with redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main([str(path)]), 0)
+            self.assertFalse(json.loads(out.getvalue())["dispatch_allowed"])
+            path.write_text("{invalid", encoding="utf-8")
+            with redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main([str(path)]), 2)
+            self.assertIn("invalid_report", json.loads(out.getvalue())["findings"])
+
+
+if __name__ == "__main__":
+    unittest.main()
