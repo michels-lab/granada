@@ -69,3 +69,22 @@ Package dispatch remains adapter-injected only: before reservation and after cla
 ### Explicit local worktree preparation (development)
 
 `supervisor-prepare-worktree --master-checkout MASTER --contract PACKAGE.json --claim CLAIM.json --source ABSOLUTE_CLONE --destination NEW_ABSOLUTE_DIR` creates one linked worktree only on the lab and only for a fresh published schema-2 package claim. Destination parent must exist, destination must not exist or overlap registered worktrees/Git metadata, reserved branch must not exist; source main and reviewed blobs are checked before/after, as is historical/current master authority. The original dirty worktree remains untouched. Follow the master helper's isolation rules, but use quiet one-step `git worktree add -b` and preserve partial effects rather than trying a cleanup/reuse fallback. Operator-selected trusted clones are required (Git checkout may use repository-configured filters). No push, claim mutation, agent launch, Orca adoption or production authorization; exit 2. On ambiguity preserve branch/path, inspect separately; never rerun blindly. Tests use real disposable Git worktrees with fixture source/authority checks.
+
+
+### Prepared handoff verification and authority-bound request watch
+
+After workspace and private spec preparation, run:
+
+```powershell
+python -B tools/granada.py supervisor-verify-handoff --master-checkout MASTER --contract PACKAGE.json --claim CLAIM.json --source ABSOLUTE_CLONE --destination ABSOLUTE_WORKTREE --spec ABSOLUTE_PRIVATE_SPEC
+```
+
+The existing linked worktree must be clean at the reserved base/branch, including ignored files; the exact private spec must be outside master and all registered source worktrees. Master/source and local checks bracket the read. Optional `--output NEW.json` writes a sanitized structural report. Exit 2 is intentional, not admission. Never repair, reuse, retry or release from this command.
+
+For a manually submitted, independently reviewed existing native request only:
+
+```powershell
+python -B tools/granada.py supervisor-request-watch --selector PRIVATE_SELECTOR.json --journal PRIVATE_WATCH.json --master-checkout MASTER --contract PACKAGE.json --claim CLAIM.json --ticks 6 --interval 30
+```
+
+All three authority arguments are required together. Each poll matches the exact native spec and fresh published claim before/after observation; changed/missing proof or mismatching accepted task quarantines the journal. Bound journals cannot be reused as generic journals or with a different claim. Exit-review persists across restart. Old truncated journals without the new marker hold for independent review. Do not commit private files. The observer never starts/stops/retries workers or mutates claims; no authenticity or functional acceptance is inferred.
