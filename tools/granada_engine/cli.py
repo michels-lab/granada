@@ -860,7 +860,18 @@ def cmd_supervisor_request_watch(args) -> int:
     from . import orca_request_receipt, orca_request_watch
     try:
         selector = orca_request_receipt.read_selector(args.selector)
-        report = orca_request_watch.watch(selector,args.journal,ticks=args.ticks,interval=args.interval)
+        binding_args = (args.master_checkout, args.contract, args.claim)
+        if any(binding_args):
+            if not all(binding_args):
+                raise ValueError("all bound-watch inputs required")
+            from . import orca_bound_watch, orca_task_binding
+            contract = candidate_review.read_contract(args.contract)
+            claim = orca_task_binding.read_claim(args.claim)
+            authority = master_bridge.MasterCheckout(args.master_checkout)
+            report = orca_bound_watch.watch(authority,contract,claim,selector,args.journal,
+                                             ticks=args.ticks,interval=args.interval)
+        else:
+            report = orca_request_watch.watch(selector,args.journal,ticks=args.ticks,interval=args.interval)
         if args.output:
             lab_preflight.save_capture(args.output,report)
     except (OSError,ValueError,TypeError,RecursionError,RuntimeError):
@@ -1030,6 +1041,8 @@ def build_parser() -> argparse.ArgumentParser:
     request_watch.add_argument("--ticks",type=int,default=6)
     request_watch.add_argument("--interval",type=int,default=30)
     request_watch.add_argument("--output",help="create a new sanitized summary")
+    for option in ("master-checkout", "contract", "claim"):
+        request_watch.add_argument("--" + option)
     request_watch.set_defaults(func=cmd_supervisor_request_watch)
 
     request_receipt = sub.add_parser("supervisor-request-receipt", parents=[common],
