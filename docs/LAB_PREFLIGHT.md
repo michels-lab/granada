@@ -23,6 +23,19 @@ implicitly approved. Only aggregate task/reservation counts, revision and
 fixed findings are printed from the master; `--include-capture` includes the
 existing sanitized Orca report, not raw CLI responses.
 
+To save a new UTF-8 report directly, add `--output` with a new file
+path outside the repository. Existing files are never overwritten.
+For example (PowerShell):
+
+```powershell
+$report = Join-Path $env:TEMP ("granada-lab-" + (Get-Date -Format yyyyMMdd-HHmmss) + ".json")
+python -B tools/granada.py supervisor-lab-preflight --include-capture --output $report
+$report
+```
+
+Use the existing dedicated master clone via `--master-checkout` when available.
+The report retains sanitized aliases; do not publish it to the public repo.
+
 Exit 2 is intentional: production and dispatch remain held, even if both
 observations are structurally valid. Wrong host or invalid input returns 1.
 A trusted local Git clone, actual lab capture and independent review are
@@ -30,7 +43,9 @@ still required. The preflight is not a claim fence or an authenticated
 dispatch receipt; a changed remote after the final bookend remains possible.
 Do not commit actual captures or claim files to the public repository.
 
-Validation: 12 new fixture tests, cross-platform CI pending. Prior capture
-and authority reviewers passed 4/4 at f095422. No live machine was accessed.
+Validation: the 12 integrated fixture tests passed 4/4 at 9ac8d2c.
+This checkpoint adds four real local Git integration tests and four capture
+output regressions; new CI pending. Git object replacements are disabled and
+Git output explicitly decoded as UTF-8. No live lab machine was accessed.
 Global 4/12 (33%) unchanged; this command provides the next integration
 evidence path without lifting production hold.

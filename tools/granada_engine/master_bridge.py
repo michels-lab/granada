@@ -127,12 +127,13 @@ class MasterCheckout:
     def git(self, *args):
         import os
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
-        env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="Never")
+        env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="Never",
+                   GIT_NO_REPLACE_OBJECTS="1")
         result = quiet_process.run(
             ["git", "-c", "core.hooksPath=" + os.devnull, "-c", "core.fsmonitor=false",
              "-c", "maintenance.auto=false", "-C", str(self.root), *args],
             env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-            timeout=60)
+            encoding="utf-8", errors="strict", timeout=60)
         if result.returncode:
             raise BridgeError("master git operation failed: " + args[0])
         return result.stdout.strip()

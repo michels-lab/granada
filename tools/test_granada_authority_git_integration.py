@@ -1,0 +1,116 @@
+"""Real Git integration with isolated local remotes; never contacts GitHub."""
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from granada_engine import lab_preflight as preflight, master_bridge as bridge
+
+
+@unittest.skipUnless(shutil.which("git"), "Git required")
+class LocalGitAuthorityTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.remote = root / "master.git"
+        self.seed = root / "seed"
+        self.clone = root / "clone"
+        self.git("init", "--bare", "--initial-branch=main", str(self.remote))
+        self.git("init", "--initial-branch=main", str(self.seed))
+        repo = "michels-lab/FoamLens"
+        self.queue = {"version": 7, "items": [{"id": "photo", "repository": repo,
+                      "priority": "P1", "execution": "ready", "capability": "qa",
+                      "claim_status": "unclaimed", "title": "Revisión térmica"}]}
+        documents = {
+            bridge.QUEUE: self.queue,
+            bridge.CLAIMS: {"version": 1, "claims": {}, "history": []},
+            bridge.APPS: {"version": 2, "authority_repository": bridge.MASTER,
+                          "projects": [{"repository": repo, "role": "application"}]},
+            bridge.HANDOFFS: {"version": 1, "latest": {}},
+        }
+        for relative, doc in documents.items():
+            path = self.seed / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+        self.commit(self.seed)
+        self.url = self.remote.as_uri()
+        self.git("-C", str(self.seed), "remote", "add", "origin", self.url)
+        self.git("-C", str(self.seed), "push", "origin", "main")
+        self.git("clone", self.url, str(self.clone))
+        self.sha = self.git("-C", str(self.seed), "rev-parse", "HEAD")
+        # Production still requires GitHub's canonical origin; only the
+        # fixture uses a private, disposable local file:// remote.
+        patcher = patch.object(bridge, "REMOTE", self.url)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.checkout = bridge.MasterCheckout(self.clone)
+
+    def git(self, *args):
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+                   GIT_TERMINAL_PROMPT="0")
+        return subprocess.check_output(["git", "-c", "core.hooksPath=" + os.devnull,
+            "-c", "commit.gpgsign=false", "-c", "user.name=Fixture",
+            "-c", "user.email=fixture@example.invalid", *args],
+            env=env, stderr=subprocess.PIPE, encoding="utf-8", timeout=30).strip()
+
+    def commit(self, directory):
+        self.git("-C", str(directory), "add", ".")
+        self.git("-C", str(directory), "commit", "-m", "fixture")
+
+    def test_real_fetch_reads_commit_not_dirty_worktree(self):
+        local = self.clone / bridge.QUEUE
+        local.write_text("local changes must survive", encoding="utf-8")
+        before = self.git("-C", str(self.clone), "status", "--porcelain")
+        snapshot = preflight.authority_snapshot(self.checkout)
+        self.assertEqual(snapshot["sha"], self.sha)
+        self.assertEqual(snapshot["queue"], self.queue)
+        self.assertEqual(local.read_text(encoding="utf-8"), "local changes must survive")
+        self.assertEqual(self.git("-C", str(self.clone), "status", "--porcelain"), before)
+        self.assertEqual(self.git("-C", str(self.clone), "rev-parse", "HEAD"), self.sha)
+
+    def test_real_remote_update_holds_instead_of_mixing_revisions(self):
+        original = self.checkout.git
+        advanced = False
+
+        def git(*args):
+            nonlocal advanced
+            if args[0] == "show" and not advanced:
+                (self.seed / "new.txt").write_text("concurrent revision", encoding="utf-8")
+                self.commit(self.seed)
+                self.git("-C", str(self.seed), "push", "origin", "main")
+                advanced = True
+            return original(*args)
+
+        with patch.object(self.checkout, "git", side_effect=git):
+            with self.assertRaisesRegex(preflight.PreflightError, "master_changed_during_capture"):
+                preflight.authority_snapshot(self.checkout)
+        self.assertTrue(advanced)
+        self.assertEqual(self.git("-C", str(self.clone), "rev-parse", "HEAD"), self.sha)
+
+    def test_local_replace_ref_cannot_substitute_authority_commit(self):
+        (self.clone / bridge.QUEUE).write_text(json.dumps({"version": 7, "items": []}),
+                                               encoding="utf-8")
+        self.commit(self.clone)
+        replacement = self.git("-C", str(self.clone), "rev-parse", "HEAD")
+        self.git("-C", str(self.clone), "replace", self.sha, replacement)
+        snapshot = preflight.authority_snapshot(self.checkout)
+        self.assertEqual(snapshot["sha"], self.sha)
+        self.assertEqual(snapshot["queue"], self.queue)
+        self.assertEqual(self.git("-C", str(self.clone), "rev-parse", "HEAD"), replacement)
+
+    def test_pending_transaction_is_preserved_byte_for_byte(self):
+        record = json.dumps({"base": self.sha, "commit": self.sha})
+        self.checkout.pending_path.write_text(record, encoding="utf-8")
+        with self.assertRaisesRegex(preflight.PreflightError, "master_transaction_unresolved"):
+            preflight.authority_snapshot(self.checkout)
+        self.assertEqual(self.checkout.pending_path.read_text(encoding="utf-8"), record)
+
+
+if __name__ == "__main__":
+    unittest.main()

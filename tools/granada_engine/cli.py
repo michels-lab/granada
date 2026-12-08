@@ -723,6 +723,11 @@ def cmd_supervisor_lab_preflight(args) -> int:
                                     dispatch_ids=args.dispatch, include_capture=args.include_capture)
     except (OSError, ValueError, TypeError, RecursionError, lab_preflight.PreflightError):
         raise CliError("lab preflight input or host rejected; no dispatch") from None
+    if args.output:
+        try:
+            lab_preflight.save_capture(args.output, payload)
+        except (OSError, ValueError, TypeError):
+            raise CliError("capture output could not be created; existing files preserved") from None
     print(json.dumps(payload, indent=2, ensure_ascii=False))
     # A diagnostic hold is intentional; never signal execution approval.
     return 2
@@ -760,6 +765,7 @@ def build_parser() -> argparse.ArgumentParser:
     preflight.add_argument("--expected-claim", help="optional local reviewed claim JSON")
     preflight.add_argument("--dispatch", action="append", default=[])
     preflight.add_argument("--include-capture", action="store_true")
+    preflight.add_argument("--output", help="create a new UTF-8 JSON report; never overwrite")
     preflight.set_defaults(func=cmd_supervisor_lab_preflight)
 
     start = sub.add_parser("start", parents=[common], help="recover sessions and run the coordination loop")

@@ -89,6 +89,15 @@ def read_expected(path):
     return doc
 
 
+def save_capture(path, report):
+    """Create a new UTF-8 report only; never overwrite an existing file."""
+    if not isinstance(report, dict) or report.get("dispatch_allowed") is not False:
+        raise PreflightError("unsafe_capture_report")
+    encoded = json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+    with Path(path).open("x", encoding="utf-8", newline="\n") as stream:
+        stream.write(encoded)
+
+
 def run(*, master_checkout=None, expected=None, dispatch_ids=(), include_capture=False,
         hostname=None):
     """Return fixed reason codes; preserve all live/manual workers."""
