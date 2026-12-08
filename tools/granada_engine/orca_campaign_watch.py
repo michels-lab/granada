@@ -1,0 +1,184 @@
+"""Bounded, restartable observation of independent existing Orca requests.
+
+No dispatch, scheduling of workers, release or claim mutation. A campaign
+manifest is an explicitly reviewed private input, not a source of authority.
+Each sample uses the existing authoritative bound-watch path.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import socket
+import time
+from pathlib import Path
+
+from . import orca_bound_watch as bound, orca_task_binding as binding
+from . import orca_request_receipt as native, source_contract
+from .store import EngineLock, save_json
+from .supervisor import LAB, SupervisorError
+
+MAX_ENTRIES = 3
+MAX_MANIFEST = 100_000
+MAX_STATE = 32_000
+MAX_SAMPLES = 60
+TERMINAL = {"quarantined", "exit_review", "journal_review"}
+STATES = TERMINAL | {"unobserved", "observed", "review_required"}
+
+
+def _canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(",",":"),
+                      ensure_ascii=False, allow_nan=False).encode("utf-8")
+
+
+def _read(path, limit):
+    with Path(path).open("rb") as stream:
+        raw=stream.read(limit+1)
+    if len(raw)>limit:
+        raise SupervisorError("campaign input exceeds bound")
+    return json.loads(raw.decode("utf-8"),object_pairs_hook=native.worker._unique_pairs)
+
+
+def decode(doc):
+    if (not isinstance(doc,dict) or set(doc)!={"schema","entries"}
+            or type(doc["schema"]) is not int or doc["schema"]!=1
+            or not isinstance(doc["entries"],list)
+            or not 1<=len(doc["entries"])<=MAX_ENTRIES):
+        raise SupervisorError("invalid private watch campaign")
+    rows=[]
+    repos=set()
+    tasks=set()
+    requests=set()
+    native_tasks=set()
+    for entry in doc["entries"]:
+        if not isinstance(entry,dict) or set(entry)!={"contract","claim","selector"}:
+            raise SupervisorError("invalid campaign entry")
+        contract=source_contract.decode(entry["contract"])
+        claim=entry["claim"]
+        if not isinstance(claim,dict) or set(claim)!={"task_id","repository","owner","branch","claim_commit","granada_contract"}:
+            raise SupervisorError("invalid campaign claim")
+        binding._validate(contract,claim)
+        selector=native.validate_selector(entry["selector"])
+        repo=contract.repository.casefold()
+        request=selector["request_id"].casefold()
+        task=(selector["runtime_id"],selector["run_id"],selector["task_id"])
+        if repo in repos or contract.task_id in tasks or request in requests or task in native_tasks:
+            raise SupervisorError("duplicate repository, task or native request")
+        repos.add(repo)
+        tasks.add(contract.task_id)
+        requests.add(request)
+        native_tasks.add(task)
+        rows.append((contract,claim,selector))
+    return rows
+
+
+def read_manifest(path):
+    return decode(_read(path,MAX_MANIFEST))
+
+
+def _fingerprint(rows):
+    # Hash pins all approved fields and ordered slots. No raw identity stored.
+    return hashlib.sha256(_canonical([{"contract":c.digest,"claim":a,"selector":s}
+                                      for c,a,s in rows])).hexdigest()
+
+
+def _load(path, fingerprint, count):
+    if not path.exists():
+        return {"schema":1,"fingerprint":fingerprint,"cursor":0,"steps":0,
+                "slots":[{"state":"unobserved","ticks":0} for _ in range(count)]}
+    doc=_read(path,MAX_STATE)
+    if (not isinstance(doc,dict) or set(doc)!={"schema","fingerprint","cursor","steps","slots"}
+            or type(doc["schema"]) is not int or doc["schema"]!=1
+            or doc["fingerprint"]!=fingerprint
+            or type(doc["cursor"]) is not int or not 0<=doc["cursor"]<count
+            or type(doc["steps"]) is not int or not 0<=doc["steps"]<=10**9
+            or not isinstance(doc["slots"],list) or len(doc["slots"])!=count):
+        raise SupervisorError("campaign identity or state changed; preserve journal")
+    for slot in doc["slots"]:
+        if (not isinstance(slot,dict) or set(slot)!={"state","ticks"}
+                or slot["state"] not in STATES or type(slot["ticks"]) is not int
+                or not 0<=slot["ticks"]<=10**9
+                or (slot["state"]=="unobserved" and slot["ticks"]!=0)):
+            raise SupervisorError("invalid campaign slot; preserve journal")
+    return doc
+
+
+def _result(report, old_ticks):
+    if (not isinstance(report,dict) or report.get("dispatch_allowed") is not False
+            or report.get("exit_confirmed") is not False or report.get("retry_allowed") is not False
+            or type(report.get("total_ticks")) is not int or report["total_ticks"]<old_ticks
+            or type(report.get("ticks_this_run")) is not int or report["ticks_this_run"] not in (0,1)
+            or type(report.get("identity_quarantined")) is not bool
+            or type(report.get("exit_review_required")) is not bool):
+        raise SupervisorError("invalid bound watch result")
+    last=report.get("last")
+    if report["identity_quarantined"]:
+        state="quarantined"
+    elif report["exit_review_required"]:
+        state="exit_review"
+    elif (report["ticks_this_run"]==1 and isinstance(last,dict)
+          and last.get("status")=="correlated"):
+        state="observed"
+    else:
+        state="review_required"
+    return {"state":state,"ticks":report["total_ticks"]}
+
+
+def run(authority, rows, directory, *, samples=12, interval=30,
+        hostname=None, watcher=None, sleep=None):
+    host=(hostname or socket.gethostname()).casefold()
+    if host!=LAB:
+        raise SupervisorError("campaign watch must run on lab")
+    if type(samples) is not int or not 1<=samples<=MAX_SAMPLES or type(interval) is not int or not 15<=interval<=300:
+        raise SupervisorError("invalid campaign observation budget")
+    # Revalidate even direct callers before creating state.
+    from dataclasses import asdict
+    rows=decode({"schema":1,"entries":[{"contract":{"schema":2,**asdict(c),
+              "changes":[asdict(x) for x in c.changes]},"claim":a,"selector":s} for c,a,s in rows]})
+    root=Path(directory)
+    if not root.is_absolute() or not root.is_dir() or root.is_symlink():
+        raise SupervisorError("existing absolute private state directory required")
+    root=root.resolve()
+    if root.is_relative_to(Path(authority.root).resolve()):
+        raise SupervisorError("campaign state must be outside master checkout")
+    path=root/"request-campaign.json"
+    watcher=watcher or bound.watch
+    sleep=sleep or time.sleep
+    fingerprint=_fingerprint(rows)
+    with EngineLock(root/"request-campaign.owner"):
+        doc=_load(path,fingerprint,len(rows))
+        # Record manifest binding before any native read; interruption cannot
+        # silently substitute another campaign in the same directory.
+        if not path.exists():
+            if any(root.glob("request-slot-*.json")):
+                raise SupervisorError("orphaned slot journals; preserve for review")
+            save_json(path,doc)
+        attempted=0
+        while attempted<samples:
+            eligible=[(doc["cursor"]+i)%len(rows) for i in range(len(rows))
+                      if doc["slots"][(doc["cursor"]+i)%len(rows)]["state"] not in TERMINAL]
+            if not eligible:
+                break
+            idx=eligible[0]
+            slot=doc["slots"][idx]
+            c,a,s=rows[idx]
+            journal=root/f"request-slot-{idx+1}.json"
+            try:
+                if journal.is_symlink() or (slot["ticks"] and not journal.is_file()):
+                    raise SupervisorError("missing or unsafe slot journal")
+                report=watcher(authority,c,a,s,journal,ticks=1,interval=interval,hostname=host)
+                updated=_result(report,slot["ticks"])
+            except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
+                updated={"state":"journal_review","ticks":slot["ticks"]}
+            doc["slots"][idx]=updated
+            doc["cursor"]=(idx+1)%len(rows)
+            doc["steps"]+=1
+            save_json(path,doc)
+            attempted+=1
+            if attempted<samples and any(s["state"] not in TERMINAL for s in doc["slots"]):
+                sleep(interval)
+        return {"schema":1,"mode":"development_request_campaign_watch",
+                "attempts_this_run":attempted,"total_attempts":doc["steps"],
+                "slots":[{"slot":i+1,**s} for i,s in enumerate(doc["slots"])],
+                "all_slots_held":all(s["state"] in TERMINAL for s in doc["slots"]),
+                "dispatch_allowed":False,"retry_allowed":False,"exit_confirmed":False,
+                "claim_mutation_allowed":False,"production_hold":True}
