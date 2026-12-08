@@ -47,8 +47,11 @@ class Result:
     state: str
     detail: str
     commit: str | None = None
+    exit_confirmed: bool = False
 
     def __post_init__(self):
+        if type(self.exit_confirmed) is not bool:
+            raise ValueError("worker exit confirmation must be explicit")
         if self.state not in ("candidate", "blocked") or not self.detail.strip():
             raise ValueError("invalid worker result")
         if self.state == "candidate" and not re.fullmatch(r"[0-9a-f]{40}", self.commit or ""):
@@ -140,13 +143,17 @@ class Cycle:
                        approved=(contract.task_id,), node=self.node)
             if (reservation.get("owner") != owner or reservation.get("task_id") != contract.task_id
                     or reservation.get("repository") != contract.repository
+                    or reservation.get("branch") != branch
+                    or not re.fullmatch(r"[0-9a-f]{40}", reservation.get("claim_commit") or "")
                     or reservation.get("granada_cluster") != self.node.claim_metadata()):
                 raise ClusterError("unexpected published claim identity")
-            self.journal.phase("claimed")
+            self.journal.phase("claimed", claim_commit=reservation["claim_commit"])
             ready, reason = self.probe(self.node)
             if not ready:
-                result = Result("blocked", reason)
+                result = Result("blocked", reason, exit_confirmed=True)
             else:
+                if self.authority.verify_claim(reservation) is not True:
+                    raise BridgeError("fresh claim proof missing")
                 self.journal.phase("executing")
                 # The adapter must honor the pinned base, single target,
                 # exact commit scope, quiet execution and runtime lease.
@@ -154,11 +161,15 @@ class Cycle:
                 if not isinstance(result, Result):
                     raise ClusterError("invalid worker result")
             self.journal.phase("review_required", result={
-                "state": result.state, "detail": result.detail, "commit": result.commit})
+                "state": result.state, "detail": result.detail, "commit": result.commit,
+                "exit_confirmed": result.exit_confirmed})
             # A syntax-only candidate is not an integration or completion.
             # Preserve it under reservation until reviewed.
             if result.state == "candidate":
                 return {"state": "review_required", "task_id": contract.task_id}
+            if not result.exit_confirmed:
+                self.journal.phase("reconcile", error="worker_exit_unconfirmed")
+                return {"state": "reconcile", "task_id": contract.task_id}
             self.journal.phase("release_intent")
             released = self.authority.release(contract.task_id, owner,
                           outcome="Candidate blocked: " + result.detail,

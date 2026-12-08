@@ -1,10 +1,14 @@
 """Offline authority bridge tests: no live claims, network or Git mutation."""
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+from contextlib import nullcontext
 from granada_engine import master_bridge as bridge
 
 class AuthorityTests(unittest.TestCase):
     def setUp(self):
+        lock = patch.object(bridge.MasterCheckout, "transaction", lambda self: nullcontext())
+        lock.start()
+        self.addCleanup(lock.stop)
         self.repo = "michels-lab/FoamLens"
         self.item = {"id": "photo", "repository": self.repo, "priority": "P1",
                      "execution": "ready", "claim_status": "unclaimed",
@@ -72,9 +76,11 @@ class AuthorityTests(unittest.TestCase):
         obj = object.__new__(bridge.MasterCheckout)
         obj.refresh = Mock(return_value="a" * 40)
         obj.document = Mock(side_effect=[self.queue, {"latest": {}}, self.claims, self.registry])
-        obj.publish_claims = Mock()
+        obj.publish_claims = Mock(return_value="b" * 40)
+        obj.git = Mock(return_value="b" * 40 + "\trefs/heads/main")
         result = obj.claim("photo", "granada-unique", "granada/photo", approved=("photo",))
         self.assertEqual(result["owner"], "granada-unique")
+        self.assertEqual(result["claim_commit"], "b" * 40)
         obj.publish_claims.assert_called_once()
         self.assertEqual(obj.publish_claims.call_args.args[1], "a" * 40)
 

@@ -12,6 +12,8 @@ import re
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
+from functools import wraps
+from .store import file_lock, save_json
 
 from . import quiet_process
 
@@ -108,6 +110,14 @@ def plan(queue, claims, registry, approved=(), excluded=()):
     return sorted(rows, key=lambda r: (PRIORITY.get(r["priority"], 9), r["id"]))
 
 
+def serialized(method):
+    @wraps(method)
+    def locked(self, *args, **kwargs):
+        with self.transaction():
+            return method(self, *args, **kwargs)
+    return locked
+
+
 class MasterCheckout:
     """Read and mutate only the authoritative main using a dedicated checkout.
 
@@ -137,6 +147,11 @@ class MasterCheckout:
         if result.returncode:
             raise BridgeError("master git operation failed: " + args[0])
         return result.stdout.strip()
+
+    def transaction(self):
+        # Serialize fetch/checkout/commit/publication inside a shared clone.
+        # Separate clones still contend via the non-force remote push.
+        return file_lock(self.root / ".git" / "granada-authority.lock")
 
     @property
     def pending_path(self):
@@ -186,6 +201,7 @@ class MasterCheckout:
                 item["last_handoff"] = handoffs["latest"][item["id"]]
         return queue
 
+    @serialized
     def read_plan(self, approved=(), excluded=(), *, fetch=False):
         # Never check out or mutate the worktree to display the backlog.
         # Fetch is explicit and updates only Git's object/ref metadata.
@@ -210,6 +226,7 @@ class MasterCheckout:
                                   "cluster": c.get("granada_cluster")}
                                  for task_id, c in sorted(active.items())]}
 
+    @serialized
     def claim(self, task_id, owner, branch, *, approved, node=None):
         if not re.fullmatch(r"granada-[A-Za-z0-9_.-]{1,100}", owner):
             raise BridgeError("unique Granada owner required")
@@ -231,9 +248,33 @@ class MasterCheckout:
             assert_capacity(node, validate_claims(doc))
             claim["granada_cluster"] = node.claim_metadata()
         doc["claims"][task_id] = claim
-        self.publish_claims(doc, base, "claim " + task_id)
-        return claim
+        commit = self.publish_claims(doc, base, "claim " + task_id)
+        if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise BridgeError("published claim lacks commit evidence")
+        # A successful push is not enough if another update superseded it.
+        if self.git("ls-remote", "--exit-code", "origin", "refs/heads/main").split() != [commit, "refs/heads/main"]:
+            raise BridgeError("master moved after claim publication; reconcile")
+        return {**claim, "claim_commit": commit}
 
+    @serialized
+    def verify_claim(self, claim):
+        """Re-read exact published authority immediately before execution.
+
+        Does not grant production authorization; a later remote change still
+        requires runtime fencing. Used by the development scheduler contract.
+        """
+        from .lab_preflight import authority_snapshot
+        from .authority_review import review
+        snapshot = authority_snapshot(self)
+        result = review(claim, snapshot)
+        if result["status"] != "structural_match":
+            raise BridgeError("published claim no longer matches authority")
+        active = snapshot["claims"]["claims"].get(claim["task_id"], {})
+        if active.get("granada_cluster") != claim.get("granada_cluster"):
+            raise BridgeError("claim host identity changed")
+        return True
+
+    @serialized
     def heartbeat(self, task_id, owner):
         base = self.refresh()
         doc = self.document(CLAIMS)
@@ -246,6 +287,7 @@ class MasterCheckout:
         claim["heartbeat_at"] = stamp
         return self.publish_claims(doc, base, "heartbeat " + task_id)
 
+    @serialized
     def release(self, task_id, owner, *, outcome, blockers):
         """Publish a blocked/review-required handoff, never a completion."""
         import os
@@ -297,18 +339,24 @@ class MasterCheckout:
         self.git("add", "--", *paths)
         if set(self.git("diff", "--cached", "--name-only").splitlines()) != set(paths):
             raise BridgeError("unexpected staged mutation")
+        # Fence before creating the local commit as well as before push.
+        # If the process dies in this window, a later refresh refuses to
+        # reset the checkout until the ambiguous transaction is reviewed.
+        if self.pending_path.exists():
+            raise BridgeError("previous transaction unresolved")
+        with self.pending_path.open("x", encoding="utf-8") as handle:
+            json.dump({"base": base, "commit": None, "message": message,
+                       "phase": "commit_intent"}, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
         self.git("-c", "commit.gpgsign=false", "commit", "-m", "granada: " + message)
         if self.git("rev-parse", "HEAD^") != base:
             raise BridgeError("unexpected claim commit parent")
         commit = self.git("rev-parse", "HEAD")
         # Persist before network I/O so a crash or ambiguous response cannot
         # silently discard a claim or let a worker dispatch without proof.
-        if self.pending_path.exists():
-            raise BridgeError("previous transaction unresolved")
-        with self.pending_path.open("x", encoding="utf-8") as handle:
-            json.dump({"base": base, "commit": commit, "message": message}, handle)
-            handle.flush()
-            os.fsync(handle.fileno())
+        save_json(self.pending_path, {"base": base, "commit": commit, "message": message,
+                                      "phase": "push_intent"})
         self.git("-c", "push.followTags=false", "push", "--no-force", "origin", "HEAD:refs/heads/main")
         self.git("fetch", "--no-tags", "origin", "refs/heads/main")
         remote_head = self.git("rev-parse", "FETCH_HEAD")

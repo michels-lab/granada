@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -42,6 +43,8 @@ class LocalGitAuthorityTests(unittest.TestCase):
         self.git("-C", str(self.seed), "remote", "add", "origin", self.url)
         self.git("-C", str(self.seed), "push", "origin", "main")
         self.git("clone", self.url, str(self.clone))
+        self.git("-C", str(self.clone), "config", "user.name", "Fixture")
+        self.git("-C", str(self.clone), "config", "user.email", "fixture@example.invalid")
         self.sha = self.git("-C", str(self.seed), "rev-parse", "HEAD")
         # Production still requires GitHub's canonical origin; only the
         # fixture uses a private, disposable local file:// remote.
@@ -110,6 +113,53 @@ class LocalGitAuthorityTests(unittest.TestCase):
         with self.assertRaisesRegex(preflight.PreflightError, "master_transaction_unresolved"):
             preflight.authority_snapshot(self.checkout)
         self.assertEqual(self.checkout.pending_path.read_text(encoding="utf-8"), record)
+
+    def test_real_claim_roundtrip_and_fresh_verification(self):
+        claim = self.checkout.claim("photo", "granada-test", "granada/photo",
+                                    approved=("photo",))
+        remote_sha = self.git("-C", str(self.seed), "ls-remote", "origin",
+                              "refs/heads/main").split()[0]
+        self.assertEqual(claim["claim_commit"], remote_sha)
+        self.assertTrue(self.checkout.verify_claim(claim))
+        self.assertIsNone(self.checkout.pending_transaction())
+
+    def test_same_checkout_serializes_competing_claims(self):
+        def acquire(owner):
+            try:
+                return self.checkout.claim("photo", owner, "granada/photo",
+                                           approved=("photo",))["owner"]
+            except bridge.BridgeError:
+                return "refused"
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(acquire, ["granada-first", "granada-second"]))
+        self.assertEqual(outcomes.count("refused"), 1)
+        winner = next(x for x in outcomes if x != "refused")
+        self.assertEqual(preflight.authority_snapshot(self.checkout)["claims"]["claims"]["photo"]["owner"], winner)
+
+    def test_claim_proof_invalidated_by_remote_movement(self):
+        claim = self.checkout.claim("photo", "granada-test", "granada/photo",
+                                    approved=("photo",))
+        self.git("-C", str(self.seed), "pull", "--ff-only", "origin", "main")
+        (self.seed / "next.txt").write_text("next revision", encoding="utf-8")
+        self.commit(self.seed)
+        self.git("-C", str(self.seed), "push", "origin", "main")
+        with self.assertRaisesRegex(bridge.BridgeError, "no longer matches"):
+            self.checkout.verify_claim(claim)
+
+    def test_commit_intent_survives_failure_before_git_commit(self):
+        original = self.checkout.git
+        def fail_commit(*args):
+            if "commit" in args:
+                raise bridge.BridgeError("fixture commit interruption")
+            return original(*args)
+        with patch.object(self.checkout, "git", side_effect=fail_commit):
+            with self.assertRaisesRegex(bridge.BridgeError, "fixture commit interruption"):
+                self.checkout.claim("photo", "granada-test", "granada/photo",
+                                    approved=("photo",))
+        self.assertEqual(json.loads(self.checkout.pending_path.read_text(encoding="utf-8"))["phase"],
+                         "commit_intent")
+        with self.assertRaises(bridge.BridgeError):
+            self.checkout.refresh()
 
 
 if __name__ == "__main__":

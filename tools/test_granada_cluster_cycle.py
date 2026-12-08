@@ -32,7 +32,9 @@ class CycleTests(unittest.TestCase):
         self.authority.read_plan.return_value = {"tasks": [item("photo")]}
         self.authority.claim.side_effect = lambda task, owner, branch, **kw: {
             "task_id": task, "repository": REPO, "owner": owner,
+            "branch": branch, "claim_commit": B,
             "granada_cluster": self.node.claim_metadata()}
+        self.authority.verify_claim.return_value = True
         self.authority.release.return_value = B
         self.probe = Mock(return_value=(True, "ready"))
         self.executor = Mock(return_value=Result("candidate", "syntax only", A))
@@ -62,7 +64,7 @@ class CycleTests(unittest.TestCase):
         self.authority.release.assert_not_called()
 
     def test_blocked_handoff_then_independent_selection(self):
-        self.executor.return_value = Result("blocked", "test failed")
+        self.executor.return_value = Result("blocked", "test failed", exit_confirmed=True)
         self.authority.read_plan.side_effect = [{"tasks": [item("photo")]}, {"tasks": []}]
         results = run_bounded(self.cycle(), 3)
         self.assertEqual([r["state"] for r in results], ["blocked", "idle"])
@@ -70,6 +72,29 @@ class CycleTests(unittest.TestCase):
         self.assertIsNone(doc["active"])
         self.assertEqual(doc["history"][0]["handoff_sha"], B)
         self.assertEqual(doc["attempted"], ["photo"])
+
+    def test_unconfirmed_blocked_worker_is_not_released(self):
+        self.executor.return_value = Result("blocked", "worker lost")
+        self.assertEqual(self.cycle().tick()["state"], "reconcile")
+        self.authority.release.assert_not_called()
+        self.assertEqual(self.cycle().tick()["state"], "reconcile")
+        self.executor.assert_called_once()
+
+    def test_fresh_claim_fence_before_executor(self):
+        self.authority.verify_claim.side_effect = bridge.BridgeError("master moved")
+        self.assertEqual(self.cycle().tick()["state"], "reconcile")
+        self.executor.assert_not_called()
+        self.authority.release.assert_not_called()
+
+    def test_missing_claim_commit_never_executes(self):
+        original = self.authority.claim.side_effect
+        def no_commit(*args, **kwargs):
+            row = original(*args, **kwargs)
+            row.pop("claim_commit")
+            return row
+        self.authority.claim.side_effect = no_commit
+        self.assertEqual(self.cycle().tick()["state"], "reconcile")
+        self.executor.assert_not_called()
 
     def test_no_contract_no_dispatch(self):
         cycle = Cycle(self.authority, self.node, Journal(self.path), [], self.probe, self.executor)
@@ -82,7 +107,7 @@ class CycleTests(unittest.TestCase):
         self.authority.claim.assert_not_called()
 
     def test_missing_release_proof_preserves_active(self):
-        self.executor.return_value = Result("blocked", "verification failed")
+        self.executor.return_value = Result("blocked", "verification failed", exit_confirmed=True)
         self.authority.release.return_value = ""
         self.assertEqual(self.cycle().tick()["state"], "reconcile")
         self.assertIsNotNone(Journal(self.path).doc["active"])
