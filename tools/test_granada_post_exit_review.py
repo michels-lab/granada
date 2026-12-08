@@ -1,0 +1,159 @@
+"""Native exit review using actual linked Git candidate, fixture runtime and authority."""
+import copy
+import json
+import unittest
+from contextlib import nullcontext
+from unittest.mock import Mock,patch
+
+from granada_engine import post_exit_review as review, orca_bound_watch as bound
+from granada_engine import master_bridge as bridge
+from granada_engine.supervisor import LAB
+import test_granada_workspace_preparation as fixture
+import test_granada_orca_request_receipt as fx
+import test_granada_orca_request_watch as watchfx
+
+
+class PostExitTests(unittest.TestCase):
+    def setUp(self):
+        base=fixture.WorkspaceTests(methodName="test_actual_linked_worktree_clean_base_and_original_dirty_preserved")
+        self.addCleanup(base.doCleanups)
+        base.setUp()
+        for name in ("app","dest","authority","contract","claim"):
+            setattr(self,name,getattr(base,name))
+        self.authority.root=self.dest.parent/"master"
+        self.authority.transaction.side_effect=nullcontext
+        self.journal=self.dest.parent/"watch.json"
+        with patch.object(review.binding,"_authority_check",return_value="a"*40):
+            base.prepare()
+            bound.watch(self.authority,self.contract,self.claim,fx.SEL,self.journal,
+                        hostname=LAB,ticks=1,interval=15,observer=self.observe)
+        (self.dest/"helper.py").write_text("raise RuntimeError('must not execute')\n",encoding="utf-8")
+        review.git._git(self.dest,"add","--","helper.py")
+        review.git._git(self.dest,"-c","commit.gpgsign=false","commit","-m","candidate")
+        self.sha=review.git._text(self.dest,"rev-parse","HEAD")
+
+    def observe(self,selector,**kwargs):
+        report,dispatch=watchfx.obs(live="exit_reported_not_authorized")
+        report["native_task_spec_observed"]=True
+        report["fleet_liveness"]=report["direct_liveness"]
+        return report,dispatch
+
+    def run_review(self,**kw):
+        with patch.object(review.binding,"_authority_check",
+                          return_value="a"*40,side_effect=kw.pop("authority",None)):
+            return review.review(self.authority,self.contract,self.claim,
+                 kw.pop("selector",fx.SEL),self.journal,self.app.root,
+                 kw.pop("destination",self.dest),kw.pop("sha",self.sha),
+                 hostname=kw.pop("hostname",LAB),observer=kw.pop("observer",self.observe),**kw)
+
+    def test_candidate_review_binds_exit_without_execution_or_claim_change(self):
+        old=self.journal.read_bytes()
+        result=self.run_review()
+        self.assertEqual(result["status"],"candidate_ready_for_independent_qa")
+        self.assertTrue(result["syntax_verified"])
+        self.assertFalse(result["exit_confirmed"])
+        self.assertFalse(result["functional_qa_verified"])
+        self.assertFalse(result["dispatch_allowed"])
+        self.assertEqual(old,self.journal.read_bytes())
+        self.assertNotIn(self.contract.brief,json.dumps(result))
+        self.assertNotIn(fx.DISPATCH,json.dumps(result))
+
+    def test_live_or_changed_dispatch_cannot_close_review(self):
+        for status,dispatch in (("live",fx.DISPATCH),("exit_reported_not_authorized","different")):
+            report,_=self.observe(fx.SEL)
+            report["direct_liveness"]=report["fleet_liveness"]=status
+            with self.assertRaises(ValueError):
+                self.run_review(observer=Mock(return_value=(report,dispatch)))
+
+    def test_unfinished_request_or_native_spec_mismatch_held(self):
+        for change in ({"request_state":"pending_accepted"},{"native_task_spec_observed":False},
+                       {"fleet_liveness":"unverifiable"}):
+            report,dispatch=self.observe(fx.SEL)
+            with self.assertRaises(ValueError):
+                self.run_review(observer=Mock(return_value=({**report,**change},dispatch)))
+
+    def test_dirty_or_ignored_files_preserved(self):
+        path=self.dest/"helper.py"
+        old=path.read_bytes()
+        path.write_bytes(old+b"x=1\n")
+        with self.assertRaises(ValueError):
+            self.run_review()
+        self.assertEqual(path.read_bytes(),old+b"x=1\n")
+        path.write_bytes(old)
+        exclude=review.workspace._common(self.app.root)/"info"/"exclude"
+        with exclude.open("a",encoding="utf-8") as stream:
+            stream.write("\nignored.txt\n")
+        (self.dest/"ignored.txt").write_text("operator data",encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.run_review()
+
+    def test_journal_selector_and_authority_drift_hold(self):
+        with self.assertRaises(ValueError):
+            self.run_review(selector={**fx.SEL,"task_id":"different"})
+        with self.assertRaises(ValueError):
+            self.run_review(authority=["a"*40,"b"*40])
+        with self.assertRaises(ValueError):
+            self.run_review(hostname="other")
+
+    def test_candidate_changed_during_observation_hold(self):
+        def changed(*args,**kw):
+            (self.dest/"changed.txt").write_text("operator data",encoding="utf-8")
+            return self.observe(*args,**kw)
+        with self.assertRaises(ValueError):
+            self.run_review(observer=changed)
+        self.assertTrue((self.dest/"changed.txt").exists())
+
+    def test_candidate_scope_mismatch_held(self):
+        review.git._git(self.dest,"-c","commit.gpgsign=false","commit","--allow-empty","-m","extra")
+        sha=review.git._text(self.dest,"rev-parse","HEAD")
+        with self.assertRaises(ValueError):
+            self.run_review(sha=sha)
+
+    def snapshot(self):
+        prior={**self.claim,"claimed_at":"2026-12-08T10:00:00+00:00"}
+        del prior["claim_commit"]
+        handoff={"handoff_id":"fixture-handoff","task_id":self.contract.task_id,
+                 "repository":self.contract.repository,"from_owner":self.claim["owner"],
+                 "branch":self.claim["branch"],"status":"completed","evidence_status":"verified",
+                 "created_at":"2026-12-08T10:01:00+00:00","commits":[self.sha],
+                 "validations":["independent test"],"blockers":[],"remaining_work":[]}
+        claims={"version":1,"claims":{},"history":[]}
+        past={**claims,"claims":{self.contract.task_id:prior}}
+        snapshot={"sha":"b"*40,"observed_at":"2026-12-08T10:02:00+00:00",
+                  "claims":claims,"handoffs":{"latest":{self.contract.task_id:handoff},"history":[handoff]}}
+        def git(*args):
+            if args[0]=="show":
+                return json.dumps(past if args[1].endswith(bridge.CLAIMS) else {"history":[]})
+            return ""
+        self.authority.git.side_effect=git
+        return snapshot
+
+    def published(self,snapshot):
+        with patch.object(review.lab_preflight,"_authority_snapshot_locked",return_value=snapshot),patch.object(
+                review.lab_preflight,"_remote_head",return_value=snapshot["sha"]):
+            return self.run_review(published=True)
+
+    def test_published_handoff_is_correlated_not_worker_exit_authentication(self):
+        result=self.published(self.snapshot())
+        self.assertTrue(result["published_handoff_observed"])
+        self.assertEqual(result["status"],"published_handoff_correlated")
+        self.assertFalse(result["exit_confirmed"])
+        self.assertFalse(result["claim_mutation_allowed"])
+
+    def test_published_handoff_wrong_commit_blockers_or_chronology_held(self):
+        for change in ({"commits":["c"*40]},{"blockers":["pending"]},{"status":"released"},
+                       {"created_at":"2026-12-08T09:00:00+00:00"},{"validations":[]}):
+            snapshot=self.snapshot()
+            snapshot["handoffs"]["latest"][self.contract.task_id].update(change)
+            with self.assertRaises(ValueError):
+                self.published(snapshot)
+
+    def test_duplicate_handoff_or_active_claim_hold(self):
+        snapshot=self.snapshot()
+        snapshot["handoffs"]["history"].append(copy.deepcopy(snapshot["handoffs"]["history"][0]))
+        with self.assertRaises(ValueError):
+            self.published(snapshot)
+        snapshot=self.snapshot()
+        snapshot["claims"]["claims"][self.contract.task_id]={**self.claim}
+        with self.assertRaises(ValueError):
+            self.published(snapshot)
