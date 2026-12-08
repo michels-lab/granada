@@ -811,6 +811,22 @@ def cmd_supervisor_prepare_worktree(args) -> int:
     return 2
 
 
+def cmd_supervisor_verify_handoff(args) -> int:
+    from . import prepared_handoff, orca_task_binding
+    try:
+        contract = candidate_review.read_contract(args.contract)
+        claim = orca_task_binding.read_claim(args.claim)
+        authority = master_bridge.MasterCheckout(args.master_checkout)
+        report = prepared_handoff.verify(authority, contract, claim, args.source,
+                                         args.destination, args.spec)
+        if args.output:
+            lab_preflight.save_capture(args.output, report)
+    except (OSError, ValueError, TypeError, RecursionError, RuntimeError):
+        raise CliError("prepared handoff held; preserve worktree and private spec") from None
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    return 2
+
+
 def cmd_supervisor_prepare_spec(args) -> int:
     from . import orca_task_binding
     try:
@@ -982,6 +998,13 @@ def build_parser() -> argparse.ArgumentParser:
     prepare_workspace.add_argument("--source",required=True)
     prepare_workspace.add_argument("--destination",required=True)
     prepare_workspace.set_defaults(func=cmd_supervisor_prepare_worktree)
+
+    verify_handoff = sub.add_parser("supervisor-verify-handoff", parents=[common],
+                                 help="verify existing prepared worktree and private spec; no launch")
+    for option in ("master-checkout", "contract", "claim", "source", "destination", "spec"):
+        verify_handoff.add_argument("--" + option, required=True)
+    verify_handoff.add_argument("--output")
+    verify_handoff.set_defaults(func=cmd_supervisor_verify_handoff)
 
     prepare_spec = sub.add_parser("supervisor-prepare-spec",parents=[common],
                              help="create private exact reviewed native task spec; no launch")
