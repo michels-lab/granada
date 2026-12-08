@@ -880,6 +880,19 @@ def cmd_supervisor_request_watch(args) -> int:
     return 2
 
 
+def cmd_supervisor_campaign_review(args) -> int:
+    from . import orca_campaign_watch
+    try:
+        rows=orca_campaign_watch.read_manifest(args.manifest)
+        report=orca_campaign_watch.review(rows,args.state_dir)
+        if args.output:
+            lab_preflight.save_capture(args.output,report)
+    except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
+        raise CliError("campaign review held; preserve private journals") from None
+    print(json.dumps(report,indent=2,ensure_ascii=False))
+    return 2
+
+
 def cmd_supervisor_campaign_watch(args) -> int:
     from . import orca_campaign_watch
     try:
@@ -1059,6 +1072,13 @@ def build_parser() -> argparse.ArgumentParser:
     for option in ("master-checkout", "contract", "claim"):
         request_watch.add_argument("--" + option)
     request_watch.set_defaults(func=cmd_supervisor_request_watch)
+
+    campaign_review = sub.add_parser("supervisor-campaign-review", parents=[common],
+                                     help="offline review of existing private campaign journals")
+    campaign_review.add_argument("--manifest",required=True)
+    campaign_review.add_argument("--state-dir",required=True)
+    campaign_review.add_argument("--output")
+    campaign_review.set_defaults(func=cmd_supervisor_campaign_review)
 
     campaign_watch = sub.add_parser("supervisor-campaign-watch", parents=[common],
                                     help="round-robin observe existing reviewed native requests")
