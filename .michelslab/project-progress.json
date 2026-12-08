@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Previous exact c497c80 CI 4/4 PASS (414 tests observed in Ubuntu 3.12). Four blocks: bounded multi-repository watch, durable slot checkpoint recovery without replay, independent offline campaign review, sanitized dashboard campaign projection. Exact candidate CI pending; actual lab and provider acceptance held.",
+  "current_phase": "Previous exact b1e76ca CI 4/4 PASS (428 tests observed in Ubuntu 3.14); prior master sync PR #126 merged 149723a. Native exit checkpoint to exact isolated candidate review, fresh completed request correlation, published completed handoff verification with historical claim/chronology, CLI and disposable Git roundtrip. Current exact candidate CI pending; actual lab/provider/production acceptance held.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "c497c80800261635a468efab16a7569ddbd26865",
+  "source_sha": "b1e76ca912fa3bb4578ce0da86a8498c61f4ea21",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,7 +25,7 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48180832409",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48183615081",
     "successful_jobs": 4,
     "total_jobs": 4
   },
@@ -105,11 +105,11 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "previous exact c497c80 4/4 matrix PASS; Ubuntu 3.12 414 tests observed; current exact CI pending",
+    "result": "previous exact b1e76ca 4/4 matrix PASS; Ubuntu 3.14 428 tests observed; current exact CI pending",
     "compile_command": "python -B -m compileall -q tools",
     "compile_result": "success in 4/4 matrix jobs",
     "kind": "offline real disposable Git repositories/worktrees and local fixture subprocesses plus deterministic tests; no actual Orca/provider/lab",
-    "total": 414
+    "total": 428
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
@@ -125,7 +125,7 @@
     "progress": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/PROJECT_PROGRESS.md",
     "log": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/PROJECT_LOG.md",
     "ledger_doc": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/LEDGER.md",
-    "master_progress_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/121",
+    "master_progress_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/126",
     "evidence_review": "https://github.com/michels-lab/granada/pull/2",
     "lab_preflight": "https://github.com/michels-lab/granada/blob/bcdc8a644c0bc4f079bd8fbb79cc600668bae275/docs/LAB_PREFLIGHT.md",
     "lifecycle_campaign": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/GRANADA_LIFECYCLE_CAMPAIGN.md",
@@ -243,23 +243,22 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "3f80b5108bd87429bd58bd8b835674015bd92ecd",
-    "previous_verified_sha": "c497c80800261635a468efab16a7569ddbd26865",
+    "code_sha": "85a0c72d20429fe10ef3cf7f15503658ad2fff3f",
+    "previous_verified_sha": "b1e76ca912fa3bb4578ce0da86a8498c61f4ea21",
     "commits": [
-      "cece1acc0a7619fa61cd0085538c2302bee5a533",
-      "e4eb0a55474c207ba1c341fc7adf29d184549c84",
-      "c8f669c8049116373405127f03c831d309936f49",
-      "35cbffe2bda5d9b6bbc92b1adf543d1e2a2b3428",
-      "922e3cf3554058ae9637bae633f4b6414616bf9c",
-      "3f80b5108bd87429bd58bd8b835674015bd92ecd"
+      "42f321bc835ed4f9798611315693409aca867885",
+      "aadadb60e384bc4d61c4954f65a6f687e58bc369",
+      "7e48db74014f5b0dcb0938d955c3480c6d468b3f",
+      "85a0c72d20429fe10ef3cf7f15503658ad2fff3f"
     ],
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Previous exact c497c80 CI 4/4 PASS (414 tests observed in Ubuntu 3.12). Four blocks: bounded multi-repository watch, durable slot checkpoint recovery without replay, independent offline campaign review, sanitized dashboard campaign projection. Exact candidate CI pending; actual lab and provider acceptance held."
+    "qualification": "Previous exact b1e76ca CI 4/4 PASS (428 tests observed in Ubuntu 3.14); prior master sync PR #126 merged 149723a. Native exit checkpoint to exact isolated candidate review, fresh completed request correlation, published completed handoff verification with historical claim/chronology, CLI and disposable Git roundtrip. Current exact candidate CI pending; actual lab/provider/production acceptance held."
   },
   "master_sync": {
     "status": "MASTER_SYNC_BLOCKED",
-    "reason": "Current campaign progress awaits master PR and exact governance validation; preserve concurrent progress."
+    "previous_verified_merge": "149723af5bc1d0f7b4c5bb94c553aa62c4dbbd2a",
+    "reason": "New native candidate review progress awaits master sync."
   }
 }
