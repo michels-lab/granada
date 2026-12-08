@@ -43,7 +43,7 @@ def _read(path, selector):
         salt = secrets.token_hex(32)
         return {"schema":1,"salt":salt,"selector_digest":_selector_digest(salt,selector),
                 "dispatch_digest":None,"ticks":0,"history":[],"quarantined":False,
-                "completed_seen":False}
+                "completed_seen":False,"exit_seen":False}
     with path.open("rb") as stream:
         raw = stream.read(MAX_JOURNAL+1)
     if len(raw) > MAX_JOURNAL:
@@ -55,13 +55,20 @@ def _read(path, selector):
         history = doc.get("history")
         if isinstance(history,list) and all(isinstance(r,dict) for r in history):
             doc["completed_seen"] = any(r.get("state")=="completed" and r.get("binding") is True for r in history)
+    # An observed exit is an irreversible review hold; truncated legacy
+    # history cannot establish that an exit was never observed.
+    if isinstance(doc,dict) and "exit_seen" not in doc and type(doc.get("ticks")) is int and doc["ticks"] <= MAX_HISTORY:
+        history = doc.get("history")
+        if isinstance(history,list) and all(isinstance(r,dict) for r in history):
+            doc["exit_seen"] = any(r.get("status")=="exit_review_required" for r in history)
     if (not isinstance(doc,dict) or set(doc) != {"schema","salt","selector_digest",
-            "dispatch_digest","ticks","history","quarantined","completed_seen"} or type(doc["schema"]) is not int
+            "dispatch_digest","ticks","history","quarantined","completed_seen","exit_seen"} or type(doc["schema"]) is not int
             or doc["schema"] != 1 or not _hash(doc["salt"]) or not _hash(doc["selector_digest"])
             or (doc["dispatch_digest"] is not None and not _hash(doc["dispatch_digest"]))
             or type(doc["ticks"]) is not int or not 0 <= doc["ticks"] <= 10**9
             or type(doc["quarantined"]) is not bool or type(doc["completed_seen"]) is not bool
-            or (doc["completed_seen"] and doc["dispatch_digest"] is None)
+            or type(doc["exit_seen"]) is not bool
+            or ((doc["completed_seen"] or doc["exit_seen"]) and doc["dispatch_digest"] is None)
             or not isinstance(doc["history"],list)
             or len(doc["history"]) != min(doc["ticks"],MAX_HISTORY)):
         raise SupervisorError("invalid watch journal; preserve for review")
@@ -75,6 +82,8 @@ def _read(path, selector):
             raise SupervisorError("invalid watch history")
     if any(r["binding"] and r["state"]=="completed" for r in doc["history"]) and not doc["completed_seen"]:
         raise SupervisorError("completion marker missing")
+    if any(r["status"]=="exit_review_required" for r in doc["history"]) and not doc["exit_seen"]:
+        raise SupervisorError("exit review marker missing")
     return doc
 
 
@@ -99,6 +108,7 @@ def _record(doc, report, dispatch):
             doc["completed_seen"] = doc["completed_seen"] or state=="completed"
             if live == "exit_reported_not_authorized":
                 status = "exit_review_required"
+                doc["exit_seen"] = True
     elif doc["dispatch_digest"] is not None and state in ("absent","pending"):
         # A durable completed request regressed or was pruned. Never forget
         # the earlier identity or authorize a new request.
@@ -126,7 +136,7 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
     with EngineLock(path.with_name(path.name+".owner")):
         doc = _read(path,selector)
         count = 0
-        if not doc["quarantined"]:
+        if not doc["quarantined"] and not doc["exit_seen"]:
             for i in range(ticks):
                 try:
                     report, dispatch = observer(selector)
@@ -144,6 +154,6 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
                     sleep(interval)
         return {"schema":1,"mode":"development_request_watch","ticks_this_run":count,
                 "total_ticks":doc["ticks"],"last":doc["history"][-1] if doc["history"] else None,
-                "identity_quarantined":doc["quarantined"],
+                "identity_quarantined":doc["quarantined"],"exit_review_required":doc["exit_seen"],
                 "dispatch_allowed":False,"retry_allowed":False,"exit_confirmed":False,
                 "claim_mutation_allowed":False,"production_hold":True}
