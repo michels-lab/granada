@@ -8,6 +8,8 @@ A successful report is still not permission to dispatch.
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 import re
 import socket
 import subprocess
@@ -101,8 +103,23 @@ def save_capture(path, report):
     if not isinstance(report, dict) or report.get("dispatch_allowed") is not False:
         raise PreflightError("unsafe_capture_report")
     encoded = json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
-    with Path(path).open("x", encoding="utf-8", newline="\n") as stream:
-        stream.write(encoded)
+    target = Path(path)
+    temporary = None
+    try:
+        # Write and flush in the destination directory, then publish the
+        # complete inode with no-clobber semantics. Never expose a partial
+        # report or replace an existing operator file, even on a race.
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n",
+                                         dir=target.parent, prefix=".granada-capture-",
+                                         suffix=".tmp", delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(encoded)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(temporary, target)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def run(*, master_checkout=None, expected=None, dispatch_ids=(), include_capture=False,
@@ -111,7 +128,8 @@ def run(*, master_checkout=None, expected=None, dispatch_ids=(), include_capture
     host = (hostname or socket.gethostname()).casefold()
     if host != LAB:
         raise PreflightError("lab_host_required")
-    result = dict(mode="development_lab_preflight", status="hold",
+    result = dict(mode="development_lab_preflight", schema=1, status="hold",
+                  started_at=datetime.now(timezone.utc).isoformat(),
                   dispatch_allowed=False, claim_mutation_allowed=False,
                   production_hold=True, scope_complete=False,
                   authority_authenticity_verified=False,
@@ -127,6 +145,7 @@ def run(*, master_checkout=None, expected=None, dispatch_ids=(), include_capture
         result["capture"] = capture
     if master_checkout is None:
         result["findings"].append("master_not_observed")
+        result["completed_at"] = datetime.now(timezone.utc).isoformat()
         return result
     try:
         checkout = master_bridge.MasterCheckout(master_checkout)
@@ -136,6 +155,7 @@ def run(*, master_checkout=None, expected=None, dispatch_ids=(), include_capture
         rows = master_bridge.plan(snapshot["queue"], snapshot["claims"],
                                   snapshot["registry"], approved=())
         master = dict(status="revision_observed", sha=snapshot["sha"],
+                      observed_at=snapshot["observed_at"],
                       supported_tasks=len(rows), active_reservations=len(claims),
                       approved_tasks=0)
         if expected is not None:
@@ -151,4 +171,5 @@ def run(*, master_checkout=None, expected=None, dispatch_ids=(), include_capture
             AttributeError, RecursionError, subprocess.SubprocessError):
         result["master"] = {"status": "hold", "reason": "master_observation_unavailable"}
         result["findings"].append("master_observation_failed")
+    result["completed_at"] = datetime.now(timezone.utc).isoformat()
     return result

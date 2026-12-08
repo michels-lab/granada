@@ -135,3 +135,7 @@ merge pending; production and release holds active.
 ## 2026-12-08 — Granada: integration evidence integrity
 
 Scope: existing draft PR #1, no product main merge or production execution. Global acceptance remains 4/12 (33%). The prior exact candidate d1b0909 passed all four matrix jobs. Three related packages: bind every successful diagnostic receipt to the opening runtime, independently correlate bounded Run/task aliases and worker counts, and serialize commit-pinned master reads with the same authority transaction lock. Regression cases cover wrong/missing runtime receipts, equal-count wrong identities, omitted Runs, worker count discrepancies and lock coverage using disposable real Git. Candidate CI pending. Real corrected lab capture and authenticated dispatch adapter remain open. No worker termination, claim mutation, schedule or release.
+
+## 2026-12-08 — Exported lab evidence handoff and atomic capture
+
+Added an offline CLI to independently recompute the Orca evidence gate, verify master summary and timestamp correlation, distinguish historical from fresh evidence, and fingerprint exact report bytes without echoing private values. Export now publishes a flushed complete file without overwrite; concurrency and failed writes tested on fixtures. Production hold and global 4/12 unchanged. Exact candidate CI pending. Requires actual lab capture with dedicated master and independent review; no live execution or release.

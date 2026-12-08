@@ -31,7 +31,7 @@ from . import candidate_review
 from . import cluster_review, coordination_status
 from .cluster import ClusterError
 from . import orca_observe
-from . import lab_preflight
+from . import lab_preflight, lab_evidence_review
 from . import master_bridge
 from . import sessions as sessions_module
 from .dispatch import DispatchError, Reservation
@@ -785,6 +785,13 @@ def cmd_supervisor_inspect_orca(args) -> int:
     return 0
 
 
+def cmd_supervisor_review_lab(args) -> int:
+    result = lab_evidence_review.review_file(args.report)
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    # Review is never an authorization, including a structurally clean report.
+    return 2
+
+
 def cmd_supervisor_lab_preflight(args) -> int:
     try:
         expected = lab_preflight.read_expected(args.expected_claim) if args.expected_claim else None
@@ -875,6 +882,11 @@ def build_parser() -> argparse.ArgumentParser:
     preflight.add_argument("--include-capture", action="store_true")
     preflight.add_argument("--output", help="create a new UTF-8 JSON report; never overwrite")
     preflight.set_defaults(func=cmd_supervisor_lab_preflight)
+
+    review_lab = sub.add_parser("supervisor-review-lab", parents=[common],
+                                help="offline review of a saved lab preflight; no dispatch")
+    review_lab.add_argument("report", help="saved UTF-8 preflight JSON with included capture")
+    review_lab.set_defaults(func=cmd_supervisor_review_lab)
 
     start = sub.add_parser("start", parents=[common], help="recover sessions and run the coordination loop")
     start.add_argument("--recovery-once", action="store_true", help="single native incident recovery candidate")

@@ -49,3 +49,15 @@ output regressions; new CI pending. Git object replacements are disabled and
 Git output explicitly decoded as UTF-8. No live lab machine was accessed.
 Global 4/12 (33%) unchanged; this command provides the next integration
 evidence path without lifting production hold.
+
+## Independent exported evidence review
+
+On the lab, include the actual existing master clone and the sanitized capture. For a destination on a filesystem supporting hard links (e.g. NTFS), capture publication flushes a private temporary file and atomically links it into a new destination; existing files are never overwritten. Unsupported filesystems fail closed. An interrupted writer cannot expose a partial report at the requested path.
+
+On any review machine (no Orca or master checkout required):
+
+```powershell
+python -B tools/granada.py supervisor-review-lab PATH_TO_REPORT.json
+```
+
+This recomputes the Orca structural review, correlates Run/task alias coverage, worker counts, and runtime receipt identity, checks the master summary and observation timestamps, distinguishes fresh from historical evidence, and returns a SHA-256 of the exact input bytes for handoff. The fingerprint is not authentication. Exit 2 is always intentional; no dispatch, claims, provider, or production authorization. A live worker or incomplete scope remains a blocker. Older reports lacking the new fields require recapture. Never commit private captures.
