@@ -174,6 +174,7 @@ def coordination(state, root):
     return {"cluster": read("cluster-journal.json", coordination_status.cluster),
             "supervisor": read("supervisor-cycle.json", coordination_status.supervisor),
             "request_watch": read("request-watch.json", coordination_status.request_watch),
+            "request_campaign": read("request-campaign.json", coordination_status.request_campaign),
             "production_hold": True, "dispatch_allowed": False}
 
 
