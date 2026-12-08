@@ -132,6 +132,41 @@ class ObserveTests(unittest.TestCase):
         self.assertEqual(orca_observe.inventory_flags("task_list", {"result": {}}),
                          ["task_list_caller_run_scope_unverified"])
 
+    def test_worker_liveness_does_not_follow_task_completion(self):
+        row = {"workerState": "completed", "dispatchStatus": "completed",
+               "projection": {"host": {"kind": "local", "id": "local"},
+                              "liveness": {"verdict": "live"},
+                              "resource": {"state": "owned"}}}
+        self.assertEqual(orca_observe.worker_observation(row), "live")
+        row["projection"]["liveness"]["verdict"] = "unverifiable"
+        self.assertEqual(orca_observe.worker_observation(row), "unverifiable")
+        row["projection"]["liveness"]["verdict"] = "exited"
+        self.assertEqual(orca_observe.worker_observation(row),
+                         "exit_reported_not_authorized")
+        row["projection"]["resource"]["state"] = "transferred"
+        self.assertEqual(orca_observe.worker_observation(row), "unverifiable")
+        self.assertEqual(orca_observe.worker_observation({"workerState": "stopped"}),
+                         "unverifiable")
+
+    def test_worker_show_must_match_requested_dispatch(self):
+        payload = {"result": {"dispatch": {"id": "d1"},
+            "worker": {"dispatchId": "d1"},
+            "projection": {"liveness": {"verdict": "live"}}}}
+        self.assertEqual(orca_observe.worker_summary(payload, dispatch="d1"),
+                         {"status": "live"})
+        self.assertEqual(orca_observe.worker_summary(payload, dispatch="d2"),
+                         {"status": "dispatch_identity_mismatch"})
+
+    def test_worker_summary_keeps_unverifiable_and_live_separate(self):
+        rows = [{"projection": {"liveness": {"verdict": "live"}}},
+                {"workerState": "completed"},
+                {"projection": {"liveness": {"verdict": "exited"},
+                                "host": {"kind": "remote"},
+                                "resource": {"state": "owned"}}}]
+        summary = orca_observe.worker_summary({"result": {"workers": rows}})
+        self.assertEqual(summary["counts"],
+                         {"live": 1, "unverifiable": 2, "exit_reported_not_authorized": 0})
+
     def test_large_inventory_explicitly_truncated(self):
         result = orca_observe.shape([{"id": str(i)} for i in range(30)])
         self.assertEqual(result["count"], 30)

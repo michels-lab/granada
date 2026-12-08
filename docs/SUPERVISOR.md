@@ -64,7 +64,11 @@ is not readiness: the local runtime, graph, PID, reachability, app version
 and runtime ID must agree at both bookends. Source-contract provenance is
 reported separately; a different installed version is diagnostic-only.
 Run pagination, bound worker scope, omitted terminal hosts and partial host
-warnings are flagged, never silently treated as a complete census. It outputs bounded allowlisted structural
+warnings are flagged, never silently treated as a complete census. Worker
+summaries use the upstream fleet liveness projection rather than Task
+completion; live workers are preserved, transferred/remote/unknown resources
+remain unverifiable, and even a reported local exit is not authorization.
+Explicit worker-show observations must match the requested dispatch identity. It outputs bounded allowlisted structural
 summaries with report-local opaque aliases for IDs, permitting correlation
 across responses without sharing raw session IDs, prompts or credentials.
 Samples are explicitly truncated above 20 rows; they are not complete

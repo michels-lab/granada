@@ -44,7 +44,7 @@ ENUMS = frozenset(("running", "waiting", "idle", "ready", "pending", "completed"
                    "working", "done", "succeeded", "alive", "dead", "enabled", "disabled",
                    "local", "remote", "none", "success", "error", "not_running",
                    "stale_bootstrap", "graph_not_ready", "starting", "bound", "flag", "all",
-                   "environment", "reclaimable", "retained", "release_pending",
+                   "environment", "live", "transferred", "owned", "user_owned", "external", "reclaimable", "retained", "release_pending",
                    "release_unknown", "released"))
 KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,45}$")
 KNOWN = frozenset(("ok", "result", "data", "status", "state", "scope", "coverage",
@@ -64,12 +64,13 @@ KNOWN = frozenset(("ok", "result", "data", "status", "state", "scope", "coverage
     "agentTerminalHandle", "workerState", "dispatchStatus", "terminalState",
     "projection", "verdict", "resource", "releaseState", "agentIdentity",
     "exitCause", "connected", "orphaned", "stage", "activity", "agentWait",
-    "observation", "terminalResource", "dispatchIds", "caller"))
+    "observation", "terminalResource", "dispatchIds", "caller",
+    "handedOnTo", "coordinatedFrom", "server", "backgroundWait"))
 IDENTITIES = frozenset(("id", "runtimeId", "runtime_id", "hostId",
     "executionHostId", "environmentId", "sessionId", "agentId", "taskId",
     "dispatchId", "worktreeId", "runId", "terminalId", "hostIds",
     "omittedHostIds", "dispatch_id", "task_id", "run_id", "orcaSessionId",
-    "handle", "agentTerminalHandle", "dispatchIds"))
+    "handle", "agentTerminalHandle", "dispatchIds", "handedOnTo", "coordinatedFrom"))
 PROVIDERS = frozenset(("codex", "grok", "antigravity", "opencode", "copilot",
     "kiro", "vibe", "ollama", "claude", "gemini"))
 
@@ -140,6 +141,55 @@ def runtime_identity(payload):
     if not isinstance(meta, dict) or meta.get("runtimeId") != runtime_id:
         return None
     return (runtime_id, version, pid)
+
+
+def worker_observation(row):
+    """Inspect the upstream fleet projection, independent of task outcome.
+
+    Diagnostic only: even an exit verdict is not authorization to reuse
+    a workspace, clear a claim, or declare a lab runtime idle.
+    """
+    if not isinstance(row, dict):
+        return "unverifiable"
+    projection = row.get("projection")
+    if not isinstance(projection, dict):
+        return "unverifiable"
+    liveness = projection.get("liveness")
+    host = projection.get("host")
+    resource = projection.get("resource")
+    if not isinstance(liveness, dict):
+        return "unverifiable"
+    verdict = liveness.get("verdict")
+    # Preserve live agents regardless of the associated task's outcome.
+    if verdict == "live":
+        return "live"
+    if (verdict != "exited" or not isinstance(host, dict)
+            or host.get("kind") != "local" or row.get("server") is not None
+            or row.get("coordinatedFrom") or row.get("handedOnTo")
+            or not isinstance(resource, dict)
+            or resource.get("state") not in ("owned", "released")):
+        return "unverifiable"
+    return "exit_reported_not_authorized"
+
+
+def worker_summary(payload, *, dispatch=None):
+    result = payload.get("result") if isinstance(payload, dict) else None
+    if not isinstance(result, dict):
+        return {"status": "unverifiable"}
+    if dispatch is not None:
+        returned = result.get("dispatch")
+        worker = result.get("worker")
+        if (not isinstance(returned, dict) or returned.get("id") != dispatch
+                or not isinstance(worker, dict) or worker.get("dispatchId") != dispatch):
+            return {"status": "dispatch_identity_mismatch"}
+        return {"status": worker_observation(result)}
+    rows = result.get("workers")
+    if not isinstance(rows, list):
+        return {"status": "unverifiable"}
+    counts = {"live": 0, "unverifiable": 0, "exit_reported_not_authorized": 0}
+    for row in rows:
+        counts[worker_observation(row)] += 1
+    return {"status": "observed_rows_only", "counts": counts}
 
 
 def inventory_flags(label, payload):
@@ -241,6 +291,10 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None):
                                 runtime_stable = True
                         else:
                             row["inventory_flags"] = inventory_flags(label, payload)
+                            if label == "worker_list":
+                                row["worker_liveness"] = worker_summary(payload)
+                            elif label.startswith("worker_show_"):
+                                row["worker_liveness"] = worker_summary(payload, dispatch=args[3])
         except subprocess.TimeoutExpired:
             row["status"] = "timeout"
         except (OSError, ValueError, TypeError):
