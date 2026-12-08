@@ -27,6 +27,7 @@ from . import queue as queue_module
 from . import resources
 from . import supervisor
 from . import orca_observe
+from . import lab_preflight
 from . import master_bridge
 from . import sessions as sessions_module
 from .dispatch import DispatchError, Reservation
@@ -715,6 +716,18 @@ def cmd_supervisor_inspect_orca(args) -> int:
     return 0
 
 
+def cmd_supervisor_lab_preflight(args) -> int:
+    try:
+        expected = lab_preflight.read_expected(args.expected_claim) if args.expected_claim else None
+        payload = lab_preflight.run(master_checkout=args.master_checkout, expected=expected,
+                                    dispatch_ids=args.dispatch, include_capture=args.include_capture)
+    except (OSError, ValueError, TypeError, RecursionError, lab_preflight.PreflightError):
+        raise CliError("lab preflight input or host rejected; no dispatch") from None
+    print(json.dumps(payload, indent=2, ensure_ascii=False))
+    # A diagnostic hold is intentional; never signal execution approval.
+    return 2
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="granada",
@@ -740,6 +753,14 @@ def build_parser() -> argparse.ArgumentParser:
                              help="read-only lab Orca diagnostics; no agent start")
     inspect.add_argument("--dispatch", action="append", default=[])
     inspect.set_defaults(func=cmd_supervisor_inspect_orca)
+
+    preflight = sub.add_parser("supervisor-lab-preflight", parents=[common],
+                              help="lab-only Orca/master evidence; no dispatch")
+    preflight.add_argument("--master-checkout", help="explicit dedicated master clone")
+    preflight.add_argument("--expected-claim", help="optional local reviewed claim JSON")
+    preflight.add_argument("--dispatch", action="append", default=[])
+    preflight.add_argument("--include-capture", action="store_true")
+    preflight.set_defaults(func=cmd_supervisor_lab_preflight)
 
     start = sub.add_parser("start", parents=[common], help="recover sessions and run the coordination loop")
     start.add_argument("--recovery-once", action="store_true", help="single native incident recovery candidate")

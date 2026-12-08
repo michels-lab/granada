@@ -1,0 +1,151 @@
+"""Integrated preflight fixture tests: no real Orca, GitHub or providers."""
+import copy
+import json
+import unittest
+from datetime import datetime, timezone
+from unittest.mock import Mock, patch
+from granada_engine import cli, lab_preflight as preflight, master_bridge as bridge
+from granada_engine.supervisor import LAB
+from test_granada_orca_capture_review import fixture as capture_fixture
+
+SHA = "a"*40
+
+
+def docs():
+    repo = "michels-lab/FoamLens"
+    return {
+        bridge.QUEUE: {"version": 7, "items": [{"id": "private-task",
+            "repository": repo, "priority": "P1", "execution": "ready",
+            "claim_status": "unclaimed", "capability": "qa"}]},
+        bridge.CLAIMS: {"version": 1, "claims": {}, "history": []},
+        bridge.APPS: {"version": 2, "authority_repository": bridge.MASTER,
+                      "projects": [{"repository": repo, "role": "application"}]},
+        bridge.HANDOFFS: {"version": 1, "latest": {}},
+    }
+
+
+def checkout_fixture(*, remote_end=SHA, fetched=SHA, documents=None):
+    obj = Mock()
+    obj.pending_transaction.return_value = None
+    documents = documents or docs()
+    heads = iter([SHA, remote_end])
+    def git(*args):
+        if args == ("ls-remote", "--exit-code", "origin", preflight.REF):
+            return next(heads) + "\t" + preflight.REF
+        if args == ("fetch", "--no-tags", "--no-recurse-submodules", "origin", preflight.REF):
+            return ""
+        if args == ("rev-parse", "--verify", "FETCH_HEAD"):
+            return fetched
+        if args[0] == "show" and args[1].startswith(SHA + ":"):
+            return json.dumps(documents[args[1].split(":", 1)[1]])
+        raise AssertionError("unexpected git operation")
+    obj.git.side_effect = git
+    return obj
+
+
+class LabPreflightTests(unittest.TestCase):
+    def test_single_revision_and_readonly_calls(self):
+        obj = checkout_fixture()
+        snap = preflight.authority_snapshot(obj)
+        self.assertEqual(snap["sha"], SHA)
+        self.assertTrue(snap["fresh_fetch"])
+        self.assertEqual(obj.git.call_count, 8)
+        self.assertEqual(obj.pending_transaction.call_count, 2)
+        self.assertNotIn("checkout", [c.args[0] for c in obj.git.call_args_list])
+        obj.claim.assert_not_called()
+
+    def test_changed_remote_or_fetch(self):
+        for params in ({"remote_end": "b"*40}, {"fetched": "b"*40}):
+            with self.assertRaises(preflight.PreflightError):
+                preflight.authority_snapshot(checkout_fixture(**params))
+
+    def test_pending_transaction_is_never_reconciled(self):
+        obj = checkout_fixture()
+        obj.pending_transaction.return_value = {"commit": SHA}
+        with self.assertRaisesRegex(preflight.PreflightError, "transaction_unresolved"):
+            preflight.authority_snapshot(obj)
+        obj.git.assert_not_called()
+        obj.reconcile_pending.assert_not_called()
+
+    def test_pending_transaction_appears_mid_capture(self):
+        obj = checkout_fixture()
+        obj.pending_transaction.side_effect = [None, {"commit": SHA}]
+        with self.assertRaisesRegex(preflight.PreflightError, "transaction_unresolved"):
+            preflight.authority_snapshot(obj)
+
+    def test_wrong_host_never_calls_either_adapter(self):
+        with patch.object(preflight.orca_observe, "inspect") as inspect, \
+             patch.object(bridge, "MasterCheckout") as checkout:
+            with self.assertRaisesRegex(preflight.PreflightError, "lab_host_required"):
+                preflight.run(master_checkout="unused", hostname="not-lab")
+            inspect.assert_not_called()
+            checkout.assert_not_called()
+
+    def test_orca_only_remains_hold(self):
+        with patch.object(preflight.orca_observe, "inspect", return_value=capture_fixture()), \
+             patch.object(bridge, "MasterCheckout") as checkout:
+            out = preflight.run(hostname=LAB)
+        checkout.assert_not_called()
+        self.assertFalse(out["dispatch_allowed"])
+        self.assertEqual(out["master"]["status"], "not_requested")
+        self.assertNotIn("capture", out)
+
+    def test_master_and_orca_integrated_no_implicit_approval(self):
+        with patch.object(preflight.orca_observe, "inspect", return_value=capture_fixture()), \
+             patch.object(bridge, "MasterCheckout", return_value=checkout_fixture()):
+            out = preflight.run(master_checkout="unused", hostname=LAB, include_capture=True)
+        self.assertEqual(out["master"]["status"], "revision_observed")
+        self.assertEqual(out["master"]["supported_tasks"], 1)
+        self.assertEqual(out["master"]["approved_tasks"], 0)
+        self.assertIn("capture", out)
+        self.assertNotIn("private-task", json.dumps(out))
+        self.assertFalse(out["dispatch_allowed"])
+        self.assertFalse(out["claim_mutation_allowed"])
+
+    def test_expected_claim_review_does_not_create_claim(self):
+        expected = dict(task_id="private-task", repository="michels-lab/FoamLens",
+                        owner="granada-unique", branch="granada/test", claim_commit=SHA)
+        obj = checkout_fixture()
+        with patch.object(preflight.orca_observe, "inspect", return_value=capture_fixture()), \
+             patch.object(bridge, "MasterCheckout", return_value=obj):
+            out = preflight.run(master_checkout="unused", expected=expected, hostname=LAB)
+        self.assertIn("claim_identity_mismatch", out["master"]["claim_review"]["findings"])
+        obj.claim.assert_not_called()
+        self.assertFalse(out["dispatch_allowed"])
+
+    def test_failure_is_redacted(self):
+        with patch.object(preflight.orca_observe, "inspect", return_value=capture_fixture()), \
+             patch.object(bridge, "MasterCheckout", side_effect=OSError("private-path")):
+            out = preflight.run(master_checkout="unused", hostname=LAB)
+        self.assertEqual(out["master"]["status"], "hold")
+        self.assertNotIn("private-path", json.dumps(out))
+
+    def test_invalid_master_documents_hold(self):
+        d = docs()
+        d[bridge.APPS]["version"] = 99
+        with patch.object(preflight.orca_observe, "inspect", return_value=capture_fixture()), \
+             patch.object(bridge, "MasterCheckout", return_value=checkout_fixture(documents=d)):
+            out = preflight.run(master_checkout="unused", hostname=LAB)
+        self.assertEqual(out["master"]["status"], "hold")
+
+    def test_expected_needs_explicit_checkout(self):
+        with patch.object(preflight.orca_observe, "inspect") as inspect:
+            with self.assertRaisesRegex(preflight.PreflightError, "requires_master_checkout"):
+                preflight.run(hostname=LAB, expected={})
+            inspect.assert_not_called()
+
+    def test_public_cli_returns_hold_exit_code(self):
+        from contextlib import redirect_stdout
+        import io
+        with patch.object(preflight, "run", return_value={"dispatch_allowed": False, "status": "hold"}) as run, \
+             redirect_stdout(io.StringIO()) as out:
+            code = cli.main(["supervisor-lab-preflight", "--master-checkout", "unused",
+                             "--include-capture", "--dispatch", "d1"])
+        self.assertEqual(code, 2)
+        self.assertFalse(json.loads(out.getvalue())["dispatch_allowed"])
+        run.assert_called_once_with(master_checkout="unused", expected=None,
+                                    dispatch_ids=["d1"], include_capture=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

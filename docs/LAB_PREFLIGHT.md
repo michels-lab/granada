@@ -1,0 +1,36 @@
+# Lab integration preflight (development only)
+
+Run from the Granada candidate checkout, on the lab host only:
+
+```powershell
+python -B tools/granada.py supervisor-lab-preflight --include-capture
+```
+
+To include the authoritative master observation, specify the existing dedicated
+Michel-Software-Standards clone explicitly using `--master-checkout` followed
+by its actual path. Do not supply a guessed path or create a new clone merely
+for the diagnostic. Optional `--expected-claim` accepts a locally reviewed
+claim JSON (task_id, repository, owner, branch, claim_commit). Without that
+file no claim is presumed to be authorized. Existing optional `--dispatch`
+selectors remain available.
+
+The command uses the read-only Orca collector, capture review and master
+bridge. It reads four Git documents by one full commit SHA with remote
+bookends; a fetch that observes a different revision or any unresolved
+transaction results in a hold. The fetch updates Git metadata in the chosen
+clone but never checks out files, clears transactions or pushes. No task is
+implicitly approved. Only aggregate task/reservation counts, revision and
+fixed findings are printed from the master; `--include-capture` includes the
+existing sanitized Orca report, not raw CLI responses.
+
+Exit 2 is intentional: production and dispatch remain held, even if both
+observations are structurally valid. Wrong host or invalid input returns 1.
+A trusted local Git clone, actual lab capture and independent review are
+still required. The preflight is not a claim fence or an authenticated
+dispatch receipt; a changed remote after the final bookend remains possible.
+Do not commit actual captures or claim files to the public repository.
+
+Validation: 12 new fixture tests, cross-platform CI pending. Prior capture
+and authority reviewers passed 4/4 at f095422. No live machine was accessed.
+Global 4/12 (33%) unchanged; this command provides the next integration
+evidence path without lifting production hold.

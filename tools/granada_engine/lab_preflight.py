@@ -1,0 +1,138 @@
+"""Lab-only read-only integration preflight.
+
+Collects sanitized Orca diagnostics and a commit-pinned master snapshot.
+No agent, task, claim, scheduler, checkout or push is performed. Git fetch
+does update local object/ref metadata in the explicitly selected clone.
+A successful report is still not permission to dispatch.
+"""
+from __future__ import annotations
+
+import json
+import re
+import socket
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import authority_review, master_bridge, orca_capture_review, orca_observe
+from .supervisor import LAB
+
+SHA = re.compile(r"^[0-9a-f]{40}$")
+REF = "refs/heads/main"
+MAX_DOC_BYTES = 16_000_000
+MAX_EXPECTED_BYTES = 32_000
+
+
+class PreflightError(ValueError):
+    pass
+
+
+def _remote_head(checkout):
+    raw = checkout.git("ls-remote", "--exit-code", "origin", REF)
+    fields = raw.split()
+    if len(fields) != 2 or fields[1] != REF or not SHA.fullmatch(fields[0]):
+        raise PreflightError("master_head_unverified")
+    return fields[0]
+
+
+def _read_doc(checkout, sha, path):
+    raw = checkout.git("show", sha + ":" + path)
+    if len(raw.encode("utf-8")) > MAX_DOC_BYTES:
+        raise PreflightError("master_document_too_large")
+    result = json.loads(raw)
+    if not isinstance(result, dict):
+        raise PreflightError("master_document_invalid")
+    return result
+
+
+def authority_snapshot(checkout):
+    """Read four authority documents from one stable remote revision.
+
+    Never reset, check out, reconcile a pending transaction, or change claims.
+    An independent trusted checkout and valid Git credentials are prerequisites.
+    """
+    if checkout.pending_transaction() is not None:
+        raise PreflightError("master_transaction_unresolved")
+    start = _remote_head(checkout)
+    checkout.git("fetch", "--no-tags", "--no-recurse-submodules", "origin", REF)
+    fetched = checkout.git("rev-parse", "--verify", "FETCH_HEAD")
+    if fetched != start:
+        raise PreflightError("master_changed_during_fetch")
+    queue, claims, registry, handoffs = (
+        _read_doc(checkout, start, path) for path in
+        (master_bridge.QUEUE, master_bridge.CLAIMS, master_bridge.APPS, master_bridge.HANDOFFS))
+    if _remote_head(checkout) != start:
+        raise PreflightError("master_changed_during_capture")
+    if checkout.pending_transaction() is not None:
+        raise PreflightError("master_transaction_unresolved")
+    master_bridge.index_items(queue)
+    master_bridge.validate_claims(claims)
+    if (registry.get("version") != 2 or
+            registry.get("authority_repository") != master_bridge.MASTER or
+            not isinstance(registry.get("projects"), list) or
+            handoffs.get("version") != 1 or
+            not isinstance(handoffs.get("latest"), dict)):
+        raise PreflightError("master_document_invalid")
+    return dict(authority=master_bridge.MASTER, ref=REF, fresh_fetch=True,
+                observed_at=datetime.now(timezone.utc).isoformat(), sha=start,
+                queue=queue, claims=claims, registry=registry, handoffs=handoffs)
+
+
+def read_expected(path):
+    with Path(path).open("rb") as f:
+        data = f.read(MAX_EXPECTED_BYTES + 1)
+    if len(data) > MAX_EXPECTED_BYTES:
+        raise PreflightError("expected_claim_too_large")
+    doc = json.loads(data)
+    if not isinstance(doc, dict):
+        raise PreflightError("expected_claim_invalid")
+    return doc
+
+
+def run(*, master_checkout=None, expected=None, dispatch_ids=(), include_capture=False,
+        hostname=None):
+    """Return fixed reason codes; preserve all live/manual workers."""
+    host = (hostname or socket.gethostname()).casefold()
+    if host != LAB:
+        raise PreflightError("lab_host_required")
+    result = dict(mode="development_lab_preflight", status="hold",
+                  dispatch_allowed=False, claim_mutation_allowed=False,
+                  production_hold=True, scope_complete=False,
+                  authority_authenticity_verified=False,
+                  master={"status": "not_requested"},
+                  findings=["production_hold", "live_dispatch_not_certified"])
+    if expected is not None and master_checkout is None:
+        raise PreflightError("expected_claim_requires_master_checkout")
+    # The collector enforces read-only commands and lab host independently.
+    capture = orca_observe.inspect(dispatch_ids=dispatch_ids, hostname=host)
+    review = orca_capture_review.review(capture)
+    result["orca"] = review
+    if include_capture:
+        result["capture"] = capture
+    if master_checkout is None:
+        result["findings"].append("master_not_observed")
+        return result
+    try:
+        checkout = master_bridge.MasterCheckout(master_checkout)
+        snapshot = authority_snapshot(checkout)
+        claims = master_bridge.validate_claims(snapshot["claims"])
+        # No reviewed contract is implicitly approved by a remote queue row.
+        rows = master_bridge.plan(snapshot["queue"], snapshot["claims"],
+                                  snapshot["registry"], approved=())
+        master = dict(status="revision_observed", sha=snapshot["sha"],
+                      supported_tasks=len(rows), active_reservations=len(claims),
+                      approved_tasks=0)
+        if expected is not None:
+            master["claim_review"] = authority_review.review(expected, snapshot)
+        else:
+            result["findings"].append("expected_claim_not_supplied")
+        result["master"] = master
+    except PreflightError as exc:
+        # Only internally generated, fixed strings reach this branch.
+        result["master"] = {"status": "hold", "reason": str(exc)}
+        result["findings"].append("master_observation_failed")
+    except (master_bridge.BridgeError, OSError, ValueError, TypeError,
+            AttributeError, RecursionError, subprocess.SubprocessError):
+        result["master"] = {"status": "hold", "reason": "master_observation_unavailable"}
+        result["findings"].append("master_observation_failed")
+    return result
