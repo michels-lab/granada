@@ -798,6 +798,19 @@ def cmd_supervisor_inspect_orca(args) -> int:
     return 0
 
 
+def cmd_supervisor_prepare_spec(args) -> int:
+    from . import orca_task_binding
+    try:
+        contract = candidate_review.read_contract(args.contract)
+        claim = orca_task_binding.read_claim(args.claim)
+        authority = master_bridge.MasterCheckout(args.master_checkout)
+        report = orca_task_binding.prepare_spec(authority,contract,claim,args.output)
+    except (OSError,ValueError,TypeError,RecursionError,RuntimeError):
+        raise CliError("private task specification not prepared; no dispatch") from None
+    print(json.dumps(report,indent=2,ensure_ascii=False))
+    return 2
+
+
 def cmd_supervisor_bound_request(args) -> int:
     from . import orca_task_binding, orca_request_receipt
     try:
@@ -947,6 +960,14 @@ def build_parser() -> argparse.ArgumentParser:
                              help="read-only lab Orca diagnostics; no agent start")
     inspect.add_argument("--dispatch", action="append", default=[])
     inspect.set_defaults(func=cmd_supervisor_inspect_orca)
+
+    prepare_spec = sub.add_parser("supervisor-prepare-spec",parents=[common],
+                             help="create private exact reviewed native task spec; no launch")
+    prepare_spec.add_argument("--master-checkout",required=True)
+    prepare_spec.add_argument("--contract",required=True)
+    prepare_spec.add_argument("--claim",required=True)
+    prepare_spec.add_argument("--output",required=True)
+    prepare_spec.set_defaults(func=cmd_supervisor_prepare_spec)
 
     bound_request = sub.add_parser("supervisor-bound-request",parents=[common],
                              help="compare native task to reviewed package and master claim")

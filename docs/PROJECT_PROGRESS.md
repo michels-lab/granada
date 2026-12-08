@@ -181,3 +181,5 @@ does not prove current runtime behavior.
 33% (4/12) unchanged. Previous 86dc056 CI 4/4 PASS. Added native Orca request lookup, full envelope and mutation UUID checks, Run/Task/Dispatch and fleet correlation, repeated bookends, durable bounded watch with restart and identity quarantine. New candidate CI pending. No live lab execution, production dispatch, or release.
 
 Third block correlates reviewed package spec with historical/current master reservation and native Run/Task/Dispatch through full task-list, without creating or launching tasks. Structural correlation only.
+
+Fourth block handles atomic pending acceptance and monotonic request completion, and prepares exact private task specs against fresh published authority. No launch or release.

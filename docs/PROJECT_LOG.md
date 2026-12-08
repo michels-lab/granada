@@ -166,3 +166,5 @@ Package claim fencing follow-up: exact contract digest and base SHA published in
 Durable observation follow-up: full request-show response (concise view strips runtime metadata), nested native mutation UUID match, persistent bounded lab watch with atomic sample recording, restart and identity quarantine. No mutation or production activation.
 
 Third block: deterministic reviewed native task specification, full task-list exact spec/dispatch correlation, historical and current master claim digest binding, authority bookends, read-only CLI, disposable Git tests. No production permission. Exact candidate CI pending.
+
+Fourth block: native pending accepted checkpoint and monotonic completion handling, exact private task spec materialization without clobber or task launch, fresh authority bookends. New combined CI pending.

@@ -68,6 +68,24 @@ class BoundTests(unittest.TestCase):
         self.assertEqual(self.authority.git("rev-parse","HEAD"),before)
         self.assertNotIn("private review brief",json.dumps(out))
 
+    def test_prepare_exact_spec_no_overwrite_or_launch(self):
+        path=self.master.clone.parent/"private-spec.txt"
+        out=binding.prepare_spec(self.authority,self.contract,self.claim,path,hostname=LAB)
+        self.assertEqual(path.read_bytes(),binding.task_spec(self.contract,self.claim).encode("utf-8"))
+        self.assertFalse(out["dispatch_allowed"])
+        self.assertNotIn("private review brief",json.dumps(out))
+        before=path.read_bytes()
+        with self.assertRaises(FileExistsError):
+            binding.prepare_spec(self.authority,self.contract,self.claim,path,hostname=LAB)
+        self.assertEqual(path.read_bytes(),before)
+
+    def test_prepare_does_not_publish_when_master_moves(self):
+        path=self.master.clone.parent/"private-spec.txt"
+        with patch.object(binding,"_authority_check",side_effect=["a"*40,"b"*40]):
+            with self.assertRaises(ValueError):
+                binding.prepare_spec(self.authority,self.contract,self.claim,path,hostname=LAB)
+        self.assertFalse(path.exists())
+
     def test_changed_master_during_native_read_holds(self):
         def moved(*args,**kwargs):
             out=self.observed(*args,**kwargs)

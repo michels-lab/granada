@@ -10,7 +10,7 @@ import test_granada_orca_request_receipt as fx
 
 
 def obs(state="completed",live="live",dispatch=fx.DISPATCH):
-    bound = state == "completed"
+    bound = state in ("completed","pending_accepted")
     return ({"request_state":state,"direct_liveness":live if bound else "unverifiable",
              "request_binding_observed":bound,"dispatch_allowed":False,
              "retry_allowed":False,"exit_confirmed":False},dispatch if bound else None)
@@ -42,6 +42,14 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(out["ticks_this_run"],2)
         self.assertEqual(out["last"]["status"],"exit_review_required")
         self.assertFalse(out["exit_confirmed"])
+
+    def test_pending_acceptance_survives_restart_then_completed(self):
+        self.run_watch(Mock(return_value=obs("pending_accepted")),ticks=1)
+        result=self.run_watch(Mock(return_value=obs()),ticks=1)
+        self.assertFalse(result["identity_quarantined"])
+        self.assertTrue(json.loads(self.path.read_text())["completed_seen"])
+        result=self.run_watch(Mock(return_value=obs("pending_accepted")),ticks=1)
+        self.assertTrue(result["identity_quarantined"])
 
     def test_changed_dispatch_quarantines_and_restart_never_polls(self):
         self.run_watch(Mock(return_value=obs()),ticks=1)

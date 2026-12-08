@@ -6,6 +6,8 @@ structural evidence, not proof of who submitted it or what the agent did.
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 import socket
 import subprocess
 from pathlib import Path
@@ -116,3 +118,38 @@ def review(authority,contract,claim,selector,*,hostname=None,observer=None):
             "authenticity_verified":False,"functional_qa_verified":False,
             "exit_confirmed":False,"retry_allowed":False,"dispatch_allowed":False,
             "claim_mutation_allowed":False,"production_hold":True}
+
+
+def prepare_spec(authority,contract,claim,output,*,hostname=None):
+    """Create a new exact private task spec only after fresh authority review.
+
+    The output is not a dispatch instruction or a new reservation. No Orca
+    process is invoked. Never replace the operator's existing file.
+    """
+    _validate(contract,claim)
+    if (hostname or socket.gethostname()).casefold()!=LAB:
+        raise SupervisorError("spec preparation must run on lab")
+    sha = _authority_check(authority,contract,claim)
+    body = task_spec(contract,claim)
+    if len(body.encode("utf-8")) > 16000:
+        raise SupervisorError("native task specification exceeds bound")
+    path = Path(output)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb",dir=path.parent,
+                prefix=".granada-spec-",suffix=".tmp",delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(body.encode("utf-8"))
+            stream.flush()
+            os.fsync(stream.fileno())
+        if _authority_check(authority,contract,claim)!=sha:
+            raise SupervisorError("master changed during spec preparation")
+        os.link(temporary,path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    return {"schema":1,"mode":"development_native_spec_preparation",
+            "status":"private_spec_prepared","master_sha":sha,
+            "contract_sha256":contract.digest,"file_count":len(contract.changes),
+            "dispatch_allowed":False,"retry_allowed":False,"claim_mutation_allowed":False,
+            "production_hold":True}

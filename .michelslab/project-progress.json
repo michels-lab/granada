@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Prior exact 86dc056 CI 4/4 PASS (371 tests observed). Added pinned native Orca request-show full-envelope correlation, matching UUID/Run/Task/Dispatch, fleet and runtime bookends, persistent bounded watch with restart and identity quarantine. Combined CI pending; live integration and release held. Third block: native task exact specification + historical/current reviewed package claim, stable master bookends. Structural only; combined candidate CI pending.",
+  "current_phase": "Prior exact 86dc056 CI 4/4 PASS (371 tests observed). Added pinned native Orca request-show full-envelope correlation, matching UUID/Run/Task/Dispatch, fleet and runtime bookends, persistent bounded watch with restart and identity quarantine. Combined CI pending; live integration and release held. Third block: native task exact specification + historical/current reviewed package claim, stable master bookends. Structural only; combined candidate CI pending. Fourth block: pending acceptance checkpoint, monotonic watcher completion, and no-clobber private native task spec preparation.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -243,16 +243,16 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "c14b12873cc92447dafb8fd034d383af0ba50480",
-    "ci": "https://github.com/michels-lab/granada/actions/runs/48165835132",
+    "code_sha": "63363395fabadb840e2f0257f73d85f20325563f",
     "commits": [
-      "ed448e42de1b3110d21dee6a162e479ebf4e7099",
-      "c14b12873cc92447dafb8fd034d383af0ba50480"
+      "37803c9ed4cc374965ccf64402e4512ddaf767bc",
+      "d57fe0c2db9b1a08b65e281fa78d8b4d2f163787",
+      "63363395fabadb840e2f0257f73d85f20325563f"
     ],
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Real diagnostic capture, not live dispatch. Candidate CI queued when recorded; last verified 308-test matrix remains separate."
+    "qualification": "Previous exact 86dc056 4/4 CI passed; latest implementation and combined CI pending. No physical lab acceptance."
   },
   "master_sync": {
     "status": "MASTER_SYNC_BLOCKED",

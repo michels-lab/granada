@@ -22,7 +22,7 @@ from .util import iso
 MAX_TICKS = 60
 MAX_JOURNAL = 128_000
 MAX_HISTORY = 24
-STATES = {"unverifiable", "absent", "pending", "completed"}
+STATES = {"unverifiable", "absent", "pending", "pending_accepted", "completed"}
 LIVENESS = {"unverifiable", "live", "exit_reported_not_authorized"}
 
 
@@ -42,18 +42,27 @@ def _read(path, selector):
     if not path.exists():
         salt = secrets.token_hex(32)
         return {"schema":1,"salt":salt,"selector_digest":_selector_digest(salt,selector),
-                "dispatch_digest":None,"ticks":0,"history":[],"quarantined":False}
+                "dispatch_digest":None,"ticks":0,"history":[],"quarantined":False,
+                "completed_seen":False}
     with path.open("rb") as stream:
         raw = stream.read(MAX_JOURNAL+1)
     if len(raw) > MAX_JOURNAL:
         raise SupervisorError("watch journal exceeds bound")
     doc = json.loads(raw.decode("utf-8"),object_pairs_hook=receipt.worker._unique_pairs)
+    # No migration of a legacy journal without the irreversible completion
+    # marker; derive it from history only if the history has never truncated.
+    if isinstance(doc,dict) and "completed_seen" not in doc and type(doc.get("ticks")) is int and doc["ticks"] <= MAX_HISTORY:
+        history = doc.get("history")
+        if isinstance(history,list) and all(isinstance(r,dict) for r in history):
+            doc["completed_seen"] = any(r.get("state")=="completed" and r.get("binding") is True for r in history)
     if (not isinstance(doc,dict) or set(doc) != {"schema","salt","selector_digest",
-            "dispatch_digest","ticks","history","quarantined"} or type(doc["schema"]) is not int
+            "dispatch_digest","ticks","history","quarantined","completed_seen"} or type(doc["schema"]) is not int
             or doc["schema"] != 1 or not _hash(doc["salt"]) or not _hash(doc["selector_digest"])
             or (doc["dispatch_digest"] is not None and not _hash(doc["dispatch_digest"]))
             or type(doc["ticks"]) is not int or not 0 <= doc["ticks"] <= 10**9
-            or type(doc["quarantined"]) is not bool or not isinstance(doc["history"],list)
+            or type(doc["quarantined"]) is not bool or type(doc["completed_seen"]) is not bool
+            or (doc["completed_seen"] and doc["dispatch_digest"] is None)
+            or not isinstance(doc["history"],list)
             or len(doc["history"]) != min(doc["ticks"],MAX_HISTORY)):
         raise SupervisorError("invalid watch journal; preserve for review")
     if not hmac.compare_digest(doc["selector_digest"], _selector_digest(doc["salt"],selector)):
@@ -64,6 +73,8 @@ def _read(path, selector):
                 or type(row["binding"]) is not bool or row["status"] not in
                 ("correlated","review_required","identity_conflict","exit_review_required")):
             raise SupervisorError("invalid watch history")
+    if any(r["binding"] and r["state"]=="completed" for r in doc["history"]) and not doc["completed_seen"]:
+        raise SupervisorError("completion marker missing")
     return doc
 
 
@@ -73,18 +84,19 @@ def _record(doc, report, dispatch):
     if (state not in STATES or live not in LIVENESS or
             report.get("dispatch_allowed") is not False or report.get("exit_confirmed") is not False
             or report.get("retry_allowed") is not False or (bound and (
-                state != "completed" or not isinstance(dispatch,str)
+                state not in ("completed","pending_accepted") or not isinstance(dispatch,str)
                 or not receipt.orca.DISPATCH_ID.fullmatch(dispatch)
                 or live == "unverifiable")) or (not bound and dispatch is not None)):
         raise SupervisorError("invalid observation; journal preserved")
     status = "correlated" if bound else "review_required"
     if bound:
         ident = digest(doc["salt"], dispatch)
-        if doc["dispatch_digest"] not in (None,ident):
+        if doc["dispatch_digest"] not in (None,ident) or (doc["completed_seen"] and state=="pending_accepted"):
             doc["quarantined"] = True
             status = "identity_conflict"
         else:
             doc["dispatch_digest"] = ident
+            doc["completed_seen"] = doc["completed_seen"] or state=="completed"
             if live == "exit_reported_not_authorized":
                 status = "exit_review_required"
     elif doc["dispatch_digest"] is not None and state in ("absent","pending"):

@@ -78,6 +78,27 @@ class RequestTests(unittest.TestCase):
             out = self.observe([data[0],data[1],data[-1]])
             self.assertFalse(out["request_binding_observed"])
 
+    def test_atomic_pending_checkpoint_and_completed_transition(self):
+        for transition in (True,False):
+            data=fixture()
+            pending=env({"requestId":SEL["request_id"],"state":"pending",
+                         "method":"orchestration.workerStart",
+                         "receipt":{"accepted":{"taskId":SEL["task_id"],"dispatchId":DISPATCH}}})
+            data[1]=pending
+            if not transition:
+                data[4]=copy.deepcopy(pending)
+            out=self.observe(data)
+            self.assertTrue(out["request_binding_observed"])
+            self.assertEqual(out["request_state"],"completed" if transition else "pending_accepted")
+            self.assertFalse(out["retry_allowed"])
+
+    def test_pending_checkpoint_wrong_task_refused(self):
+        data=fixture()
+        data[1]=env({"requestId":SEL["request_id"],"state":"pending",
+                     "method":"orchestration.workerStart",
+                     "receipt":{"accepted":{"taskId":"wrong","dispatchId":DISPATCH}}})
+        self.assertFalse(self.observe([data[0],data[1],data[-1]])["request_binding_observed"])
+
     def test_mutation_receipt_must_carry_same_uuid(self):
         data = fixture()
         data[1]["result"]["receipt"]["mutation"]["requestId"] = "wrong"

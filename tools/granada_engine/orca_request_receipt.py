@@ -52,8 +52,17 @@ def request_result(payload, expected):
     if result.get("method") != "orchestration.workerStart":
         return "unverifiable", None
     if state == "pending":
-        # Even an accepted checkpoint is not a completed mutation receipt.
-        return "pending", None
+        # Pinned worker-dispatch-start atomically stores accepted task/dispatch
+        # even if the runtime dies before its completed mutation receipt.
+        checkpoint = result.get("receipt")
+        accepted = checkpoint.get("accepted") if isinstance(checkpoint,dict) else None
+        if accepted is None:
+            return "pending", None
+        if (not isinstance(accepted,dict) or accepted.get("taskId") != expected["task_id"]
+                or not isinstance(accepted.get("dispatchId"),str)
+                or not orca.DISPATCH_ID.fullmatch(accepted["dispatchId"])):
+            return "unverifiable", None
+        return "pending_accepted", accepted["dispatchId"]
     if state != "completed":
         return "unverifiable", None
     receipt = result.get("receipt")
@@ -118,7 +127,7 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
         findings.append("runtime_not_source_pinned")
     else:
         state, dispatch = query("request")
-        if state == "completed":
+        if state in ("completed","pending_accepted"):
             fleet = call("fleet", "orchestration", "worker-list", "--full", "--limit", "100")
             if fleet is not None and not orca.inventory_flags("worker_list", fleet):
                 rows = fleet["result"]["workers"]
@@ -151,8 +160,12 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
                 spec_observed = native_task_matches(task_payload, expected, dispatch, expected_spec)
                 if not spec_observed:
                     findings.append("native_task_spec_or_dispatch_mismatch")
-            if query("request_end") != (state, dispatch):
+            final_state, final_dispatch = query("request_end")
+            if final_dispatch != dispatch or (final_state != state and
+                    (state,final_state) != ("pending_accepted","completed")):
                 findings.append("request_changed_during_observation")
+            else:
+                state = final_state
             binding = not findings
         else:
             findings.append("request_" + state + "_preserve_intent")
