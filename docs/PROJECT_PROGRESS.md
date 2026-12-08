@@ -1,5 +1,15 @@
 # Granada - Project Progress
 
+## 2026-12-08 — GRANADA GRANDE: prepared handoff, bound request watch and operator evidence
+
+**33% → 33% (4/12).** Previous exact [d0c7443 CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48179017323); Linux 3.12 logged 400 tests. Candidate code [ddefaad](https://github.com/michels-lab/granada/commit/ddefaad00cceafd6ba745968244fdda25e93e103) requires new exact-head CI. Four related functional blocks:
+- Exit fence: 86e67b3 makes native exit-review durable across monitor restart; legacy truncated journals hold. No exit confirmation or retry.
+- Prepared handoff: aedaa82 + 3e8c60f verify exact linked worktree, reserved branch/base, clean (including ignored) files, private exact spec outside worktrees, and master/source bookends. No launch or cleanup.
+- Bound watcher: 7bbca75 + 26a6004 + 8ab1611 bind journal HMAC identity to reviewed claim; each tick requires exact native spec and fresh master bookends; scope loss quarantines permanently. No generic downgrade.
+- Dashboard: bf34171 + 1ff371b + 49f7009 project fixed local request-watch journal without identities, secrets or current-liveness claims. Exit/quarantine states visible; no new control action.
+- Regression additions: 2 exit-watch, 5 prepared-worktree, 6 bound-watch, 1 dashboard test cases. Auth/provider observations in tests are fixtures; worktrees are disposable real Git. Candidate verification is pending; no lab, master reservation mutation, launch, production, release or product main merge.
+Root cause: prior watcher broke out of a loop on observed exit but could resume at restart; individual worktree/spec checks and generic request observations did not join the exact claim across the operator handoff. Negative tests target these gaps. Continue with actual lab preflight and independent authenticated receipt; master progress sync requires current governance evidence.
+
 ## 2026-12-08 — GRANADA: reviewed multi-file source packages
 
 **33% → 33% (4/12).** Previous [afa28b33 CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48173238562). New schema-2 package supports up to six reviewed JS/Python/JSON additions or modifications, exact previous blob pins, no unrelated changes, syntax-only checks, digest binding through scheduler journal, candidate review and external handoff. Legacy contracts retained. Added private campaign manifest, authoritative master/source bookends, prior blob validation, cross-platform path collision checks and priority/independent-repo planning. Package claim binds digest/base in authoritative Git record; fresh source proof before/after claim is required. New exact-head CI pending; no real lab/provider execution or release.
