@@ -157,3 +157,49 @@ class PostExitTests(unittest.TestCase):
         snapshot["claims"]["claims"][self.contract.task_id]={**self.claim}
         with self.assertRaises(ValueError):
             self.published(snapshot)
+
+    def test_actual_local_remote_claim_and_published_handoff_roundtrip(self):
+        from granada_engine.cluster import node_profile
+        from granada_engine.util import iso
+        import test_granada_authority_git_integration as git_fixture
+        master=git_fixture.LocalGitAuthorityTests(
+            methodName="test_real_claim_roundtrip_and_fresh_verification")
+        self.addCleanup(master.doCleanups)
+        master.setUp()
+        reservation=master.checkout.claim(self.contract.task_id,self.claim["owner"],
+            self.claim["branch"],approved=(self.contract.task_id,),
+            node=node_profile("lab"),contract=self.contract)
+        claim={k:reservation[k] for k in self.claim}
+        journal=self.dest.parent/"real-claim-watch.json"
+        bound.watch(master.checkout,self.contract,claim,fx.SEL,journal,
+                    hostname=LAB,ticks=1,interval=15,observer=self.observe)
+        def check(published=False):
+            return review.review(master.checkout,self.contract,claim,fx.SEL,journal,
+                       self.app.root,self.dest,self.sha,hostname=LAB,
+                       observer=self.observe,published=published)
+        self.assertEqual(check()["status"],"candidate_ready_for_independent_qa")
+        with self.assertRaises(ValueError):
+            check(published=True)
+        master.git("-C",str(master.seed),"pull","--ff-only","origin","main")
+        claims_path=master.seed/bridge.CLAIMS
+        claims=json.loads(claims_path.read_text(encoding="utf-8"))
+        claims["claims"].pop(self.contract.task_id)
+        claims_path.write_text(json.dumps(claims),encoding="utf-8")
+        handoff={"handoff_id":"local-fixture-handoff","task_id":self.contract.task_id,
+                 "repository":self.contract.repository,"from_owner":claim["owner"],
+                 "branch":claim["branch"],"status":"completed","evidence_status":"verified",
+                 "created_at":iso(),"commits":[self.sha],"validations":["local fixture syntax"],
+                 "blockers":[],"remaining_work":[]}
+        handoffs_path=master.seed/bridge.HANDOFFS
+        handoffs=json.loads(handoffs_path.read_text(encoding="utf-8"))
+        handoffs["history"]=[handoff]
+        handoffs["latest"][self.contract.task_id]=handoff
+        handoffs_path.write_text(json.dumps(handoffs),encoding="utf-8")
+        master.commit(master.seed)
+        master.git("-C",str(master.seed),"push","origin","main")
+        before=journal.read_bytes()
+        result=check(published=True)
+        self.assertTrue(result["published_handoff_observed"])
+        self.assertFalse(result["exit_confirmed"])
+        self.assertEqual(before,journal.read_bytes())
+        self.assertEqual(result["master_sha"],master.git("-C",str(master.seed),"rev-parse","HEAD"))
