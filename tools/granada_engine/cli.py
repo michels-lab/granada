@@ -25,6 +25,8 @@ from . import progress
 from . import providers as providers_module
 from . import queue as queue_module
 from . import resources
+from . import supervisor
+from . import master_bridge
 from . import sessions as sessions_module
 from .dispatch import DispatchError, Reservation
 from .store import LockHeldError, load_json, wait_for_exit
@@ -696,6 +698,16 @@ def _cmd_ledger(args, root, config) -> int:
 
 
 # -- parser ------------------------------------------------------------------
+def cmd_supervisor_preview(args) -> int:
+    # Explicit local input only; no network or active engine state.
+    try:
+        snapshot = json.loads(Path(args.snapshot).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise CliError("invalid supervisor snapshot") from error
+    print(json.dumps(supervisor.evaluate(snapshot), indent=2, ensure_ascii=False))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="granada",
@@ -711,6 +723,11 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--config", default=argparse.SUPPRESS)
     common.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest="command", required=True)
+
+    preview = sub.add_parser("supervisor-preview", parents=[common],
+                             help="read-only development supervisor decision from a snapshot")
+    preview.add_argument("--snapshot", required=True)
+    preview.set_defaults(func=cmd_supervisor_preview)
 
     start = sub.add_parser("start", parents=[common], help="recover sessions and run the coordination loop")
     start.add_argument("--recovery-once", action="store_true", help="single native incident recovery candidate")
@@ -889,7 +906,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return int(args.func(args))
     except (CliError, config_module.ConfigError, queue_module.QueueError,
-            ledger_module.LedgerError, DispatchError) as error:
+            ledger_module.LedgerError, supervisor.SupervisorError,
+            master_bridge.BridgeError, DispatchError) as error:
         print(f"granada: {error}", file=sys.stderr)
         return 1
 

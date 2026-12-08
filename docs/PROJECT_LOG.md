@@ -1,5 +1,9 @@
 # Granada - Project Audit Log
 
+## 2026-12-08 — Deterministic supervisor development block
+
+Implemented read-only normalized-snapshot supervisor decisions, authoritative queue/claim/handoff filtering, fresh host/runtime checks, preservation of active and uncertain workers, quota-group and no-extra-cost admission, and a durable local intent interlock for simulated receipts. Added CLI preview and offline negative/concurrency tests. No provider calls or Orca scheduling; production hold remains. Real Orca receipt normalization, verified cost/entitlement, master claim fencing and unattended operation still pending. Global progress remains 4/12 until independent runtime milestones pass. CI for this new candidate pending.
+
 ## 2026-12-08 — P0 ledger concurrency and stale-worker fencing
 
 **Validation update:** code `4c1365b8ae626081c2004226eadf29dc6bb29c37` passed all 4 exact-head CI jobs at https://github.com/michels-lab/granada/actions/runs/48130747667. The subprocess races, stale-token and queue reconciliation regressions run in the offline matrix. No live provider or operator machine exercised. New global acceptance route: 3/12 (25%) before → 4/12 (33%) after; historical 11/12 (92%) belonged to a narrower block. Main tracker PR #118 pending governance; no merge or release. Remaining: authority bridge, live dispatch fencing/restart, quota failover, unattended supervision, independent runtime/UI and owner acceptance.

@@ -17,6 +17,8 @@
 
 Priority: verify the local P0 correction independently, convert the ledger/queue bridge into the authority-checked claims path, test deterministic Orca supervision and real quota fallback without paid calls, then independent runtime acceptance. See [global acceptance route](PROJECT_PROGRESS.md). Production hold remains until all product gates pass; CI alone is not acceptance.
 
+| Deterministic supervisor | Development preview and local intent guard implemented; real Orca inventory/receipts, provider readiness and unattended acceptance pending |
+
 ## Final release gates
 
 - [ ] Exact-head offline CI on Windows and Linux (Python 3.12/3.14).

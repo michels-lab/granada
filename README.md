@@ -37,6 +37,10 @@ python -B -m unittest discover -s tools -p "test_granada*.py" -v
 
 Existing operational evidence originates in the former standards repository; it is not fresh QA of this standalone checkout. No automatic release or production cutover. The standalone engine must not claim master-governed work until the authority bridge is implemented and verified. Dashboard development is a first-class project.
 
+## Deterministic supervisor preview
+
+See [supervisor development protocol](docs/SUPERVISOR.md) for a local, read-only decision command. It cannot start an agent or enable a schedule; real Orca receipt normalization and production acceptance are still pending.
+
 ## Development hold (owner decision 2026-12-01)
 
 Granada Engine is a product under development, not a production worker. Develop it through GitHub, Orca and Operación Granada. Do not use Granada Engine to develop itself or other real applications before final acceptance. Live CLI entrypoints, including the previous recovery campaign, remain held. Read-only status, queue and report remain available. Offline CI uses synthetic fixtures and mocks, not operator machines. A final release requires exact-head GitHub checks, independent integration and runtime acceptance, and owner approval; no continuous experimental installations.
