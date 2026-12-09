@@ -55,3 +55,7 @@ The startup-selected managed profile card exposes schedule due/ready, interrupte
 ## Schedule metadata diagnosis (2026-12-09)
 
 Read-only checkpoint status distinguishes missing primary, witness or seal, invalid/divergent evidence and consistent copies. Diagnostics are redacted and do not expose repair controls, paths or authority. See [recovery](STATE_RECOVERY.md).
+
+## Windows process evidence (2026-12-09)
+
+The recovery card shows local process-cohort state and external cohort counts, aggregate recorded identities and fixed reason categories. These are historical counts, possibly duplicated across sources, not running-worker counts. The card cannot sample, initialize, repair, stop or release a worker. See [process continuity](PROCESS_COHORT.md).

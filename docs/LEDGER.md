@@ -160,3 +160,7 @@ Redundant schedule records and independently checked seal fence the next backup 
 ## Paired authority history and cross-inventory hold (2026-12-09)
 
 A latest handoff alone cannot clear a cluster journal: exact original claim, matching archived closure and immutable history prefixes must corroborate it. Recovered local/external cluster task conflicts block managed mutation while preserving evidence. Historical terminal page and independent exported archive review are not claim release, process exit or active recovery. See [state recovery](STATE_RECOVERY.md).
+
+## Process cohort continuity boundary (2026-12-09)
+
+Durable Windows process identity evidence, backed by the immutable initialization origin and generation history, cannot settle a claim or lease. The paired claim/handoff archive predicate is shared by cluster and native post-exit review. Absent/reused PIDs, incomplete parent graph or unknown handles never prove exit or allow automatic takeover. See [process continuity](PROCESS_COHORT.md).

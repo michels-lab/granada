@@ -1,5 +1,8 @@
 # Granada
 
+
+> **Windows process continuity (2026-12-09):** native creation identity, durable cohort and origin, private sample/status, recovery integration and optional candidate review fence are development-only. See [process continuity](docs/PROCESS_COHORT.md). No worker exit or production certification.
+
 > **Development status (2026-12-09, authority continuity):** paired claim/handoff history, terminal archive review, exact independent recovery export selector and cross-source collision fence implemented in the candidate. No live claim/worker, active restore or production acceptance. See [state recovery](docs/STATE_RECOVERY.md) and [progress](docs/PROJECT_PROGRESS.md).
 
 > **Development status (2026-12-09, metadata recovery):** redundant schedule record and seal, explicit missing-copy recovery, independent export/verification and redacted dashboard diagnosis implemented offline. Production hold remains; no installed scheduler, live restore or Orca acceptance. See [recovery contract](docs/STATE_RECOVERY.md) and [progress](docs/PROJECT_PROGRESS.md).

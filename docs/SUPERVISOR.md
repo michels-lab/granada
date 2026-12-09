@@ -215,3 +215,7 @@ Any absent, divergent or unsealed schedule metadata holds scheduled effects; onl
 ## Authority continuity across recovery sources (2026-12-09)
 
 Paired historical claim/closure validation is shared with the bookended remote review. Archived terminal records retain original handoff revision, even if later evidence supersedes latest. Cross-source duplicates/overlaps hold managed writes; no inference of active worker, exit, replay or authority. No Orca invocation. See [state recovery](STATE_RECOVERY.md).
+
+## Windows process continuity and native review (2026-12-09)
+
+The optional process selector/cohort gate in post-exit review compares durable known identities against a fresh Windows targeted census on both sides of the candidate/authority review; conflicts hold. PID-to-dispatch association is operator supplied. Neither disappearance nor native exit proves full process-tree exit; no worker termination, claim release, dispatch or retry. Native and cluster handoff review share the paired archive predicate; active heartbeat cannot regress. See [process continuity](PROCESS_COHORT.md).

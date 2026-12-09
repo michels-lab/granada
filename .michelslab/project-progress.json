@@ -11,13 +11,13 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "P0 #4 authority/recovery continuity: paired claim and handoff histories with immutable identity and chronology, terminal history at recorded revision, exact independent archive review and bounded pages, cross-source collision detection and managed mutation hold. 16 new regression methods; previous exact 4c7b6b3 matrix 4/4 success (688 cases); exact functional a7650d9 matrix 2/4 successful at checkpoint (offline-regression (windows-latest, 3.14): in_progress; offline-regression (ubuntu-latest, 3.12): success; offline-regression (windows-latest, 3.12): in_progress; offline-regression (ubuntu-latest, 3.14): success), Linux 704 cases each (703 pass, 1 Windows-only skip). No actual Orca/worker, live claim effects, physical recovery or production acceptance.",
+  "current_phase": "P0 #4: native Windows process identity, durable known-process cohort and immutable origin, explicit private initialize/sample/status, external backup/quarantine, optional fresh process evidence around native candidate review, shared paired authority archive and heartbeat chronology, redacted dashboard. 31 additional methods; prior exact 8ad8acc CI 4/4 success (704 cases). Exact 151e167 Linux jobs both passed 735 cases (732 pass, 3 skips); Windows 3.14 ran 735 cases (733 pass, 1 failure, 1 skip), with the real disposable-process fixture observing two identities instead of one; Windows 3.12 cancelled on supersession. f5446cc corrects the fixture to assert the actual root identity, preserve descendants, and forbid exit/retry inference; final exact-head CI not yet accepted. Actual Orca worker, authenticated PID binding, complete process-tree exit, owner host, physical recovery and production acceptance not verified.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "a7650d94b94e8ce4db6a08b1d0848f245ab8a8d3",
+  "source_sha": "f5446ccf3f6b03ac99a9b2b4ab26c0fccc204e48",
   "exact_head_ci": {
-    "status": "in_progress",
+    "status": "pending",
     "workflow": "granada-ci",
     "matrix": [
       "windows-latest/py3.12",
@@ -25,8 +25,8 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48340358713",
-    "successful_jobs": 2,
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48351075443",
+    "successful_jobs": 0,
     "total_jobs": 4
   },
   "milestones": [
@@ -58,19 +58,19 @@
       "id": 5,
       "name": "Ledger/queue crash consistency and dispatch fencing in runtime",
       "verified": false,
-      "evidence": "Offline paired closure/restart, independent archive recovery and cross-inventory collision hold; actual dispatch/process-tree/physical recovery unaccepted."
+      "evidence": "Offline Windows native identity/cohort, immutable initial origin and generation continuity, optional native post-exit hold; actual dispatch, containment exit and physical recovery unaccepted."
     },
     {
       "id": 6,
       "name": "Authoritative master claim integration",
       "verified": false,
-      "evidence": "Shared paired authority closure predicate, immutable claim identity/chronology and real disposable Git remote fixtures; actual current master authority and Orca acceptance pending."
+      "evidence": "Shared paired native/cluster archive and heartbeat chronology; disposable real Git remotes, actual current Orca authority pending."
     },
     {
       "id": 7,
       "name": "Live Orca worker dispatch, isolated edits and verified tests",
       "verified": false,
-      "evidence": "Actual lab capture: 8 Runs, 6 workers; task-list unscoped failed. Source-pinned localSuccess host catalog handled separately; real recapture with master pending."
+      "evidence": "Native request/candidate review can correlate optional known-process evidence; PID-to-dispatch association operator-selected and full process-tree exit unverified; actual lab integration pending."
     },
     {
       "id": 8,
@@ -105,11 +105,11 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "P0 #4 authority/recovery continuity: paired claim and handoff histories with immutable identity and chronology, terminal history at recorded revision, exact independent archive review and bounded pages, cross-source collision detection and managed mutation hold. 16 new regression methods; previous exact 4c7b6b3 matrix 4/4 success (688 cases); exact functional a7650d9 matrix 2/4 successful at checkpoint (offline-regression (windows-latest, 3.14): in_progress; offline-regression (ubuntu-latest, 3.12): success; offline-regression (windows-latest, 3.12): in_progress; offline-regression (ubuntu-latest, 3.14): success), Linux 704 cases each (703 pass, 1 Windows-only skip). No actual Orca/worker, live claim effects, physical recovery or production acceptance.",
+    "result": "P0 #4: native Windows process identity, durable known-process cohort and immutable origin, explicit private initialize/sample/status, external backup/quarantine, optional fresh process evidence around native candidate review, shared paired authority archive and heartbeat chronology, redacted dashboard. 31 additional methods; prior exact 8ad8acc CI 4/4 success (704 cases). Exact 151e167 Linux jobs both passed 735 cases (732 pass, 3 skips); Windows 3.14 ran 735 cases (733 pass, 1 failure, 1 skip), with the real disposable-process fixture observing two identities instead of one; Windows 3.12 cancelled on supersession. f5446cc corrects the fixture to assert the actual root identity, preserve descendants, and forbid exit/retry inference; final exact-head CI not yet accepted. Actual Orca worker, authenticated PID binding, complete process-tree exit, owner host, physical recovery and production acceptance not verified.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "Exact functional CI 2/4 successful at documentation checkpoint; no installed or physical acceptance.",
+    "compile_result": "151e167 Linux exact CI success; corrected fixture awaits exact final candidate CI.",
     "kind": "offline real disposable Git repositories/worktrees and local fixture subprocesses plus deterministic tests; no actual Orca/provider/lab",
-    "total": 704
+    "total": 735
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
@@ -243,25 +243,28 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "a7650d94b94e8ce4db6a08b1d0848f245ab8a8d3",
-    "previous_verified_sha": "4c7b6b3f0b38ec0a0795b33f6db92a9c9a7587ee",
+    "code_sha": "f5446ccf3f6b03ac99a9b2b4ab26c0fccc204e48",
+    "previous_verified_sha": "8ad8acc2254af335cb16769431da5e1498b6a097",
     "commits": [
-      "3f33974e5f4ef922d866b49f6ab731192efe4db8",
-      "46e8a19bfd17e36d3de0ae55229a97bde5189b9f",
-      "4c0a14184ae7f7571a5c48f781266a12d5e18a53",
-      "924a4d7f4f798e22c0127fe5b11231be21377e79",
-      "a7650d94b94e8ce4db6a08b1d0848f245ab8a8d3"
+      "99bce135a7ef27e744e4c228f08abd26538eadbc",
+      "354ef81572085bff8223169ef200e10b9aa5bd43",
+      "f9fc85c58f89a9172afdcf1eec64ab06978c475b",
+      "3b961c2bb060a74a8624590bc5f8e410a6db5236",
+      "81d29282ad72693bf7014c92804ac5e83656d659",
+      "74cdec84a09081748c7d36973b0944da053cec17",
+      "151e167121b545641b3662cba9ceacc6cc4ee575",
+      "f5446ccf3f6b03ac99a9b2b4ab26c0fccc204e48"
     ],
-    "ci": "https://github.com/michels-lab/granada/actions/runs/48340358713",
-    "ci_status": "in_progress",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/48351075443",
+    "ci_status": "pending",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "P0 #4 authority/recovery continuity: paired claim and handoff histories with immutable identity and chronology, terminal history at recorded revision, exact independent archive review and bounded pages, cross-source collision detection and managed mutation hold. 16 new regression methods; previous exact 4c7b6b3 matrix 4/4 success (688 cases); exact functional a7650d9 matrix 2/4 successful at checkpoint (offline-regression (windows-latest, 3.14): in_progress; offline-regression (ubuntu-latest, 3.12): success; offline-regression (windows-latest, 3.12): in_progress; offline-regression (ubuntu-latest, 3.14): success), Linux 704 cases each (703 pass, 1 Windows-only skip). No actual Orca/worker, live claim effects, physical recovery or production acceptance."
+    "qualification": "P0 #4: native Windows process identity, durable known-process cohort and immutable origin, explicit private initialize/sample/status, external backup/quarantine, optional fresh process evidence around native candidate review, shared paired authority archive and heartbeat chronology, redacted dashboard. 31 additional methods; prior exact 8ad8acc CI 4/4 success (704 cases). Exact 151e167 Linux jobs both passed 735 cases (732 pass, 3 skips); Windows 3.14 ran 735 cases (733 pass, 1 failure, 1 skip), with the real disposable-process fixture observing two identities instead of one; Windows 3.12 cancelled on supersession. f5446cc corrects the fixture to assert the actual root identity, preserve descendants, and forbid exit/retry inference; final exact-head CI not yet accepted. Actual Orca worker, authenticated PID binding, complete process-tree exit, owner host, physical recovery and production acceptance not verified."
   },
   "master_sync": {
     "status": "verify_current_main",
-    "previous_verified_main": "1096b4c184c9985be8e50a2f7f16caf186491b99",
-    "note": "Verify exact current master progress row and paired closure/handoff after publication."
+    "previous_verified_main": "948d033bc7076ea456a4729385908c08393a45bb",
+    "note": "Verify exact current master row and paired handoff after publication."
   }
 }
