@@ -11,6 +11,7 @@ import tempfile
 import re
 import time
 import uuid
+from itertools import islice
 from pathlib import Path
 
 from . import config as cfg, recovery_profile as profile, state_recovery as r
@@ -19,6 +20,8 @@ from .store import save_json, try_file_lock
 RECORD = ".checkpoint-schedule.json"
 WITNESS = ".checkpoint-schedule-witness.json"
 SEAL = ".checkpoint-schedule-seal.json"
+EXPORT_RECORD = "schedule-metadata.json"
+MAX_EXPORT_RECORD = 32768
 LOCK = ".checkpoint-schedule.lock"
 HEX = re.compile(r"[0-9a-f]{64}")
 ID = re.compile(r"[0-9a-f]{32}")
@@ -463,3 +466,178 @@ def metadata_recover(root, config, schedule_id, generation, archive_sha256, reco
         return {**_report("schedule_metadata_recovered", doc),
                 "pending_intent_preserved": doc["pending"] is not None,
                 "scheduled_run_proven": False}
+
+
+def _independent_destination(root, config, destination):
+    dest = r._external(root, config, destination)
+    location = config.get("recovery_vault")
+    if not isinstance(location, str) or r._overlaps(dest, r._external(root, config, location)):
+        _fail("independent private schedule export location required")
+    return dest
+
+
+def _archive_evidence(path, doc):
+    raw = r._raw(path, r.MAX_ARCHIVE)
+    records = r._decode_bytes(raw, path.name, doc["profile"])
+    member = records.get(r.SCHEDULE_BINDING)
+    if member is None or validate_binding(r._json(member)) != _binding(doc):
+        _fail("schedule export archive binding mismatch")
+    return raw, records, {"generation": path.name, "archive_sha256": r._hash(raw)}
+
+
+def _export_selection(root, config, directory, doc):
+    anchor = _archive(directory, config, schedule_doc=doc)
+    names = {anchor["generation"]}
+    baseline = retention_baseline(root, config, directory, r._latest(directory, r._profile(config)))
+    if baseline is not None:
+        names.add(baseline)
+    receipt = doc["receipt"]
+    if receipt is not None and receipt["generation"] in {path.name for path in r._generations(directory)}:
+        names.add(receipt["generation"])
+    selected = {name: _archive_evidence(directory / name, doc) for name in sorted(names)}
+    if selected[anchor["generation"]][2] != anchor:
+        _fail("schedule export anchor changed")
+    if baseline is not None and selected[baseline][2]["archive_sha256"] != doc["pending"]["archive_sha256"]:
+        _fail("schedule export pending baseline changed")
+    if receipt is not None and receipt["generation"] in selected:
+        if selected[receipt["generation"]][2]["archive_sha256"] != receipt["archive_sha256"]:
+            _fail("schedule export receipt archive changed")
+    return anchor, selected
+
+
+def _publish_metadata(path, payload):
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb", dir=path.parent, prefix=".schedule-export-",
+                                         suffix=".tmp", delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(temporary, path)
+        if r._raw(path, MAX_EXPORT_RECORD) != payload:
+            _fail("export metadata publication could not be verified")
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def metadata_export(root, config, schedule_id, destination):
+    """Export exact metadata and its referenced retained archives; no activation."""
+    directory = _bound(root, config)
+    dest = _independent_destination(root, config, destination)
+    if _exists(dest):
+        _fail("new export directory required; no overwrite")
+    profile._private_directory(dest.parent)
+    with try_file_lock(directory / LOCK), profile.operation(root, config), r.checkpoint_guards(root, config) as (locked, _state):
+        doc = _select(locked, config, schedule_id)
+        raw = r._raw(locked / RECORD, 8192)
+        anchor, selected = _export_selection(root, config, locked, doc)
+        if (_read(locked, config) != doc or r._raw(locked / RECORD, 8192) != raw
+                or _bound(root, config) != locked
+                or _export_selection(root, config, locked, doc) != (anchor, selected)):
+            _fail("schedule export evidence changed")
+        envelope = {"schema": 1, "product": r.PRODUCT, "record_text": raw.decode("utf-8"),
+                    "seal": _seal(raw, doc), "anchor": anchor,
+                    "archives": [entry[2] for entry in selected.values()]}
+        payload = json.dumps(envelope, sort_keys=True, ensure_ascii=True, allow_nan=False,
+                             separators=(",", ":")).encode("ascii") + b"\n"
+        if len(payload) > MAX_EXPORT_RECORD:
+            _fail("schedule export metadata exceeds bound")
+        # Reserve a new directory; incomplete exports lack the final envelope.
+        dest.mkdir(mode=0o700)
+        for name, (archive, records, _) in selected.items():
+            r._publish(dest, name, archive, records, doc["profile"])
+        if (_read(locked, config) != doc or r._raw(locked / RECORD, 8192) != raw
+                or _bound(root, config) != locked
+                or _export_selection(root, config, locked, doc) != (anchor, selected)):
+            _fail("schedule export source changed before publication; preserve partial export")
+        _publish_metadata(dest / EXPORT_RECORD, payload)
+        result = metadata_verify(root, config, dest, r._hash(payload))
+        return {**result, "status": "schedule_metadata_exported", "export_sha256": r._hash(payload)}
+
+
+def metadata_verify(root, config, destination, expected_digest):
+    """Independent historical review after loss of original state and/or vault.
+
+    Requires an externally retained envelope digest and the original profile
+    configuration identity. Does not treat a valid export as current authority.
+    """
+    if not _hex(expected_digest) or config.get("managed_recovery") is not True:
+        _fail("explicit export digest and managed profile required")
+    dest = _independent_destination(root, config, destination)
+    profile._private_directory(dest)
+    payload = r._raw(dest / EXPORT_RECORD, MAX_EXPORT_RECORD)
+    if r._hash(payload) != expected_digest:
+        _fail("schedule export digest mismatch")
+    envelope = r._json(payload)
+    if (not isinstance(envelope, dict) or set(envelope) != {"schema", "product", "record_text", "seal", "anchor", "archives"}
+            or type(envelope["schema"]) is not int or envelope["schema"] != 1 or envelope["product"] != r.PRODUCT
+            or not isinstance(envelope["record_text"], str) or not isinstance(envelope["archives"], list)
+            or not 1 <= len(envelope["archives"]) <= 3):
+        _fail("invalid schedule export envelope")
+    raw = envelope["record_text"].encode("utf-8")
+    if len(raw) > 8192:
+        _fail("exported schedule record exceeds bound")
+    doc = validate(r._json(raw))
+    seal = envelope["seal"]
+    if (not isinstance(seal, dict) or type(seal.get("schema")) is not int or seal != _seal(raw, doc)
+            or doc["profile"] != r._profile(config) or doc["config_sha256"] != _digest(config)):
+        _fail("exported schedule identity or seal mismatch")
+    def selector(row):
+        if (not isinstance(row, dict) or set(row) != {"generation", "archive_sha256"}
+                or not _generation(row["generation"]) or not _hex(row["archive_sha256"])):
+            _fail("invalid schedule export archive selector")
+        return row["generation"]
+    anchor = envelope["anchor"]
+    anchor_name = selector(anchor)
+    rows = {}
+    for row in envelope["archives"]:
+        name = selector(row)
+        if name in rows:
+            _fail("duplicate schedule export archive")
+        rows[name] = row
+    if rows.get(anchor_name) != anchor or any(name > anchor_name for name in rows):
+        _fail("schedule export anchor missing or regressed")
+    expected = {anchor_name}
+    intent = doc["pending"]
+    if intent is not None:
+        expected.add(intent["generation"])
+        if rows.get(intent["generation"]) != {"generation": intent["generation"], "archive_sha256": intent["archive_sha256"]}:
+            _fail("schedule export pending baseline missing or changed")
+    receipt = doc["receipt"]
+    receipt_verified = receipt is not None and receipt["generation"] in rows
+    if receipt is not None and (receipt["generation"] > anchor_name or
+            receipt_verified and rows[receipt["generation"]] != {"generation": receipt["generation"], "archive_sha256": receipt["archive_sha256"]}):
+        _fail("schedule export receipt archive invalid")
+    if receipt_verified:
+        expected.add(receipt["generation"])
+    if set(rows) != expected:
+        _fail("unexpected schedule export archive")
+    def inventory():
+        actual = set()
+        for path in islice(dest.iterdir(), 5):
+            if path.is_symlink() or not path.is_file():
+                _fail("unsafe schedule export inventory")
+            actual.add(path.name)
+        if actual != expected | {EXPORT_RECORD}:
+            _fail("incomplete or unexpected schedule export inventory")
+        snapshots = {}
+        for name in sorted(rows):
+            _, records, evidence = _archive_evidence(dest / name, doc)
+            if evidence != rows[name]:
+                _fail("schedule export archive digest mismatch")
+            snapshots[name] = records
+        if intent is not None:
+            before, after = snapshots[intent["generation"]], snapshots[anchor_name]
+            if not set(before).issubset(after):
+                _fail("schedule export lost pending baseline members")
+            r._guard_continuity(before, after)
+        return snapshots
+    first = inventory()
+    if inventory() != first or r._raw(dest / EXPORT_RECORD, MAX_EXPORT_RECORD) != payload:
+        _fail("schedule export changed during verification")
+    return {**_report("schedule_metadata_export_verified", doc),
+            "verified_archives": len(rows), "pending_intent_preserved": intent is not None,
+            "receipt_archive_verified": receipt_verified, "scheduled_run_proven": False,
+            "current_authority_proven": False, "overwrite_allowed": False}

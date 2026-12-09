@@ -349,9 +349,9 @@ class CheckpointScheduleTests(unittest.TestCase):
                     s.tick(self.root,self.cfg,ident,now=DUE+900)
                 with self.assertRaises(ValueError):
                     s.metadata_review(self.root,self.cfg,ident)
-                with self.assertRaises(ValueError):
-                    r.checkpoint(self.root,self.cfg)
                 run.assert_not_called()
+            with self.assertRaises(ValueError):
+                r.checkpoint(self.root,self.cfg)
             self.assertEqual(self.record.read_bytes(),primary)
 
     def test_metadata_interrupted_second_write_holds_without_dispatch(self):
@@ -518,6 +518,90 @@ class CheckpointScheduleTests(unittest.TestCase):
             s.metadata_recover(self.root,self.cfg,ident,evidence["generation"],
                                evidence["archive_sha256"],evidence["record_sha256"])
         self.assertFalse(self.record.exists())
+
+    def test_metadata_export_survives_original_state_and_vault_loss(self):
+        import shutil
+        ident=self.create()
+        s.tick(self.root,self.cfg,ident,now=DUE)
+        dest=self.base/"metadata-export"
+        with patch.object(r,"_checkpoint_locked") as run:
+            result=s.metadata_export(self.root,self.cfg,ident,dest)
+            run.assert_not_called()
+        self.assertEqual(result["status"],"schedule_metadata_exported")
+        self.assertTrue(result["receipt_archive_verified"])
+        self.assertEqual(result["verified_archives"],1)
+        self.assertFalse(result["activation_allowed"])
+        digest=result["export_sha256"]
+        shutil.rmtree(self.vault)
+        shutil.rmtree(config.state_dir(self.root,self.cfg))
+        checked=s.metadata_verify(self.root,self.cfg,dest,digest)
+        self.assertEqual(checked["status"],"schedule_metadata_export_verified")
+        self.assertFalse(checked["current_authority_proven"])
+        self.assertFalse(self.vault.exists())
+        self.assertFalse(config.state_dir(self.root,self.cfg).exists())
+
+    def test_metadata_export_pending_baseline_and_anchor_are_independent(self):
+        ident=self.create()
+        self.add()
+        with patch.object(s,"_finish",side_effect=OSError("after archive")):
+            s.tick(self.root,self.cfg,ident,now=DUE)
+        dest=self.base/"pending-export"
+        result=s.metadata_export(self.root,self.cfg,ident,dest)
+        self.assertTrue(result["pending_intent_preserved"])
+        self.assertEqual(result["verified_archives"],2)
+        self.assertFalse(result["scheduled_run_proven"])
+        evidence=json.loads((dest/s.EXPORT_RECORD).read_text())
+        baseline=json.loads(evidence["record_text"])["pending"]["generation"]
+        (dest/baseline).unlink()
+        with self.assertRaises(ValueError):
+            s.metadata_verify(self.root,self.cfg,dest,result["export_sha256"])
+
+    def test_metadata_export_refuses_overwrite_and_unexpected_inventory(self):
+        ident=self.create()
+        dest=self.base/"export"
+        result=s.metadata_export(self.root,self.cfg,ident,dest)
+        payload=(dest/s.EXPORT_RECORD).read_bytes()
+        with self.assertRaises(ValueError):
+            s.metadata_export(self.root,self.cfg,ident,dest)
+        with self.assertRaises(ValueError):
+            s.metadata_verify(self.root,self.cfg,dest,"0"*64)
+        (dest/"unknown.txt").write_bytes(b"preserve")
+        with self.assertRaises(ValueError):
+            s.metadata_verify(self.root,self.cfg,dest,result["export_sha256"])
+        self.assertEqual((dest/s.EXPORT_RECORD).read_bytes(),payload)
+        self.assertEqual((dest/"unknown.txt").read_bytes(),b"preserve")
+        with self.assertRaises(ValueError):
+            s.metadata_export(self.root,self.cfg,ident,self.vault/"nested")
+
+    def test_metadata_export_corrupt_archive_and_incomplete_export_held(self):
+        ident=self.create()
+        dest=self.base/"incomplete"
+        with patch.object(s,"_publish_metadata",side_effect=OSError("before envelope")):
+            with self.assertRaises(OSError):
+                s.metadata_export(self.root,self.cfg,ident,dest)
+        self.assertFalse((dest/s.EXPORT_RECORD).exists())
+        with self.assertRaises(ValueError):
+            s.metadata_verify(self.root,self.cfg,dest,"0"*64)
+        good=self.base/"complete"
+        result=s.metadata_export(self.root,self.cfg,ident,good)
+        archive=next(good.glob("generation-*.json"))
+        archive.write_bytes(b"corrupt fixture")
+        with self.assertRaises(ValueError):
+            s.metadata_verify(self.root,self.cfg,good,result["export_sha256"])
+
+    def test_metadata_export_historical_receipt_can_be_pruned_but_not_claimed(self):
+        ident=self.create()
+        s.tick(self.root,self.cfg,ident,now=DUE)
+        for i in range(4):
+            doc=ledger.load(self.root,self.cfg)
+            ledger.add_task(doc,task_id="rotate-"+str(i),title="rotate "+str(i),repository="fixture/app")
+            ledger.save(self.root,self.cfg,doc)
+            r.checkpoint(self.root,self.cfg)
+        dest=self.base/"historical"
+        report=s.metadata_export(self.root,self.cfg,ident,dest)
+        self.assertFalse(report["receipt_archive_verified"])
+        self.assertFalse(report["scheduled_run_proven"])
+        self.assertEqual(report["verified_archives"],1)
 
 
 if __name__=="__main__":
