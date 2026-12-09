@@ -142,6 +142,25 @@ class WatchTests(unittest.TestCase):
             observer.assert_not_called()
             self.assertEqual(self.path.read_bytes(),before)
 
+    def test_forged_completion_marker_rejected_before_poll(self):
+        self.run_watch(Mock(return_value=obs("pending_accepted")),ticks=1)
+        doc=json.loads(self.path.read_bytes())
+        doc["completed_seen"]=True
+        self.path.write_text(json.dumps(doc),encoding="utf-8")
+        before=self.path.read_bytes()
+        observer=Mock()
+        with self.assertRaises(ValueError):
+            self.run_watch(observer,ticks=1)
+        observer.assert_not_called()
+        self.assertEqual(self.path.read_bytes(),before)
+
+    def test_unbound_diagnostic_not_persisted_as_correlated_liveness(self):
+        report,_=obs("pending")
+        report["direct_liveness"]="live"
+        result=self.run_watch(Mock(return_value=(report,None)),ticks=1)
+        self.assertEqual(result["last"]["liveness"],"unverifiable")
+        self.assertFalse(result["last"]["binding"])
+
     def test_conflicting_completed_after_pending_is_durable_hold(self):
         self.run_watch(Mock(return_value=obs("pending_accepted")),ticks=1)
         self.run_watch(Mock(return_value=obs(dispatch="different")),ticks=1)

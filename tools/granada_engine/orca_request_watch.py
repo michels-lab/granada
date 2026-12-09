@@ -62,7 +62,8 @@ def _read(path, selector):
     if isinstance(doc,dict) and "completed_seen" not in doc and type(doc.get("ticks")) is int and doc["ticks"] <= MAX_HISTORY:
         history = doc.get("history")
         if isinstance(history,list) and all(isinstance(r,dict) for r in history):
-            doc["completed_seen"] = any(r.get("state")=="completed" and r.get("binding") is True for r in history)
+            doc["completed_seen"] = any(r.get("state")=="completed" and r.get("binding") is True
+                                        and r.get("status")!="identity_conflict" for r in history)
     # An observed exit is an irreversible review hold; truncated legacy
     # history cannot establish that an exit was never observed.
     if isinstance(doc,dict) and "exit_seen" not in doc and type(doc.get("ticks")) is int and doc["ticks"] <= MAX_HISTORY:
@@ -104,6 +105,8 @@ def validate(doc, *, selector=None):
             raise SupervisorError("watch history clock regression")
         previous = moment
         status, state, live, bound = row["status"], row["state"], row["liveness"], row["binding"]
+        if not bound and live!="unverifiable":
+            raise SupervisorError("unbound liveness in durable history")
         if bound and (state not in ("completed","pending_accepted") or live == "unverifiable"
                       or doc["dispatch_digest"] is None):
             raise SupervisorError("contradictory bound watch history")
@@ -120,8 +123,9 @@ def validate(doc, *, selector=None):
             raise SupervisorError("terminal watch marker disagrees with history")
     elif doc["quarantined"] or doc["exit_seen"] or doc["completed_seen"] or doc["dispatch_digest"]:
         raise SupervisorError("empty watch has durable observation markers")
-    if any(r["binding"] and r["state"]=="completed" and r["status"]!="identity_conflict" for r in doc["history"]) and not doc["completed_seen"]:
-        raise SupervisorError("completion marker missing")
+    completed=any(r["binding"] and r["state"]=="completed" and r["status"]!="identity_conflict" for r in doc["history"])
+    if completed and not doc["completed_seen"] or (doc["ticks"]<=MAX_HISTORY and doc["completed_seen"]!=completed):
+        raise SupervisorError("completion marker disagrees with retained history")
     if any(r["status"]=="authority_review_required" for r in doc["history"]) and not doc["quarantined"]:
         raise SupervisorError("authority quarantine marker missing")
     if any(r["status"]=="exit_review_required" for r in doc["history"]) and not doc["exit_seen"]:
@@ -158,6 +162,10 @@ def _record(doc, report, dispatch):
                 or not receipt.orca.DISPATCH_ID.fullmatch(dispatch)
                 or live == "unverifiable")) or (not bound and dispatch is not None)):
         raise SupervisorError("invalid observation; journal preserved")
+    # Direct diagnostics from a contradictory native report are not a
+    # correlated liveness observation. Keep the request state, not its verdict.
+    if not bound:
+        live="unverifiable"
     status = "correlated" if bound else "review_required"
     if report.get("authority_hold") is True:
         if bound or dispatch is not None or state!="unverifiable" or live!="unverifiable":

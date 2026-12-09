@@ -36,6 +36,11 @@ class PostExitTests(unittest.TestCase):
         report,dispatch=watchfx.obs(live="exit_reported_not_authorized")
         report["native_task_spec_observed"]=True
         report["fleet_liveness"]=report["direct_liveness"]
+        from granada_engine.util import iso
+        report.update(schema=1,mode="development_request_correlation",source_contract=review.native.orca.SOURCE_COMMIT,
+                      status="correlated_observation",findings=[],observed_at=iso(),
+                      observations=["status","request","fleet","worker","native_task","request_end","status_end"],
+                      authenticity_verified=False,claim_mutation_allowed=False,production_hold=True)
         return report,dispatch
 
     def run_review(self,**kw):
@@ -71,6 +76,15 @@ class PostExitTests(unittest.TestCase):
             report,dispatch=self.observe(fx.SEL)
             with self.assertRaises(ValueError):
                 self.run_review(observer=Mock(return_value=({**report,**change},dispatch)))
+
+    def test_stale_or_partial_native_projection_cannot_authorize_candidate_review(self):
+        for fields in ({"observed_at":"2026-01-01T00:00:00+00:00"},
+                       {"source_contract":"a"*40},{"findings":["runtime_changed"]},
+                       {"observations":["status","worker"]},{"claim_mutation_allowed":True}):
+            report,dispatch=self.observe(fx.SEL)
+            with self.assertRaises(ValueError):
+                self.run_review(observer=Mock(return_value=({**report,**fields},dispatch)))
+        self.assertEqual(self.run_review()["status"],"candidate_ready_for_independent_qa")
 
     def test_dirty_or_ignored_files_preserved(self):
         path=self.dest/"helper.py"

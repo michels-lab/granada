@@ -298,7 +298,8 @@ def review(rows, directory):
         for slot in slots:
             slot["status"]="concurrent_change_review"
     return {"schema":1,"mode":"development_request_campaign_review",
-            "status":"structural_review" if stable and not any(s["status"] in ("journal_review","checkpoint_recovery_required") for s in slots) else "review_required",
+            "status":"structural_review" if stable and intent is None and not any(s["status"] in ("journal_review","checkpoint_recovery_required") for s in slots) else "review_required",
+            "sample_checkpoint_pending":intent is not None,
             "bookends_match":stable,"slots":slots,"dispatch_allowed":False,
             "retry_allowed":False,"exit_confirmed":False,"claim_mutation_allowed":False,
             "production_hold":True,"authenticity_verified":False}

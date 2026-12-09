@@ -187,3 +187,7 @@ Both targeted worker and request observers explicitly select the local environme
 ### Fixture settlement correlation
 
 A synthetic supervisor settlement now requires a stopped-worker observation matching the accepted request, task, repository, runtime and dispatch, a later fresh master revision, the explicit handoff ID, unique matching handoff history and archived claim closure with owner/role/branch and chronological binding. A generic task/repository handoff or absent archive cannot settle the intent. These are synthetic adapter contracts only; the fixture helper is not a native Orca receipt or live authority proof. Journal validation also rejects unsafe paths and reversed resolution times.
+
+### Fresh post-exit review bookends and durable liveness semantics
+
+Post-exit candidate inspection now requires the pinned source contract, a complete ordered read sequence including the native task, no findings, an observation timestamp inside the current read window and all negative authorization flags. Even a matching dispatch cannot use an old/partial receipt. Unbound native diagnostics are persisted only as unverifiable liveness; complete retained history cannot carry a fabricated completed marker. Campaign read-only review holds whenever a sample intent remains outstanding. None of these structural checks authenticate actual process exit or grant functional QA, claim mutation or release.

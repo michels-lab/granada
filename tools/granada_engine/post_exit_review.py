@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import socket
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import (candidate_review as git, workspace_preparation as workspace,
@@ -145,9 +145,22 @@ def review(authority, contract, claim, selector, journal, source, destination,
         initial=_journal(path,contract,claim,selector)
         before=authority_proof()
         first=_candidate(root,common,dest,contract,claim,candidate_sha)
+        # Native timestamps are emitted at whole-second resolution. The
+        # report must belong to this read window, not a cached projection.
+        opening=datetime.now(timezone.utc).replace(microsecond=0)
         report,dispatch=observer(selector,hostname=host,_private=True,
                                  expected_spec=binding.task_spec(contract,claim))
-        if (not isinstance(report,dict) or report.get("request_state")!="completed"
+        closing=datetime.now(timezone.utc)
+        if (not isinstance(report,dict) or type(report.get("schema")) is not int or report["schema"]!=1
+                or report.get("mode")!="development_request_correlation"
+                or report.get("source_contract")!=native.orca.SOURCE_COMMIT
+                or report.get("status")!="correlated_observation" or report.get("findings")!=[]
+                or report.get("observations")!=["status","request","fleet","worker","native_task","request_end","status_end"]
+                or not max(opening,_stamp(initial["history"][-1]["at"]))<=_stamp(report.get("observed_at"))<=closing
+                or report.get("authenticity_verified") is not False
+                or report.get("claim_mutation_allowed") is not False
+                or report.get("production_hold") is not True
+                or report.get("request_state")!="completed"
                 or report.get("request_binding_observed") is not True
                 or report.get("native_task_spec_observed") is not True
                 or report.get("direct_liveness")!="exit_reported_not_authorized"
