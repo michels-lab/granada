@@ -14,12 +14,31 @@ import os
 import threading
 from dataclasses import dataclass
 
-from .windows_processes import valid_creation, valid_pid
+from .windows_processes import MAX_TIME, valid_creation, valid_pid
 
 KILL_ON_CLOSE = 0x2000
 BREAKAWAY = 0x0800
 SILENT_BREAKAWAY = 0x1000
 MAX_DWORD = (1 << 32) - 1
+MAX_MEMBERS = 8192
+JOB_OBJECT_QUERY = 0x0004
+PROCESS_QUERY_SYNC = 0x1000 | 0x00100000
+
+
+class JobChanging(ValueError):
+    """A bounded native observation crossed a process lifecycle transition."""
+
+
+def checked_members(assigned, returned, pids):
+    """Reject truncated/oversize inventory; never silently accept a prefix."""
+    if not _uint(assigned) or not _uint(returned) or assigned > MAX_MEMBERS:
+        raise ValueError("job inventory exceeds bound or is invalid")
+    if assigned != returned:
+        raise JobChanging("job inventory changed or incomplete")
+    if (len(pids) != returned or any(not valid_pid(p) for p in pids)
+            or len(set(pids)) != returned):
+        raise ValueError("invalid job member inventory")
+    return tuple(sorted(pids))
 
 
 def _uint(value):
@@ -36,12 +55,20 @@ class Sample:
     total: int
     active: int
     limit_terminated: int
+    root_exit_time: int
+    member_pids: tuple[int, ...]
 
     def valid(self):
         return (valid_pid(self.pid) and valid_creation(self.created)
                 and type(self.root_signaled) is bool and type(self.member) is bool
                 and all(_uint(v) for v in (self.flags,self.total,self.active,self.limit_terminated))
                 and self.active <= self.total and self.limit_terminated <= self.total
+                and type(self.root_exit_time) is int
+                and (self.created <= self.root_exit_time <= MAX_TIME if self.root_signaled else self.root_exit_time == 0)
+                and type(self.member_pids) is tuple and len(self.member_pids) == self.active <= MAX_MEMBERS
+                and all(valid_pid(p) for p in self.member_pids)
+                and tuple(sorted(set(self.member_pids))) == self.member_pids
+                and (self.root_signaled or self.pid in self.member_pids)
                 and self.total >= 1 and bool(self.flags & KILL_ON_CLOSE)
                 and not self.flags & (BREAKAWAY | SILENT_BREAKAWAY))
 
@@ -71,7 +98,7 @@ class Witness:
                     (self.initial.pid,self.initial.created,self.initial.flags)
                 and row.total>=previous.total
                 and row.limit_terminated>=previous.limit_terminated
-                and (not previous.root_signaled or row.root_signaled)
+                and (not previous.root_signaled or (row.root_signaled and row.root_exit_time == previous.root_exit_time))
                 and (row.root_signaled or (row.member and row.active>=1))
                 and (previous.active!=0 or row.active==0 and row.total==previous.total))
 
@@ -97,6 +124,8 @@ class Witness:
                 status=("owned_job_drained" if second.root_signaled and second.active==0
                         else "root_exited_members_remain" if second.root_signaled
                         else "root_or_members_active")
+        except JobChanging:
+            status="changing_review"
         except (OSError,ValueError,TypeError,AttributeError,RuntimeError):
             self.held=True
             status="observation_unavailable"
@@ -109,6 +138,8 @@ class Witness:
                 "active_members":self.previous.active if stable else None,
                 "total_members":self.previous.total if stable else None,
                 "limit_terminated":self.previous.limit_terminated if stable else None,
+                "member_inventory_correlated":stable,
+                "root_exit_chronology_observed":stable and self.previous.root_signaled,
                 "owned_job_drained_observed":status=="owned_job_drained",
                 "provider_root_verified":False,"complete_process_tree_verified":False,
                 "authenticity_verified":False,"exit_confirmed":False,
@@ -166,19 +197,19 @@ class NativeJobReader:
         self._guard=threading.RLock()
         try:
             # DuplicateHandle is constrained to current-process handles.
-            self.job=self._dup(job_handle)
-            self.root=self._dup(root_handle)
+            self.job=self._dup(job_handle, JOB_OBJECT_QUERY)
+            self.root=self._dup(root_handle, PROCESS_QUERY_SYNC)
         except BaseException:
             self.close()
             raise
 
-    def _dup(self,handle):
+    def _dup(self,handle,access):
         if not handle:
             raise ValueError("owned handle required")
         c,w=self._c,self._w
         result=w.HANDLE()
         current=self._current()
-        if not self._duplicate(current,handle,current,c.byref(result),0,False,2):
+        if not self._duplicate(current,handle,current,c.byref(result),access,False,0):
             raise c.WinError(c.get_last_error())
         return result.value
 
@@ -206,10 +237,26 @@ class NativeJobReader:
         c,w=self._c,self._w
         if not self.job or not self.root:
             raise ValueError("retained handles are closed")
+        opening=self._wait(self.root,0)
+        if opening not in (0,258):
+            raise c.WinError(c.get_last_error())
         limits,account=self._limits(),self._accounting()
         for kind,value in ((9,limits),(1,account)):
             if not self._query(self.job,kind,c.byref(value),c.sizeof(value),None):
                 raise c.WinError(c.get_last_error())
+        # ULONG_PTR array, not DWORD: the layout depends on process bitness.
+        class MemberList(c.Structure):
+            _fields_=[("assigned",w.DWORD),("returned",w.DWORD),
+                      ("pids",c.c_size_t * MAX_MEMBERS)]
+        members=MemberList()
+        if not self._query(self.job,3,c.byref(members),c.sizeof(members),None):
+            raise c.WinError(c.get_last_error())
+        assigned,returned=int(members.assigned),int(members.returned)
+        if assigned > MAX_MEMBERS or returned > MAX_MEMBERS:
+            raise ValueError("job inventory exceeds bound")
+        pids=checked_members(assigned,returned,tuple(int(p) for p in members.pids[:returned]))
+        if len(pids)!=int(account.ActiveProcesses):
+            raise JobChanging("job member count changed during observation")
         member=w.BOOL()
         if not self._member(self.root,self.job,c.byref(member)):
             raise c.WinError(c.get_last_error())
@@ -220,7 +267,14 @@ class NativeJobReader:
         state=self._wait(self.root,0)
         if state not in (0,258):
             raise c.WinError(c.get_last_error())
+        if opening==258 and state==0:
+            raise JobChanging("root exited during observation")
+        if opening!=state:
+            raise ValueError("root signal regressed")
         creation=(int(created.dwHighDateTime)<<32)|int(created.dwLowDateTime)
+        exit_time=((int(exited.dwHighDateTime)<<32)|int(exited.dwLowDateTime)) if state==0 else 0
+        if state==258 and (not member.value or pid not in pids):
+            raise JobChanging("live root and job inventory disagree")
         return Sample(pid,creation,state==0,bool(member.value),
                       int(limits.BasicLimitInformation.LimitFlags),int(account.TotalProcesses),
-                      int(account.ActiveProcesses),int(account.TotalTerminatedProcesses))
+                      int(account.ActiveProcesses),int(account.TotalTerminatedProcesses),exit_time,pids)

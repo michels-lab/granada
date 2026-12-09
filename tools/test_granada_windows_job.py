@@ -12,7 +12,7 @@ from unittest.mock import Mock
 
 from granada_engine import windows_job as job, windows_processes as processes
 
-BASE=job.Sample(123,100,False,True,job.KILL_ON_CLOSE,1,1,0)
+BASE=job.Sample(123,100,False,True,job.KILL_ON_CLOSE,1,1,0,0,(123,))
 
 
 class WitnessTests(unittest.TestCase):
@@ -20,8 +20,8 @@ class WitnessTests(unittest.TestCase):
         return Mock(read=Mock(side_effect=[BASE,*rows]))
 
     def test_root_exit_does_not_clear_descendant_capacity(self):
-        active=replace(BASE,root_signaled=True,total=2,active=1)
-        drained=replace(active,active=0)
+        active=replace(BASE,root_signaled=True,total=2,active=1,root_exit_time=110,member_pids=(124,))
+        drained=replace(active,active=0,member_pids=())
         witness=job.Witness(self.reader(active,active,drained,drained))
         self.assertEqual(witness.observe()["status"],"root_exited_members_remain")
         report=witness.observe()
@@ -45,20 +45,20 @@ class WitnessTests(unittest.TestCase):
         for row in (replace(BASE,created=101),replace(BASE,pid=124),
                     replace(BASE,flags=job.KILL_ON_CLOSE|8),
                     replace(BASE,limit_terminated=2),replace(BASE,active=2)):
-            good=replace(BASE,root_signaled=True,active=0)
+            good=replace(BASE,root_signaled=True,active=0,root_exit_time=110,member_pids=())
             w=job.Witness(self.reader(row,row,good,good))
             self.assertEqual(w.observe()["status"],"identity_or_accounting_review")
             self.assertFalse(w.observe()["owned_job_drained_observed"])
 
     def test_changing_accounting_requires_stable_bookends(self):
-        active=replace(BASE,total=2,active=2)
-        stopped=replace(active,root_signaled=True,active=0)
+        active=replace(BASE,total=2,active=2,member_pids=(123,124))
+        stopped=replace(active,root_signaled=True,active=0,root_exit_time=110,member_pids=())
         w=job.Witness(self.reader(active,stopped,stopped,stopped))
         self.assertEqual(w.observe()["status"],"changing_review")
         self.assertTrue(w.observe()["owned_job_drained_observed"])
 
     def test_missing_observation_and_counter_rollback_hold(self):
-        good=replace(BASE,root_signaled=True,total=2,active=0)
+        good=replace(BASE,root_signaled=True,total=2,active=0,root_exit_time=110,member_pids=())
         w=job.Witness(self.reader(OSError("private"),good,good))
         self.assertEqual(w.observe()["status"],"observation_unavailable")
         self.assertFalse(w.observe()["owned_job_drained_observed"])
@@ -67,11 +67,55 @@ class WitnessTests(unittest.TestCase):
         self.assertFalse(w.observe()["owned_job_drained_observed"])
 
     def test_job_cannot_be_repopulated_after_observed_drain(self):
-        good=replace(BASE,root_signaled=True,active=0)
-        repopulated=replace(good,total=2,active=1)
+        good=replace(BASE,root_signaled=True,active=0,root_exit_time=110,member_pids=())
+        repopulated=replace(good,total=2,active=1,member_pids=(124,))
         w=job.Witness(self.reader(good,good,repopulated,repopulated))
         self.assertTrue(w.observe()["owned_job_drained_observed"])
         self.assertEqual(w.observe()["status"],"identity_or_accounting_review")
+
+    def test_member_inventory_strict_and_bounded(self):
+        self.assertEqual(job.checked_members(2,2,(124,123)),(123,124))
+        for args in ((2,1,(123,)),(job.MAX_MEMBERS+1,0,()),(2,2,(123,123)),
+                     (1,1,(False,)),(1,1,()),(True,1,(123,))):
+            with self.assertRaises(ValueError):
+                job.checked_members(*args)
+
+    def test_equal_count_different_member_is_not_stable(self):
+        first=replace(BASE,total=2,active=2,member_pids=(123,124))
+        second=replace(first,total=3,member_pids=(123,125))
+        w=job.Witness(self.reader(first,second,second,second))
+        self.assertEqual(w.observe()["status"],"changing_review")
+        report=w.observe()
+        self.assertTrue(report["member_inventory_correlated"])
+        self.assertNotIn("member_pids",report)
+        self.assertNotIn("root_exit_time",report)
+
+    def test_same_count_replacement_without_total_increment_not_stable(self):
+        first=replace(BASE,total=3,active=2,member_pids=(123,124))
+        second=replace(first,member_pids=(123,125))
+        w=job.Witness(self.reader(first,second,second,second))
+        self.assertEqual(w.observe()["status"],"changing_review")
+
+    def test_root_exit_time_must_be_exact_and_monotonic(self):
+        good=replace(BASE,root_signaled=True,active=0,root_exit_time=110,member_pids=())
+        for bad in (replace(good,root_exit_time=99),replace(good,root_exit_time=111)):
+            w=job.Witness(self.reader(good,good,bad,bad,good,good))
+            self.assertTrue(w.observe()["root_exit_chronology_observed"])
+            self.assertFalse(w.observe()["owned_job_drained_observed"])
+            self.assertFalse(w.observe()["owned_job_drained_observed"])
+
+    def test_native_transition_does_not_latch_false_failure(self):
+        good=replace(BASE,root_signaled=True,active=0,root_exit_time=110,member_pids=())
+        w=job.Witness(self.reader(job.JobChanging("private"),good,good))
+        self.assertEqual(w.observe()["status"],"changing_review")
+        self.assertTrue(w.observe()["owned_job_drained_observed"])
+
+    def test_false_empty_and_duplicate_members_hold(self):
+        for row in (replace(BASE,member_pids=()),replace(BASE,total=2,active=2,member_pids=(123,123)),
+                    replace(BASE,member_pids=(124,)),replace(BASE,root_exit_time=101)):
+            w=job.Witness(self.reader(row,row,BASE,BASE))
+            self.assertEqual(w.observe()["status"],"identity_or_accounting_review")
+            self.assertFalse(w.observe()["member_inventory_correlated"])
 
     @unittest.skipIf(os.name=="nt","non-Windows native refusal")
     def test_non_windows_never_emulates_job_handle(self):
@@ -193,7 +237,9 @@ class NativeJobTests(unittest.TestCase):
                    "\nassert p.exists()")
             with DisposableJob(child) as fixture, job.NativeJobReader(fixture.job,fixture.process.hProcess) as reader:
                 witness=job.Witness(reader)
-                self.assertEqual(witness.observe()["active_members"],1)
+                initial=witness.observe()
+                self.assertEqual(initial["active_members"],1)
+                self.assertTrue(initial["member_inventory_correlated"])
                 fixture.resume()
                 self.assertEqual(fixture.wait(fixture.process.hProcess,20000),0)
                 self.assertTrue(ready.exists())
@@ -206,6 +252,8 @@ class NativeJobTests(unittest.TestCase):
                 self.assertEqual(report["status"],"root_exited_members_remain",report)
                 self.assertGreaterEqual(report["total_members"],2)
                 self.assertGreaterEqual(report["active_members"],1)
+                self.assertTrue(report["root_exit_chronology_observed"])
+                self.assertTrue(report["member_inventory_correlated"])
                 release.write_text("release")
                 deadline=time.monotonic()+15
                 while True:
@@ -214,6 +262,8 @@ class NativeJobTests(unittest.TestCase):
                         break
                     time.sleep(.05)
                 self.assertTrue(report["owned_job_drained_observed"],report)
+                self.assertTrue(report["member_inventory_correlated"])
+                self.assertTrue(report["root_exit_chronology_observed"])
                 self.assertFalse(report["release_allowed"])
 
     def test_closed_reader_cannot_reopen_or_claim_exit(self):
