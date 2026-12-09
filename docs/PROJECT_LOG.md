@@ -1,5 +1,9 @@
 # Granada - Project Audit Log
 
+## 2026-12-09 — cierre verificado de recuperación
+
+Functional SHA [15573e0](https://github.com/michels-lab/granada/commit/15573e0f0d9950675c4465169ba4bf12c7515961) [CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48293010990), 580 tests observed on both Ubuntu and Windows Python 3.12/3.14. Master [#149](https://github.com/michels-lab/Michel-Software-Standards/pull/149) governance [PASS](https://github.com/michels-lab/Michel-Software-Standards/actions/runs/48293864110), merged [d78af3d](https://github.com/michels-lab/Michel-Software-Standards/commit/d78af3d6cda1002626a4b5c9c9f60781936bd026); live master row verified at 33% (4/12), functional SHA exact and documentation checkpoint e885be4. Supersedes earlier MASTER_SYNC_BLOCKED for this campaign. Documentation-only descendant CI distinct. Issue #4, migration/adoption, active recovery and physical runtime gates remain open. No release, real agent or production.
+
 ## 2026-12-09 — GRANADA GRANDE: durable state generations, independent recovery and continuity
 
 **33% → 33% (4/12).** Owner [issue #4](https://github.com/michels-lab/granada/issues/4), master [#153](https://github.com/michels-lab/Michel-Software-Standards/pull/153) integrated. Exclusive development claim recorded in master c11166f. Prior exact [e9727cd matrix 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48289753661), 562 tests. Four functional commits:

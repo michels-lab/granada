@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Owner issue #4: opt-in private recovery generations, automatic checkpoints after successful local ledger mutations, full-manifest/profile integrity, independent export and quarantined restore, missing/rolled-back task identity fences and interrupted retention/promotion recovery. Prior exact e9727cd CI 4/4 PASS (562 tests); 681e47f Linux 571, a551846 Linux 574, a353db3 both Linux 577 PASS. Functional 15573e0 CI 2/4 PASS at checkpoint (580 tests observed Linux). No active-state restoration, physical cleanup, actual Orca or production acceptance.",
+  "current_phase": "Owner issue #4: opt-in private recovery generations, automatic checkpoints after successful local ledger mutations, full-manifest/profile integrity, independent export and quarantined restore, missing/rolled-back task identity fences and interrupted retention/promotion recovery. Prior exact e9727cd CI 4/4 PASS (562 tests); 681e47f Linux 571, a551846 Linux 574, a353db3 both Linux 577 PASS. Functional 15573e0 CI 4/4 PASS (580 tests in Linux and Windows, Python 3.12/3.14). No active-state restoration, physical cleanup, actual Orca or production acceptance.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "e9727cd270ad2257e4c0d8a533d685577f3dd8e5",
+  "source_sha": "15573e0f0d9950675c4465169ba4bf12c7515961",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,7 +25,7 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48289753661",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48293010990",
     "successful_jobs": 4,
     "total_jobs": 4
   },
@@ -105,11 +105,11 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Owner issue #4: opt-in private recovery generations, automatic checkpoints after successful local ledger mutations, full-manifest/profile integrity, independent export and quarantined restore, missing/rolled-back task identity fences and interrupted retention/promotion recovery. Prior exact e9727cd CI 4/4 PASS (562 tests); 681e47f Linux 571, a551846 Linux 574, a353db3 both Linux 577 PASS. Functional 15573e0 CI 2/4 PASS at checkpoint (580 tests observed Linux). No active-state restoration, physical cleanup, actual Orca or production acceptance.",
+    "result": "Owner issue #4: opt-in private recovery generations, automatic checkpoints after successful local ledger mutations, full-manifest/profile integrity, independent export and quarantined restore, missing/rolled-back task identity fences and interrupted retention/promotion recovery. Prior exact e9727cd CI 4/4 PASS (562 tests); 681e47f Linux 571, a551846 Linux 574, a353db3 both Linux 577 PASS. Functional 15573e0 CI 4/4 PASS (580 tests in Linux and Windows, Python 3.12/3.14). No active-state restoration, physical cleanup, actual Orca or production acceptance.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "Prior exact matrix and observed current successful jobs; no physical acceptance",
+    "compile_result": "Functional SHA exact CI matrix 4/4 success; documentation-only descendant not yet certified",
     "kind": "offline real disposable Git repositories/worktrees and local fixture subprocesses plus deterministic tests; no actual Orca/provider/lab",
-    "total": 562
+    "total": 580
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
@@ -252,16 +252,17 @@
       "15573e0f0d9950675c4465169ba4bf12c7515961"
     ],
     "ci": "https://github.com/michels-lab/granada/actions/runs/48293010990",
-    "ci_status": "checkpoint_2_of_4_pass",
+    "ci_status": "success",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Owner issue #4: opt-in private recovery generations, automatic checkpoints after successful local ledger mutations, full-manifest/profile integrity, independent export and quarantined restore, missing/rolled-back task identity fences and interrupted retention/promotion recovery. Prior exact e9727cd CI 4/4 PASS (562 tests); 681e47f Linux 571, a551846 Linux 574, a353db3 both Linux 577 PASS. Functional 15573e0 CI 2/4 PASS at checkpoint (580 tests observed Linux). No active-state restoration, physical cleanup, actual Orca or production acceptance."
+    "qualification": "Owner issue #4: opt-in private recovery generations, automatic checkpoints after successful local ledger mutations, full-manifest/profile integrity, independent export and quarantined restore, missing/rolled-back task identity fences and interrupted retention/promotion recovery. Prior exact e9727cd CI 4/4 PASS (562 tests); 681e47f Linux 571, a551846 Linux 574, a353db3 both Linux 577 PASS. Functional 15573e0 CI 4/4 PASS (580 tests in Linux and Windows, Python 3.12/3.14). No active-state restoration, physical cleanup, actual Orca or production acceptance."
   },
   "master_sync": {
-    "status": "MASTER_SYNC_BLOCKED",
-    "previous_verified_merge": "7cdab292b7bf449a38871e0b5271ede9fc9248b4",
-    "pending_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/149",
-    "reason": "Existing PR #149 must be reconciled to live master and exact governance/main verified; preserve other project rows and claims."
+    "status": "verified",
+    "verified_merge": "d78af3d6cda1002626a4b5c9c9f60781936bd026",
+    "verified_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/149",
+    "governance_run": "https://github.com/michels-lab/Michel-Software-Standards/actions/runs/48293864110",
+    "note": "Master main checked exact Granada progress/code row at merge; checkpoint documentation SHA e885be4. Final functional CI verified subsequently."
   }
 }
