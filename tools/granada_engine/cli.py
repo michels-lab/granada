@@ -1002,7 +1002,8 @@ def cmd_supervisor_post_exit_review(args) -> int:
         process_selector=process_cohort.read_selector(args.process_selector) if args.process_selector else None
         report=post_exit_review.review(authority,contract,claim,selector,args.journal,
                          args.source,args.destination,args.candidate_sha,published=args.published,
-                         process_selector=process_selector,process_journal=args.process_journal)
+                         process_selector=process_selector,process_journal=args.process_journal,
+                         process_reference=args.process_reference,process_reference_sha256=args.process_reference_sha256)
         if args.output:
             lab_preflight.save_capture(args.output,report)
     except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
@@ -1353,6 +1354,8 @@ def build_parser() -> argparse.ArgumentParser:
                            help="verify an already published completed handoff instead of active claim")
     post_exit.add_argument("--process-selector",help="optional exact private operator-selected process identity")
     post_exit.add_argument("--process-journal",help="paired process-cohort.json evidence")
+    post_exit.add_argument("--process-reference")
+    post_exit.add_argument("--process-reference-sha256")
     post_exit.add_argument("--output")
     post_exit.set_defaults(func=cmd_supervisor_post_exit_review)
 

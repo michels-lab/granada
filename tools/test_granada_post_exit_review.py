@@ -316,3 +316,50 @@ class PostExitTests(unittest.TestCase):
         snapshot=self.snapshot(prior_claim_history=[earlier])
         with self.assertRaises(ValueError):
             self.published(snapshot)
+
+    def test_post_exit_requires_retention_of_independent_reference(self):
+        import tempfile
+        from pathlib import Path
+        from datetime import datetime,timezone
+        from granada_engine import process_cohort as c, cohort_bundle as b
+        from test_granada_process_cohort import Reader
+        path,selector=self.process_fixture()
+        initial={name:path.with_name(name).read_bytes() for name in (c.NAME,c.ORIGIN,c.WITNESS)}
+        c.sample(selector,path,hostname=LAB,reader=Reader({},{}),now=datetime.now(timezone.utc))
+        with tempfile.TemporaryDirectory() as tmp:
+            reference=Path(tmp).resolve()/"cohort-review-reference.json"
+            receipt=b.export(path,reference)
+            sha=receipt["bundle_sha256"]
+            args=dict(process_selector=selector,process_journal=path,process_reader=Reader({},{}),
+                      process_reference=reference,process_reference_sha256=sha)
+            result=self.run_review(**args)
+            self.assertTrue(result["independent_process_reference_checked"])
+            self.assertFalse(result["exit_confirmed"])
+            for name,raw in initial.items():
+                path.with_name(name).write_bytes(raw)
+            with self.assertRaises(ValueError):
+                self.run_review(**args)
+
+    def test_post_exit_reference_and_exact_cohort_bytes_are_bookended(self):
+        import tempfile
+        from pathlib import Path
+        from granada_engine import process_cohort as c, cohort_bundle as b
+        from test_granada_process_cohort import Reader
+        path,selector=self.process_fixture()
+        with tempfile.TemporaryDirectory() as tmp:
+            reference=Path(tmp).resolve()/"cohort-review-reference.json"
+            receipt=b.export(path,reference)
+            def changed(sel,**kwargs):
+                witness=path.with_name(c.WITNESS)
+                witness.write_bytes(witness.read_bytes()+b" ")
+                return self.observe(sel,**kwargs)
+            with self.assertRaises(ValueError):
+                self.run_review(process_selector=selector,process_journal=path,process_reader=Reader({},{}),
+                    process_reference=reference,process_reference_sha256=receipt["bundle_sha256"],observer=changed)
+
+    def test_reference_without_cohort_or_sha_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.run_review(process_reference="missing",process_reference_sha256="a"*64)
+        path,selector=self.process_fixture()
+        with self.assertRaises(ValueError):
+            self.run_review(process_selector=selector,process_journal=path,process_reference="missing")

@@ -17,7 +17,7 @@ from . import (candidate_review as git, workspace_preparation as workspace,
                orca_task_binding as binding, orca_request_receipt as native,
                orca_request_watch as watch, orca_campaign_watch as campaign,
                master_bridge as bridge, lab_preflight, process_cohort as cohort,
-               cluster_review)
+               cluster_review, cohort_recovery, cohort_bundle)
 from .store import EngineLock
 from . import strict_json
 from .supervisor import LAB, SupervisorError
@@ -107,11 +107,15 @@ def _candidate(root, common, dest, contract, claim, sha):
 
 def review(authority, contract, claim, selector, journal, source, destination,
            candidate_sha, *, published=False, hostname=None, observer=None,
-           process_selector=None, process_journal=None, process_reader=None):
+           process_selector=None, process_journal=None, process_reader=None,
+           process_reference=None, process_reference_sha256=None):
     binding._validate(contract,claim)
     selector=native.validate_selector(selector)
     if (process_selector is None)!=(process_journal is None):
         raise SupervisorError("both process cohort inputs required")
+    if ((process_reference is None)!=(process_reference_sha256 is None)
+            or process_reference is not None and process_journal is None):
+        raise SupervisorError("paired process reference requires cohort inputs")
     host=(hostname or socket.gethostname()).casefold()
     if host!=LAB:
         raise SupervisorError("post-exit review must run on lab")
@@ -139,10 +143,25 @@ def review(authority, contract, claim, selector, journal, source, destination,
         return binding._authority_check(authority,contract,claim),None
 
     process_report=None
+    reference_path=None
+    if process_reference is not None:
+        reference_path=cohort_bundle._path(process_reference)
+        cohort_bundle._separate(cohort._private_path(process_journal,journal=True),reference_path)
+        if any(reference_path.resolve().is_relative_to(p) for p in forbidden):
+            raise SupervisorError("process reference must remain outside worktrees")
     process_guard=cohort.review_guard(process_journal) if process_journal is not None else nullcontext()
     with EngineLock(path.with_name(path.name+".owner")), EngineLock(common/"granada-prepare.owner"), process_guard:
         initial=_journal(path,contract,claim,selector)
         process_doc=cohort.read(process_journal,process_selector) if process_journal is not None else None
+        process_snapshot=cohort_recovery.snapshot(process_journal,process_selector) if process_doc is not None else None
+        reference=None
+        if process_snapshot is not None and (process_snapshot[1][0].get(cohort.NAME)!=process_doc
+                or process_snapshot[1][0].get(cohort.WITNESS)!=process_doc):
+            raise SupervisorError("process cohort changed before candidate review")
+        if reference_path is not None:
+            reference=cohort_bundle._read(reference_path,process_reference_sha256,process_selector)
+            if cohort_bundle.compare_records(process_snapshot[1],reference[1][1])!="reference_history_retained":
+                raise SupervisorError("independent process reference not retained")
         before=authority_proof()
         first=_candidate(root,common,dest,contract,claim,candidate_sha)
         # Native timestamps are emitted at whole-second resolution. The
@@ -165,8 +184,12 @@ def review(authority, contract, claim, selector, journal, source, destination,
         if process_doc is not None:
             if (cohort.inspect_current(process_selector,process_doc,selector["runtime_id"],dispatch,
                                        reader=process_reader)!=process_report
-                    or cohort.read(process_journal,process_selector)!=process_doc):
+                    or cohort.read(process_journal,process_selector)!=process_doc
+                    or cohort_recovery.snapshot(process_journal,process_selector)!=process_snapshot):
                 raise SupervisorError("process cohort changed during candidate review")
+        if reference_path is not None and cohort_bundle._read(reference_path,process_reference_sha256,
+                                                               process_selector)!=reference:
+            raise SupervisorError("independent process reference changed during review")
         if before!=after or first!=second or _journal(path,contract,claim,selector)!=initial:
             raise SupervisorError("candidate or authority changed during review")
     return {"schema":1,"mode":"development_native_candidate_review",
@@ -177,6 +200,7 @@ def review(authority, contract, claim, selector, journal, source, destination,
             "syntax_verified":True,"native_exit_projection_correlated":True,
             "published_handoff_observed":published,"handoff_digest":before[1],
             "process_cohort_reviewed":process_report is not None,
+            "independent_process_reference_checked":reference_path is not None,
             "process_cohort":process_report,"complete_process_tree_verified":False,
             "functional_qa_verified":False,"authenticity_verified":False,
             "exit_confirmed":False,"dispatch_allowed":False,"retry_allowed":False,

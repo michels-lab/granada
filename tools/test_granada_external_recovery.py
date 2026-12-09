@@ -426,5 +426,52 @@ class ExternalRecoveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             c.initialize(SELECTOR,path,hostname=LAB,reader=Reader({},{}),now=STAMP)
 
+    def test_actual_child_interrupted_after_witness_then_checkpoint_and_repair(self):
+        import subprocess,sys
+        from granada_engine import process_cohort as c, cohort_recovery as cr, cohort_bundle as cb
+        from granada_engine.supervisor import LAB
+        from test_granada_process_cohort import Reader, SELECTOR, STAMP
+        (self.source/j.WATCH).unlink()
+        path=self.source/c.NAME
+        c.initialize(SELECTOR,path,hostname=LAB,reader=Reader({101:1},{101:1000}),now=STAMP)
+        self.register()
+        self.checkpoint()
+        old=path.read_bytes()
+        script="""import os,sys
+from pathlib import Path
+from granada_engine import process_cohort as c
+from granada_engine.supervisor import LAB
+from test_granada_process_cohort import SELECTOR,STAMP,Reader
+path=Path(sys.argv[1])
+original=c.save_json
+def crash(target,doc):
+    original(target,doc)
+    if target.name==c.WITNESS:
+        os._exit(37)
+c.save_json=crash
+c.sample(SELECTOR,path,hostname=LAB,reader=Reader({101:1,102:101},{101:1000,102:1001}),now=STAMP)
+"""
+        child=subprocess.run([sys.executable,"-B","-c",script,str(path)],
+            cwd=Path(__file__).resolve().parent,capture_output=True,timeout=30)
+        self.assertEqual(child.returncode,37,child.stderr)
+        self.assertEqual(path.read_bytes(),old)
+        self.assertEqual(c.status(path)["status"],"witness_ahead_review")
+        interrupted=self.checkpoint()
+        records=r._decode(self.vault/interrupted,self.cfg["recovery_profile_id"])
+        prefix="external/"+self.ident+"/"
+        self.assertEqual(records[prefix+c.NAME],old)
+        self.assertEqual(records[prefix+c.WITNESS],path.with_name(c.WITNESS).read_bytes())
+        independent=self.base/"independent"
+        independent.mkdir(mode=0o700)
+        bundle=independent/"cohort-review-crash.json"
+        ref=cb.export(path,bundle)
+        plan=cr.review(path,SELECTOR)
+        result=cr.recover(path,SELECTOR,plan["review_digest"],reference_bundle=bundle,
+                         reference_sha256=ref["bundle_sha256"])
+        self.assertEqual(result["recovered_samples"],2)
+        self.assertFalse(result["exit_confirmed"])
+        self.assertNotEqual(interrupted,self.checkpoint())
+        self.assertEqual(profile.status(self.root,self.cfg)["status"],"runtime_review_required")
+
 if __name__=="__main__":
     unittest.main()
