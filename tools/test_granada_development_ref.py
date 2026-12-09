@@ -99,12 +99,50 @@ class DevelopmentRefTests(unittest.TestCase):
         self.assertIn("repository_origin_mismatch",report["findings"])
         self.assertFalse(report["observations_match"])
 
+    def test_exact_committed_scope_and_digest_ignores_dirty_files(self):
+        (self.repo/"untracked.txt").write_text("private work",encoding="utf-8")
+        report=review.compare(self.repo,REPO,BRANCH,self.base,self.candidate,
+                              expected_paths=["file.txt"])
+        self.assertTrue(report["scope_matches"],report)
+        self.assertEqual(report["changed_path_count"],1)
+        self.assertRegex(report["committed_scope_sha256"],r"^[0-9a-f]{64}$")
+        self.assertFalse(report["push_allowed"])
+        self.assertFalse(report["worktree_checked"])
+        self.assertNotIn("untracked.txt",json.dumps(report))
+        again=review.compare(self.repo,REPO,BRANCH,self.base,self.candidate,
+                             expected_paths=["file.txt"])
+        self.assertEqual(report["committed_scope_sha256"],again["committed_scope_sha256"])
+
+    def test_scope_rejects_missing_extra_and_ambiguous_paths(self):
+        for paths in (["other.txt"],["file.txt","extra.txt"]):
+            report=review.compare(self.repo,REPO,BRANCH,self.base,self.candidate,
+                                  expected_paths=paths)
+            self.assertIn("committed_scope_mismatch",report["findings"])
+            self.assertFalse(report["observations_match"])
+        for paths in (["file.txt","FILE.txt"],["../file.txt"],[".git/config"],["NUL.txt"],[]):
+            with self.assertRaises(review.RefError):
+                review.compare(self.repo,REPO,BRANCH,self.base,self.candidate,
+                               expected_paths=paths)
+
+    def test_commit_with_gitlink_rejected_even_when_path_expected(self):
+        self.git(self.repo,"reset","--hard",self.base)
+        self.git(self.repo,"update-index","--add","--cacheinfo","160000,"+self.base+",external")
+        self.git(self.repo,"commit","-m","gitlink fixture")
+        candidate=self.git(self.repo,"rev-parse","HEAD")
+        report=review.compare(self.repo,REPO,BRANCH,self.base,candidate,
+                              expected_paths=["external"])
+        self.assertIn("committed_scope_unsupported_change",report["findings"])
+        self.assertFalse(report["push_allowed"])
+
     def test_public_cli_reports_no_permission(self):
         argv=["--checkout",str(self.repo),"--repository",REPO,"--branch",BRANCH,
               "--expected-head",self.base,"--candidate-sha",self.candidate]
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(cli.main(argv),0)
         self.assertFalse(json.loads(out.getvalue())["push_allowed"])
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.main(argv+["--expect-path","file.txt"]),0)
+        self.assertTrue(json.loads(out.getvalue())["scope_matches"])
         argv[argv.index("--branch")+1]="HEAD~1"
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(cli.main(argv),2)

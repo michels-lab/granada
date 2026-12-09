@@ -13,10 +13,11 @@ def main(argv=None):
     parser.add_argument("--branch",required=True)
     parser.add_argument("--expected-head",required=True)
     parser.add_argument("--candidate-sha",required=True)
+    parser.add_argument("--expect-path",action="append",help="Exact committed path; repeat for every changed file")
     args=parser.parse_args(argv)
     try:
         result=development_ref.compare(args.checkout,args.repository,args.branch,
-                                       args.expected_head,args.candidate_sha)
+                                       args.expected_head,args.candidate_sha,expected_paths=args.expect_path)
     except development_ref.RefError:
         result={"status":"review_required","findings":["invalid_development_ref_identity"],
                 "observations_match":False,"push_allowed":False,"write_authorization":False,

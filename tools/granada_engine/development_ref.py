@@ -9,6 +9,7 @@ must still use a non-force expected-head transaction.
 from __future__ import annotations
 
 import re
+import hashlib
 from pathlib import Path
 from . import candidate_review as git, product_policy
 
@@ -64,18 +65,74 @@ def _local(root, ref):
     return observed
 
 
+def _scope_paths(paths):
+    if paths is None:
+        return None
+    if not isinstance(paths, (list, tuple)) or not 1 <= len(paths) <= 256:
+        raise RefError("invalid expected committed scope")
+    folded = set()
+    for path in paths:
+        if (not isinstance(path, str) or not 1 <= len(path) <= 512
+                or any(ord(c) < 32 or ord(c) == 127 or c in '\\:*?"<>|' for c in path)
+                or any(not part or part in (".", "..") or part.endswith((".", " "))
+                       or part.casefold() == ".git"
+                       or re.fullmatch(r"(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])", part.split(".")[0])
+                       for part in path.split("/"))
+                or path.casefold() in folded):
+            raise RefError("invalid expected committed scope")
+        folded.add(path.casefold())
+    return frozenset(paths)
+
+
+def _committed_scope(root, base, candidate, expected):
+    raw = git._git(root, "diff-tree", "--no-commit-id", "--no-renames",
+                   "--no-ext-diff", "--no-textconv", "--ignore-submodules=none",
+                   "--raw", "-z", "--no-abbrev", "-r", base, candidate, "--")
+    fields = raw.split(b"\0")
+    if fields[-1] != b"" or (len(fields) - 1) % 2 or len(fields) > 513:
+        raise RefError("committed_scope_unverified")
+    paths = []
+    regular = {"100644", "100755"}
+    for head, name in zip(fields[0:-1:2], fields[1:-1:2]):
+        try:
+            header = head.decode("ascii")
+            path = name.decode("utf-8")
+        except UnicodeError as exc:
+            raise RefError("committed_scope_unverified") from exc
+        match = re.fullmatch(r":([0-7]{6}) ([0-7]{6}) ([0-9a-f]{40}) ([0-9a-f]{40}) ([ADM])", header)
+        if not match:
+            raise RefError("committed_scope_unsupported_change")
+        old_mode, new_mode, old_sha, new_sha, status = match.groups()
+        zero = "0" * 40
+        if not ((status == "A" and old_mode == "000000" and old_sha == zero
+                 and new_mode in regular and new_sha != zero)
+                or (status == "D" and new_mode == "000000" and new_sha == zero
+                    and old_mode in regular and old_sha != zero)
+                or (status == "M" and old_mode in regular and new_mode in regular
+                    and old_sha != zero and new_sha != zero)):
+            raise RefError("committed_scope_unsupported_change")
+        paths.append(path)
+    if not paths or _scope_paths(paths) != expected:
+        raise RefError("committed_scope_mismatch")
+    return len(paths), hashlib.sha256(raw).hexdigest()
+
+
 def _report(expected_head, candidate_sha):
     return {"schema":1,"mode":"development_ref_comparison","status":"review_required",
             "expected_head":expected_head,"candidate_sha":candidate_sha,
             "observations_match":False,"findings":[],
             "reservation_created":False,"actual_concurrent_writes_verified":False,
-            "worktree_checked":False,"write_authorization":False,"push_allowed":False,
+            "worktree_checked":False,"scope_requested":False,"scope_matches":False,
+            "committed_scope_sha256":None,"changed_path_count":None,
+            "write_authorization":False,"push_allowed":False,
             "dispatch_allowed":False,"claim_mutation_allowed":False,"production_hold":True}
 
 
-def compare(checkout, repository, branch, expected_head, candidate_sha):
+def compare(checkout, repository, branch, expected_head, candidate_sha, *, expected_paths=None):
     _inputs(repository, branch, expected_head, candidate_sha)
+    expected = _scope_paths(expected_paths)
     report = _report(expected_head,candidate_sha)
+    report['scope_requested'] = expected is not None
     try:
         root = Path(checkout).resolve(strict=True)
         if not root.is_dir() or Path(git._text(root,"rev-parse","--show-toplevel")).resolve() != root:
@@ -95,12 +152,17 @@ def compare(checkout, repository, branch, expected_head, candidate_sha):
             raise RefError("non_commit_identity")
         if git._text(root,"show","-s","--format=%P",candidate_sha) != expected_head:
             raise RefError("candidate_not_exact_single_parent_successor")
+        scope = _committed_scope(root, expected_head, candidate_sha, expected) if expected is not None else None
         if _origin(root,repository) != origin:
             raise RefError("repository_origin_changed")
         if _local(root,ref) != local:
             raise RefError("local_candidate_ref_changed")
         if _remote(root,ref) != opening:
             raise RefError("remote_head_changed_during_observation")
+        if scope is not None:
+            if _committed_scope(root, expected_head, candidate_sha, expected) != scope:
+                raise RefError("committed_scope_changed_during_observation")
+            report.update(scope_matches=True, changed_path_count=scope[0], committed_scope_sha256=scope[1])
         report.update(status="observed_exact_successor",observations_match=True)
     except RefError as exc:
         report["findings"].append(str(exc))
