@@ -75,8 +75,12 @@ def _read(path, selector):
 
 def validate(doc, *, selector=None):
     """Shared structural validation. Without selector, no identity proof."""
-    if (not isinstance(doc,dict) or set(doc) != {"schema","salt","selector_digest",
-            "dispatch_digest","ticks","history","quarantined","completed_seen","exit_seen"} or type(doc["schema"]) is not int
+    fields = {"schema","salt","selector_digest","dispatch_digest","ticks","history",
+              "quarantined","completed_seen","exit_seen"}
+    if (not isinstance(doc,dict) or set(doc) not in (fields, fields | {"custody_digest"})
+            or ("custody_digest" in doc and (not _hash(doc["custody_digest"])
+                                               or doc.get("dispatch_digest") is None))
+            or type(doc["schema"]) is not int
             or doc["schema"] != 1 or not _hash(doc["salt"]) or not _hash(doc["selector_digest"])
             or (doc["dispatch_digest"] is not None and not _hash(doc["dispatch_digest"]))
             or type(doc["ticks"]) is not int or not 0 <= doc["ticks"] <= 10**9
@@ -167,18 +171,34 @@ def _record(doc, report, dispatch):
     if not bound:
         live="unverifiable"
     status = "correlated" if bound else "review_required"
+    custody = report.get("custody")
+    private_identity = report.get("_custody_identity")
+    if ((custody is not None and not receipt.orca_custody.valid_report(custody))
+            or (private_identity is not None and (not bound or not _hash(private_identity)
+                                                  or custody is None or custody["status"] == "contradictory"))):
+        raise SupervisorError("invalid custody observation; journal preserved")
     if report.get("authority_hold") is True:
         if bound or dispatch is not None or state!="unverifiable" or live!="unverifiable":
             raise SupervisorError("invalid authority hold observation")
         doc["quarantined"] = True
         status = "authority_review_required"
+    elif custody is not None and custody["status"] == "contradictory":
+        if bound:
+            raise SupervisorError("contradictory custody cannot be bound")
+        doc["quarantined"] = True
+        status = "identity_conflict"
     elif bound:
         ident = digest(doc["salt"], dispatch)
-        if doc["dispatch_digest"] not in (None,ident) or (doc["completed_seen"] and state=="pending_accepted"):
+        custody_ident = digest(doc["salt"], private_identity) if private_identity is not None else None
+        if (doc["dispatch_digest"] not in (None,ident)
+                or (doc["completed_seen"] and state=="pending_accepted")
+                or (doc.get("custody_digest") is not None and doc["custody_digest"] != custody_ident)):
             doc["quarantined"] = True
             status = "identity_conflict"
         else:
             doc["dispatch_digest"] = ident
+            if custody_ident is not None:
+                doc["custody_digest"] = custody_ident
             doc["completed_seen"] = doc["completed_seen"] or state=="completed"
             if live == "exit_reported_not_authorized":
                 status = "exit_review_required"

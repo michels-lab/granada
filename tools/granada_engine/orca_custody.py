@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import re
+import hashlib
+import json
 
 MINTED = re.compile(r"^.+:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
@@ -84,3 +86,56 @@ def compare(fleet, direct, dispatch):
             "findings": findings, "provider_root_verified": False,
             "os_identity_verified": False, "exit_confirmed": False,
             "dispatch_allowed": False, "claim_mutation_allowed": False}
+
+
+def private_identity(fleet, direct, dispatch):
+    """Digest the durable exact native custody, excluding mutable lifecycle.
+
+    Only used in-process by private observers. Not an authentication token.
+    A terminal may disappear after exit; durable ownership must still match.
+    """
+    report = compare(fleet, direct, dispatch)
+    if report["findings"]:
+        return None
+    dp, dw = _row(direct.get("dispatch")), _row(direct.get("worker"))
+    tr = _row(direct.get("terminalResource"))
+    fp, sp = _row(fleet.get("projection")), _row(direct.get("projection"))
+    fr, sr = _row(fp.get("resource")), _row(sp.get("resource"))
+    fh, sh = _row(fp.get("host")), _row(sp.get("host"))
+    groups = [
+        (dispatch, fleet.get("dispatchId"), dp.get("id"), dw.get("dispatchId"),
+         fp.get("dispatchId"), sp.get("dispatchId")),
+        (dp.get("taskId"), fleet.get("taskId"), fp.get("taskId"), sp.get("taskId")),
+        (dp.get("runId"), fleet.get("runId"), fp.get("runId"), sp.get("runId")),
+        (tr.get("id"), fr.get("id"), sr.get("id")),
+        (dispatch, tr.get("ownerDispatchId"), fr.get("ownerDispatchId"), sr.get("ownerDispatchId")),
+        (dp.get("assigneeHandle"), dw.get("agentTerminalHandle"), tr.get("terminalHandle")),
+        (dw.get("worktreeId"), tr.get("worktreeId")),
+    ]
+    if any(not all(_identity(v) and v == group[0] for v in group) for group in groups):
+        return None
+    inc = dp.get("processIncarnation")
+    if (not _identity(inc) or not MINTED.fullmatch(inc)
+            or dp.get("hostScope") != {"kind":"local","hostId":"local"}
+            or fh != {"kind":"local","id":"local"} or sh != fh
+            or fr.get("state") != sr.get("state") or fr.get("state") not in ("owned","released")
+            or tr.get("ownershipState") != fr.get("state")
+            or not _identity(tr.get("releaseState"))
+            or tr["releaseState"] != fr.get("releaseState") or tr["releaseState"] != sr.get("releaseState")):
+        return None
+    raw = json.dumps([group[0] for group in groups] + [inc],
+                     ensure_ascii=False, separators=(",",":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def valid_report(value):
+    """Validate the redacted diagnostic at independent observation boundaries."""
+    return (isinstance(value, dict)
+            and set(value) == {"status","findings","provider_root_verified","os_identity_verified",
+                               "exit_confirmed","dispatch_allowed","claim_mutation_allowed"}
+            and value.get("status") in ("public_pty_matched","incomplete","contradictory")
+            and isinstance(value.get("findings"), list)
+            and all(isinstance(v,str) and v.startswith("custody_") for v in value["findings"])
+            and bool(value["findings"]) == (value["status"] == "contradictory")
+            and all(value[k] is False for k in ("provider_root_verified","os_identity_verified",
+                                                "exit_confirmed","dispatch_allowed","claim_mutation_allowed")))

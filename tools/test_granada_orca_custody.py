@@ -98,3 +98,24 @@ class CustodyTests(unittest.TestCase):
         out = orca_custody.compare(fleet,direct,DISPATCH)
         self.assertIn("custody_task_alias_mismatch",out["findings"])
         self.assertIn("custody_terminal_not_exact",out["findings"])
+
+
+    def test_private_durable_identity_survives_terminal_disappearance(self):
+        data, fleet, direct = complete()
+        ident = orca_custody.private_identity(fleet,direct,DISPATCH)
+        self.assertEqual(len(ident),64)
+        report, dispatch = orca_request_receipt.observe(SEL, runner=run_payloads(data), hostname=LAB, _private=True)
+        self.assertEqual(report["_custody_identity"],ident)
+        self.assertNotIn("_custody_identity",orca_request_receipt.observe(SEL,runner=run_payloads(data),hostname=LAB))
+        direct.pop("terminal")
+        direct.pop("observation")
+        self.assertEqual(orca_custody.private_identity(fleet,direct,DISPATCH),ident)
+        direct["dispatch"]["processIncarnation"]="pty:private:ffffffff-ffff-ffff-ffff-ffffffffffff"
+        self.assertNotEqual(orca_custody.private_identity(fleet,direct,DISPATCH),ident)
+
+    def test_forged_diagnostic_permission_rejected(self):
+        _, fleet, direct = complete()
+        report = orca_custody.compare(fleet,direct,DISPATCH)
+        self.assertTrue(orca_custody.valid_report(report))
+        report["exit_confirmed"] = True
+        self.assertFalse(orca_custody.valid_report(report))

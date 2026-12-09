@@ -204,7 +204,11 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
               "dispatch_allowed": False, "claim_mutation_allowed": False, "production_hold": True}
     # Private in-process correlation for the watcher's monotonic identity check.
     # Never include raw selectors or dispatch IDs in exported reports.
-    return (report, dispatch if binding else None) if _private else report
+    if _private:
+        if binding and fleet_row is not None and direct_row is not None:
+            report["_custody_identity"] = orca_custody.private_identity(fleet_row, direct_row, dispatch)
+        return report, dispatch if binding else None
+    return report
 
 
 def fresh_bound_projection(report, opening, closing):
@@ -230,6 +234,9 @@ def fresh_bound_projection(report, opening, closing):
             or any(report.get(key) is not False for key in
                    ("authenticity_verified", "contract_binding_verified", "claim_mutation_allowed",
                     "exit_confirmed", "retry_allowed", "dispatch_allowed"))):
+        return False
+    if "custody" in report and (not orca_custody.valid_report(report["custody"])
+                                or report["custody"]["status"] == "contradictory"):
         return False
     stamp = report.get("observed_at")
     if not isinstance(stamp, str):

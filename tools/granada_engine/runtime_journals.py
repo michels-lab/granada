@@ -371,6 +371,8 @@ def _watch_progress(old, new):
     _identity(old, new, ("salt", "selector_digest"))
     if old["dispatch_digest"] is not None and old["dispatch_digest"] != new["dispatch_digest"]:
         _fail("watch dispatch identity changed")
+    if old.get("custody_digest") is not None and old["custody_digest"] != new.get("custody_digest"):
+        _fail("watch custody identity changed")
     if new["ticks"] < old["ticks"]:
         _fail("watch counter regressed")
     for flag in ("completed_seen", "exit_seen", "quarantined"):

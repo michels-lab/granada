@@ -176,3 +176,43 @@ class WatchTests(unittest.TestCase):
         result=self.run_watch(observer,ticks=1)
         observer.assert_not_called()
         self.assertTrue(result["identity_quarantined"])
+
+
+    def test_native_custody_change_quarantines_across_restart(self):
+        from test_granada_orca_custody import complete
+        data, _, _ = complete()
+        first = native.observe(fx.SEL,runner=fx.run_payloads(data),hostname=LAB,_private=True)
+        self.run_watch(Mock(return_value=first),ticks=1)
+        prior=json.loads(self.path.read_text())["custody_digest"]
+        data,_,direct=complete()
+        generation="ffffffff-ffff-ffff-ffff-ffffffffffff"
+        direct["terminal"]["incarnationId"]=generation
+        direct["dispatch"]["processIncarnation"]="pty:private:"+generation
+        second=native.observe(fx.SEL,runner=fx.run_payloads(data),hostname=LAB,_private=True)
+        self.assertTrue(second[0]["request_binding_observed"])
+        out=self.run_watch(Mock(return_value=second),ticks=1)
+        self.assertTrue(out["identity_quarantined"])
+        self.assertEqual(json.loads(self.path.read_text())["custody_digest"],prior)
+        observer=Mock()
+        self.run_watch(observer,ticks=1)
+        observer.assert_not_called()
+
+    def test_custody_missing_after_anchor_holds_and_preserves_digest(self):
+        from test_granada_orca_custody import complete
+        data,_,_=complete()
+        first=native.observe(fx.SEL,runner=fx.run_payloads(data),hostname=LAB,_private=True)
+        self.run_watch(Mock(return_value=first),ticks=1)
+        prior=json.loads(self.path.read_text())["custody_digest"]
+        out=self.run_watch(Mock(return_value=obs()),ticks=1)
+        self.assertTrue(out["identity_quarantined"])
+        self.assertEqual(json.loads(self.path.read_text())["custody_digest"],prior)
+
+    def test_explicit_custody_conflict_quarantines_without_known_dispatch(self):
+        from test_granada_orca_custody import complete
+        data,_,direct=complete()
+        direct["terminalResource"]["ownerDispatchId"]="other"
+        observation=native.observe(fx.SEL,runner=fx.run_payloads(data),hostname=LAB,_private=True)
+        out=self.run_watch(Mock(return_value=observation),ticks=3)
+        self.assertTrue(out["identity_quarantined"])
+        self.assertEqual(out["ticks_this_run"],1)
+        self.assertIsNone(json.loads(self.path.read_text())["dispatch_digest"])
