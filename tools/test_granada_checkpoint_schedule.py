@@ -293,6 +293,139 @@ class CheckpointScheduleTests(unittest.TestCase):
             s.create(self.root,self.cfg,15,now=DUE)
         self.assertEqual(self.record.read_bytes(),before)
 
+    def test_metadata_primary_loss_recovers_exact_witness_without_checkpoint(self):
+        ident=self.create()
+        s.tick(self.root,self.cfg,ident,now=DUE)
+        before=self.record.read_bytes()
+        witness=s._witness_path(self.cfg)
+        self.assertEqual(witness.read_bytes(),before)
+        self.record.unlink()
+        self.assertEqual(s.status(self.root,self.cfg,now=DUE)["status"],"schedule_invalid")
+        with patch.object(r,"_checkpoint_locked") as run:
+            with self.assertRaises(ValueError):
+                s.tick(self.root,self.cfg,ident,now=DUE+900)
+            evidence=s.metadata_review(self.root,self.cfg,ident)
+            self.assertFalse(self.record.exists())
+            self.assertEqual(evidence["record_sha256"],r._hash(before))
+            result=s.metadata_recover(self.root,self.cfg,ident,evidence["generation"],
+                                      evidence["archive_sha256"],evidence["record_sha256"])
+            run.assert_not_called()
+        self.assertEqual(result["status"],"schedule_metadata_recovered")
+        self.assertFalse(result["scheduled_run_proven"])
+        self.assertFalse(result["activation_allowed"])
+        self.assertEqual(self.record.read_bytes(),before)
+        self.assertEqual(s.status(self.root,self.cfg,now=DUE)["status"],"schedule_ready")
+
+    def test_metadata_recovery_preserves_pending_and_never_replays(self):
+        ident=self.create()
+        with patch.object(r,"_checkpoint_locked",side_effect=OSError("fixture")):
+            s.tick(self.root,self.cfg,ident,now=DUE)
+        before=self.record.read_bytes()
+        self.record.unlink()
+        evidence=s.metadata_review(self.root,self.cfg,ident)
+        self.assertTrue(evidence["pending_intent_preserved"])
+        with patch.object(r,"_checkpoint_locked") as run:
+            result=s.metadata_recover(self.root,self.cfg,ident,evidence["generation"],
+                                      evidence["archive_sha256"],evidence["record_sha256"])
+            self.assertTrue(result["pending_intent_preserved"])
+            self.assertEqual(s.tick(self.root,self.cfg,ident,now=DUE+900)["status"],"schedule_pending_review")
+            run.assert_not_called()
+        self.assertEqual(self.record.read_bytes(),before)
+
+    def test_metadata_witness_loss_or_divergence_never_adopts_primary(self):
+        ident=self.create()
+        witness=s._witness_path(self.cfg)
+        old=witness.read_bytes()
+        s.tick(self.root,self.cfg,ident,now=DUE)
+        primary=self.record.read_bytes()
+        for remove in (False,True):
+            if remove:
+                witness.unlink()
+            else:
+                witness.write_bytes(old)
+            self.assertEqual(s.status(self.root,self.cfg,now=DUE)["status"],"schedule_invalid")
+            with patch.object(r,"_checkpoint_locked") as run:
+                with self.assertRaises(ValueError):
+                    s.tick(self.root,self.cfg,ident,now=DUE+900)
+                with self.assertRaises(ValueError):
+                    s.metadata_review(self.root,self.cfg,ident)
+                with self.assertRaises(ValueError):
+                    r.checkpoint(self.root,self.cfg)
+                run.assert_not_called()
+            self.assertEqual(self.record.read_bytes(),primary)
+
+    def test_metadata_interrupted_second_write_holds_without_dispatch(self):
+        ident=self.create()
+        before=self.record.read_bytes()
+        original=s.save_json
+        def fail_primary(path,doc):
+            if path==self.record:
+                raise OSError("second write interrupted")
+            return original(path,doc)
+        with patch.object(s,"save_json",side_effect=fail_primary), patch.object(r,"_checkpoint_locked") as run:
+            with self.assertRaises(OSError):
+                s.tick(self.root,self.cfg,ident,now=DUE)
+            run.assert_not_called()
+        self.assertEqual(self.record.read_bytes(),before)
+        self.assertIsNotNone(json.loads(s._witness_path(self.cfg).read_text())["pending"])
+        self.assertEqual(s.status(self.root,self.cfg,now=DUE)["status"],"schedule_invalid")
+        with self.assertRaises(ValueError):
+            s.metadata_review(self.root,self.cfg,ident)
+
+    def test_metadata_wrong_selector_and_reappearing_primary_preserved(self):
+        ident=self.create()
+        before=self.record.read_bytes()
+        self.record.unlink()
+        evidence=s.metadata_review(self.root,self.cfg,ident)
+        for g,a,d in ((evidence["generation"],"0"*64,evidence["record_sha256"]),
+                      (evidence["generation"],evidence["archive_sha256"],"0"*64)):
+            with self.assertRaises(ValueError):
+                s.metadata_recover(self.root,self.cfg,ident,g,a,d)
+            self.assertFalse(self.record.exists())
+        self.record.write_bytes(b"corrupt, preserve me")
+        with self.assertRaises(ValueError):
+            s.metadata_recover(self.root,self.cfg,ident,evidence["generation"],
+                               evidence["archive_sha256"],evidence["record_sha256"])
+        self.assertEqual(self.record.read_bytes(),b"corrupt, preserve me")
+        self.assertEqual(s._witness_path(self.cfg).read_bytes(),before)
+
+    def test_metadata_orphan_and_legacy_record_hold_no_reset(self):
+        ident=self.create()
+        witness=s._witness_path(self.cfg)
+        before=self.record.read_bytes()
+        witness.unlink()
+        self.assertEqual(s.status(self.root,self.cfg,now=NOW)["status"],"schedule_invalid")
+        with self.assertRaises(ValueError):
+            s.create(self.root,self.cfg,15,now=DUE)
+        witness.write_bytes(before)
+        self.record.unlink()
+        s._binding_path(self.cfg).unlink()
+        self.assertEqual(s.status(self.root,self.cfg,now=NOW)["status"],"schedule_invalid")
+        with self.assertRaises(ValueError):
+            s.metadata_review(self.root,self.cfg,ident)
+
+    def test_metadata_real_cli_review_and_recover_missing_primary(self):
+        import subprocess
+        import sys
+        ident=self.create()
+        before=self.record.read_bytes()
+        self.record.unlink()
+        entry=Path(__file__).resolve().parent/"granada.py"
+        argv=[sys.executable,"-I","-B",str(entry),"--root",str(self.root),
+              "--config",str(self.cfgpath),"state-recovery"]
+        def invoke(action,*extra):
+            child=subprocess.run(argv+[action,"--schedule-id",ident,*extra],
+                                 timeout=45,capture_output=True,text=True,encoding="utf-8")
+            self.assertEqual(child.returncode,0,child.stderr)
+            return json.loads(child.stdout)
+        evidence=invoke("schedule-metadata-review")
+        self.assertFalse(self.record.exists())
+        recovered=invoke("schedule-metadata-recover","--generation",evidence["generation"],
+                         "--archive-sha256",evidence["archive_sha256"],
+                         "--record-sha256",evidence["record_sha256"])
+        self.assertEqual(recovered["status"],"schedule_metadata_recovered")
+        self.assertEqual(self.record.read_bytes(),before)
+
 
 if __name__=="__main__":
     unittest.main()

@@ -760,6 +760,11 @@ def cmd_state_recovery(args) -> int:
             result = checkpoint_schedule.review(root, config, args.schedule_id)
         elif args.recovery_action == "schedule-reconcile":
             result = checkpoint_schedule.reconcile(root, config, args.schedule_id, args.generation, args.archive_sha256)
+        elif args.recovery_action == "schedule-metadata-review":
+            result = checkpoint_schedule.metadata_review(root, config, args.schedule_id)
+        elif args.recovery_action == "schedule-metadata-recover":
+            result = checkpoint_schedule.metadata_recover(root, config, args.schedule_id, args.generation,
+                                                          args.archive_sha256, args.record_sha256)
         elif args.recovery_action == "review-verify":
             result = state_recovery.verify_review(root, config, Path(args.destination),
                                                   generation=args.generation,
@@ -1134,6 +1139,7 @@ def build_parser() -> argparse.ArgumentParser:
                  "runtime-source-plan", "checkpoint-series", "runtime-authority-review", "review-verify",
                  "schedule-create", "schedule-status", "schedule-tick", "schedule-review", "schedule-reconcile",
                  "schedule-windows-plan", "schedule-windows-verify",
+                 "schedule-metadata-review", "schedule-metadata-recover",
                  "migration-preview", "migration-stage"):
         command = recovery_sub.add_parser(name, parents=[common])
         command.set_defaults(func=cmd_state_recovery)
@@ -1141,15 +1147,18 @@ def build_parser() -> argparse.ArgumentParser:
             command.add_argument("--generation", required=True)
         if name == "schedule-create":
             command.add_argument("--interval-minutes", type=int, default=30)
-        if name in ("schedule-tick", "schedule-review", "schedule-reconcile", "schedule-windows-plan", "schedule-windows-verify"):
+        if name in ("schedule-tick", "schedule-review", "schedule-reconcile", "schedule-windows-plan", "schedule-windows-verify",
+                    "schedule-metadata-review", "schedule-metadata-recover"):
             command.add_argument("--schedule-id", required=True)
         if name in ("schedule-windows-plan", "schedule-windows-verify"):
             command.add_argument("--pythonw", required=True)
             command.add_argument("--user-sid", required=True)
             command.add_argument("--destination", required=True)
-        if name == "schedule-reconcile":
+        if name in ("schedule-reconcile", "schedule-metadata-recover"):
             command.add_argument("--generation", required=True)
             command.add_argument("--archive-sha256", required=True)
+        if name == "schedule-metadata-recover":
+            command.add_argument("--record-sha256", required=True)
         if name == "review-verify":
             selection = command.add_mutually_exclusive_group(required=True)
             selection.add_argument("--generation")

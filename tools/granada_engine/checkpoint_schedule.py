@@ -6,6 +6,8 @@ Git publication, scheduler registration or background process is started.
 """
 import copy
 import json
+import os
+import tempfile
 import re
 import time
 import uuid
@@ -15,6 +17,7 @@ from . import config as cfg, recovery_profile as profile, state_recovery as r
 from .store import save_json, try_file_lock
 
 RECORD = ".checkpoint-schedule.json"
+WITNESS = ".checkpoint-schedule-witness.json"
 LOCK = ".checkpoint-schedule.lock"
 HEX = re.compile(r"[0-9a-f]{64}")
 ID = re.compile(r"[0-9a-f]{32}")
@@ -122,20 +125,49 @@ def _exists(path):
     return path.exists() or path.is_symlink()
 
 
-def _read(directory, config):
-    doc = validate(r._json(r._raw(directory / RECORD, 8192)))
+def _witness_path(config):
+    # State-side copy is deliberately outside the vault generation payload:
+    # a final receipt references an already published archive.
+    return _binding_path(config).with_name(WITNESS)
+
+
+def _read_record(path, config):
+    raw = r._raw(path, 8192)
+    doc = validate(r._json(raw))
     if doc["profile"] != r._profile(config) or doc["config_sha256"] != _digest(config):
         _fail("checkpoint schedule profile or configuration changed")
     if validate_binding(r._json(r._raw(_binding_path(config), 2048))) != _binding(doc):
         _fail("checkpoint schedule binding missing or changed")
+    return raw, doc
+
+
+def _read(directory, config):
+    witness = _witness_path(config)
+    raw, doc = _read_record(witness, config)
+    primary, _ = _read_record(directory / RECORD, config)
+    if primary != raw or r._raw(witness, 8192) != raw:
+        _fail("checkpoint metadata copies diverged; independent review required")
     return doc
+
+
+def _write(directory, config, doc):
+    """Publish witness FIRST; no checkpoint may start until both copies agree.
+
+    A failed second write leaves a detectable divergence. Never infer that a
+    surviving primary is newer than a missing witness.
+    """
+    validate(doc)
+    save_json(_witness_path(config), doc)
+    save_json(directory / RECORD, doc)
+    if _read(directory, config) != doc:
+        _fail("checkpoint metadata publication could not be verified")
 
 
 def retention_baseline(root, config, directory, previous):
     """Called with vault guard already held; preserve unresolved baseline bytes."""
     if not config.get("managed_recovery"):
         return None
-    if not _exists(directory / RECORD) and not _exists(_binding_path(config)):
+    if not any(_exists(path) for path in (directory / RECORD, _binding_path(config), _witness_path(config))):
         if r.SCHEDULE_BINDING in previous:
             _fail("previously recorded schedule missing")
         return None
@@ -193,7 +225,7 @@ def status(root, config, *, now=None):
     try:
         directory = r.vault(root, config)
         path = directory / RECORD
-        if not _exists(path) and not _exists(_binding_path(config)):
+        if not any(_exists(item) for item in (path, _binding_path(config), _witness_path(config))):
             previous = r._latest(directory, r._profile(config))
             return _report("schedule_invalid" if r.SCHEDULE_BINDING in previous else "schedule_not_configured")
         _bound(root, config)
@@ -219,7 +251,8 @@ def create(root, config, interval_minutes, *, now=None):
         _fail("checkpoint interval must be 15..1440 minutes")
     with try_file_lock(directory / LOCK), profile.operation(root, config), r.checkpoint_guards(root, config) as (locked, state):
         path = directory / RECORD
-        if _exists(path) or _exists(_binding_path(config)) or r.SCHEDULE_BINDING in r._latest(directory, r._profile(config)):
+        if (any(_exists(item) for item in (path, _binding_path(config), _witness_path(config)))
+                or r.SCHEDULE_BINDING in r._latest(directory, r._profile(config))):
             _fail("schedule already exists or was lost; never reset pending evidence")
         if _bound(root, config) != directory:
             _fail("profile changed before schedule publication")
@@ -230,9 +263,7 @@ def create(root, config, interval_minutes, *, now=None):
                         "last_observed": now, "next_due": now + interval_minutes * 60,
                         "pending": None, "receipt": None})
         save_json(_binding_path(config), _binding(doc))
-        save_json(path, doc)
-        if _read(directory, config) != doc:
-            _fail("schedule publication could not be verified")
+        _write(directory, config, doc)
         # The binding itself is a durable member of the first new generation.
         # A partial creation is held by either surviving file; no silent reset.
         r._checkpoint_locked(root, config, locked, state)
@@ -253,9 +284,7 @@ def _finish(directory, config, doc, evidence, kind, now):
     updated.update(pending=None, receipt={"kind": kind, "at": now, **evidence},
                    last_observed=now, next_due=_next_due(doc["created_at"], now, doc["interval_minutes"]))
     validate(updated)
-    save_json(directory / RECORD, updated)
-    if _read(directory, config) != updated:
-        _fail("checkpoint receipt could not be verified")
+    _write(directory, config, updated)
     return updated
 
 
@@ -275,9 +304,7 @@ def tick(root, config, schedule_id, *, now=None):
         baseline = _archive(locked, config, schedule_doc=doc)
         doc["pending"] = {"started_at": started, **baseline}
         validate(doc)
-        save_json(directory / RECORD, doc)
-        if _read(directory, config) != doc:
-            _fail("schedule intent could not be verified")
+        _write(directory, config, doc)
         try:
             report = r._checkpoint_locked(root, config, locked, state)
             evidence = _archive(locked, config, schedule_doc=doc)
@@ -285,7 +312,12 @@ def tick(root, config, schedule_id, *, now=None):
                 _fail("checkpoint/configuration changed before receipt")
             finished = _finish(directory, config, doc, evidence, "checkpoint_returned", _clock(now))
         except (OSError, ValueError, RuntimeError, TypeError, RecursionError):
-            return _report("schedule_pending_review", doc)
+            try:
+                if _read(directory, config) == doc:
+                    return _report("schedule_pending_review", doc)
+            except (OSError, ValueError, RuntimeError, TypeError, RecursionError):
+                pass
+            return _report("schedule_invalid")
         return _report("schedule_checkpoint_verified", finished)
 
 
@@ -340,3 +372,71 @@ def reconcile(root, config, schedule_id, generation, archive_sha256, *, now=None
             _fail("reviewed generation changed")
         finished = _finish(directory, config, doc, evidence, "reconciled_existing", _clock(now))
         return {**_report("schedule_reconciled_existing", finished), "scheduled_run_proven": False}
+
+
+def _missing_primary_evidence(root, config, directory, schedule_id):
+    """Only the first-written state-side witness can recover a missing copy."""
+    target = directory / RECORD
+    if _exists(target):
+        _fail("primary exists; preserve divergent or corrupt copies for independent review")
+    raw, doc = _read_record(_witness_path(config), config)
+    if doc["schedule_id"] != schedule_id:
+        _fail("schedule identity mismatch")
+    evidence = _archive(directory, config, schedule_doc=doc)
+    intent = doc["pending"]
+    if intent is not None:
+        baseline = directory / intent["generation"]
+        r._decode(baseline, r._profile(config))
+        if (evidence["generation"] < intent["generation"]
+                or r._hash(r._raw(baseline, r.MAX_ARCHIVE)) != intent["archive_sha256"]):
+            _fail("pending metadata baseline missing, changed or regressed")
+    if (_bound(root, config) != directory or _exists(target)
+            or _read_record(_witness_path(config), config) != (raw, doc)
+            or _archive(directory, config, schedule_doc=doc) != evidence):
+        _fail("metadata recovery evidence changed during review")
+    return raw, doc, {**evidence, "record_sha256": r._hash(raw)}
+
+
+def metadata_review(root, config, schedule_id):
+    """Read-only selector; never replay a pending schedule or choose between copies."""
+    directory = _bound(root, config)
+    with try_file_lock(directory / LOCK), profile.operation(root, config), r.checkpoint_guards(root, config) as (locked, _state):
+        _, doc, evidence = _missing_primary_evidence(root, config, locked, schedule_id)
+        return {**_report("schedule_metadata_review_ready", doc), **evidence,
+                "pending_intent_preserved": doc["pending"] is not None,
+                "scheduled_run_proven": False}
+
+
+def metadata_recover(root, config, schedule_id, generation, archive_sha256, record_sha256):
+    """Restore ONLY an absent primary from the first-written witness.
+
+    Requires explicit current review selectors. Never overwrites a primary,
+    restores a generation, acknowledges an intent or starts a scheduler.
+    """
+    if not _generation(generation) or not _hex(archive_sha256) or not _hex(record_sha256):
+        _fail("explicit generation, archive and metadata digests required")
+    directory = _bound(root, config)
+    with try_file_lock(directory / LOCK), profile.operation(root, config), r.checkpoint_guards(root, config) as (locked, _state):
+        raw, doc, evidence = _missing_primary_evidence(root, config, locked, schedule_id)
+        if evidence != {"generation": generation, "archive_sha256": archive_sha256,
+                        "record_sha256": record_sha256}:
+            _fail("reviewed schedule metadata changed")
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="wb", dir=locked, prefix=".schedule-recover-",
+                                             suffix=".tmp", delete=False) as handle:
+                temporary = Path(handle.name)
+                handle.write(raw)
+                handle.flush()
+                os.fsync(handle.fileno())
+            # No-overwrite even if a foreign writer creates the file after review.
+            os.link(temporary, locked / RECORD)
+            if _read(locked, config) != doc or _archive(locked, config, schedule_doc=doc) != {
+                    "generation": generation, "archive_sha256": archive_sha256}:
+                _fail("recovered metadata requires independent review")
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+        return {**_report("schedule_metadata_recovered", doc),
+                "pending_intent_preserved": doc["pending"] is not None,
+                "scheduled_run_proven": False}

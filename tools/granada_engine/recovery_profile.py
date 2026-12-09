@@ -114,6 +114,12 @@ def _inventory(state, records, *, managed=False):
             continue
         if path.name == BINDING and managed and path.is_file() and not path.is_symlink():
             continue
+        if managed:
+            from . import checkpoint_schedule
+            if path.name == checkpoint_schedule.WITNESS and path.is_file() and not path.is_symlink():
+                # Independently stored schedule receipt, validated by the schedule
+                # guard rather than recursively copied into a referenced archive.
+                continue
         if path.name in GUARDS and path.is_file() and not path.is_symlink():
             continue
         if path.name == "config.json" and path.is_file() and not path.is_symlink():
