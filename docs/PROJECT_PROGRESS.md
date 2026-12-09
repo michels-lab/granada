@@ -1,5 +1,15 @@
 # Granada - Project Progress
 
+## 2026-12-08 — GRANADA GRANDE: authority admission, publication recovery and durable task continuity
+
+**33% → 33% (4/12).** Previous exact [eea13ce CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48192780557), 481 tests. Previous master [#131](https://github.com/michels-lab/Michel-Software-Standards/pull/131) merged [dafbb60](https://github.com/michels-lab/Michel-Software-Standards/commit/dafbb60c64d577d78a1a28d014ac5fda3b20bed2).
+- [395702f](https://github.com/michels-lab/granada/commit/395702f1145784ec97ff201336819ee605654280): current authority reactivates LouderMe source development/QA only, registry admission bound to canonical application, duplicate case-folded identities rejected; distribution and self-development still held. [Linux 486 tests](https://github.com/michels-lab/granada/actions/runs/48196435969) PASS.
+- [043857a](https://github.com/michels-lab/granada/commit/043857aad81f86f52a7f5e93e790e3071e590bc3): fresh planning shares authority bookends, strict pending transaction markers and complete claim/handoff history preservation, real disposable Git tests for dirty checkout, malformed marker and published tamper. [Linux 490 tests](https://github.com/michels-lab/granada/actions/runs/48196690632) PASS.
+- [741c2ae](https://github.com/michels-lab/granada/commit/741c2ae034b25dcbf4ced4f5351b9f4dee8cc5d6): validate bounded ledger, task/worker/lease identity, dependency DAG, reservations and chronology, queue scope and terminal conflict. Intermediate CI superseded.
+- [3ca2753](https://github.com/michels-lab/granada/commit/3ca2753bdc26a55663ddd5d8fa683fa71505c18f): promotion limit counts actual independent work, mirror rejects native target or unrelated dependencies, dashboard strictly decodes ledger, malformed master task repository rejected. [Exact code CI](https://github.com/michels-lab/granada/actions/runs/48197141401) both Linux PASS, 498 tests observed Ubuntu 3.12; Windows pending at checkpoint. 17 new regression methods across four commits.
+
+Root causes: stale standby policy, permissive authority recovery/history, ledger identity corruption, and applying promotion limit before checking occupied scope. No real worker, provider, master claim mutation, release or deployment. Existing development PR remains draft. No new functional branch or issue. Child AGENTS.md absent (404); master agent contract and project brief applied. The master board again includes already-separated governance links in FoamLens primary evidence, so the current sync must reconcile against live main without overwriting unrelated rows. Reentry: exact CI, current master synchronization, fresh authorized lab capture and independent acceptance.
+
 ## 2026-12-08 — GRANADA GRANDE: restart continuity, historical recovery retirement and supervisor review
 
 **33% → 33% (4/12).** Previous exact [13f7afc CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48190398847), 469 tests observed Ubuntu 3.12.

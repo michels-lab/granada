@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Durable supervisor journal validation, persistent account alias quarantine and rollback fence; retired historical launch/preparation paths; shared read-only journal review CLI/dashboard and child-process restart regression. Previous exact 13f7afc CI 4/4 PASS (469 tests observed). Intermediate Linux 475 and 478 tests PASS; final functional code CI pending. Live runtime, authority, entitlement/failover and production held.",
+  "current_phase": "Four functional blocks: current master source admission (LouderMe source only); fresh authority planning and strict publication/history recovery; ledger structural, lease and repository reservation fences; independent queue promotion and scope validation. Prior exact eea13ce 4/4 PASS (481 tests); current code 3ca2753 both Linux PASS (498 tests observed), Windows pending at checkpoint. Live Orca, actual claim/entitlement and physical acceptance held.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "13f7afc6b10727ad79b0e85457df16b6d26279b2",
+  "source_sha": "eea13ce6d173d77344fd9588366bed5bbf8163be",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,7 +25,7 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48190398847",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48192780557",
     "successful_jobs": 4,
     "total_jobs": 4
   },
@@ -58,13 +58,13 @@
       "id": 5,
       "name": "Ledger/queue crash consistency and dispatch fencing in runtime",
       "verified": false,
-      "evidence": "308-test matrix passes real local worktrees, subprocess exits, restart and exact handoff continuation; actual stale worker/Orca runtime side effects not certified."
+      "evidence": "Ledger graph and reservation validation, scoped queue promotion/sync, real local subprocess restart and worktree tests; actual runtime dispatch fencing pending."
     },
     {
       "id": 6,
       "name": "Authoritative master claim integration",
       "verified": false,
-      "evidence": "Real disposable Git master claim, publication recovery and handoff reconciliation exact CI 4/4; live authoritative dispatch pending."
+      "evidence": "Fresh authority bookends, strict publication marker and history correlation, real disposable Git invalid history test; live authority integration pending."
     },
     {
       "id": 7,
@@ -105,11 +105,11 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Previous exact 13f7afc 4/4 PASS (469 tests observed Ubuntu 3.12); intermediate Linux 475 and 478 tests PASS; final code CI pending",
+    "result": "Previous exact eea13ce CI 4/4 PASS (481 tests); current code 3ca2753 Linux 3.12/3.14 PASS, 498 tests observed Ubuntu 3.12, Windows pending at checkpoint.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "Previous exact matrix 4/4 success",
+    "compile_result": "Previous exact matrix 4/4 success; current Linux 2/2",
     "kind": "offline real disposable Git repositories/worktrees and local fixture subprocesses plus deterministic tests; no actual Orca/provider/lab",
-    "total": 469
+    "total": 481
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
@@ -243,22 +243,24 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "171eb21d4aeb0b3e6c18445ef520fc80a499bb24",
-    "previous_verified_sha": "13f7afc6b10727ad79b0e85457df16b6d26279b2",
+    "code_sha": "3ca2753bdc26a55663ddd5d8fa683fa71505c18f",
+    "previous_verified_sha": "eea13ce6d173d77344fd9588366bed5bbf8163be",
     "commits": [
-      "a97aa96bdd6895fe2ac1b05840e22094d7e4adb5",
-      "587acfc3468fdf63e6baeb0cbfc1791574c159e4",
-      "171eb21d4aeb0b3e6c18445ef520fc80a499bb24"
+      "395702f1145784ec97ff201336819ee605654280",
+      "043857aad81f86f52a7f5e93e790e3071e590bc3",
+      "741c2ae034b25dcbf4ced4f5351b9f4dee8cc5d6",
+      "3ca2753bdc26a55663ddd5d8fa683fa71505c18f"
     ],
-    "ci": "https://github.com/michels-lab/granada/actions/runs/48192584489",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/48197141401",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Durable supervisor journal validation, persistent account alias quarantine and rollback fence; retired historical launch/preparation paths; shared read-only journal review CLI/dashboard and child-process restart regression. Previous exact 13f7afc CI 4/4 PASS (469 tests observed). Intermediate Linux 475 and 478 tests PASS; final functional code CI pending. Live runtime, authority, entitlement/failover and production held."
+    "qualification": "Four functional blocks: current master source admission (LouderMe source only); fresh authority planning and strict publication/history recovery; ledger structural, lease and repository reservation fences; independent queue promotion and scope validation. Prior exact eea13ce 4/4 PASS (481 tests); current code 3ca2753 both Linux PASS (498 tests observed), Windows pending at checkpoint. Live Orca, actual claim/entitlement and physical acceptance held."
   },
   "master_sync": {
-    "status": "MASTER_SYNC_BLOCKED",
-    "previous_verified_merge": "44b11e21afa46d414406cc4d5e796429d086220b",
-    "reason": "Existing PR #131 governance check rejected foreign master links in FoamLens primary evidence; reentry is safe reconciliation with latest main and separate supplemental governance evidence without changing product progress."
+    "status": "pending_current_sync",
+    "previous_verified_merge": "dafbb60c64d577d78a1a28d014ac5fda3b20bed2",
+    "previous_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/131",
+    "qualification": "Previous sync verified merged. Latest master at cc15dac again contains four duplicate supplemental FoamLens references in primary evidence; reconcile current board without changing another product's progress or evidence."
   }
 }

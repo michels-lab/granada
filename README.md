@@ -1,5 +1,7 @@
 # Granada
 
+> **Development status (2026-12-08):** current master source admission, strict authority transaction/history recovery, durable ledger validation and independent queue promotion are implemented in the development candidate. Production remains held; see [current progress](docs/PROJECT_PROGRESS.md) and [ledger](docs/LEDGER.md). No real app or self-development launch.
+
 Autonomous AI software development platform by Michel’s Lab.
 
 [Engineering authority](https://github.com/michels-lab/Michel-Software-Standards) · Private independent project.
