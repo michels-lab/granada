@@ -135,6 +135,27 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(out["direct_liveness"],"exit_reported_not_authorized")
         self.assertFalse(out["exit_confirmed"])
 
+    def test_nested_worker_run_contradiction_refuses_binding(self):
+        data=fixture()
+        data[3]["result"]["worker"]["runId"]="other"
+        self.assertFalse(self.observe(data)["request_binding_observed"])
+
+    def test_expected_spec_is_validated_before_any_command(self):
+        runner=Mock()
+        with self.assertRaises(ValueError):
+            req.observe(SEL,runner=runner,hostname=LAB,expected_spec="")
+        runner.assert_not_called()
+
+    def test_nonfinite_native_payload_refuses_binding(self):
+        data=fixture()
+        runner=run_payloads(data)
+        payloads=[SimpleNamespace(returncode=0,stdout=json.dumps(p)) for p in data]
+        payloads[3].stdout=payloads[3].stdout.replace('"ok": true','"ok": true, "bad": NaN')
+        runner=Mock(side_effect=payloads)
+        out=req.observe(SEL,runner=runner,hostname=LAB)
+        self.assertIn("worker_unavailable",out["findings"])
+        self.assertFalse(out["request_binding_observed"])
+
     def test_invalid_selector_and_wrong_host_never_invoke(self):
         runner = Mock()
         with self.assertRaises(ValueError):

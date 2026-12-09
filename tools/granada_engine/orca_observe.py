@@ -222,7 +222,20 @@ def worker_summary(payload, *, dispatch=None):
         if (not isinstance(returned, dict) or returned.get("id") != dispatch
                 or not isinstance(worker, dict) or worker.get("dispatchId") != dispatch):
             return {"status": "dispatch_identity_mismatch"}
-        return {"status": worker_observation(result)}
+        # Nested dispatch/worker rows must not contradict each other or the
+        # top-level projection. A handoff/remote marker on either row makes
+        # an exit verdict insufficient even if the projection says local.
+        for key in ("taskId","runId"):
+            values=[r[key] for r in (result,returned,worker) if key in r]
+            if (any(not isinstance(v,str) or not v for v in values)
+                    or any(v!=values[0] for v in values[1:])):
+                return {"status":"dispatch_identity_mismatch"}
+        state=worker_observation(result)
+        if state=="exit_reported_not_authorized" and any(
+                r.get("server") is not None or r.get("coordinatedFrom") or r.get("handedOnTo")
+                for r in (returned,worker)):
+            state="unverifiable"
+        return {"status":state}
     rows = result.get("workers")
     if not isinstance(rows, list):
         return {"status": "unverifiable"}

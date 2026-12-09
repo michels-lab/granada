@@ -179,3 +179,7 @@ Native task binding requires the original automation/app-maintainer claim, stric
 ### Campaign sample ownership and interrupted checkpoints
 
 A campaign persists one sample intent with slot, prior tick count, random token, full baseline digest and retained history-prefix digest before the bound observation. The slot observer checks the baseline under its own lock before native reads and tags the durable sample. Recovery accepts only the matching token/prefix; independent standalone advances (including the next eligible slot) become journal review, never an inferred campaign checkpoint. Legacy summaries without an intent cannot adopt an advanced slot. Dashboard exposes only pending checkpoint presence. No worker dispatch, independent exit proof or claim release is implied.
+
+### Targeted receipt identity and bounded native reads
+
+Both targeted worker and request observers explicitly select the local environment, reject unsafe selector paths and strict-JSON violations, and enforce the remaining total budget before each command. The direct worker projection cannot establish a correlated exit when nested dispatch/worker identity contradicts the result or carries a remote/handoff marker. A malformed expected task specification is rejected before any native call. These checks preserve observations, not independently authenticated process exit.

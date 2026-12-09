@@ -13,7 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import orca_observe as contract, quiet_process
+from . import orca_observe as contract, quiet_process, strict_json
 from .config import resolve_command
 from .supervisor import LAB, SupervisorError
 from .util import iso
@@ -43,11 +43,14 @@ def _unique_pairs(pairs):
 
 
 def read_selector(path):
-    with Path(path).open("rb") as stream:
+    path=Path(path)
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("unsafe private worker selector")
+    with path.open("rb") as stream:
         raw = stream.read(MAX_SELECTOR + 1)
     if len(raw) > MAX_SELECTOR:
         raise ValueError("worker selector too large")
-    return validate_selector(json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs))
+    return validate_selector(strict_json.loads(raw.decode("utf-8")))
 
 
 def observe(selector, *, runner=None, hostname=None):
@@ -62,32 +65,36 @@ def observe(selector, *, runner=None, hostname=None):
     dispatch = selector["dispatch_id"]
 
     def call(label, *args):
+        remaining=MAX_DURATION-(time.monotonic()-started)
+        if remaining<=0:
+            findings.append(label+"_budget_exhausted")
+            return None
         try:
-            proc = runner(resolve_command(["orca", *args]), capture_output=True,
+            proc = runner(resolve_command(["orca", *args, "--environment", "local", "--json"]), capture_output=True,
                           text=True, encoding="utf-8", errors="strict",
-                          stdin=subprocess.DEVNULL, timeout=20)
+                          stdin=subprocess.DEVNULL, timeout=min(20,remaining))
             if proc.returncode != 0:
                 findings.append(label + "_command_failed")
                 return None
             if not isinstance(proc.stdout, str) or len(proc.stdout.encode("utf-8")) > contract.MAX_BYTES:
                 findings.append(label + "_output_invalid")
                 return None
-            payload = json.loads(proc.stdout, object_pairs_hook=_unique_pairs)
+            payload = strict_json.loads(proc.stdout)
             if contract.receipt_runtime(payload) != expected_runtime:
                 findings.append(label + "_runtime_mismatch")
                 return None
             observations.append(label)
             return payload
-        except (OSError, ValueError, TypeError, RecursionError, subprocess.TimeoutExpired):
+        except (OSError, ValueError, TypeError, RecursionError, subprocess.SubprocessError):
             findings.append(label + "_unavailable")
             return None
 
-    opening = contract.runtime_identity(call("status", "status", "--json"))
+    opening = contract.runtime_identity(call("status", "status"))
     fleet_state = direct_state = "unverifiable"
     if opening is None or opening[1] != contract.SOURCE_VERSION:
         findings.append("opening_runtime_not_source_pinned")
     else:
-        fleet = call("fleet", "orchestration", "worker-list", "--full", "--limit", "100", "--json")
+        fleet = call("fleet", "orchestration", "worker-list", "--full", "--limit", "100")
         if fleet is not None:
             flags = contract.inventory_flags("worker_list", fleet)
             if flags:
@@ -104,10 +111,10 @@ def observe(selector, *, runner=None, hostname=None):
                         findings.append("fleet_dispatch_not_unique")
                     else:
                         fleet_state = contract.worker_observation(matches[0])
-        direct = call("worker", "orchestration", "worker-show", "--dispatch", dispatch, "--full", "--json")
+        direct = call("worker", "orchestration", "worker-show", "--dispatch", dispatch, "--full")
         if direct is not None:
             direct_state = contract.worker_summary(direct, dispatch=dispatch)["status"]
-        closing = contract.runtime_identity(call("status_end", "status", "--json"))
+        closing = contract.runtime_identity(call("status_end", "status"))
         if closing != opening:
             findings.append("runtime_changed_during_observation")
         if fleet_state != direct_state:

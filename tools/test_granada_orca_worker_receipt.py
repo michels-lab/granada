@@ -43,7 +43,7 @@ class WorkerReceiptTests(unittest.TestCase):
         self.assertNotIn("private-", json.dumps(report))
         self.assertEqual(runner.call_count, 4)
         self.assertEqual(runner.call_args_list[2].args[0],
-            ["orca", "orchestration", "worker-show", "--dispatch", "private-dispatch", "--full", "--json"])
+            ["orca", "orchestration", "worker-show", "--dispatch", "private-dispatch", "--full", "--environment", "local", "--json"])
 
     def test_live_never_inferred_from_completed_task(self):
         self.worker["result"]["projection"]["liveness"]["verdict"] = "live"
@@ -96,6 +96,32 @@ class WorkerReceiptTests(unittest.TestCase):
             path.write_bytes(b"x" * (receipt.MAX_SELECTOR + 1))
             with self.assertRaises(ValueError):
                 receipt.read_selector(path)
+
+    def test_nested_handoff_or_remote_worker_refuses_exit_projection(self):
+        for field,value in (("server","other"),("coordinatedFrom","handoff"),("handedOnTo","other")):
+            self.worker["result"]["worker"][field]=value
+            report,_=self.run_observation()
+            self.assertEqual(report["direct_liveness"],"unverifiable")
+            self.assertFalse(report["exit_confirmed"])
+            self.worker["result"]["worker"].pop(field)
+
+    def test_strict_native_json_rejects_nonfinite_values(self):
+        payload=output(self.worker)
+        payload.stdout=payload.stdout.replace('"ok": true','"ok": true, "bad": 1e999')
+        runner=Mock(side_effect=[output(self.runtime),output(self.fleet),payload,output(self.runtime)])
+        with patch.object(receipt,"resolve_command",side_effect=lambda a:a):
+            report=receipt.observe(self.selector,runner=runner,hostname="DESKTOP-I00527M")
+        self.assertIn("worker_unavailable",report["findings"])
+        self.assertFalse(report["exit_confirmed"])
+
+    def test_budget_exhaustion_prevents_additional_commands(self):
+        runner=Mock(return_value=output(self.runtime))
+        with patch.object(receipt.time,"monotonic",side_effect=[0,0,91,91,91,91]):
+            with patch.object(receipt,"resolve_command",side_effect=lambda a:a):
+                report=receipt.observe(self.selector,runner=runner,hostname="DESKTOP-I00527M")
+        self.assertEqual(runner.call_count,1)
+        self.assertIn("fleet_budget_exhausted",report["findings"])
+        self.assertFalse(report["exit_confirmed"])
 
     def test_timeout_preserves_uncertainty(self):
         runner = Mock(side_effect=[output(self.runtime), subprocess.TimeoutExpired("orca", 20),

@@ -13,7 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import orca_observe as orca, orca_worker_receipt as worker, quiet_process
+from . import orca_observe as orca, orca_worker_receipt as worker, quiet_process, strict_json
 from .config import resolve_command
 from .supervisor import LAB, SupervisorError
 from .util import iso
@@ -33,11 +33,14 @@ def validate_selector(doc):
 
 
 def read_selector(path):
-    with Path(path).open("rb") as stream:
+    path=Path(path)
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("unsafe private request selector")
+    with path.open("rb") as stream:
         raw = stream.read(worker.MAX_SELECTOR + 1)
     if len(raw) > worker.MAX_SELECTOR:
         raise ValueError("request selector too large")
-    return validate_selector(json.loads(raw.decode("utf-8"), object_pairs_hook=worker._unique_pairs))
+    return validate_selector(strict_json.loads(raw.decode("utf-8")))
 
 
 def request_result(payload, expected):
@@ -59,6 +62,7 @@ def request_result(payload, expected):
         if accepted is None:
             return "pending", None
         if (not isinstance(accepted,dict) or accepted.get("taskId") != expected["task_id"]
+                or ("runId" in accepted and accepted["runId"] != expected["run_id"])
                 or not isinstance(accepted.get("dispatchId"),str)
                 or not orca.DISPATCH_ID.fullmatch(accepted["dispatchId"])):
             return "unverifiable", None
@@ -89,20 +93,26 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
     expected = validate_selector(selector)
     if (hostname or socket.gethostname()).casefold() != LAB:
         raise SupervisorError("request observation must run on lab host")
+    if expected_spec is not None and (not isinstance(expected_spec,str) or not 0 < len(expected_spec) <= 16000):
+        raise ValueError("invalid expected native task specification")
     runner = runner or quiet_process.run
     start = time.monotonic()
     findings, observations = [], []
 
     def call(label, *args):
+        remaining=MAX_DURATION-(time.monotonic()-start)
+        if remaining<=0:
+            findings.append(label+"_budget_exhausted")
+            return None
         try:
             proc = runner(resolve_command(["orca", *args, "--environment", "local", "--json"]),
                           capture_output=True, text=True, encoding="utf-8", errors="strict",
-                          stdin=subprocess.DEVNULL, timeout=20)
+                          stdin=subprocess.DEVNULL, timeout=min(20,remaining))
             if (proc.returncode != 0 or not isinstance(proc.stdout, str)
                     or len(proc.stdout.encode("utf-8")) > orca.MAX_BYTES):
                 findings.append(label + "_command_failed")
                 return None
-            data = json.loads(proc.stdout, object_pairs_hook=worker._unique_pairs)
+            data = strict_json.loads(proc.stdout)
             if orca.receipt_runtime(data) != expected["runtime_id"]:
                 findings.append(label + "_runtime_mismatch")
                 return None
@@ -121,8 +131,6 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
     fleet_state = direct_state = "unverifiable"
     binding = False
     spec_observed = False
-    if expected_spec is not None and (not isinstance(expected_spec,str) or not 0 < len(expected_spec) <= 16000):
-        raise ValueError("invalid expected native task specification")
     if opening is None or opening[1] != orca.SOURCE_VERSION:
         findings.append("runtime_not_source_pinned")
     else:
@@ -195,7 +203,7 @@ def native_task_matches(payload, expected, dispatch, spec):
     if orca.receipt_runtime(payload) != expected["runtime_id"]:
         return False
     result = payload.get("result")
-    if not isinstance(result,dict) or result.get("runId") != expected["run_id"] or result.get("legacyReadOnly"):
+    if not isinstance(result,dict) or result.get("runId") != expected["run_id"] or result.get("legacyReadOnly") not in (None,False) or ("legacyReadOnly" in result and result["legacyReadOnly"] is not False):
         return False
     tasks = result.get("tasks")
     if (not isinstance(tasks,list) or type(result.get("count")) is not int
@@ -206,5 +214,5 @@ def native_task_matches(payload, expected, dispatch, spec):
             or len(set(ids)) != len(ids) or ids.count(expected["task_id"]) != 1):
         return False
     row = tasks[ids.index(expected["task_id"])]
-    return (row.get("spec") == spec and row.get("spec_truncated") in (None,False)
+    return (row.get("spec") == spec and (row.get("spec_truncated") is None or row.get("spec_truncated") is False)
             and row.get("dispatch_id") == dispatch)
