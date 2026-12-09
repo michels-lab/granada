@@ -7,18 +7,88 @@ An unresolved request is never cleared by a timer or a missing observation.
 from __future__ import annotations
 
 import uuid
+import re
+from datetime import datetime
 from pathlib import Path
-from .store import file_lock, load_json, save_json
+from .store import file_lock, save_json
+from . import strict_json
 from .util import iso
 from .supervisor import SupervisorError, SAFE_ID, SHA, ORDER
 
 
+MAX_JOURNAL_BYTES = 2_000_000
+REQUEST = re.compile(r"[0-9a-f]{32}")
+
+
+def read_journal(path, default):
+    """Do not replace malformed or ambiguous durable evidence."""
+    try:
+        with Path(path).open("rb") as stream:
+            raw = stream.read(MAX_JOURNAL_BYTES + 1)
+        if len(raw) > MAX_JOURNAL_BYTES:
+            raise ValueError("journal too large")
+        doc = strict_json.loads(raw.decode("utf-8"))
+    except FileNotFoundError:
+        return default
+    except (OSError, ValueError, RecursionError) as exc:
+        raise SupervisorError("journal unreadable; preserve for review") from exc
+    if not isinstance(doc, dict):
+        raise SupervisorError("invalid journal; preserve for review")
+    return doc
+
+
+def stamp(value):
+    if not isinstance(value, str):
+        raise SupervisorError("invalid intent timestamp")
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (ValueError, OverflowError) as exc:
+        raise SupervisorError("invalid intent timestamp") from exc
+    if dt.tzinfo is None:
+        raise SupervisorError("invalid intent timezone")
+    return dt
+
+
+def validate_row(row, *, cycle=False, terminal=False):
+    if not isinstance(row, dict):
+        raise SupervisorError("invalid intent record")
+    for key in ("task_id", "repository", "coordinator", "runtime_id", "master_sha"):
+        if not isinstance(row.get(key), str) or not SAFE_ID.fullmatch(row[key]):
+            raise SupervisorError("invalid durable intent identity")
+    if (not SHA.fullmatch(row["master_sha"]) or row["coordinator"] not in ORDER
+            or not isinstance(row.get("request_id"), str) or not REQUEST.fullmatch(row["request_id"])):
+        raise SupervisorError("invalid durable request identity")
+    created = stamp(row.get("created_at"))
+    if cycle and (not isinstance(row.get("quota_group"), str) or not SAFE_ID.fullmatch(row["quota_group"])):
+        raise SupervisorError("invalid durable quota group")
+    status = row.get("status")
+    dispatch = row.get("dispatch_id")
+    if terminal:
+        if status not in ("rejected_no_effect", "settled_no_live_worker"):
+            raise SupervisorError("invalid terminal intent")
+        stamp(row.get("resolved_at"))
+    elif status not in (None, "accepted"):
+        raise SupervisorError("invalid pending intent status")
+    if status in ("accepted", "settled_no_live_worker"):
+        if not isinstance(dispatch, str) or not SAFE_ID.fullmatch(dispatch):
+            raise SupervisorError("missing durable dispatch identity")
+        if cycle and stamp(row.get("accepted_at")) < created:
+            raise SupervisorError("invalid durable acceptance chronology")
+    elif dispatch is not None or row.get("accepted_at") is not None:
+        raise SupervisorError("contradictory durable intent")
+    return row
+
+
 def _load(path):
-    doc = load_json(path, {"version": 1, "pending": None, "last": None})
-    if not isinstance(doc, dict) or doc.get("version") != 1 or "pending" not in doc:
+    doc = read_journal(path, {"version": 1, "pending": None, "last": None})
+    if set(doc) != {"version", "pending", "last"} or type(doc["version"]) is not int or doc["version"] != 1:
         raise SupervisorError("invalid intent journal")
-    if doc["pending"] is not None and not isinstance(doc["pending"], dict):
-        raise SupervisorError("invalid pending intent")
+    if doc["pending"] is not None:
+        validate_row(doc["pending"])
+    if doc["last"] is not None:
+        validate_row(doc["last"], terminal=True)
+    if doc["pending"] is not None and doc["last"] is not None and doc["pending"]["request_id"] == doc["last"]["request_id"]:
+        raise SupervisorError("duplicate outstanding request")
     return doc
 
 
@@ -57,9 +127,11 @@ def unresolved(path: Path) -> list[dict]:
         return [row] if row is not None else []
 
 
-def reconcile_document(doc: dict, receipt: dict) -> None:
+def reconcile_document(doc: dict, receipt: dict, *, now=None) -> None:
     """Apply a correlated fixture receipt inside a caller-owned transaction."""
     row = doc["pending"]
+    if not isinstance(receipt, dict):
+        raise SupervisorError("invalid receipt")
     if row is None:
         raise SupervisorError("no pending intent")
     if (receipt.get("request_id") != row["request_id"] or
@@ -89,7 +161,7 @@ def reconcile_document(doc: dict, receipt: dict) -> None:
     else:
         raise SupervisorError("uncertain receipt; preserve intent")
     doc["last"] = {**row, "status": status,
-                   "dispatch_id": receipt.get("dispatch_id"), "resolved_at": iso()}
+                   "dispatch_id": receipt.get("dispatch_id"), "resolved_at": now.isoformat() if now is not None else iso()}
     doc["pending"] = None
 
 

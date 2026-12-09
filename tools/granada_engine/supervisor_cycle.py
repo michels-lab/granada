@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import supervisor, supervisor_intent, master_bridge
-from .store import file_lock, load_json, save_json
+from .store import file_lock, save_json
 
 MODE = "development_supervisor_cycle"
 LIMIT = 1000
@@ -25,18 +25,51 @@ def _empty():
 
 
 def _load(path):
-    doc = load_json(path, _empty())
-    if (not isinstance(doc, dict) or doc.get("version") != 1 or doc.get("mode") != MODE
+    doc = supervisor_intent.read_journal(path, _empty())
+    if (not isinstance(doc, dict) or type(doc.get("version")) is not int or doc.get("version") != 1 or doc.get("mode") != MODE
             or "pending" not in doc or "last" not in doc
             or (doc["pending"] is not None and not isinstance(doc["pending"], dict))
             or any(not isinstance(doc.get(k), list) for k in ("quota_holds", "excluded", "history"))
             or any(len(doc[k]) > LIMIT for k in ("quota_holds", "excluded", "history"))):
         raise supervisor.SupervisorError("invalid cycle journal; preserve for review")
-    if any(not isinstance(r, dict) or not isinstance(r.get("agent"), str)
-           or not isinstance(r.get("group"), str) for r in doc["quota_holds"]):
-        raise supervisor.SupervisorError("invalid quota hold journal")
-    if any(not isinstance(v, str) for v in doc["excluded"]):
+    if set(doc) != set(_empty()):
+        raise supervisor.SupervisorError("invalid cycle journal fields")
+    if doc["pending"] is not None:
+        supervisor_intent.validate_row(doc["pending"], cycle=True)
+    if doc["last"] is not None:
+        supervisor_intent.validate_row(doc["last"], cycle=True, terminal=True)
+    held = set()
+    for r in doc["quota_holds"]:
+        if (not isinstance(r, dict) or set(r) != {"agent", "group", "reason"}
+                or r.get("agent") not in supervisor.ORDER
+                or not isinstance(r.get("group"), str) or not supervisor.SAFE_ID.fullmatch(r["group"])
+                or r.get("reason") not in ("quota_exhausted", "billing_required")
+                or (r["agent"], r["group"]) in held):
+            raise supervisor.SupervisorError("invalid quota hold journal")
+        held.add((r["agent"], r["group"]))
+    if (any(not isinstance(v, str) or not supervisor.SAFE_ID.fullmatch(v) for v in doc["excluded"])
+            or len(set(doc["excluded"])) != len(doc["excluded"])):
         raise supervisor.SupervisorError("invalid exclusion journal")
+    seen = set()
+    for row in doc["history"]:
+        if (not isinstance(row, dict) or set(row) != {"task_id", "agent", "status", "request_id"}
+                or not isinstance(row.get("task_id"), str) or not supervisor.SAFE_ID.fullmatch(row["task_id"])
+                or row.get("agent") not in supervisor.ORDER
+                or row.get("status") not in ("rejected_no_effect", "settled_no_live_worker")
+                or not isinstance(row.get("request_id"), str)
+                or not supervisor_intent.REQUEST.fullmatch(row["request_id"])
+                or row["request_id"] in seen):
+            raise supervisor.SupervisorError("invalid cycle history")
+        seen.add(row["request_id"])
+    if doc["pending"] is not None and doc["pending"]["request_id"] in seen:
+        raise supervisor.SupervisorError("pending request already settled")
+    if bool(doc["history"]) != (doc["last"] is not None):
+        raise supervisor.SupervisorError("cycle settlement checkpoint missing")
+    if doc["last"] is not None:
+        last = doc["last"]
+        if doc["history"][-1] != {"task_id": last["task_id"], "agent": last["coordinator"],
+                                  "status": last["status"], "request_id": last["request_id"]}:
+            raise supervisor.SupervisorError("cycle settlement checkpoint mismatch")
     return doc
 
 
@@ -131,7 +164,7 @@ def _receipt(doc, snapshot, receipt, now):
     elif status != "accepted":
         raise supervisor.SupervisorError("uncertain receipt; preserve intent")
 
-    supervisor_intent.reconcile_document(doc, receipt)
+    supervisor_intent.reconcile_document(doc, receipt, now=now)
     if status == "accepted":
         # Preserve the first acceptance time; repeated same-dispatch receipt
         # cannot move the original acceptance boundary forward.
@@ -141,10 +174,26 @@ def _receipt(doc, snapshot, receipt, now):
     if len(doc["history"]) >= LIMIT:
         raise supervisor.SupervisorError("cycle history full; manual archive required")
     if status == "rejected_no_effect" and receipt["reason"] in ("quota_exhausted", "billing_required"):
-        if len(doc["quota_holds"]) >= LIMIT:
+        # Quarantine every known alias of the same account at rejection.
+        # A later inventory rename must not restore an already held agent.
+        agents = {row["coordinator"]}
+        providers = supervisor._array(snapshot.get("providers"), "provider health")
+        seen_agents = set()
+        for p in providers:
+            p = supervisor._object(p, "provider")
+            agent = supervisor._id(p.get("agent"), "agent")
+            group = supervisor._id(p.get("quota_group"), "quota group")
+            if agent not in supervisor.ORDER or agent in seen_agents:
+                raise supervisor.SupervisorError("ambiguous quota inventory")
+            seen_agents.add(agent)
+            if group == row["quota_group"]:
+                agents.add(agent)
+        existing = {(h["agent"], h["group"]) for h in doc["quota_holds"]}
+        new = [{"agent": agent, "group": row["quota_group"], "reason": receipt["reason"]}
+               for agent in sorted(agents) if (agent, row["quota_group"]) not in existing]
+        if len(doc["quota_holds"]) + len(new) > LIMIT:
             raise supervisor.SupervisorError("quota history full")
-        doc["quota_holds"].append({"agent": row["coordinator"], "group": row["quota_group"],
-                                   "reason": receipt["reason"]})
+        doc["quota_holds"].extend(new)
     elif row["task_id"] not in doc["excluded"]:
         if len(doc["excluded"]) >= LIMIT:
             raise supervisor.SupervisorError("exclusion history full")
@@ -169,6 +218,12 @@ def tick(path, snapshot, *, receipt=None, now=None):
     path = Path(path)
     with file_lock(path.with_suffix(".lock")):
         doc = _load(path)
+        # The last durable resolution is a lower time bound for new proposals.
+        # Clock rollback must never resurrect an older provider observation.
+        if doc["last"] is not None and now < _stamp(doc["last"]["resolved_at"]):
+            raise supervisor.SupervisorError("cycle clock precedes durable settlement")
+        if doc["pending"] is not None and now < _stamp(doc["pending"]["created_at"]):
+            raise supervisor.SupervisorError("cycle clock precedes durable intent")
         if receipt is not None:
             result = _receipt(doc, snapshot, receipt, now)
             save_json(path, doc)

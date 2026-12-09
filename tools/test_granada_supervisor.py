@@ -199,6 +199,14 @@ class IntentTests(unittest.TestCase):
             supervisor_intent.reconcile(self.path, receipt)
         self.assertEqual(supervisor_intent.unresolved(self.path)[0]["dispatch_id"], "dispatch_1")
 
+    def test_malformed_intent_file_never_recreated(self):
+        for raw in (b'null',b'{"version":1,"pending":null,"pending":null,"last":null}',
+                    b'{"version":true,"pending":null,"last":null}'):
+            self.path.write_bytes(raw)
+            with self.assertRaises(supervisor.SupervisorError):
+                supervisor_intent.reserve(self.path,self.decision)
+            self.assertEqual(self.path.read_bytes(),raw)
+
     def test_wrong_receipt_cannot_clear(self):
         row = supervisor_intent.reserve(self.path, self.decision)
         receipt = {**row, "source": "verified_fixture", "status": "rejected_no_effect",

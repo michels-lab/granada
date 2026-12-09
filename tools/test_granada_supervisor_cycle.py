@@ -180,6 +180,55 @@ class CycleTests(unittest.TestCase):
             self.tick()
         self.assertFalse(self.path.exists())
 
+    def test_group_alias_rename_cannot_escape_durable_hold(self):
+        self.snapshot["providers"][1]["quota_group"]="grok"
+        row=self.tick()["intent"]
+        self.tick(self.receipt(row,status="rejected_no_effect",no_effect_confirmed=True,
+                               reason="quota_exhausted"))
+        self.snapshot["providers"][1]["quota_group"]="renamed"
+        self.assertEqual(self.tick()["intent"]["coordinator"],"codex")
+
+    def test_ambiguous_quota_inventory_preserves_pending_bytes(self):
+        row=self.tick()["intent"]
+        before=self.path.read_bytes()
+        self.snapshot["providers"].append(copy.deepcopy(self.snapshot["providers"][0]))
+        with self.assertRaises(supervisor.SupervisorError):
+            self.tick(self.receipt(row,status="rejected_no_effect",no_effect_confirmed=True,
+                                   reason="quota_exhausted"))
+        self.assertEqual(self.path.read_bytes(),before)
+
+    def test_corrupt_durable_pending_and_duplicate_json_preserved(self):
+        self.tick()
+        good=json.loads(self.path.read_bytes())
+        for raw in (b'{"version":1,"version":1}',b'null',b'{"version":NaN}',
+                    json.dumps({**good,"pending":{}}).encode()):
+            self.path.write_bytes(raw)
+            with self.assertRaises(supervisor.SupervisorError):
+                self.tick()
+            self.assertEqual(self.path.read_bytes(),raw)
+
+    def test_corrupt_settlement_history_preserves_bytes(self):
+        row=self.tick()["intent"]
+        self.tick(self.receipt(row,status="rejected_no_effect",no_effect_confirmed=True,
+                               reason="rejected"))
+        good=json.loads(self.path.read_bytes())
+        for bad in ({**good,"history":[]},{**good,"history":good["history"]*2},
+                    {**good,"quota_holds":[{"agent":"grok","group":"grok","reason":"ready"}]}):
+            self.path.write_text(json.dumps(bad),encoding="utf-8")
+            before=self.path.read_bytes()
+            with self.assertRaises(supervisor.SupervisorError):
+                self.tick()
+            self.assertEqual(self.path.read_bytes(),before)
+
+    def test_clock_rollback_after_settlement_holds(self):
+        row=self.tick()["intent"]
+        self.tick(self.receipt(row,status="rejected_no_effect",no_effect_confirmed=True,
+                               reason="rejected"))
+        before=self.path.read_bytes()
+        with self.assertRaises(supervisor.SupervisorError):
+            cycle.tick(self.path,self.snapshot,now=NOW-timedelta(seconds=1))
+        self.assertEqual(self.path.read_bytes(),before)
+
     def test_cli_complete_rehearsal(self):
         with redirect_stdout(io.StringIO()) as out:
             self.assertEqual(cli.main(["supervisor-rehearsal"]), 0)
