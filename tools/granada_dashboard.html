@@ -111,7 +111,9 @@ function renderCoordination(d){
  }
  add(lc,'small','Solo evidencia guardada. No verifica autenticidad, salida de proceso, disponibilidad ni aceptación; producción bloqueada.');
  const l=add(root,'article',null,'card');add(l,'strong','Reservas del ledger');
- add(l,'h3',d.ledger?String(d.ledger.quarantined_leases??0):'Sin datos');
+ const promotion=d.coordination?.promotion;
+ add(l,'h3',promotion?.state==='recovery_required'?'Promoción pendiente de recuperar':d.ledger?String(d.ledger.quarantined_leases??0):'Sin datos');
+ if(promotion?.state==='recovery_required')add(l,'small','Consultar ledger promotion-status; no despachar ni editar registros.');
  add(l,'div','En cuarentena: no se reasignan por vencimiento.','muted');
 }
 function render(d){

@@ -59,6 +59,21 @@ class DashboardTests(unittest.TestCase):
         self.assertIsNone(dashboard.ledger_summary(self.state,self.root))
         self.assertEqual(path.read_text(encoding="utf-8"),raw)
 
+    def test_pending_promotion_is_visible_without_private_intent(self):
+        from granada_engine import ledger
+        doc=ledger._empty()
+        ledger.add_task(doc,task_id="one",repository="lab/app",title="one")
+        self.write(self.state/"ledger.json",doc)
+        marker=self.state/"promotion-intent.json"
+        marker.write_text('{"private":"do not expose"}',encoding="utf-8")
+        before=marker.read_bytes()
+        snapshot=dashboard.snapshot(self.root)
+        self.assertIsNone(snapshot["ledger"])
+        self.assertEqual(snapshot["coordination"]["promotion"]["state"],"recovery_required")
+        self.assertFalse(snapshot["coordination"]["promotion"]["dispatch_allowed"])
+        self.assertNotIn("do not expose",json.dumps(snapshot))
+        self.assertEqual(marker.read_bytes(),before)
+
     def test_unknown_campaign_cannot_select_arbitrary_path(self):
         with self.assertRaises(ValueError):
             dashboard.snapshot(self.root, "../../outside")

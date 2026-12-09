@@ -565,11 +565,12 @@ def cmd_ledger(args) -> int:
 def _cmd_ledger(args, root, config) -> int:
     action = args.ledger_action
     from . import promotion_tx
-    if action == "recover-promotion":
+    if action in ("recover-promotion","promotion-status"):
         with queue_module._writer(root, config):
-            report=promotion_tx.recover_locked(root,config)
+            report=(promotion_tx.recover_locked(root,config) if action=="recover-promotion"
+                    else promotion_tx.inspect_locked(root,config))
         _emit(report,json.dumps(report,indent=2),args.json)
-        return 0
+        return 2 if report["status"]=="independent_review_required" else 0
     doc = ledger_module.load(root, config)
     queue_doc = None
 
@@ -1353,6 +1354,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     recover = ledger_sub.add_parser("recover-promotion", parents=[common], help="reconcile an interrupted local promotion without dispatch")
     recover.set_defaults(func=cmd_ledger)
+    inspect = ledger_sub.add_parser("promotion-status", parents=[common], help="inspect promotion recovery without changing journal")
+    inspect.set_defaults(func=cmd_ledger)
 
     return parser
 

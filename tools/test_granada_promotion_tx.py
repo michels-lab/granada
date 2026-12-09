@@ -1,10 +1,25 @@
 """Promotion crash windows using private disposable journals only."""
 import tempfile
 import unittest
+import multiprocessing
+import os
 from pathlib import Path
 from unittest.mock import patch
 
 from granada_engine import config, ledger, queue, promotion_tx as tx, store, cli
+
+
+def crash_after_queue(root):
+    """Spawn-safe process; actual abrupt exit after atomic queue replacement."""
+    root=Path(root)
+    cfg=config.load(root)
+    real=store.save_json
+    def write(path,payload):
+        real(path,payload)
+        if path==queue.path(root,cfg):
+            os._exit(23)
+    with ledger.writer(root,cfg),queue._writer(root,cfg),patch.object(tx,"save_json",side_effect=write):
+        tx.promote_locked(root,cfg,ledger.load(root,cfg),queue.load(root,cfg),limit=1)
 
 
 class PromotionTests(unittest.TestCase):
@@ -79,6 +94,36 @@ class PromotionTests(unittest.TestCase):
         before=[p.read_bytes() for p in files]
         with self.assertRaises(ledger.LedgerError):
             self.recover()
+        self.assertEqual([p.read_bytes() for p in files],before)
+
+    def test_real_child_exit_releases_locks_and_recovers_exact_reservation(self):
+        child=multiprocessing.get_context("spawn").Process(target=crash_after_queue,
+                                                           args=(str(self.root),))
+        child.start()
+        try:
+            child.join(timeout=30)
+            self.assertEqual(child.exitcode,23)
+        finally:
+            if child.is_alive():
+                child.terminate()
+                child.join(timeout=10)
+        with ledger.writer(self.root,self.cfg),queue._writer(self.root,self.cfg):
+            before=tx.path(self.root,self.cfg).read_bytes()
+            self.assertEqual(tx.inspect_locked(self.root,self.cfg)["status"],"ledger_recoverable")
+            self.assertEqual(tx.path(self.root,self.cfg).read_bytes(),before)
+        self.assertEqual(self.recover()["status"],"ledger_recovered")
+        doc=ledger.load(self.root,self.cfg)
+        self.assertTrue(ledger.task(doc,"one")["queued"])
+        self.assertEqual(len(queue.load(self.root,self.cfg)["items"]),1)
+        self.assertEqual(self.promote(),[])
+
+    def test_inspection_preserves_conflicting_marker_and_state(self):
+        self.interrupt(ledger.path(self.root,self.cfg))
+        marker=tx.path(self.root,self.cfg)
+        marker.write_bytes(b'{"version":1,"version":1}')
+        files=[marker,ledger.path(self.root,self.cfg),queue.path(self.root,self.cfg)]
+        before=[p.read_bytes() for p in files]
+        self.assertEqual(cli.main(["ledger","promotion-status","--root",str(self.root)]),2)
         self.assertEqual([p.read_bytes() for p in files],before)
 
     def test_legacy_queue_first_gap_blocks_different_task_same_repository(self):

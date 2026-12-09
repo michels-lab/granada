@@ -100,26 +100,48 @@ def promote_locked(root,config,doc,q,*,limit):
     return created
 
 
+def classify(marker,current,q):
+    """Pure decision, shared by recovery and operator review."""
+    marker=_decode(marker)
+    lhash,qhash=digest(current),digest(q)
+    if qhash==marker["after_queue"] and lhash==marker["after_ledger_sha"]:
+        return "already_committed"
+    if qhash==marker["after_queue"] and lhash==marker["before_ledger"]:
+        _verify_target(current,marker["after_ledger"],q)
+        return "ledger_recoverable"
+    if qhash==marker["before_queue"] and lhash==marker["before_ledger"]:
+        return "no_queue_commit"
+    raise ledger.LedgerError("promotion snapshot conflict; preserve all records")
+
+
+def inspect_locked(root,config):
+    """Read-only, caller owns both locks; no raw task or worker data."""
+    marker_path=path(root,config)
+    if not marker_path.exists() and not marker_path.is_symlink():
+        return {"status":"no_pending_promotion","dispatch_allowed":False}
+    try:
+        marker=load_json(marker_path,None)
+        current=ledger.load(root,config,allow_promotion=True)
+        q=queue.load(root,config,allow_promotion=True)
+        status=classify(marker,current,q)
+    except (OSError,ValueError,RecursionError):
+        status="independent_review_required"
+    return {"status":status,"dispatch_allowed":False}
+
+
 def recover_locked(root,config):
     """Caller owns both locks. No writes on ambiguous or changed snapshots."""
     marker_path=path(root,config)
     if not marker_path.exists() and not marker_path.is_symlink():
         return {"status":"no_pending_promotion","dispatch_allowed":False}
     try:
-        marker=_decode(load_json(marker_path,None))
+        marker=load_json(marker_path,None)
         current=ledger.load(root,config,allow_promotion=True)
         q=queue.load(root,config,allow_promotion=True)
-        lhash,qhash=digest(current),digest(q)
-        if qhash==marker["after_queue"] and lhash==marker["after_ledger_sha"]:
-            status="already_committed"
-        elif qhash==marker["after_queue"] and lhash==marker["before_ledger"]:
-            _verify_target(current,marker["after_ledger"],q)
+        status=classify(marker,current,q)
+        if status=="ledger_recoverable":
             save_json(ledger.path(root,config),marker["after_ledger"])
             status="ledger_recovered"
-        elif qhash==marker["before_queue"] and lhash==marker["before_ledger"]:
-            status="no_queue_commit"
-        else:
-            raise ledger.LedgerError("promotion snapshot conflict; preserve all records")
         marker_path.unlink()
         return {"status":status,"dispatch_allowed":False}
     except (OSError,ValueError,RecursionError) as exc:

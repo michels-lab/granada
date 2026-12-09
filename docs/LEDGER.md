@@ -116,3 +116,7 @@ Promotion and synchronization stage and validate both inventories before committ
 ### Queue exit quarantine and terminal evidence
 
 A blocked queue row with an attempt, session, tracked identity or explicit review outcome remains a repository reservation. Synchronization records a queue-coordinator quarantine lease without a token and preserves it even if the queue later reports a different state. No automatic exit confirmation is implied. Never-started dependency failures remain ordinary blocked rows. Terminal manual completion is idempotent and rejects replacement evidence. A queue-origin hold counts in the ledger's quarantine summary.
+
+### Operator recovery inspection and abrupt exit regression
+
+`ledger promotion-status` is a read-only classification under the same two locks as recovery. It returns `ledger_recoverable`, `already_committed`, `no_queue_commit`, `no_pending_promotion`, or `independent_review_required` (exit 2); it never exposes the private snapshots. The dashboard signals intent presence and withholds ledger readiness without reading its contents. A spawn-safe disposable child exits with `os._exit(23)` immediately after queue replacement; the parent verifies lock release, exact recovery stage, durable marker preservation during inspection and one reservation after recovery. This does not run a provider or touch a real project.

@@ -172,12 +172,17 @@ def ledger_summary(state, root):
 
 
 def coordination(state, root):
+    marker=state / "promotion-intent.json"
+    # Presence only: dashboard never opens or exposes the private intent.
+    promotion_pending=marker.exists() or marker.is_symlink()
     def read(name, project):
         try:
             return project(read_json(safe_inside(state / name, root), strict=True))
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
             return project({})
-    return {"cluster": read("cluster-journal.json", coordination_status.cluster),
+    return {"promotion":{"state":"recovery_required" if promotion_pending else "no_intent_observed",
+                         "dispatch_allowed":False,"historical_only":True},
+            "cluster": read("cluster-journal.json", coordination_status.cluster),
             "supervisor": read("supervisor-cycle.json", coordination_status.supervisor),
             "request_watch": read("request-watch.json", coordination_status.request_watch),
             "request_campaign": read("request-campaign.json", coordination_status.request_campaign),
