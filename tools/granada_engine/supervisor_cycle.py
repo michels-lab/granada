@@ -120,10 +120,58 @@ def _settlement_worker(snapshot, row, observed, now):
             match = w
     if (match is None or match.get("runtime_id") != row["runtime_id"]
             or match.get("state") != "stopped" or match.get("exit_confirmed") is not True
+            or match.get("request_id") != row["request_id"] or match.get("task_id")!=row["task_id"]
+            or match.get("repository")!=row["repository"]
             or not supervisor._fresh(match.get("observed_at"), now)
             or _stamp(match["observed_at"]) < observed
             or _stamp(match["observed_at"]) > _stamp(snapshot["observed_at"])):
         raise supervisor.SupervisorError("independent stopped-worker observation required")
+
+
+def _settlement_authority(snapshot,row,receipt,observed,now):
+    master=snapshot.get("master")
+    if (not isinstance(master,dict) or master.get("fresh_fetch") is not True
+            or not supervisor._fresh(master.get("observed_at"),now)
+            or not isinstance(master.get("sha"),str) or not supervisor.SHA.fullmatch(master["sha"])
+            or master["sha"]==row["master_sha"] or receipt.get("settled_master_sha")!=master["sha"]
+            or _stamp(master["observed_at"])<_stamp(row["accepted_at"])
+            or _stamp(master["observed_at"])>_stamp(snapshot["observed_at"])):
+        raise supervisor.SupervisorError("fresh later handoff authority missing")
+    claims=master.get("claims")
+    if not isinstance(claims,dict):
+        raise supervisor.SupervisorError("claim archive missing")
+    active=master_bridge.validate_claims(claims)
+    if row["task_id"] in active or any(c["repository"].casefold()==row["repository"].casefold()
+                                       for c in active.values()):
+        raise supervisor.SupervisorError("repository claim remains active")
+    handoffs=master.get("handoffs")
+    if not isinstance(handoffs,dict) or not isinstance(handoffs.get("latest"),dict) or not isinstance(handoffs.get("history"),list):
+        raise supervisor.SupervisorError("handoff archive missing")
+    handoff=handoffs["latest"].get(row["task_id"])
+    ident=receipt.get("settled_handoff_id")
+    if (not isinstance(ident,str) or not supervisor.SAFE_ID.fullmatch(ident)
+            or not isinstance(handoff,dict) or handoff.get("handoff_id")!=ident
+            or [v for v in handoffs["history"] if isinstance(v,dict) and v.get("handoff_id")==ident]!=[handoff]
+            or handoff.get("task_id")!=row["task_id"] or handoff.get("repository")!=row["repository"]
+            or (handoff.get("status"),handoff.get("evidence_status")) not in (("completed","verified"),("released","blocked"))
+            or not isinstance(handoff.get("from_owner"),str) or not handoff["from_owner"]
+            or handoff.get("from_role")!="app-maintainer"
+            or not isinstance(handoff.get("branch"),str) or not handoff["branch"]
+            or not _stamp(row["accepted_at"])<=_stamp(handoff.get("created_at"))<=_stamp(master["observed_at"])):
+        raise supervisor.SupervisorError("unique correlated handoff missing")
+    archived=[v for v in claims["history"] if isinstance(v,dict) and v.get("handoff_id")==ident]
+    if len(archived)!=1:
+        raise supervisor.SupervisorError("unique archived claim closure missing")
+    claim=archived[0]
+    if (any(claim.get(k)!=v for k,v in (("task_id",row["task_id"]),("repository",row["repository"]),
+                    ("owner",handoff["from_owner"]),("branch",handoff["branch"]),("role",handoff["from_role"]),
+                    ("status",handoff["status"])))
+            or not _stamp(row["created_at"])<=_stamp(claim.get("claimed_at"))<=_stamp(claim.get("heartbeat_at"))<=_stamp(claim.get("closed_at"))
+            or _stamp(claim["closed_at"])!=_stamp(handoff["created_at"])):
+        raise supervisor.SupervisorError("archived closure identity or chronology conflict")
+    if handoff["status"]=="completed" and (handoff.get("blockers") or handoff.get("remaining_work")
+            or not isinstance(handoff.get("validations"),list) or not handoff["validations"]):
+        raise supervisor.SupervisorError("completed fixture handoff lacks verification")
 
 
 def _receipt(doc, snapshot, receipt, now):
@@ -156,25 +204,7 @@ def _receipt(doc, snapshot, receipt, now):
             raise supervisor.SupervisorError("unknown rejection reason")
     elif status == "settled_no_live_worker":
         _settlement_worker(snapshot, row, observed, now)
-        master = snapshot.get("master")
-        if (not isinstance(master, dict) or master.get("fresh_fetch") is not True
-                or not supervisor._fresh(master.get("observed_at"), now)
-                or not isinstance(master.get("sha"), str)
-                or not supervisor.SHA.fullmatch(master["sha"])
-                or receipt.get("settled_master_sha") != master["sha"]):
-            raise supervisor.SupervisorError("fresh handoff authority missing")
-        active = master_bridge.validate_claims(master.get("claims", {}))
-        if row["task_id"] in active or any(
-                c["repository"].casefold() == row["repository"].casefold()
-                for c in active.values()):
-            raise supervisor.SupervisorError("repository claim remains active")
-        latest = master.get("handoffs", {}).get("latest", {})
-        handoff = latest.get(row["task_id"]) if isinstance(latest, dict) else None
-        if (not isinstance(handoff, dict) or handoff.get("task_id") != row["task_id"]
-                or handoff.get("repository") != row["repository"]
-                or handoff.get("status") not in ("released", "completed")
-                or handoff.get("evidence_status") not in ("verified", "blocked")):
-            raise supervisor.SupervisorError("correlated handoff missing")
+        _settlement_authority(snapshot,row,receipt,observed,now)
     elif status != "accepted":
         raise supervisor.SupervisorError("uncertain receipt; preserve intent")
 
@@ -240,6 +270,7 @@ def tick(path, snapshot, *, receipt=None, now=None):
             raise supervisor.SupervisorError("cycle clock precedes durable intent")
         if receipt is not None:
             result = _receipt(doc, snapshot, receipt, now)
+            validate(doc)
             save_json(path, doc)
             return result
         if doc["pending"] is not None:
@@ -265,6 +296,7 @@ def tick(path, snapshot, *, receipt=None, now=None):
         selected = next(p for p in providers if p["agent"] == decision["coordinator"])
         row = supervisor_intent.reserve_document(doc, decision, now=now)
         row["quota_group"] = selected["quota_group"]
+        validate(doc)
         save_json(path, doc)
         return _output("proposal_recorded", intent=copy.deepcopy(row))
 
@@ -296,6 +328,29 @@ def fixture(now):
                        "handoffs": {"version": 1, "latest": {}}}}
 
 
+def fixture_handoff(snapshot,row,now):
+    """Build synthetic archived closure for the fixture adapter only."""
+    stamp=now.isoformat()
+    ident="fixture-handoff-"+row["request_id"]
+    handoff={"handoff_id":ident,"task_id":row["task_id"],"repository":row["repository"],
+             "from_owner":"fixture-maintainer","from_role":"app-maintainer","branch":"fixture/branch",
+             "status":"completed","evidence_status":"verified","created_at":stamp,
+             "validations":["fixture verification"],"blockers":[],"remaining_work":[]}
+    snapshot["master"]["handoffs"]["latest"][row["task_id"]]=handoff
+    snapshot["master"]["handoffs"].setdefault("history",[]).append(dict(handoff))
+    snapshot["master"]["claims"]["history"].append({"handoff_id":ident,"task_id":row["task_id"],
+        "repository":row["repository"],"owner":"fixture-maintainer","role":"app-maintainer",
+        "branch":"fixture/branch","status":"completed","claimed_at":row["created_at"],
+        "heartbeat_at":stamp,"closed_at":stamp})
+    return ident
+
+
+def fixture_worker(row,dispatch,now):
+    return {"dispatch_id":dispatch,"request_id":row["request_id"],"task_id":row["task_id"],
+            "repository":row["repository"],"runtime_id":row["runtime_id"],"state":"stopped",
+            "exit_confirmed":True,"observed_at":now.isoformat()}
+
+
 def rehearsal():
     """Run the full fixture cycle in a private temporary journal."""
     now = datetime.now(timezone.utc)
@@ -317,14 +372,10 @@ def rehearsal():
         tick(path, snapshot, now=now, receipt=accepted)
         events.append({"decision": tick(path, snapshot, now=now)["decision"]})
         snapshot["master"]["sha"] = "b"*40
-        snapshot["master"]["handoffs"]["latest"][row["task_id"]] = {
-            "task_id": row["task_id"], "repository": row["repository"],
-            "status": "completed", "evidence_status": "verified"}
-        snapshot["workers"] = [{"dispatch_id": accepted["dispatch_id"],
-             "runtime_id": row["runtime_id"], "state": "stopped", "exit_confirmed": True,
-             "observed_at": now.isoformat()}]
+        handoff=fixture_handoff(snapshot,row,now)
+        snapshot["workers"]=[fixture_worker(row,accepted["dispatch_id"],now)]
         tick(path, snapshot, now=now, receipt={**accepted, "status": "settled_no_live_worker",
-             "exit_confirmed": True, "master_reconciled": True, "settled_master_sha": "b"*40})
+             "exit_confirmed": True, "master_reconciled": True, "settled_master_sha": "b"*40,"settled_handoff_id":handoff})
         following = tick(path, snapshot, now=now)["intent"]
         events.append({"decision": "next_task", "agent": following["coordinator"],
                        "different_task": following["task_id"] != row["task_id"]})

@@ -77,16 +77,13 @@ class CycleTests(unittest.TestCase):
                       "master_reconciled": True, "settled_master_sha": "b"*40}
         with self.assertRaises(supervisor.SupervisorError):
             self.tick(settlement)
-        self.snapshot["master"]["handoffs"]["latest"][row["task_id"]] = {
-            "task_id": row["task_id"], "repository": row["repository"],
-            "status": "completed", "evidence_status": "verified"}
+        settlement["settled_handoff_id"]=cycle.fixture_handoff(self.snapshot,row,NOW)
         self.snapshot["master"]["claims"]["claims"][row["task_id"]] = {
             "task_id": row["task_id"], "repository": row["repository"], "owner": "fixture"}
         with self.assertRaises(supervisor.SupervisorError):
             self.tick(settlement)
         self.snapshot["master"]["claims"]["claims"].clear()
-        self.snapshot["workers"] = [{"dispatch_id": "d1", "runtime_id": row["runtime_id"],
-            "state": "stopped", "exit_confirmed": True, "observed_at": NOW.isoformat()}]
+        self.snapshot["workers"]=[cycle.fixture_worker(row,"d1",NOW)]
         self.tick(settlement)
         self.assertNotEqual(self.tick()["intent"]["task_id"], row["task_id"])
 
@@ -95,11 +92,9 @@ class CycleTests(unittest.TestCase):
         accepted = self.receipt(row, status="accepted", dispatch_id="d1")
         self.tick(accepted)
         self.snapshot["master"]["sha"] = "b"*40
-        self.snapshot["master"]["handoffs"]["latest"][row["task_id"]] = {
-            "task_id": row["task_id"], "repository": row["repository"],
-            "status": "completed", "evidence_status": "verified"}
+        handoff=cycle.fixture_handoff(self.snapshot,row,NOW)
         settled = {**accepted, "status": "settled_no_live_worker", "exit_confirmed": True,
-                   "master_reconciled": True, "settled_master_sha": "b"*40}
+                   "master_reconciled": True, "settled_master_sha": "b"*40,"settled_handoff_id":handoff}
         before = self.path.read_bytes()
         for state in ("running", "waiting", "unknown", "lost", "stopped"):
             self.snapshot["workers"] = [{"dispatch_id": "d1", "runtime_id": row["runtime_id"],
@@ -110,8 +105,7 @@ class CycleTests(unittest.TestCase):
         self.snapshot["workers"] = []
         with self.assertRaises(supervisor.SupervisorError):
             self.tick(settled)
-        worker = {"dispatch_id": "d1", "runtime_id": row["runtime_id"], "state": "stopped",
-                  "exit_confirmed": True, "observed_at": NOW.isoformat()}
+        worker=cycle.fixture_worker(row,"d1",NOW)
         self.snapshot["workers"] = [worker, copy.deepcopy(worker)]
         with self.assertRaises(supervisor.SupervisorError):
             self.tick(settled)
@@ -122,6 +116,32 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), before)
         self.snapshot["scope_complete"] = True
         self.assertEqual(self.tick(settled)["decision"], "reconciled")
+
+    def test_settlement_requires_unique_archived_closure_and_worker_scope(self):
+        row=self.tick()["intent"]
+        accepted=self.receipt(row,status="accepted",dispatch_id="d1")
+        self.tick(accepted)
+        self.snapshot["master"]["sha"]="b"*40
+        handoff=cycle.fixture_handoff(self.snapshot,row,NOW)
+        self.snapshot["workers"]=[cycle.fixture_worker(row,"d1",NOW)]
+        receipt={**accepted,"status":"settled_no_live_worker","exit_confirmed":True,
+                 "master_reconciled":True,"settled_master_sha":"b"*40,"settled_handoff_id":handoff}
+        good=copy.deepcopy(self.snapshot)
+        before=self.path.read_bytes()
+        for mutate in (
+            lambda s:s["workers"][0].update(task_id="different"),
+            lambda s:s["workers"][0].update(request_id="different"),
+            lambda s:s["master"]["claims"]["history"].clear(),
+            lambda s:s["master"]["claims"]["history"][0].update(branch="different"),
+            lambda s:s["master"]["handoffs"]["history"].append(copy.deepcopy(s["master"]["handoffs"]["history"][0])),
+            lambda s:s["master"]["handoffs"]["latest"][row["task_id"]].update(created_at="2026-12-08T18:59:59+00:00")):
+            self.snapshot=copy.deepcopy(good)
+            mutate(self.snapshot)
+            with self.assertRaises(supervisor.SupervisorError):
+                self.tick(receipt)
+            self.assertEqual(self.path.read_bytes(),before)
+        self.snapshot=good
+        self.assertEqual(self.tick(receipt)["decision"],"reconciled")
 
     def test_receipt_before_intent_or_after_snapshot_preserves_request(self):
         row = self.tick()["intent"]

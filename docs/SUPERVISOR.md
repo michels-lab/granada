@@ -183,3 +183,7 @@ A campaign persists one sample intent with slot, prior tick count, random token,
 ### Targeted receipt identity and bounded native reads
 
 Both targeted worker and request observers explicitly select the local environment, reject unsafe selector paths and strict-JSON violations, and enforce the remaining total budget before each command. The direct worker projection cannot establish a correlated exit when nested dispatch/worker identity contradicts the result or carries a remote/handoff marker. A malformed expected task specification is rejected before any native call. These checks preserve observations, not independently authenticated process exit.
+
+### Fixture settlement correlation
+
+A synthetic supervisor settlement now requires a stopped-worker observation matching the accepted request, task, repository, runtime and dispatch, a later fresh master revision, the explicit handoff ID, unique matching handoff history and archived claim closure with owner/role/branch and chronological binding. A generic task/repository handoff or absent archive cannot settle the intent. These are synthetic adapter contracts only; the fixture helper is not a native Orca receipt or live authority proof. Journal validation also rejects unsafe paths and reversed resolution times.

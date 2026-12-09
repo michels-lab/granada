@@ -23,7 +23,10 @@ REQUEST = re.compile(r"[0-9a-f]{32}")
 def read_journal(path, default):
     """Do not replace malformed or ambiguous durable evidence."""
     try:
-        with Path(path).open("rb") as stream:
+        path=Path(path)
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ValueError("unsafe journal path")
+        with path.open("rb") as stream:
             raw = stream.read(MAX_JOURNAL_BYTES + 1)
         if len(raw) > MAX_JOURNAL_BYTES:
             raise ValueError("journal too large")
@@ -66,7 +69,9 @@ def validate_row(row, *, cycle=False, terminal=False):
     if terminal:
         if status not in ("rejected_no_effect", "settled_no_live_worker"):
             raise SupervisorError("invalid terminal intent")
-        stamp(row.get("resolved_at"))
+        resolved=stamp(row.get("resolved_at"))
+        if resolved<created or (row.get("accepted_at") is not None and resolved<stamp(row["accepted_at"])):
+            raise SupervisorError("invalid durable settlement chronology")
     elif status not in (None, "accepted"):
         raise SupervisorError("invalid pending intent status")
     if status in ("accepted", "settled_no_live_worker"):
