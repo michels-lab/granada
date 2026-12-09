@@ -167,13 +167,23 @@ class CohortTests(unittest.TestCase):
             try:
                 selector={**SELECTOR,"root_pid":child.pid,"root_created":reader.identity(child.pid)}
                 first=c.initialize(selector,self.path,reader=reader,hostname=LAB,now=STAMP)
-                self.assertEqual(first["observed_count"],1)
+                # Windows Python launchers may themselves start a child. Verify the
+                # actual root identity, not an assumed cardinality of the cohort.
+                initial=c.read(self.path,selector)
+                root=initial["members"][0]["identity_digest"]
+                self.assertIn(root,initial["history"][0]["observed"])
+                self.assertGreaterEqual(first["observed_count"],1)
+                self.assertFalse(first["exit_confirmed"])
             finally:
                 child.stdin.close()
                 child.wait(timeout=15)
         second=c.sample(selector,self.path,reader=reader,hostname=LAB,now=STAMP+timedelta(seconds=1))
-        self.assertEqual(second["observed_count"],0)
+        final=c.read(self.path,selector)
+        self.assertNotIn(root,final["history"][-1]["observed"])
+        self.assertGreaterEqual(second["known_members"],first["known_members"])
         self.assertFalse(second["exit_confirmed"])
+        self.assertFalse(second["complete_process_tree_verified"])
+        self.assertFalse(second["retry_allowed"])
 
     def test_missing_primary_does_not_silently_restart_even_if_initialize_requested(self):
         self.sample(Reader({101:1,102:101},{101:1000,102:1001}))
