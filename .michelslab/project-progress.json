@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "P0 #4: reservation-free owner migration, stale ledger diagnostic corrected, commit-pinned human/chat development plan, direct legacy claim/launch/preparation fences and exact read-only Git branch comparison. Prior full 3ab9b77 4/4; 47c2054 full failure corrected; 7cac579 both Windows new development and ledger gates passed; successor exact CI pending.",
+  "current_phase": "P0 #4: historical fixture convergence after df01a52 Windows regression, retained OS lock identity, post-publication recovery fence and exact committed development scope; integrated candidate CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -28,7 +28,7 @@
     "run_url": "https://github.com/michels-lab/granada/actions/runs/48408006925",
     "successful_jobs": 4,
     "total_jobs": 4,
-    "qualification": "Prior exact 3ab9b77, not current candidate. 47c2054 failed one diagnostic assertion on both Windows; fixed, early ledger gates passed. Current successor full CI pending."
+    "qualification": "Prior exact 3ab9b77 4/4 success, not current candidate. df01a52 both Windows jobs failed (899 cases each, 887 pass, 3 failures, 7 errors, 2 skips), Linux skipped. Historical fixtures corrected; integrated successor CI pending."
   },
   "milestones": [
     {
@@ -59,13 +59,13 @@
       "id": 5,
       "name": "Ledger/queue crash consistency and dispatch fencing in runtime",
       "verified": false,
-      "evidence": "Deterministic exact preimage promotion, witness-first recovery and source-bound snapshot continuity implemented with crash fixtures; actual runtime dispatch fencing and physical recovery unaccepted."
+      "evidence": "Deterministic exact preimage promotion, witness-first recovery and source-bound snapshot continuity implemented with crash fixtures; actual runtime dispatch fencing and physical recovery unaccepted. Retained guard identity and final archive/anchor/primary bookend before retention added in candidate; exact CI pending."
     },
     {
       "id": 6,
       "name": "Authoritative master claim integration",
       "verified": false,
-      "evidence": "Owner reservation mode disabled; new read-only commit-pinned development plan and exact branch comparison, old claim/new worker/preparation fences. Actual new runtime concurrency authority contract and live integration unaccepted."
+      "evidence": "Owner reservation mode disabled; new read-only commit-pinned development plan and exact branch comparison, old claim/new worker/preparation fences. Actual new runtime concurrency authority contract and live integration unaccepted. Historical fixture separation and optional exact committed scope/digest added; no runtime authority."
     },
     {
       "id": 7,
@@ -106,10 +106,10 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Prior exact 3ab9b77 4/4. 47c2054 881 cases per Windows job (878 pass, 1 diagnostic assertion failure, 2 skips), correction verified in early ledger gates. 7cac579 both reservation-free development and ledger gates pass. 18 new test methods; integrated successor full exact CI pending.",
+    "result": "Prior exact 3ab9b77 4/4; df01a52 Windows 899 cases each (887 pass, 3 failures, 7 errors, 2 skips). 13 new test methods; code 720b70c Windows 3.12 native containment and historical review gates passed at observation, full CI pending.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "7cac579 Windows compile succeeded; final exact successor pending.",
-    "kind": "Offline real disposable local Git refs/worktrees, mock/legacy fixtures, native Windows CI. No actual provider or physical owner host.",
+    "compile_result": "720b70c Windows 3.12 passed compile before early gates; exact metadata successor pending.",
+    "kind": "Offline disposable local Git and filesystem fixtures; Windows-first hosted CI. No actual provider, worker or physical owner host.",
     "total": 867
   },
   "pending": [
@@ -244,14 +244,15 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "7cac579c0517729af6eb33009673de9d1bef3005",
+    "code_sha": "720b70c285f0c36f1858ebe435fd06dae40233e0",
     "previous_verified_sha": "3ab9b774067cd3fc2b946a1bd01aba13e1249a0e",
     "previous_ci": "https://github.com/michels-lab/granada/actions/runs/48408006925",
     "ci_status": "pending",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Functional 7cac579 both Windows new development and ledger gates successful, successor adds preparation fence and documentation. Exact successor in structured handoff; no claim."
+    "qualification": "Four packages on existing draft; exact code CI pending, previous full df01a52 Windows regression diagnosed; metadata successor needs its own CI. No claim, provider, physical acceptance, merge or release.",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/48432315415"
   },
   "master_sync": {
     "status": "verify_current_main",

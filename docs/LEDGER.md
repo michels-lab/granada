@@ -208,3 +208,8 @@ Legacy imported claim tooling and wrapper now refuse new claim/heartbeat effects
 ## Historical native binding versus new preparation
 
 A historical claim can still be correlated read-only under the disabled mode; it cannot authorize a new private Orca spec or linked worktree. Both preparation paths request the new-work gate at every authority bookend. The actual bridge refuses unless running explicit legacy fixture injection against old disposable snapshots, and a machine-readable explicit reservation policy still refuses even under that fixture. Existing review/settlement evidence is preserved. No launch or production authorization.
+
+
+### Optional exact committed development scope (2026-12-09)
+
+The existing read-only development ref comparison accepts repeated `--expect-path` arguments. It requires exactly the committed regular-file changes from the expected single parent to the candidate, refuses ambiguous or unsafe paths, non-regular file modes/gitlinks and extra/missing paths, and returns only a count and digest of the repeated raw diff observation. Without these arguments it performs ref comparison only. This does not inspect dirty/untracked files, execute code, prove absence of other writers or authorize push/dispatch. A non-force expected-head external publication and live PR review are still required.
