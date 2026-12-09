@@ -136,3 +136,7 @@ The standalone engine hold precedes every direct dispatch mutation, including a 
 ### Verified recovery generations (2026-12-09)
 
 For configured private profiles, successful offline ledger CLI mutations attempt a coherent recovery checkpoint. The vault retains up to three verified generations; missing recorded files, regressed revisions, lost task identities, unresolved promotion or unsafe live state hold rather than reset. Restores are new quarantined review directories, never an active queue or claim replay. See [storage inventory and commands](STATE_RECOVERY.md). Issue #4 remains open for complete runtime/migration/physical acceptance.
+
+### Managed offline profile fencing (2026-12-09)
+
+A managed profile has independent, location-bound primary/vault identity and an anchored verified generation. New local ledger CLI writes serialize mutation plus checkpoint; missing generations, invalid bindings, changed inventory or a pending checkpoint stop the next mutation. A completed mutation with failed checkpoint is not safe to replay. Existing promotion review/recovery remains the only permitted reconciliation of an interrupted promotion; no worker or authority transfer. Manual execution lease tokens are rejected in managed profiles before they can create unarchivable durable state. The old ledger API and compatibility fixtures remain distinct. See [state recovery](STATE_RECOVERY.md).

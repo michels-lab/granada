@@ -1,5 +1,7 @@
 # Granada
 
+> **Development status (2026-12-09):** managed private profiles, anchored recovery generations, checkpoint-debt fencing, immutable legacy queue migration review and read-only dashboard recovery projection implemented in candidate. No active migration, restore, real agent execution, or production acceptance. See [state recovery](docs/STATE_RECOVERY.md), [migration](docs/MIGRATION.md) and [progress](docs/PROJECT_PROGRESS.md).
+
 > **Development status (2026-12-09):** verified private recovery generations and non-activating export/restore implemented in candidate. Opt-in, offline only; no active-state restore, physical acceptance, or production. See [state recovery](docs/STATE_RECOVERY.md) and [progress](docs/PROJECT_PROGRESS.md).
 
 > **Development status (2026-12-09):** direct pre-effect hold, durable FIFO acknowledgement and JSON write protection, private selector and shared bound Orca evidence checks implemented in candidate. No production, backup/restore acceptance or independent native exit. See [progress](docs/PROJECT_PROGRESS.md).

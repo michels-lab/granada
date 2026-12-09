@@ -39,3 +39,7 @@ The fixed private `lab-preflight.json` in the selected campaign state directory 
 ### Shared native-watch structural validation
 
 The dashboard uses the same pure validators as the native request and campaign journals, rejecting contradictory history, timestamps, terminal markers and campaign counters. It explicitly does not verify selector binding, manifest binding or individual slot journals; use the private independent campaign review for that structural correlation. No raw identifiers, timestamps or manifest hashes are projected. No runtime authorization follows a valid summary.
+
+## Managed profile recovery projection (candidate, 2026-12-09)
+
+The optional absolute `--recovery-config` startup argument selects a single read-only managed profile status. It is not an HTTP query parameter, does not expand legacy campaign discovery, and never admits a managed or quarantined state directory to the control endpoint. The coordination panel displays the recovery status, verified-generation count, unclassified count when applicable, and observation timestamp (with cache label). The server bounds archive rechecks to one per 15 seconds; the observation is historical and never grants activation, dispatch, replay or claim authority. No profile path, ID, archive contents, task IDs or secrets are exposed. Browser visual/physical acceptance remains pending. See [state recovery](STATE_RECOVERY.md).
