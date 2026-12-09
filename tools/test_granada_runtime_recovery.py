@@ -1,0 +1,144 @@
+"""Recovery of fixed coordination journals without runtime or remote effects."""
+import copy
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock
+
+from granada_engine import config, ledger, state_recovery as r, runtime_journals as j
+from granada_engine import supervisor_cycle, orca_request_watch as watch, orca_campaign_watch as campaign
+from granada_engine.store import save_json, try_file_lock
+
+def watch_doc(ticks=1):
+    return {"schema": 1, "salt": "a"*64, "selector_digest": "b"*64,
+            "dispatch_digest": "c"*64, "ticks": ticks, "quarantined": False,
+            "completed_seen": False, "exit_seen": False,
+            "history": [{"tick": i, "at": "2026-12-09T12:00:00+00:00",
+                         "state": "pending_accepted", "liveness": "live",
+                         "binding": True, "status": "correlated"}
+                        for i in range(1, ticks+1)]}
+
+class RuntimeRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.root = self.base / "repo"
+        self.root.mkdir()
+        self.state = self.base / "state"
+        self.state.mkdir()
+        self.vault = self.base / "vault"
+        self.vault.mkdir(mode=0o700)
+        self.cfg = config.default_config()
+        self.cfg.update(state_dir=str(self.state), recovery_vault=str(self.vault),
+                        recovery_profile_id="a"*32, worktree_root=str(self.base/"jobs"))
+        doc = ledger.load(self.root, self.cfg)
+        ledger.add_task(doc, task_id="one", title="one", repository="fixture/app")
+        ledger.save(self.root,self.cfg,doc)
+
+    def put(self, name, doc):
+        save_json(self.state/name,doc)
+
+    def checkpoint(self):
+        return r.checkpoint(self.root,self.cfg)["generation"]
+
+    def test_roundtrip_coordination_inventory_preserves_exact_bytes(self):
+        self.put(j.CLUSTER, {"version":1,"active":None,"attempted":[],"history":[]})
+        self.put(j.SUPERVISOR, supervisor_cycle._empty())
+        self.put(j.WATCH,watch_doc())
+        self.put(j.CAMPAIGN,{"schema":1,"fingerprint":"d"*64,"cursor":0,"steps":1,
+                           "slots":[{"state":"observed","ticks":1}],"inflight":None})
+        self.put(j.SLOTS[0],watch_doc())
+        name=self.checkpoint()
+        dest=self.base/"review"
+        report=r.restore_review(self.root,self.cfg,name,dest)
+        self.assertFalse(report["dispatch_allowed"])
+        for member in (j.CLUSTER,j.SUPERVISOR,j.WATCH,j.CAMPAIGN,j.SLOTS[0]):
+            self.assertEqual((dest/"data"/member).read_bytes(),(self.state/member).read_bytes())
+
+    def test_missing_or_rolled_back_watch_cannot_replace_good_backup(self):
+        self.put(j.WATCH,watch_doc(2))
+        name=self.checkpoint()
+        self.put(j.WATCH,watch_doc(1))
+        with self.assertRaises(ValueError):
+            ledger.load(self.root,self.cfg)
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        (self.state/j.WATCH).unlink()
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        self.assertTrue((self.vault/name).exists())
+
+    def test_campaign_rejects_orphan_missing_or_unowned_advanced_slot(self):
+        self.put(j.SLOTS[0],watch_doc())
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        c={"schema":1,"fingerprint":"d"*64,"cursor":0,"steps":1,
+           "slots":[{"state":"observed","ticks":1}],"inflight":None}
+        self.put(j.CAMPAIGN,c)
+        name=self.checkpoint()
+        self.put(j.SLOTS[0],watch_doc(2))
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        (self.state/j.SLOTS[0]).unlink()
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        self.assertTrue((self.vault/name).exists())
+
+    def test_campaign_owned_interrupted_sample_can_be_preserved_not_replayed(self):
+        w=watch_doc()
+        intent=campaign._intent(0,{"ticks":1},w)
+        c={"schema":1,"fingerprint":"d"*64,"cursor":0,"steps":1,
+           "slots":[{"state":"observed","ticks":1}],"inflight":intent}
+        self.put(j.CAMPAIGN,c)
+        w2=watch_doc(2)
+        w2["history"][-1]["sample_token"]=intent["token"]
+        self.put(j.SLOTS[0],w2)
+        name=self.checkpoint()
+        report=r.restore_review(self.root,self.cfg,name,self.base/"review")
+        self.assertFalse(report["dispatch_allowed"])
+        self.assertEqual(json.loads((self.base/"review"/"data"/j.CAMPAIGN).read_text()),c)
+
+    def test_supervisor_quota_hold_cannot_disappear(self):
+        doc=supervisor_cycle._empty()
+        doc["quota_holds"]=[{"agent":"codex","group":"fixture","reason":"quota_exhausted"}]
+        self.put(j.SUPERVISOR,doc)
+        name=self.checkpoint()
+        self.put(j.SUPERVISOR,supervisor_cycle._empty())
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        self.assertTrue((self.vault/name).exists())
+
+    def test_active_cluster_intent_cannot_disappear(self):
+        row={"task_id":"task","repository":"fixture/app","owner":"fixture","branch":"fixture",
+             "node_id":"lab","phase":"claim_intent"}
+        self.put(j.CLUSTER,{"version":1,"active":row,"attempted":["task"],"history":[]})
+        name=self.checkpoint()
+        self.put(j.CLUSTER,{"version":1,"active":None,"attempted":[],"history":[]})
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        self.assertTrue((self.vault/name).exists())
+
+    def test_writer_lock_and_stale_marker_hold_checkpoint(self):
+        name=self.checkpoint()
+        with try_file_lock(self.state/"request-campaign.owner.guard"):
+            with self.assertRaises(RuntimeError):
+                self.checkpoint()
+        self.put("request-campaign.owner",{"pid":1})
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        self.assertTrue((self.state/"request-campaign.owner").exists())
+        self.assertTrue((self.vault/name).exists())
+
+    def test_secret_or_corrupt_runtime_record_preserves_prior_generation(self):
+        name=self.checkpoint()
+        doc=supervisor_cycle._empty()
+        doc["token"]="not-a-sample-nonce"
+        self.put(j.SUPERVISOR,doc)
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        self.assertTrue((self.vault/name).exists())
+
+if __name__=="__main__":
+    unittest.main()

@@ -17,7 +17,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config as cfg, control, ledger, queue, sessions, strict_json
+from . import config as cfg, control, ledger, queue, sessions, strict_json, runtime_journals
 from .store import MAX_STATE_BYTES, save_json, try_file_lock
 from .util import iso, redact
 
@@ -100,7 +100,7 @@ def _json(data):
 def _safe_name(name):
     if not isinstance(name, str):
         return False
-    if name in CORE:
+    if name in CORE or name in runtime_journals.NAMES:
         return True
     if not SESSION.fullmatch(name) or ".." in name:
         return False
@@ -143,7 +143,11 @@ def _validate_files(records, *, legacy_queue=False):
                 _no_secrets(row)
         else:
             docs[name] = _json(data)
-            _no_secrets(docs[name])
+            if name in runtime_journals.NAMES:
+                runtime_journals.validate(name, docs[name])
+                _no_secrets(runtime_journals.secret_projection(name, docs[name]))
+            else:
+                _no_secrets(docs[name])
     ld = ledger.validate(docs.get("ledger.json", ledger._empty()))
     raw_queue = docs.get("queue.json", {"version": queue.VERSION, "items": []})
     q = queue.normalize_document(raw_queue) if legacy_queue else queue.validate(raw_queue)
@@ -163,6 +167,7 @@ def _validate_files(records, *, legacy_queue=False):
             sessions.validate(row, expected=Path(name).stem)
             if row["state"] == "running" or row.get("recovery_pending"):
                 raise RecoveryError("unresolved session; preserve live journals")
+    runtime_journals.validate_set(docs)
     return records
 
 
@@ -183,7 +188,7 @@ def _collect(state, *, legacy_queue=False):
         total += len(data)
         records[name] = data
 
-    for name in CORE:
+    for name in (*CORE, *runtime_journals.NAMES):
         path = state / name
         if path.exists() or path.is_symlink():
             add(name, path)
@@ -298,6 +303,7 @@ def _guard_continuity(previous, current):
         old = queue.validate(_json(previous["queue.json"]))
         new = queue.validate(_json(current["queue.json"]))
         check_rows(old["items"], new["items"], ("repository", "fingerprint", "title", "depends_on"))
+    runtime_journals.guard_continuity(previous, current, _json)
 
 
 def require_primary(root, config):
@@ -316,7 +322,7 @@ def require_primary(root, config):
             if not path.is_file() or path.is_symlink() or ("/" in name and path.parent.is_symlink()):
                 raise RecoveryError("previously recorded primary state missing; use recovery preview")
         current = {name: _raw(state / name, MAX_STATE_BYTES)
-                   for name in ("ledger.json", "queue.json") if name in previous}
+                   for name in ("ledger.json", "queue.json", *runtime_journals.NAMES) if name in previous}
         _guard_continuity(previous, current)
     except (OSError, RecursionError) as exc:
         raise RecoveryError("recovery inventory unavailable; preserve primary") from exc
@@ -359,7 +365,7 @@ def checkpoint(root, config):
     state = cfg.state_dir(root, config)
     if not state.is_dir():
         raise RecoveryError("initialized primary state required")
-    with try_file_lock(state / "engine.lock.guard"), ledger.writer(root, config), queue._writer(root, config), try_file_lock(state / "control.lock"), try_file_lock(directory / ".vault.lock"):
+    with try_file_lock(state / "engine.lock.guard"), ledger.writer(root, config), queue._writer(root, config), try_file_lock(state / "control.lock"), runtime_journals.guards(state), try_file_lock(directory / ".vault.lock"):
         previous = _generations(directory)
         # Verify all generations before rotation; corrupt history is never silently removed.
         profile = _profile(config)

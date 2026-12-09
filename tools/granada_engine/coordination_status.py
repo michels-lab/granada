@@ -27,9 +27,11 @@ def _base(state, action):
 def cluster(doc):
     if doc is None:
         return _base("not_observed", "inspect_existing_journal")
-    if (not isinstance(doc, dict) or doc.get("version") != 1
-            or "active" not in doc or not isinstance(doc.get("attempted"), list)
-            or not isinstance(doc.get("history"), list)):
+    from .cluster_cycle import validate_journal
+    from .cluster import ClusterError
+    try:
+        validate_journal(doc)
+    except (ClusterError, ValueError, TypeError, KeyError, RecursionError):
         return _base("invalid", "preserve_journal")
     active = doc["active"]
     if active is None:

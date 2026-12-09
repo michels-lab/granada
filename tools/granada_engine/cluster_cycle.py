@@ -17,7 +17,7 @@ from typing import Callable
 
 from .cluster import Node, ClusterError
 from .master_bridge import BridgeError
-from .store import save_json
+from .store import save_json, load_json
 from .source_contract import PackageContract
 
 
@@ -61,38 +61,52 @@ class Result:
             raise ValueError("invalid candidate SHA")
 
 
+def validate_journal(doc):
+    """Shared structural validation of persistent attempt/history evidence."""
+    if (not isinstance(doc, dict) or type(doc.get("version")) is not int
+            or doc["version"] != 1 or "active" not in doc
+            or not isinstance(doc.get("attempted"), list)
+            or not isinstance(doc.get("history"), list)
+            or (doc["active"] is not None and not isinstance(doc["active"], dict))):
+        raise ClusterError("invalid journal; manual recovery required")
+    attempted, history, active = doc["attempted"], doc["history"], doc["active"]
+    if (any(not isinstance(x, str) or not x for x in attempted)
+            or len(set(attempted)) != len(attempted)
+            or any(not isinstance(x, dict) or x.get("phase") != "released"
+                   or not isinstance(x.get("task_id"), str) for x in history)):
+        raise ClusterError("invalid journal history; manual recovery required")
+    completed = [x["task_id"] for x in history]
+    if active is not None:
+        if (not all(isinstance(active.get(k), str) and active[k]
+                    for k in ("task_id", "repository", "owner", "branch", "node_id"))
+                or active.get("phase") not in ("claim_intent", "claimed", "executing",
+                    "review_required", "release_intent", "released", "reconcile")):
+            raise ClusterError("invalid active transaction; manual recovery required")
+        completed.append(active["task_id"])
+    if attempted != completed:
+        raise ClusterError("journal attempt/history mismatch; manual recovery required")
+    if len(attempted) > 20_000:
+        raise ClusterError("journal history exceeds bound")
+    for row in history:
+        if (not all(isinstance(row.get(k), str) and row[k]
+                    for k in ("task_id", "repository", "owner", "branch", "node_id"))
+                or not re.fullmatch(r"[0-9a-f]{40}", row.get("handoff_sha") or "")):
+            raise ClusterError("released journal lacks handoff identity")
+    return doc
+
+
 class Journal:
     """A single local node owns a persistent journal under a process lock."""
     def __init__(self, path):
         self.path = Path(path)
-        if self.path.exists():
-            self.doc = json.loads(self.path.read_text(encoding="utf-8"))
-        else:
-            self.doc = {"version": 1, "active": None, "attempted": [], "history": []}
-        if (not isinstance(self.doc, dict) or type(self.doc.get("version")) is not int
-                or self.doc["version"] != 1 or "active" not in self.doc
-                or not isinstance(self.doc.get("attempted"), list)
-                or not isinstance(self.doc.get("history"), list)
-                or (self.doc["active"] is not None and not isinstance(self.doc["active"], dict))):
-            raise ClusterError("invalid journal; manual recovery required")
-        attempted, history, active = self.doc["attempted"], self.doc["history"], self.doc["active"]
-        if (any(not isinstance(x, str) or not x for x in attempted)
-                or len(set(attempted)) != len(attempted)
-                or any(not isinstance(x, dict) or x.get("phase") != "released"
-                       or not isinstance(x.get("task_id"), str) for x in history)):
-            raise ClusterError("invalid journal history; manual recovery required")
-        completed = [x["task_id"] for x in history]
-        if active is not None:
-            if (not all(isinstance(active.get(k), str) and active[k]
-                        for k in ("task_id", "repository", "owner", "branch", "node_id"))
-                    or active.get("phase") not in ("claim_intent", "claimed", "executing",
-                        "review_required", "release_intent", "released", "reconcile")):
-                raise ClusterError("invalid active transaction; manual recovery required")
-            completed.append(active["task_id"])
-        if attempted != completed:
-            raise ClusterError("journal attempt/history mismatch; manual recovery required")
+        try:
+            self.doc = load_json(self.path, {"version": 1, "active": None, "attempted": [], "history": []})
+        except ValueError as exc:
+            raise ClusterError("invalid journal; preserve for review") from exc
+        self.doc = validate_journal(self.doc)
 
     def save(self):
+        validate_journal(self.doc)
         save_json(self.path, self.doc)
 
     def begin(self, row, owner, branch, node, contract=None):
