@@ -46,6 +46,77 @@ class LedgerTests(unittest.TestCase):
             self.doc, task_id=task_id, title=title or task_id,
             repository=repository, **kwargs)
 
+    def test_malformed_ledger_is_preserved_not_reinitialized(self):
+        import json
+        self.add("one")
+        ledger.save(self.root,self.config,self.doc)
+        path=ledger.path(self.root,self.config)
+        good=json.loads(path.read_bytes())
+        for raw in (b'{"version":1,"version":1}',b'{}',b'null',
+                    json.dumps({**good,"tasks":good["tasks"]*2}).encode()):
+            path.write_bytes(raw)
+            with self.assertRaises(ledger.LedgerError):
+                ledger.load(self.root,self.config)
+            self.assertEqual(path.read_bytes(),raw)
+
+    def test_cycle_and_orphan_are_rejected_on_save(self):
+        self.add("one")
+        self.add("two",depends_on=["one"])
+        ledger.save(self.root,self.config,self.doc)
+        path=ledger.path(self.root,self.config)
+        before=path.read_bytes()
+        for deps in (["two"],["missing"]):
+            self.doc["tasks"][0]["depends_on"]=deps
+            with self.assertRaises(ledger.LedgerError):
+                ledger.save(self.root,self.config,self.doc)
+            self.assertEqual(path.read_bytes(),before)
+
+    def test_clock_rollback_cannot_renew_or_release(self):
+        self.add("one")
+        now=utc_now()
+        ledger.register_worker(self.doc,worker_id="w1",host="lab",now=now)
+        token=ledger.lease_task(self.doc,task_id="one",worker_id="w1",now=now)["lease"]["token"]
+        before=ledger.snapshot(self.doc)
+        for op in (ledger.renew_lease,ledger.release_lease):
+            with self.assertRaises(ledger.LedgerError):
+                op(self.doc,task_id="one",worker_id="w1",lease_token=token,
+                   now=now-timedelta(seconds=5))
+        self.assertEqual(before,self.doc)
+
+    def test_worker_identity_cannot_change_with_active_lease(self):
+        self.add("one")
+        ledger.register_worker(self.doc,worker_id="w1",host="lab",node_id="one")
+        ledger.lease_task(self.doc,task_id="one",worker_id="w1")
+        before=ledger.snapshot(self.doc)
+        for fields in ({"node_id":"other"},{"node_id":"one","capacity":2}):
+            with self.assertRaises(ledger.LedgerError):
+                ledger.register_worker(self.doc,worker_id="w1",host="lab",**fields)
+        self.assertEqual(before,self.doc)
+
+    def test_existing_queue_scope_excludes_only_same_repository(self):
+        self.add("one")
+        self.add("other",repository="lab/other")
+        q=queue_module.load(self.root,self.config)
+        queue_module.add(q,queue_module.make_item(item_id="external",title="external",
+                         repository="LAB/APP",brief="external"))
+        self.assertEqual(ledger.enqueue_ready(self.root,self.config,self.doc,q),["other"])
+        self.assertIsNone(queue_module.get(q,"one"))
+
+    def test_queue_contract_tamper_and_terminal_regression_hold(self):
+        self.add("one")
+        q=queue_module.load(self.root,self.config)
+        ledger.enqueue_ready(self.root,self.config,self.doc,q)
+        row=queue_module.get(q,"one")
+        row["brief"]="changed scope"
+        with self.assertRaises(ledger.LedgerError):
+            ledger.sync_from_queue(self.doc,q)
+        row["brief"]="one"
+        queue_module.touch(row,state="done")
+        ledger.sync_from_queue(self.doc,q)
+        queue_module.touch(row,state="pending")
+        with self.assertRaises(ledger.LedgerError):
+            ledger.sync_from_queue(self.doc,q)
+
     def test_cross_repository_priority_and_persistence(self):
         self.add("low", repository="lab/one", priority="P3")
         self.add("urgent", repository="lab/two", priority="P0")

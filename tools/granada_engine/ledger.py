@@ -25,8 +25,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from .config import REPO_RE, state_dir
-from .store import file_lock, load_json, save_json
-from .util import iso, parse_iso, utc_now
+from .store import file_lock, save_json
+from . import strict_json
+from .util import iso, utc_now
 
 VERSION = 1
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$")
@@ -48,19 +49,120 @@ def path(root: Path, config: dict) -> Path:
     return state_dir(root, config) / "ledger.json"
 
 
+MAX_LEDGER_BYTES = 16_000_000
+MAX_TASKS = 20_000
+
+
+def read_file(source: Path) -> dict:
+    """Strict, bounded snapshot; only a genuinely missing file is empty."""
+    try:
+        if source.is_symlink():
+            raise LedgerError("ledger symlink requires independent review")
+        with source.open("rb") as stream:
+            raw = stream.read(MAX_LEDGER_BYTES + 1)
+        if len(raw) > MAX_LEDGER_BYTES:
+            raise LedgerError("ledger exceeds review bound")
+        doc = strict_json.loads(raw.decode("utf-8"))
+    except FileNotFoundError:
+        return _empty()
+    except (OSError, ValueError, RecursionError) as exc:
+        raise LedgerError("unreadable ledger; preserve for review") from exc
+    return validate(doc)
+
+
 def load(root: Path, config: dict) -> dict:
-    doc = load_json(path(root, config), _empty())
-    if not isinstance(doc, dict):
-        raise LedgerError(f"corrupt ledger at {path(root, config)}")
-    doc.setdefault("version", VERSION)
-    doc.setdefault("revision", 0)
-    if type(doc["revision"]) is not int or doc["revision"] < 0:
-        raise LedgerError("invalid ledger revision")
-    doc.setdefault("tasks", [])
-    doc.setdefault("workers", {})
-    doc.setdefault("history", [])
-    if not isinstance(doc["tasks"], list) or not isinstance(doc["workers"], dict):
-        raise LedgerError(f"corrupt ledger at {path(root, config)}")
+    return read_file(path(root, config))
+
+
+def validate(doc: dict) -> dict:
+    """Reject conflicting reservations, invalid graphs and ambiguous state."""
+    if (not isinstance(doc, dict) or type(doc.get("version")) is not int
+            or doc["version"] != VERSION or type(doc.get("revision")) is not int
+            or doc["revision"] < 0 or not isinstance(doc.get("tasks"), list)
+            or not isinstance(doc.get("workers"), dict) or not isinstance(doc.get("history"), list)
+            or len(doc["tasks"]) > MAX_TASKS or len(doc["workers"]) > MAX_TASKS
+            or len(doc["history"]) > MAX_HISTORY):
+        raise LedgerError("invalid durable ledger schema")
+    if any(not isinstance(row,dict) or not isinstance(row.get("event"),str)
+           or _moment(row.get("at")) is None for row in doc["history"]):
+        raise LedgerError("invalid durable ledger history")
+    registry = doc["workers"]
+    for ident, worker in registry.items():
+        if (not isinstance(ident,str) or not WORKER_ID_RE.fullmatch(ident)
+                or not isinstance(worker,dict) or worker.get("id") != ident
+                or not isinstance(worker.get("host"),str) or not HOST_RE.fullmatch(worker["host"])
+                or type(worker.get("capacity")) is not int or not 1 <= worker["capacity"] <= 8
+                or worker.get("state") not in ("active","inactive")
+                or _moment(worker.get("heartbeat_at")) is None):
+            raise LedgerError("invalid durable worker identity")
+    by_id, tokens, hosts, repositories = {}, set(), set(), set()
+    for row in doc["tasks"]:
+        if not isinstance(row,dict):
+            raise LedgerError("invalid durable task")
+        ident = row.get("id")
+        _validate_task_id(ident)
+        if (ident in by_id or not isinstance(row.get("repository"),str)
+                or not REPO_RE.fullmatch(row["repository"]) or row.get("state") not in STATES
+                or not isinstance(row.get("title"),str) or not row["title"].strip()
+                or row.get("fingerprint") != fingerprint(row["repository"],row["title"])
+                or not isinstance(row.get("priority"),str) or row["priority"] not in PRIORITY_ORDER
+                or not isinstance(row.get("depends_on"),list)
+                or any(not isinstance(dep,str) for dep in row["depends_on"])
+                or len(set(row["depends_on"])) != len(row["depends_on"])
+                or type(row.get("attempts")) is not int or row["attempts"] < 0
+                or type(row.get("max_attempts")) is not int or row["max_attempts"] < 1
+                or type(row.get("queued",False)) is not bool):
+            raise LedgerError("invalid or duplicate durable task")
+        by_id[ident] = row
+        state, queued, lease = row["state"], row.get("queued",False), row.get("lease")
+        if state == "leased" or (queued and state == "pending"):
+            repo = row["repository"].casefold()
+            if repo in repositories:
+                raise LedgerError("overlapping durable repository reservations")
+            repositories.add(repo)
+        if state != "leased":
+            if lease is not None:
+                raise LedgerError("lease on a non-leased task")
+            continue
+        if not isinstance(lease,dict):
+            raise LedgerError("missing durable lease")
+        acquired, heartbeat, expiry = (_moment(lease.get(k)) for k in
+                                       ("acquired_at","heartbeat_at","expires_at"))
+        if acquired is None or heartbeat is None or expiry is None or not acquired <= heartbeat < expiry:
+            raise LedgerError("invalid durable lease chronology")
+        if queued:
+            if (lease.get("worker_id") != "queue-coordinator" or lease.get("host") != "coordinator"
+                    or lease.get("token") is not None):
+                raise LedgerError("invalid queue mirror lease")
+            continue
+        worker_id, host, token = (lease.get(k) for k in ("worker_id","host","token"))
+        if (not isinstance(worker_id,str) or worker_id not in registry
+                or not isinstance(host,str) or registry[worker_id]["host"].casefold() != host.casefold()
+                or not isinstance(token,str) or not re.fullmatch(r"[0-9a-f]{32}",token)
+                or token in tokens or host.casefold() in hosts
+                or ("quarantined_at" in lease and _moment(lease["quarantined_at"]) is None)):
+            raise LedgerError("conflicting durable lease identity")
+        tokens.add(token)
+        hosts.add(host.casefold())
+    # Iterative topological validation, not recursion on an imported graph.
+    indegree = {k:len(row["depends_on"]) for k,row in by_id.items()}
+    children = {k:[] for k in by_id}
+    for ident,row in by_id.items():
+        for dep in row["depends_on"]:
+            if dep not in by_id:
+                raise LedgerError("missing durable dependency")
+            children[dep].append(ident)
+    ready = [k for k,n in indegree.items() if n == 0]
+    visited = 0
+    while ready:
+        ident = ready.pop()
+        visited += 1
+        for child in children[ident]:
+            indegree[child] -= 1
+            if indegree[child] == 0:
+                ready.append(child)
+    if visited != len(by_id):
+        raise LedgerError("cyclic durable dependency graph")
     return doc
 
 
@@ -72,7 +174,8 @@ def writer(root: Path, config: dict):
 def save_locked(root: Path, config: dict, doc: dict) -> None:
     """Persist under writer(); reject stale snapshots, never merge them."""
     current = load(root, config)
-    revision = doc.get("revision", 0)
+    validate(doc)
+    revision = doc["revision"]
     if revision != current["revision"]:
         raise LedgerError("stale ledger snapshot; reload and repeat validation")
     updated = {**doc, "revision": revision + 1, "updated_at": iso()}
@@ -97,7 +200,10 @@ def _record(doc: dict, event: str, **fields) -> None:
 
 
 def _now(now: datetime | None) -> datetime:
-    return now or utc_now()
+    value = now or utc_now()
+    if not isinstance(value,datetime) or value.tzinfo is None:
+        raise LedgerError("ledger clock must be timezone aware")
+    return value
 
 
 def _stamp(now: datetime | None) -> str:
@@ -105,11 +211,12 @@ def _stamp(now: datetime | None) -> str:
 
 
 def _moment(value: str | None) -> datetime | None:
-    if not value:
+    if not isinstance(value,str) or not value:
         return None
     try:
-        return parse_iso(value)
-    except (TypeError, ValueError):
+        parsed = datetime.fromisoformat(value.replace("Z","+00:00"))
+        return parsed if parsed.tzinfo is not None else None
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -348,12 +455,13 @@ def register_worker(
     registry = workers(doc)
     existing = registry.get(worker_id)
     stamp = _stamp(now)
-    if existing and str(existing.get("host", "")).casefold() != host:
-        active = _worker_leases(doc, worker_id)
-        if active:
-            raise LedgerError(
-                f"worker {worker_id} still holds leases on {existing.get('host')}; release them first"
-            )
+    if existing:
+        if _moment(existing.get("heartbeat_at")) is None or _now(now) < _moment(existing["heartbeat_at"]):
+            raise LedgerError("worker registration clock rollback")
+        if _worker_leases(doc,worker_id) and (
+                str(existing.get("host","")).casefold() != host or existing.get("node_id") != node_id
+                or existing.get("capacity") != capacity):
+            raise LedgerError("worker identity/capacity cannot change while leases remain")
     registry[worker_id] = {
         "id": worker_id,
         "host": host,
@@ -373,6 +481,9 @@ def heartbeat_worker(doc: dict, *, worker_id: str, now: datetime | None = None) 
     worker = workers(doc).get(worker_id)
     if worker is None:
         raise LedgerError(f"unknown worker {worker_id!r}")
+    previous = _moment(worker.get("heartbeat_at"))
+    if previous is None or _now(now) < previous:
+        raise LedgerError("worker heartbeat clock rollback")
     stamp = _stamp(now)
     worker["heartbeat_at"] = stamp
     worker["updated_at"] = stamp
@@ -390,8 +501,11 @@ def _worker_leases(doc: dict, worker_id: str) -> list[dict]:
 
 
 def _expired(lease: dict, now: datetime) -> bool:
-    expires = _moment((lease or {}).get("expires_at"))
-    return bool((lease or {}).get("quarantined_at")) or expires is None or expires <= now
+    lease = lease or {}
+    acquired, heartbeat, expires = (_moment(lease.get(k)) for k in
+                                     ("acquired_at","heartbeat_at","expires_at"))
+    return (bool(lease.get("quarantined_at")) or acquired is None or heartbeat is None
+            or expires is None or not acquired <= heartbeat <= now < expires)
 
 
 def sweep_expired(doc: dict, *, now: datetime | None = None) -> list[str]:
@@ -438,6 +552,9 @@ def lease_task(
         raise LedgerError("lease host does not match the registered worker host")
     if worker.get("state") != "active":
         raise LedgerError(f"worker {worker_id} is not active")
+    heartbeat = _moment(worker.get("heartbeat_at"))
+    if heartbeat is None or moment < heartbeat:
+        raise LedgerError("worker heartbeat clock rollback")
     if not isinstance(ttl_seconds, int) or isinstance(ttl_seconds, bool) or not 60 <= ttl_seconds <= 86400:
         raise LedgerError("lease ttl must be between 60 and 86400 seconds")
     if row.get("queued"):
@@ -510,6 +627,9 @@ def renew_lease(
     lease = _require_live_lease(row, worker_id, lease_token, moment)
     if not isinstance(ttl_seconds, int) or isinstance(ttl_seconds, bool) or not 60 <= ttl_seconds <= 86400:
         raise LedgerError("lease ttl must be between 60 and 86400 seconds")
+    worker = workers(doc).get(worker_id)
+    if worker is None or _moment(worker.get("heartbeat_at")) is None or moment < _moment(worker["heartbeat_at"]):
+        raise LedgerError("worker heartbeat clock rollback")
     lease["heartbeat_at"] = _stamp(now)
     lease["expires_at"] = iso(moment + timedelta(seconds=ttl_seconds))
     row["updated_at"] = _stamp(now)
@@ -640,7 +760,29 @@ def queue_matches(row: dict, item: dict) -> bool:
     return (item.get("ledger_origin") == row["id"]
             and item.get("id") == row["id"]
             and item.get("fingerprint") == row.get("fingerprint")
-            and item.get("repository") == row.get("repository"))
+            and item.get("repository") == row.get("repository")
+            and item.get("title") == row.get("title")
+            and item.get("brief") == (row.get("brief") or row.get("title"))
+            and item.get("source") == row.get("source")
+            and item.get("priority") == row.get("priority")
+            and item.get("max_attempts") == row.get("max_attempts")
+            and (not row.get("branch") or item.get("branch") == row["branch"])
+            and not item.get("tracked_task_id") and not item.get("verify_command")
+            and not item.get("context"))
+
+
+def _queue_index(queue_doc):
+    from . import queue as queue_module
+    if not isinstance(queue_doc,dict) or not isinstance(queue_doc.get("items"),list):
+        raise LedgerError("invalid queue observation")
+    result = {}
+    for item in queue_doc["items"]:
+        if (not isinstance(item,dict) or not isinstance(item.get("id"),str)
+                or item["id"] in result or item.get("state") not in queue_module.STATES
+                or not isinstance(item.get("repository"),str)):
+            raise LedgerError("ambiguous queue inventory")
+        result[item["id"]] = item
+    return result
 
 
 def enqueue_ready(root: Path, config: dict, doc: dict, queue_doc: dict,
@@ -648,6 +790,7 @@ def enqueue_ready(root: Path, config: dict, doc: dict, queue_doc: dict,
     """Mirror ready ledger tasks into the engine queue without dispatching."""
     from . import queue as queue_module
 
+    _queue_index(queue_doc)
     created: list[str] = []
     for row in ready_tasks(doc, limit=limit):
         if repository_reserved(doc, row):
@@ -657,6 +800,10 @@ def enqueue_ready(root: Path, config: dict, doc: dict, queue_doc: dict,
             if not queue_matches(row, existing):
                 raise LedgerError(f"queue identity conflict for {row['id']}; manual reconciliation required")
             row["queued"] = True
+            continue
+        if any(item.get("state") in ("pending","running")
+               and item["repository"].casefold() == row["repository"].casefold()
+               for item in queue_doc["items"]):
             continue
         try:
             item = queue_module.make_item(
@@ -688,13 +835,16 @@ def sync_from_queue(doc: dict, queue_doc: dict) -> list[str]:
     """Reflect engine queue outcomes back into the ledger exactly once."""
     from . import queue as queue_module
 
+    index = _queue_index(queue_doc)
     changed: list[str] = []
     mapping = {"done": "done", "failed": "failed", "cancelled": "cancelled",
                "blocked": "blocked", "running": "leased"}
     for row in doc.get("tasks", []):
+        item = index.get(row["id"])
         if row.get("state") in TERMINAL:
+            if item is not None and (not queue_matches(row,item) or item.get("state") != row["state"]):
+                raise LedgerError("terminal ledger/queue identity or state conflict")
             continue
-        item = queue_module.get(queue_doc, row["id"])
         if item is None:
             if row.get("queued"):
                 raise LedgerError(f"missing queue item for {row['id']}; manual reconciliation required")

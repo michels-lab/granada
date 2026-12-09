@@ -685,6 +685,7 @@ def _cmd_ledger(args, root, config) -> int:
             queue_doc = queue_module.load(root, config)
             created = ledger_module.enqueue_ready(
                 root, config, doc, queue_doc, limit=args.limit)
+            ledger_module.validate(doc)
             queue_module.save_json(queue_module.path(root, config), queue_doc)
             ledger_module.save_locked(root, config, doc)
         _emit({"promoted": created, "counts": queue_module.counts(queue_doc)},

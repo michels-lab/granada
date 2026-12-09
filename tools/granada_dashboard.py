@@ -148,7 +148,7 @@ def ledger_summary(state, root):
     if not isinstance(doc, dict):
         return None
     try:
-        summary = ledger_module.summary(doc)
+        summary = ledger_module.summary(ledger_module.validate(doc))
     except (KeyError, TypeError, ValueError):
         return None
     counts = summary.get("counts") or {}
