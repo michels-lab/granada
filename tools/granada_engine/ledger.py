@@ -45,6 +45,18 @@ class LedgerError(ValueError):
     """Raised for an invalid or conflicting ledger mutation."""
 
 
+class LedgerSnapshot(dict):
+    """Loaded logical state with a private source-bound compare-and-swap baseline."""
+    def __init__(self, doc, source):
+        super().__init__(doc)
+        self.source = source
+        self.baseline = copy.deepcopy(dict(doc))
+
+    def accept(self, doc):
+        self.update(doc)
+        self.baseline = copy.deepcopy(dict(self))
+
+
 def path(root: Path, config: dict) -> Path:
     return state_dir(root, config) / "ledger.json"
 
@@ -78,7 +90,7 @@ def load(root: Path, config: dict, *, allow_promotion=False) -> dict:
     if config.get("recovery_vault"):
         from . import state_recovery
         state_recovery.require_primary(root, config)
-    return read_file(target)
+    return LedgerSnapshot(read_file(target), target)
 
 
 def validate(doc: dict) -> dict:
@@ -177,6 +189,46 @@ def validate(doc: dict) -> dict:
     return doc
 
 
+def guard_continuity(old, new):
+    """No silent identity, outcome, attempt, worker or retained-history loss."""
+    old, new = validate(old), validate(new)
+    if new["revision"] < old["revision"] or (new["revision"] == old["revision"] and new != old):
+        raise LedgerError("ledger revision regressed or diverged")
+    live = {row["id"]: row for row in new["tasks"]}
+    immutable = ("repository", "fingerprint", "title", "depends_on", "brief",
+                 "source", "branch", "priority", "created_at", "max_attempts", "duplicate_of")
+    for row in old["tasks"]:
+        current = live.get(row["id"])
+        if (current is None or any(current.get(k) != row.get(k) for k in immutable)
+                or current["attempts"] < row["attempts"]):
+            raise LedgerError("durable ledger task scope or attempts regressed")
+        if row["state"] in TERMINAL and current != row:
+            raise LedgerError("terminal task evidence changed")
+        prior = row.get("lease") or {}
+        if prior.get("quarantined_at") and current.get("lease") != prior:
+            # No ordinary release can settle an expired/ambiguous lease.
+            # Repeated sync may refresh a queue quarantine timestamp, but
+            # cannot remove it or change the reservation identity.
+            later = current.get("lease") or {}
+            if (not later.get("quarantined_at") or current["state"] != "leased"
+                    or current.get("queued") != row.get("queued")
+                    or {k:v for k,v in prior.items() if k!="quarantined_at"} !=
+                       {k:v for k,v in later.items() if k!="quarantined_at"}
+                    or _moment(later["quarantined_at"]) < _moment(prior["quarantined_at"])):
+                raise LedgerError("quarantined reservation regressed")
+    for ident, worker in old["workers"].items():
+        current = new["workers"].get(ident)
+        if (current is None or current.get("registered_at") != worker.get("registered_at")
+                or _moment(current["heartbeat_at"]) < _moment(worker["heartbeat_at"])):
+            raise LedgerError("durable worker registration or heartbeat regressed")
+    before, after = old["history"], new["history"]
+    overlap = next((n for n in range(min(len(before), len(after)), 0, -1)
+                    if before[-n:] == after[:n]), 0)
+    if before and (not overlap or (overlap < len(before) and len(after) != MAX_HISTORY)):
+        raise LedgerError("retained ledger history lost or rewritten")
+    return new
+
+
 def writer(root: Path, config: dict):
     """Serialize read/validate/mutate/write across processes."""
     return file_lock(path(root, config).with_suffix(".lock"))
@@ -187,14 +239,16 @@ def save_locked(root: Path, config: dict, doc: dict) -> None:
     current = load(root, config)
     validate(doc)
     revision = doc["revision"]
-    if revision != current["revision"]:
-        raise LedgerError("stale ledger snapshot; reload and repeat validation")
+    if (not isinstance(doc, LedgerSnapshot) or doc.source != path(root,config)
+            or doc.baseline != current or revision != current["revision"]):
+        raise LedgerError("stale or foreign ledger snapshot; reload and repeat validation")
     updated = {**doc, "revision": revision + 1, "updated_at": iso()}
+    guard_continuity(current, updated)
     if config.get("managed_recovery"):
         from .state_recovery import _no_secrets
         _no_secrets(updated)
     save_json(path(root, config), updated)
-    doc.update(updated)
+    doc.accept(updated)
 
 
 def save(root: Path, config: dict, doc: dict) -> None:

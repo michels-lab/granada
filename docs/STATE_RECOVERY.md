@@ -327,3 +327,5 @@ The quarantine marker itself must be non-aliased, and schema/independent-check f
 ## Promotion witness continuity
 
 The protected state inventory holds checkpointing and managed mutation if either `promotion-intent.json` or `promotion-witness.json` exists. The exact preimage-based promotion recovery command is the only supported reconciliation, under ledger then queue locks; missing primary can be reviewed from the surviving witness, while missing witness or divergent bytes remains held. No unresolved promotion bytes enter a quiescent generation. See [ledger transaction contract](LEDGER.md).
+
+Ledger generation continuity now shares the normal persistence validator: exact durable scope, non-regressed attempts, terminal evidence, quarantined reservation, workers and retained history. A larger revision alone is not proof of progress. The snapshot compare-and-swap is source-bound and checks the full prior logical state. No live recovery, external authenticity or physical storage guarantee follows.

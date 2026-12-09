@@ -393,10 +393,10 @@ def _guard_continuity(previous, current):
     if "ledger.json" in previous:
         old = ledger.validate(_json(previous["ledger.json"]))
         new = ledger.validate(_json(current["ledger.json"]))
-        if new["revision"] < old["revision"] or (new["revision"] == old["revision"] and new != old):
-            raise RecoveryError("primary ledger revision rolled back or diverged; preserve evidence")
-        check_rows(old["tasks"], new["tasks"], ("repository", "fingerprint", "title", "depends_on"),
-                   ledger.TERMINAL)
+        try:
+            ledger.guard_continuity(old, new)
+        except ledger.LedgerError as exc:
+            raise RecoveryError("primary ledger continuity failed; preserve evidence") from exc
     if "queue.json" in previous:
         old = queue.validate(_json(previous["queue.json"]))
         new = queue.validate(_json(current["queue.json"]))

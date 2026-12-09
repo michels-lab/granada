@@ -46,6 +46,43 @@ class LedgerTests(unittest.TestCase):
             self.doc, task_id=task_id, title=title or task_id,
             repository=repository, **kwargs)
 
+    def test_same_revision_replacement_rejects_stale_write(self):
+        from granada_engine.store import save_json
+        self.add("one")
+        ledger.save(self.root,self.config,self.doc)
+        stale=ledger.load(self.root,self.config)
+        replacement=ledger.read_file(ledger.path(self.root,self.config))
+        replacement["tasks"][0]["brief"]="different scope with same revision"
+        save_json(ledger.path(self.root,self.config),replacement)
+        ledger.add_task(stale,task_id="two",title="two",repository="lab/two")
+        before=ledger.path(self.root,self.config).read_bytes()
+        with self.assertRaises(ledger.LedgerError):
+            ledger.save(self.root,self.config,stale)
+        self.assertEqual(ledger.path(self.root,self.config).read_bytes(),before)
+
+    def test_foreign_loaded_snapshot_cannot_write_another_state(self):
+        other=self.root/"other"
+        other_config=ledger_config(other)
+        foreign=ledger.load(other,other_config)
+        ledger.add_task(foreign,task_id="one",title="one",repository="lab/one")
+        with self.assertRaises(ledger.LedgerError):
+            ledger.save(self.root,self.config,foreign)
+        self.assertFalse(ledger.path(self.root,self.config).exists())
+
+    def test_terminal_scope_attempt_and_history_cannot_be_rewritten(self):
+        self.add("one")
+        ledger.finish_task(self.doc,task_id="one",state="done",outcome="verified")
+        ledger.save(self.root,self.config,self.doc)
+        for field,value in (("brief","other scope"),("outcome","different"),("attempts",1)):
+            doc=ledger.load(self.root,self.config)
+            doc["tasks"][0][field]=value
+            with self.assertRaises(ledger.LedgerError):
+                ledger.save(self.root,self.config,doc)
+        doc=ledger.load(self.root,self.config)
+        doc["history"].clear()
+        with self.assertRaises(ledger.LedgerError):
+            ledger.save(self.root,self.config,doc)
+
     def test_malformed_ledger_is_preserved_not_reinitialized(self):
         import json
         self.add("one")

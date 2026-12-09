@@ -14,7 +14,7 @@ import tempfile
 
 from . import ledger, queue
 from .config import state_dir
-from .store import MAX_STATE_BYTES, load_json, save_json
+from .store import MAX_STATE_BYTES, save_json
 from . import strict_json
 from .util import iso
 
@@ -162,7 +162,7 @@ def promote_locked(root,config,doc,q,*,limit):
     if digest(before_ledger)!=digest(doc) or digest(before_queue)!=digest(q):
         raise ledger.LedgerError("stale promotion inputs")
     stamp = iso()
-    staged, proposed = copy.deepcopy(before_ledger), copy.deepcopy(dict(before_queue))
+    staged, proposed = copy.deepcopy(dict(before_ledger)), copy.deepcopy(dict(before_queue))
     created = ledger.enqueue_ready(root, config, staged, proposed, limit=limit, stamp=stamp)
     if staged == before_ledger and proposed == before_queue:
         return created
@@ -176,7 +176,7 @@ def promote_locked(root,config,doc,q,*,limit):
     marker = {"version": 2, "before_ledger": digest(before_ledger),
               "before_queue": digest(before_queue), "after_queue": digest(proposed),
               "after_ledger": target, "after_ledger_sha": digest(target),
-              "base_revision": before_ledger["revision"], "before_ledger_doc": before_ledger,
+              "base_revision": before_ledger["revision"], "before_ledger_doc": dict(before_ledger),
               "before_queue_doc": dict(before_queue), "limit": limit, "stamp": stamp}
     try:
         witness = _publish_new(witness_path(root,config), marker)
@@ -195,8 +195,13 @@ def promote_locked(root,config,doc,q,*,limit):
         _retire(root, config, snapshot, "already_committed")
     except (OSError, ValueError, RecursionError) as exc:
         raise ledger.LedgerError("promotion interrupted; preserve intent and reconcile") from exc
-    doc.update(target)
+    if isinstance(doc, ledger.LedgerSnapshot):
+        doc.accept(target)
+    else:
+        doc.update(target)
     q.update(proposed)
+    if isinstance(q, queue.QueueSnapshot):
+        q.baseline = copy.deepcopy(dict(q))
     return created
 
 

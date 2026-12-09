@@ -492,6 +492,30 @@ class RecoveryTests(unittest.TestCase):
             os.rmdir(alias)
         self.assertTrue(source.is_dir())
 
+    def test_higher_revision_cannot_replace_scope_worker_or_retained_history(self):
+        from granada_engine import ledger
+        doc=ledger.load(self.root,self.config)
+        ledger.register_worker(doc,worker_id="fixture",host="lab")
+        ledger.save(self.root,self.config,doc)
+        name=self.checkpoint()
+        path=self.state/"ledger.json"
+        original=path.read_bytes()
+        for kind in ("brief","worker","history"):
+            altered=json.loads(original)
+            altered["revision"]+=1
+            if kind=="brief":
+                altered["tasks"][0]["brief"]="different scope"
+            elif kind=="worker":
+                altered["workers"].clear()
+            else:
+                altered["history"].clear()
+            save_json(path,altered)
+            with self.assertRaises(ValueError):
+                self.checkpoint()
+            self.assertTrue((self.vault/name).exists())
+        path.write_bytes(original)
+        self.assertEqual(self.checkpoint(),name)
+
     def test_missing_state_control_and_session_fail_closed(self):
         from granada_engine import control, engine, sessions, progress
         engine.save_state(self.root, self.config, engine._default_state())

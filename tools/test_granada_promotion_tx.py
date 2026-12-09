@@ -148,6 +148,8 @@ class PromotionTests(unittest.TestCase):
             else:
                 forged["after_ledger"]["updated_at"]="2026-12-09T00:00:00+00:00"
             forged["after_ledger_sha"]=tx.digest(forged["after_ledger"])
+            with self.assertRaises(ledger.LedgerError):
+                tx._decode(forged)
             store.save_json(tx.path(self.root,self.cfg),forged)
             with self.assertRaises(ledger.LedgerError):
                 self.recover()
@@ -161,6 +163,8 @@ class PromotionTests(unittest.TestCase):
         q=queue.load(self.root,self.cfg,allow_promotion=True)
         q["items"][0]["attempts"]=1
         marker["after_queue"]=tx.digest(q)
+        with self.assertRaises(ledger.LedgerError):
+            tx._decode(marker)
         store.save_json(queue.path(self.root,self.cfg),q)
         store.save_json(tx.path(self.root,self.cfg),marker)
         with self.assertRaises(ledger.LedgerError):
