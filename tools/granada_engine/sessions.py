@@ -86,6 +86,9 @@ def record_child_exit(root,config,session,proc,returncode):
 def save(root: Path, config: dict, session: dict) -> None:
     validate(session)
     target=path(root,config,session["id"])
+    if not target.exists() and config.get("recovery_vault"):
+        from . import state_recovery
+        state_recovery.require_primary(root,config)
     if target.exists():
         old=validate(load_json(target,None),expected=session["id"])
         if old["task_id"]!=session["task_id"]:
@@ -96,6 +99,9 @@ def save(root: Path, config: dict, session: dict) -> None:
 
 
 def load_all(root: Path, config: dict) -> list[dict]:
+    if config.get("recovery_vault"):
+        from . import state_recovery
+        state_recovery.require_primary(root,config)
     directory=sessions_dir(root,config)
     if directory.is_symlink():
         raise ValueError("unsafe session directory")
@@ -130,6 +136,9 @@ def find(root: Path, config: dict, session_id: str) -> dict | None:
     if target.is_symlink():
         raise ValueError("unsafe session journal")
     if not target.exists():
+        if config.get("recovery_vault"):
+            from . import state_recovery
+            state_recovery.require_primary(root,config)
         return None
     return validate(load_json(target,None),expected=session_id)
 

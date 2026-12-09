@@ -79,7 +79,11 @@ def validate(doc):
 
 
 def load(root: Path, config: dict) -> dict:
-    return validate(load_json(path(root, config), _empty()))
+    target = path(root, config)
+    if not target.exists() and config.get("recovery_vault"):
+        from . import state_recovery
+        state_recovery.require_primary(root, config)
+    return validate(load_json(target, _empty()))
 
 
 def _save(root: Path, config: dict, doc: dict) -> None:

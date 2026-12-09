@@ -730,8 +730,14 @@ def cmd_state_recovery(args) -> int:
     try:
         if args.recovery_action == "checkpoint":
             result = recovery.checkpoint_state(root, config)
+        elif args.recovery_action == "list":
+            result = recovery.list_state_generations(root, config)
         elif args.recovery_action == "preview":
             result = recovery.preview_state(root, config, args.generation)
+        elif args.recovery_action == "export":
+            result = recovery.export_state_generation(root, config, args.generation, Path(args.destination))
+        elif args.recovery_action == "import-review":
+            result = recovery.import_state_review(root, config, Path(args.archive), Path(args.destination))
         else:
             result = recovery.restore_state_review(root, config, args.generation, Path(args.destination))
     except (OSError, ValueError, RuntimeError) as exc:
@@ -1056,13 +1062,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     state_recovery = sub.add_parser("state-recovery", help="offline durable state generations; no activation")
     recovery_sub = state_recovery.add_subparsers(dest="recovery_action", required=True)
-    for name in ("checkpoint", "preview", "restore-review"):
+    for name in ("checkpoint", "list", "preview", "export", "restore-review", "import-review"):
         command = recovery_sub.add_parser(name, parents=[common])
         command.set_defaults(func=cmd_state_recovery)
-        if name != "checkpoint":
+        if name in ("preview", "export", "restore-review"):
             command.add_argument("--generation", required=True)
-        if name == "restore-review":
+        if name in ("export", "restore-review", "import-review"):
             command.add_argument("--destination", required=True)
+        if name == "import-review":
+            command.add_argument("--archive", required=True)
 
     coordination = sub.add_parser("coordination-status", parents=[common],
                                   help="read safe local coordination journal summary")

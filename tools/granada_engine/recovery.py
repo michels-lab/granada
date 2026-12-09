@@ -184,4 +184,7 @@ def run_once(args):
 
 # Offline state recovery is independent of the retired live recovery campaign.
 from .state_recovery import (checkpoint as checkpoint_state, preview as preview_state,
+                             list_generations as list_state_generations,
+                             export_generation as export_state_generation,
+                             import_review as import_state_review,
                              restore_review as restore_state_review)

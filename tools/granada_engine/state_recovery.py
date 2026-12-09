@@ -24,6 +24,7 @@ from .util import iso, redact
 PRODUCT = "michels-lab/granada"
 VERSION = 1
 MAX_GENERATIONS = 3
+MAX_INTERRUPTED_STAGING = 3
 MAX_FILES = 512
 MAX_PAYLOAD = 24_000_000
 MAX_ARCHIVE = 34_000_000
@@ -178,20 +179,36 @@ def _collect(state):
     return _validate_files(records)
 
 
+def _manifest_digest(doc):
+    # Bind the entire membership, metadata and bytes; not an authenticity
+    # signature. A missing member cannot pass merely because others hash.
+    canonical = json.dumps({k: v for k, v in doc.items() if k != "manifest_sha256"},
+                           ensure_ascii=True, sort_keys=True, separators=(",", ":"),
+                           allow_nan=False)
+    return _hash(canonical.encode("utf-8"))
+
+
 def _encode(records, name):
-    return {"schema": VERSION, "product": PRODUCT, "generation": name,
-            "created_at": iso(), "files": [
-                {"path": path, "bytes": len(data), "sha256": _hash(data),
-                 "data": base64.b64encode(data).decode("ascii")}
-                for path, data in sorted(records.items())]}
+    doc = {"schema": VERSION, "product": PRODUCT, "generation": name,
+           "created_at": iso(), "files": [
+               {"path": path, "bytes": len(data), "sha256": _hash(data),
+                "data": base64.b64encode(data).decode("ascii")}
+               for path, data in sorted(records.items())]}
+    doc["manifest_sha256"] = _manifest_digest(doc)
+    return doc
 
 
 def _decode(path):
     name = path.name
     if not NAME.fullmatch(name):
         raise RecoveryError("invalid recovery generation name")
-    doc = _json(_raw(path, MAX_ARCHIVE))
-    if (not isinstance(doc, dict) or set(doc) != {"schema", "product", "generation", "created_at", "files"}
+    return _decode_bytes(_raw(path, MAX_ARCHIVE), name)
+
+
+def _decode_bytes(payload, name):
+    doc = _json(payload)
+    if (not NAME.fullmatch(name) or not isinstance(doc, dict) or
+            set(doc) != {"schema", "product", "generation", "created_at", "files", "manifest_sha256"}
             or type(doc["schema"]) is not int or doc["schema"] != VERSION or doc["product"] != PRODUCT
             or doc["generation"] != name or not isinstance(doc["files"], list)
             or not 1 <= len(doc["files"]) <= MAX_FILES):
@@ -222,6 +239,8 @@ def _decode(path):
             raise RecoveryError("recovery payload exceeds bound")
         seen.add(row["path"].casefold())
         records[row["path"]] = data
+    if doc["manifest_sha256"] != _manifest_digest(doc):
+        raise RecoveryError("recovery manifest digest mismatch")
     return _validate_files(records)
 
 
@@ -243,12 +262,15 @@ def require_primary(root, config):
     """Never interpret missing previously recorded files as a fresh empty profile."""
     if not config.get("recovery_vault"):
         return
-    directory = vault(root, config)
-    state = cfg.state_dir(root, config)
-    for name in _latest(directory):
-        path = state / name
-        if not path.is_file() or path.is_symlink() or ("/" in name and path.parent.is_symlink()):
-            raise RecoveryError("previously recorded primary state missing; use recovery preview")
+    try:
+        directory = vault(root, config)
+        state = cfg.state_dir(root, config)
+        for name in _latest(directory):
+            path = state / name
+            if not path.is_file() or path.is_symlink() or ("/" in name and path.parent.is_symlink()):
+                raise RecoveryError("previously recorded primary state missing; use recovery preview")
+    except (OSError, RecursionError) as exc:
+        raise RecoveryError("recovery inventory unavailable; preserve primary") from exc
 
 
 def _write_generation(directory, name, records):
@@ -256,6 +278,14 @@ def _write_generation(directory, name, records):
                          separators=(",", ":")).encode("utf-8") + b"\n"
     if len(payload) > MAX_ARCHIVE:
         raise RecoveryError("recovery archive exceeds bound")
+    return _publish(directory, name, payload, records)
+
+
+def _publish(directory, name, payload, records):
+    # A crash can leave staging, but never a partial published generation.
+    # Preserve unknown remnants and bound space rather than delete blindly.
+    if len(list(directory.glob(".generation-*.tmp"))) >= MAX_INTERRUPTED_STAGING:
+        raise RecoveryError("interrupted staging inventory requires review")
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode="wb", dir=directory, prefix=".generation-",
@@ -313,6 +343,48 @@ def _selected(root, config, generation):
     return directory, _decode(directory / generation)
 
 
+def list_generations(root, config):
+    directory = vault(root, config)
+    rows = []
+    for path in _generations(directory):
+        try:
+            records = _decode(path)
+            rows.append({"generation": path.name, "status": "verified", "files": len(records)})
+        except (OSError, ValueError, RecursionError):
+            rows.append({"generation": path.name, "status": "invalid_preserved"})
+    return {"status": "review_required" if any(r["status"] != "verified" for r in rows) else "listed",
+            "generations": rows, "staging_count": len(list(directory.glob(".generation-*.tmp"))),
+            "dispatch_allowed": False, "overwrite_allowed": False}
+
+
+def export_generation(root, config, generation, destination):
+    """Verify then copy a complete immutable bundle to a separate private volume/path."""
+    directory = vault(root, config)
+    if not isinstance(generation, str) or not NAME.fullmatch(generation):
+        raise RecoveryError("invalid generation selector")
+    payload = _raw(directory / generation, MAX_ARCHIVE)
+    records = _decode_bytes(payload, generation)
+    dest = _external(root, config, destination)
+    if _overlaps(dest, directory) or not dest.is_dir():
+        raise RecoveryError("independent existing export directory required")
+    if os.name != "nt" and dest.stat().st_mode & 0o077:
+        raise RecoveryError("export directory must be owner-private (0700)")
+    with try_file_lock(dest / ".vault.lock"):
+        _publish(dest, generation, payload, records)
+    return {"status": "export_verified", "generation": generation, "files": len(records),
+            "dispatch_allowed": False, "overwrite_allowed": False}
+
+
+def import_review(root, config, archive, destination):
+    """Import an explicitly selected generation; never trust archive member paths."""
+    source = _external(root, config, archive)
+    if not source.is_file():
+        raise RecoveryError("existing private recovery archive required")
+    directory = vault(root, config)
+    records = _decode(source)
+    return _restore_records(root, config, source.name, records, destination, (directory, source.parent))
+
+
 def preview(root, config, generation):
     """Inspect without changing primary, vault or a claim. No private data returned."""
     _, records = _selected(root, config, generation)
@@ -339,9 +411,13 @@ def preview(root, config, generation):
 def restore_review(root, config, generation, destination):
     """Restore byte-exact records to a NEW directory that can never auto-activate."""
     directory, records = _selected(root, config, generation)
+    return _restore_records(root, config, generation, records, destination, (directory,))
+
+
+def _restore_records(root, config, generation, records, destination, excluded):
     dest = _external(root, config, destination)
-    if _overlaps(dest, directory):
-        raise RecoveryError("restore destination overlaps recovery vault")
+    if any(_overlaps(dest, path) for path in excluded):
+        raise RecoveryError("restore destination overlaps recovery source")
     if not dest.parent.is_dir():
         raise RecoveryError("restore parent must already exist")
     dest.mkdir(mode=0o700)  # existing destinations always rejected

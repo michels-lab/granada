@@ -45,7 +45,11 @@ def _state_path(root: Path, config: dict) -> Path:
 
 
 def load_state(root: Path, config: dict) -> dict:
-    state = load_json(_state_path(root, config), {})
+    target = _state_path(root, config)
+    if not target.exists() and config.get("recovery_vault"):
+        from . import state_recovery
+        state_recovery.require_primary(root, config)
+    state = load_json(target, {})
     if not isinstance(state, dict):
         raise EngineError(f"corrupt engine state at {_state_path(root, config)}")
     return _default_state() | state
@@ -53,7 +57,11 @@ def load_state(root: Path, config: dict) -> dict:
 
 def save_state(root: Path, config: dict, state: dict) -> None:
     state["updated_at"] = iso()
-    save_json(_state_path(root, config), state)
+    target = _state_path(root, config)
+    if not target.exists() and config.get("recovery_vault"):
+        from . import state_recovery
+        state_recovery.require_primary(root, config)
+    save_json(target, state)
 
 
 def _default_state() -> dict:

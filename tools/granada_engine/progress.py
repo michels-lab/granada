@@ -45,13 +45,20 @@ def record(root: Path, config: dict, event: str, **fields) -> dict:
         "engine_version": _version(),
     }
     payload.update({key: _redact_value(value) for key, value in fields.items()})
-    append_jsonl(ledger_path(root, config), payload)
+    target = ledger_path(root, config)
+    if not target.exists() and config.get("recovery_vault"):
+        from . import state_recovery
+        state_recovery.require_primary(root, config)
+    append_jsonl(target, payload)
     return payload
 
 
 def history(root: Path, config: dict, limit: int = 50) -> list[dict]:
     path = ledger_path(root, config)
     if not path.exists():
+        if config.get("recovery_vault"):
+            from . import state_recovery
+            state_recovery.require_primary(root, config)
         return []
     entries = []
     for line in path.read_text(encoding="utf-8").splitlines():

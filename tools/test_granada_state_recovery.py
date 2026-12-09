@@ -124,6 +124,61 @@ class RecoveryTests(unittest.TestCase):
             self.assertFalse(dest.exists())
         path.write_bytes(original)
 
+    def test_independent_export_import_and_whole_manifest_integrity(self):
+        save_json(self.state / "state.json", {"version": 1, "mode": "stopped", "pid": None})
+        name = self.checkpoint()
+        destination = self.base / "export"
+        destination.mkdir(mode=0o700)
+        result = recovery.export_generation(self.root, self.config, name, destination)
+        self.assertEqual(result["status"], "export_verified")
+        self.assertEqual((destination / name).read_bytes(), (self.vault / name).read_bytes())
+        restored = self.base / "import"
+        result = recovery.import_review(self.root, self.config, destination / name, restored)
+        self.assertEqual(result["status"], "review_ready")
+        self.assertEqual((restored / "data" / "state.json").read_bytes(),
+                         (self.state / "state.json").read_bytes())
+        with self.assertRaises(FileExistsError):
+            recovery.export_generation(self.root, self.config, name, destination)
+        path = destination / name
+        doc = json.loads(path.read_text())
+        doc["files"] = [r for r in doc["files"] if r["path"] != "state.json"]
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            recovery.import_review(self.root, self.config, path, self.base / "missing-member")
+        self.assertFalse((self.base / "missing-member").exists())
+
+    def test_missing_state_control_and_session_fail_closed(self):
+        from granada_engine import control, engine, sessions, progress
+        engine.save_state(self.root, self.config, engine._default_state())
+        control.request_action(self.root, self.config, action="pause")
+        sessions.save(self.root, self.config, {"id": "historical", "task_id": "one",
+                                               "state": "finished"})
+        progress.record(self.root, self.config, "fixture")
+        self.checkpoint()
+        checks = [(self.state / "state.json", lambda: engine.load_state(self.root, self.config)),
+                  (self.state / "control.json", lambda: control.load(self.root, self.config)),
+                  (self.state / "sessions" / "historical.json", lambda: sessions.load_all(self.root, self.config)),
+                  (self.state / "progress.jsonl", lambda: progress.history(self.root, self.config))]
+        for path, operation in checks:
+            old = path.read_bytes()
+            path.unlink()
+            with self.assertRaises(config.ConfigError):
+                operation()
+            path.write_bytes(old)
+
+    def test_invalid_generation_is_listed_but_not_rotated(self):
+        first = self.checkpoint()
+        self.add_task("two")
+        second = self.checkpoint()
+        (self.vault / first).write_bytes(b"corrupt")
+        report = recovery.list_generations(self.root, self.config)
+        self.assertEqual(report["generations"][0]["status"], "invalid_preserved")
+        self.assertEqual(report["generations"][1]["generation"], second)
+        self.add_task("three")
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        self.assertEqual((self.vault / first).read_bytes(), b"corrupt")
+
     def test_incomplete_restore_remains_quarantined_and_no_overwrite(self):
         name = self.checkpoint()
         dest = self.base / "restore"
