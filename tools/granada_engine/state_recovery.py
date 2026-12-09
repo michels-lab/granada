@@ -713,6 +713,12 @@ def restore_review(root, config, generation, destination):
                             source_guard=lambda: _archive_snapshot(source, profile) == snapshot)
 
 
+def _read_review_marker(path):
+    if path.is_symlink() or getattr(path, "is_junction", lambda: False)() or path.stat().st_nlink != 1:
+        raise RecoveryError("aliased review marker; preserve original")
+    return _json(_raw(path, 8192))
+
+
 def _restore_records(root, config, generation, records, destination, excluded, *, finalize=True,
                      archive_sha256=None, independent_digest_checked=False, source_guard=None):
     if any(not _safe_name(name) for name in records):
@@ -745,14 +751,14 @@ def _restore_records(root, config, generation, records, destination, excluded, *
         # Per-member writes are not a commit point: an earlier member may
         # change while a later member is being written. Recheck the entire
         # bounded inventory and exact source before settling the marker.
-        if _json(_raw(marker, 8192)) != report:
+        if _read_review_marker(marker) != report:
             raise RecoveryError("quarantine marker changed; preserve incomplete review")
         actual = _review_inventory(dest, records)
         if actual != ({name: _hash(data) for name, data in records.items()}, 0):
             raise RecoveryError("restore inventory changed; preserve incomplete review")
         if source_guard is not None and source_guard() is not True:
             raise RecoveryError("archive changed; preserve incomplete review")
-        if _review_inventory(dest, records) != actual or _json(_raw(marker, 8192)) != report:
+        if _review_inventory(dest, records) != actual or _read_review_marker(marker) != report:
             raise RecoveryError("review changed before commit; preserve incomplete review")
         report["status"] = "review_ready"
         save_json(marker, report)
@@ -833,8 +839,9 @@ def verify_review(root, config, destination, *, generation=None, archive=None, a
     def inventory():
         if dest.is_symlink() or not dest.is_dir():
             raise RecoveryError("existing quarantine directory required")
-        marker = _json(_raw(dest / REVIEW_MARKER, 8192))
-        if (not isinstance(marker, dict) or marker.get("schema") != VERSION
+        marker = _read_review_marker(dest / REVIEW_MARKER)
+        if (not isinstance(marker, dict) or type(marker.get("schema")) is not int
+                or marker.get("schema") != VERSION
                 or marker.get("product") != PRODUCT or marker.get("generation") != generation
                 or marker.get("status") != "review_ready"
                 or type(marker.get("files")) is not int or marker["files"] != len(records)
@@ -846,7 +853,8 @@ def verify_review(root, config, destination, *, generation=None, archive=None, a
             # when the operator supplies an external exact digest.
             if "archive_sha256" in marker or archive_sha256 is None:
                 raise RecoveryError("review marker archive binding unavailable or changed")
-        if marker.get("activation_allowed", False) is not False:
+        if (marker.get("activation_allowed", False) is not False
+                or ("archive_sha256" in marker and type(marker.get("independent_digest_checked")) is not bool)):
             raise RecoveryError("unsafe review marker")
         actual, unexpected = _review_inventory(dest, records)
         return marker, actual, unexpected

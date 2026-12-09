@@ -1,5 +1,16 @@
 # Granada - Project Progress
 
+## 2026-12-09 — GRANADA GRANDE: independent archive identity, retained operational history and full recovery chain
+
+**33% → 33% (4/12).** P0 [#4](https://github.com/michels-lab/granada/issues/4), draft [PR #1](https://github.com/michels-lab/granada/pull/1), Windows-first. Previous exact [1836667 CI](https://github.com/michels-lab/granada/actions/runs/48382180492) 4/4 SUCCESS; Windows Python 3.12 and 3.14 each ran 846 cases (844 passed, 2 skipped), then both Linux jobs succeeded. Four related implementation packages:
+
+- [46a91dc](https://github.com/michels-lab/granada/commit/46a91dc0679185feb6a7f21be4980bb2ff93a983): exact retained archive SHA on import/verification, archive-bound quarantine marker, complete inventory and source bookends, no indirect paths/hardlinked review members.
+- [5e9e9f8](https://github.com/michels-lab/granada/commit/5e9e9f86e51f8f4a1c01c6d6f621ebb40906867d): terminal queue and attempts continuity, exact retained control FIFO acknowledgements, append-only progress prefix and common checkpoint/progress lock, flushed bounded writes.
+- [0d30530](https://github.com/michels-lab/granada/commit/0d30530dc4136ba009189ecbe80aa5f8688fdf41): full generation chain, exact independent-reference comparison and optional checkpoint fence before anchor/rotation, preserve new and old files on late ambiguity, managed status checks complete chain.
+- Integrated successor: reject aliased/ill-typed review markers, actual disposable subprocess exit before review-ready, Windows native junction rejection, dedicated early recovery regression gate in both Windows matrix jobs. 21 new test methods in total; final exact CI pending. Earlier two intermediate runs cancelled by supersession, third in progress at observation; no earlier result substituted for final. No live Orca/Ollama, production, physical host, paid provider, merge or release.
+
+The independent reference must be separately retained and explicitly supplied to a protected operation; it is not automatically persisted. Older control history with no provable overlap holds, rather than assuming acknowledgement. Existing review markers without archive binding require the independently retained SHA. Historical integrity does not establish authenticated Orca ownership, actual worker exit or authority integration. DNS prevents local checkout; GitHub CI is the exact validation path. No owner-host or physical durability acceptance. Reentry: exact Windows recovery and full CI, then Linux; resolve genuine failures; actual authenticated provider-root/Job Object contract and lab acceptance remain pending.
+
 ## 2026-12-09 — GRANADA GRANDE: exact native membership, historical custody and committed independent review
 
 **33% → 33% (4/12).** P0 [#4](https://github.com/michels-lab/granada/issues/4), existing draft [PR #1](https://github.com/michels-lab/granada/pull/1), Windows-first. Exact prior [79d75ef CI](https://github.com/michels-lab/granada/actions/runs/48377912544) 4/4 SUCCESS: both Windows jobs each ran 825 full-suite cases (823 pass, 2 skips), then both Linux jobs succeeded. Three related functional packages and integrated successor:

@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "P0 #4: native root exit chronology, least-privilege bounded membership census and partial-bookend fencing; committed historical job/cohort review and independent read-only CLI. Prior exact 79d75ef 4/4 SUCCESS. Final combined exact CI pending.",
+  "current_phase": "P0 #4: archive-bound quarantine, retained queue/control/progress history, full generation chain, optional exact independent reference fence and native Windows recovery regression. Prior 1836667 exact 4/4 SUCCESS; integrated candidate exact CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "79d75ef3c63b1fa3464ad2ca75bfc4a6b282a46a",
+  "source_sha": "18366676025c81473f7c39764f83854f0f665ac7",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,10 +25,10 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48377912544",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48382180492",
     "successful_jobs": 4,
     "total_jobs": 4,
-    "qualification": "Prior exact verified 79d75ef, not the new combined candidate. Both Windows full-suite jobs 825 cases, 2 skips each."
+    "qualification": "Prior exact verified 1836667, not current candidate; 846 Windows cases per job (844 pass, 2 skips)."
   },
   "milestones": [
     {
@@ -59,7 +59,7 @@
       "id": 5,
       "name": "Ledger/queue crash consistency and dispatch fencing in runtime",
       "verified": false,
-      "evidence": "Previous crash and checkpoint continuity; retained exact root/job private historical attachment and no-clobber commit marker, independently verified after source loss in fixtures. Actual runtime dispatch fencing and physical recovery unaccepted."
+      "evidence": "Offline recovery now fences exact archive/complete review, queue/control/progress rollback and full chain against retained reference; real runtime dispatch fencing and physical recovery unaccepted."
     },
     {
       "id": 6,
@@ -106,11 +106,11 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Prior 79d75ef Windows 3.12 and 3.14: 825 cases each (823 pass, 2 skips), full 4/4 CI success. d18611a and 3d3faff early native gates succeeded on both Windows versions; superseded/full candidate exact status not inferred. 21 new test methods pending final combined exact CI.",
+    "result": "Prior exact 1836667 4/4 success, Windows 846 cases per job (844 pass, 2 skips). 21 new recovery tests in current candidate, exact combined CI pending.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "Previous exact 79d75ef CI success; new combined exact run pending.",
-    "kind": "Windows native disposable fixture and synthetic historical cohort plus deterministic offline tests; no actual Orca/provider/lab",
-    "total": 825
+    "compile_result": "Prior exact CI successful; new exact candidate pending.",
+    "kind": "Offline native Windows junction and disposable subprocess fixtures, deterministic state recovery; no actual owner host or provider.",
+    "total": 846
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
@@ -244,18 +244,18 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "3d3faff4e6f108ebbbdd9d50f66aa74e8dc2a065",
-    "previous_verified_sha": "79d75ef3c63b1fa3464ad2ca75bfc4a6b282a46a",
-    "previous_ci": "https://github.com/michels-lab/granada/actions/runs/48377912544",
+    "code_sha": "0d30530dc4136ba009189ecbe80aa5f8688fdf41",
+    "previous_verified_sha": "18366676025c81473f7c39764f83854f0f665ac7",
+    "previous_ci": "https://github.com/michels-lab/granada/actions/runs/48382180492",
     "ci_status": "pending",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Intermediate functional SHA 3d3faff plus successor read-only verifier CLI/early gate; exact final successor in paired handoff. 3d3faff both native early gates success, full suite pending/supersession."
+    "qualification": "Intermediate functional SHA 0d30530 plus integrated successor with marker, native/abrupt process fixtures and early Windows gate; exact final SHA in paired handoff."
   },
   "master_sync": {
     "status": "verify_current_main",
-    "note": "Sync exact candidate and paired handoff; do not overwrite concurrent project rows."
+    "note": "Sync exact candidate and paired handoff without overwriting other rows."
   },
   "qa_policy": {
     "primary": "native Windows / PowerShell",
@@ -265,7 +265,7 @@
     ],
     "secondary": "Linux compatibility after both Windows jobs pass",
     "physical_acceptance": "pending; authorized lab host, Orca and Ollama separately",
-    "status": "Previous exact 79d75ef 4/4; final combined Windows and historical review gate, full matrix pending.",
+    "status": "Prior exact 1836667 4/4; new combined native Windows recovery gate and full regression pending.",
     "owner_decision": "2026-12-09"
   }
 }

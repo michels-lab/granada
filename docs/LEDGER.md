@@ -176,3 +176,7 @@ A durable running or recovery-pending session retains its developer and declared
 ## Interrupted-session capacity continuity (2026-12-09)
 
 Modern or tracked ambiguous interrupted sessions retain `capacity_hold` independently of the queue reconciliation flag. A durable hold cannot be removed by an ordinary session update; it reserves declared capacity and blocks the same task/repository until independently reconciled. Immutable recorded session identity and terminal evidence survive checkpoint comparisons; active or held sessions cannot become a quiescent managed checkpoint. Managed journal membership is retained. The fixture-only scheduler considers each pending task at most once per tick, allowing another eligible task after a transient hold. No physical process exit or provider entitlement is inferred; no production execution or automated hold release is enabled.
+
+## Independent generation chain and retained operational history (2026-12-09)
+
+Checkpoint continuity preserves terminal queue states and attempt counters, retained FIFO control requests/receipts and the entire progress byte prefix. Full vault history and an explicitly supplied independent archive digest are checked before anchor advancement or pruning. See [state recovery](STATE_RECOVERY.md). No automatic replay or active state restoration; no physical acceptance or authority release.

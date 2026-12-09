@@ -445,6 +445,53 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(proc.returncode,0,proc.stderr)
         self.assertTrue(json.loads(proc.stdout)["independent_digest_checked"])
 
+    def test_abrupt_restore_before_ready_marker_remains_nonactivating(self):
+        name=self.checkpoint()
+        target=self.base/"crash-review"
+        code=("import json,os,sys; from pathlib import Path; "
+              "from granada_engine import state_recovery as r; "
+              "r._review_inventory=lambda *a,**k: os._exit(41); "
+              "r.restore_review(Path(sys.argv[1]),json.loads(sys.argv[2]),sys.argv[3],Path(sys.argv[4]))")
+        child=subprocess.run([sys.executable,"-B","-c",code,str(self.root),json.dumps(self.config),name,str(target)],
+                             timeout=30,env=dict(os.environ,PYTHONPATH=str(Path(__file__).resolve().parent)))
+        self.assertEqual(child.returncode,41)
+        self.assertEqual(json.loads((target/recovery.REVIEW_MARKER).read_text())["status"],"incomplete")
+        self.assertEqual(recovery.verify_review(self.root,self.config,target,generation=name)["status"],"review_held")
+        with self.assertRaises(ValueError):
+            config.state_dir(self.root,{**self.config,"state_dir":str(target/"data")})
+        with self.assertRaises(FileExistsError):
+            recovery.restore_review(self.root,self.config,name,target)
+
+    def test_review_marker_rejects_alias_and_boolean_schema(self):
+        name=self.checkpoint()
+        dest=self.base/"review"
+        recovery.restore_review(self.root,self.config,name,dest)
+        marker=dest/recovery.REVIEW_MARKER
+        original=json.loads(marker.read_text())
+        save_json(marker,{**original,"schema":True})
+        self.assertEqual(recovery.verify_review(self.root,self.config,dest,generation=name)["status"],"review_held")
+        save_json(marker,original)
+        alias=self.base/"marker-alias"
+        os.link(marker,alias)
+        self.assertEqual(recovery.verify_review(self.root,self.config,dest,generation=name)["status"],"review_held")
+        alias.unlink()
+        self.assertEqual(recovery.verify_review(self.root,self.config,dest,generation=name)["status"],"review_bytes_verified")
+
+    @unittest.skipUnless(os.name=="nt","native Windows junction fixture")
+    def test_windows_junction_ancestor_is_not_independent_recovery_location(self):
+        source=self.base/"physical"
+        source.mkdir()
+        alias=self.base/"junction"
+        subprocess.run(["cmd.exe","/c","mklink","/J",str(alias),str(source)],
+                       check=True,capture_output=True,timeout=20)
+        try:
+            self.assertTrue(alias.is_junction())
+            with self.assertRaises(ValueError):
+                recovery._external(self.root,self.config,alias/"nested")
+        finally:
+            os.rmdir(alias)
+        self.assertTrue(source.is_dir())
+
     def test_missing_state_control_and_session_fail_closed(self):
         from granada_engine import control, engine, sessions, progress
         engine.save_state(self.root, self.config, engine._default_state())

@@ -1,5 +1,7 @@
 # Granada
 
+> **Recovery continuity (2026-12-09):** archive-bound quarantine, retained queue/control/progress history and optional independently pinned generation checks before vault rotation. Offline only; see [state recovery](docs/STATE_RECOVERY.md).
+
 > **Native containment review continuity (2026-12-09):** least-privilege retained handles, exact root exit chronology, bounded membership reconciliation, committed private historical attachment to the exact cohort reference and read-only independent verification CLI. No live provider ownership or exit authorization. See [process continuity](docs/PROCESS_COHORT.md).
 
 > **Campaign checkpoint integrity (2026-12-09):** exact before/after sample seal, persistent slot digest, monotonic custody continuity and redacted independent review; legacy advanced nonce-only evidence requires review. No live dispatch or acceptance. See [supervisor](docs/SUPERVISOR.md) and [recovery](docs/STATE_RECOVERY.md).

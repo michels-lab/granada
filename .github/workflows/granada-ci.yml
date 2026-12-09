@@ -43,6 +43,8 @@ jobs:
         run: python -B -m unittest discover -s tools -p "test_granada_windows*.py" -v
       - name: Historical native review gate (offline fixtures)
         run: python -B -m unittest discover -s tools -p "test_granada_owned_job_review.py" -v
+      - name: Durable state recovery gate (offline fixtures)
+        run: python -B -m unittest discover -s tools -p "test_granada_state_recovery.py" -v
       - name: Offline regression suite
         run: python -B -m unittest discover -s tools -p "test_granada*.py" -v
       - name: Scientific photo contract self-test
