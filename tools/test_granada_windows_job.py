@@ -280,6 +280,48 @@ class NativeJobTests(unittest.TestCase):
                 self.assertTrue(report["root_exit_chronology_observed"])
                 self.assertFalse(report["release_allowed"])
 
+    def test_native_owned_job_historical_review_survives_source_loss(self):
+        from granada_engine import process_cohort as cohort, cohort_bundle as bundle
+        from granada_engine import cohort_recovery as recovery, owned_job_review as review
+        from granada_engine.supervisor import LAB
+        from test_granada_process_cohort import Reader, SELECTOR, STAMP
+        with tempfile.TemporaryDirectory() as directory:
+            base=Path(directory).resolve()
+            source=base/"source"
+            source.mkdir(mode=0o700)
+            backup=base/"backup"
+            backup.mkdir(mode=0o700)
+            journal=source/cohort.NAME
+            reference=backup/"cohort-review-native-job.json"
+            target=backup/"owned-job-review-native.json"
+            with DisposableJob("pass") as fixture, job.NativeJobReader(fixture.job,fixture.process.hProcess) as native:
+                witness=job.Witness(native)
+                pid,created=witness.initial.pid,witness.initial.created
+                selector={**SELECTOR,"root_pid":pid,"root_created":created}
+                # Only the cohort census is a controlled fixture; the Job
+                # Object, root identity, signal and timing are native Windows.
+                cohort.initialize(selector,journal,hostname=LAB,
+                                  reader=Reader({pid:1},{pid:created}),now=STAMP)
+                fixture.resume()
+                self.assertEqual(fixture.wait(fixture.process.hProcess,15000),0)
+                deadline=time.monotonic()+8
+                while True:
+                    report=witness.observe()
+                    if report["owned_job_drained_observed"] or time.monotonic()>=deadline:
+                        break
+                    time.sleep(.05)
+                self.assertTrue(report["owned_job_drained_observed"],report)
+                cohort.sample(selector,journal,hostname=LAB,reader=Reader({},{}),now=STAMP)
+                ref=bundle.export(journal,reference)["bundle_sha256"]
+                receipt=review.export(journal,reference,ref,selector,witness,target)
+                self.assertTrue(receipt["commit_marker_verified"])
+                self.assertFalse(receipt["exit_confirmed"])
+            for name in recovery.FILES:
+                (source/name).unlink()
+            verified=review.verify(target,receipt["review_sha256"],reference,ref)
+            self.assertEqual(verified,receipt)
+            self.assertFalse(verified["release_allowed"])
+
     def test_closed_reader_cannot_reopen_or_claim_exit(self):
         with DisposableJob("pass") as fixture:
             reader=job.NativeJobReader(fixture.job,fixture.process.hProcess)

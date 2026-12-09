@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from granada_engine import process_cohort as c, cohort_bundle as b
 from granada_engine import cohort_recovery as recovery, windows_job as job
@@ -106,9 +106,47 @@ class OwnedJobReviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.export(job.Witness(reader))
         self.assertTrue(self.target.exists())
-        # Preserve the ambiguous artifact; never report an export receipt.
+        self.assertFalse(review._seal_path(self.target).exists())
+        # Even a reconstructed SHA cannot verify the uncommitted file.
+        with self.assertRaises((ValueError,OSError)):
+            review.verify(self.target,hashlib.sha256(self.target.read_bytes()).hexdigest(),
+                          self.bundle,self.ref)
         with self.assertRaises(ValueError):
             self.export()
+
+    def test_interruption_before_commit_marker_keeps_unverified_data(self):
+        real=c._publish_new
+        def publish(path,doc):
+            if path==review._seal_path(self.target):
+                raise OSError("simulated interruption before commit point")
+            return real(path,doc)
+        with patch.object(c,"_publish_new",side_effect=publish):
+            with self.assertRaises(OSError):
+                self.export()
+        self.assertTrue(self.target.exists())
+        self.assertFalse(review._seal_path(self.target).exists())
+        with self.assertRaises((ValueError,OSError)):
+            review.verify(self.target,hashlib.sha256(self.target.read_bytes()).hexdigest(),
+                          self.bundle,self.ref)
+
+    def test_missing_or_changed_commit_marker_refused(self):
+        result=self.export()
+        marker=review._seal_path(self.target)
+        marker.write_text(json.dumps({"schema":True,"mode":"historical_owned_job_review_commit",
+                         "review_sha256":result["review_sha256"],"cohort_bundle_sha256":self.ref}))
+        with self.assertRaises(ValueError):
+            review.verify(self.target,result["review_sha256"],self.bundle,self.ref)
+        marker.unlink()
+        with self.assertRaises((ValueError,OSError)):
+            review.verify(self.target,result["review_sha256"],self.bundle,self.ref)
+
+    def test_preexisting_marker_cannot_be_adopted_or_overwritten(self):
+        marker=review._seal_path(self.target)
+        marker.write_text("foreign",encoding="ascii")
+        with self.assertRaises(ValueError):
+            self.export()
+        self.assertFalse(self.target.exists())
+        self.assertEqual(marker.read_text(encoding="ascii"),"foreign")
 
     def test_cohort_count_cannot_exceed_owned_job_accounting(self):
         c.sample(SELECTOR,self.journal,hostname=LAB,

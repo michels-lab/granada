@@ -25,6 +25,24 @@ def _path(value):
     return path
 
 
+def _seal_path(path):
+    return cohort._private_path(path.with_name(path.stem+"-commit.json"))
+
+
+def _seal(sha,reference_sha):
+    return {"schema":1,"mode":"historical_owned_job_review_commit",
+            "review_sha256":sha,"cohort_bundle_sha256":reference_sha}
+
+
+def _read_seal(path,sha,reference_sha):
+    raw=cohort._raw(path,MAX_BYTES)
+    doc=strict_json.loads(raw.decode("utf-8"))
+    if (not isinstance(doc,dict) or type(doc.get("schema")) is not int
+            or doc!=_seal(sha,reference_sha)):
+        cohort._fail()
+    return raw
+
+
 def _bound(reference):
     records,(docs,report)=reference[1]
     if (set(records)!=set(recovery.FILES) or docs[cohort.NAME]!=docs[cohort.WITNESS]
@@ -70,7 +88,7 @@ def _report(doc,sha):
             "review_sha256":sha,"cohort_bundle_sha256":doc["cohort_bundle_sha256"],
             "cohort_samples":doc["cohort_samples"],"cohort_known_members":doc["cohort_known_members"],
             "owned_job_total_members":doc["job_total_members"],
-            "historical_only":True,"source_authenticity_verified":False,
+            "historical_only":True,"commit_marker_verified":True,"source_authenticity_verified":False,
             "provider_root_verified":False,"operator_association_verified":False,
             "release_allowed":False}
 
@@ -81,9 +99,12 @@ def export(journal,reference_bundle,reference_sha256,selector,witness,destinatio
     refpath=bundle._path(reference_bundle)
     bundle._separate(source,target)
     bundle._separate(source,refpath)
+    sealpath=_seal_path(target)
     require_writable(target)
+    require_writable(sealpath)
     selector=cohort.validate_selector(selector)
-    if not isinstance(witness,windows_job.Witness) or target.exists() or target.is_symlink():
+    if (not isinstance(witness,windows_job.Witness)
+            or any(p.exists() or p.is_symlink() for p in (target,sealpath))):
         cohort._fail()
     # Hold the existing cooperative cohort writer guard; don't introduce
     # another authority or modify source state. Re-read exact source bytes
@@ -112,6 +133,16 @@ def export(journal,reference_bundle,reference_sha256,selector,witness,destinatio
             # A published ambiguous file remains evidence; don't delete,
             # replace or return a successful receipt for it.
             cohort._fail()
+        # Publication of the no-clobber commit marker is the historical
+        # commit point, only AFTER the successful source/handle bookends.
+        # A crash before this boundary cannot turn an unsealed file into
+        # verified evidence even if its SHA is later reconstructed.
+        cohort._publish_new(sealpath,_seal(sha,reference_sha256))
+        marker=_read_seal(sealpath,sha,reference_sha256)
+        if (_read(target,sha,ref,reference_sha256)[0]!=raw
+                or _read_seal(sealpath,sha,reference_sha256)!=marker
+                or bundle._read(refpath,reference_sha256,selector)!=ref):
+            cohort._fail()
         return _report(doc,sha)
 
 
@@ -120,7 +151,10 @@ def verify(review,review_sha256,reference_bundle,reference_sha256):
     refpath=bundle._path(reference_bundle)
     ref=bundle._read(refpath,reference_sha256)
     first=_read(path,review_sha256,ref,reference_sha256)
+    sealpath=_seal_path(path)
+    marker=_read_seal(sealpath,review_sha256,reference_sha256)
     if (bundle._read(refpath,reference_sha256)!=ref
-            or _read(path,review_sha256,ref,reference_sha256)!=first):
+            or _read(path,review_sha256,ref,reference_sha256)!=first
+            or _read_seal(sealpath,review_sha256,reference_sha256)!=marker):
         cohort._fail()
     return _report(first[1],review_sha256)
