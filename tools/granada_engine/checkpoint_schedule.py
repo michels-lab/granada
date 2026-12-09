@@ -105,7 +105,7 @@ def validate_binding(doc):
 
 
 def _binding_path(config):
-    return cfg.state_dir(Path(config["_root"]), config) / r.SCHEDULE_BINDING
+    return cfg.state_dir(Path(config.get("_root", ".")), config) / r.SCHEDULE_BINDING
 
 
 def _exists(path):

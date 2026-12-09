@@ -741,6 +741,8 @@ def cmd_state_recovery(args) -> int:
     from . import recovery, recovery_profile, runtime_journals, external_journals, state_recovery, archived_authority, checkpoint_schedule
     root, config = _load(args, recovery_review=True)
     try:
+        if args.recovery_action.startswith("schedule-") and not args.config:
+            raise ValueError("explicit private --config required for schedule operations")
         if args.recovery_action == "runtime-status":
             result = runtime_journals.read_projection(root, config)
         elif args.recovery_action == "schedule-create":
@@ -749,6 +751,11 @@ def cmd_state_recovery(args) -> int:
             result = checkpoint_schedule.status(root, config)
         elif args.recovery_action == "schedule-tick":
             result = checkpoint_schedule.tick(root, config, args.schedule_id)
+        elif args.recovery_action in ("schedule-windows-plan", "schedule-windows-verify"):
+            from . import windows_checkpoint_task
+            result = windows_checkpoint_task.plan(root, config, args.schedule_id, Path(args.pythonw),
+                                                   args.user_sid, Path(args.destination),
+                                                   verify=args.recovery_action == "schedule-windows-verify")
         elif args.recovery_action == "schedule-review":
             result = checkpoint_schedule.review(root, config, args.schedule_id)
         elif args.recovery_action == "schedule-reconcile":
@@ -1126,6 +1133,7 @@ def build_parser() -> argparse.ArgumentParser:
                  "profile-create", "profile-status", "runtime-status", "runtime-preview", "runtime-stage",
                  "runtime-source-plan", "checkpoint-series", "runtime-authority-review", "review-verify",
                  "schedule-create", "schedule-status", "schedule-tick", "schedule-review", "schedule-reconcile",
+                 "schedule-windows-plan", "schedule-windows-verify",
                  "migration-preview", "migration-stage"):
         command = recovery_sub.add_parser(name, parents=[common])
         command.set_defaults(func=cmd_state_recovery)
@@ -1133,8 +1141,12 @@ def build_parser() -> argparse.ArgumentParser:
             command.add_argument("--generation", required=True)
         if name == "schedule-create":
             command.add_argument("--interval-minutes", type=int, default=30)
-        if name in ("schedule-tick", "schedule-review", "schedule-reconcile"):
+        if name in ("schedule-tick", "schedule-review", "schedule-reconcile", "schedule-windows-plan", "schedule-windows-verify"):
             command.add_argument("--schedule-id", required=True)
+        if name in ("schedule-windows-plan", "schedule-windows-verify"):
+            command.add_argument("--pythonw", required=True)
+            command.add_argument("--user-sid", required=True)
+            command.add_argument("--destination", required=True)
         if name == "schedule-reconcile":
             command.add_argument("--generation", required=True)
             command.add_argument("--archive-sha256", required=True)
