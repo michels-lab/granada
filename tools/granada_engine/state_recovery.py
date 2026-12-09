@@ -32,7 +32,8 @@ MAX_ARCHIVE = 34_000_000
 REVIEW_MARKER = ".granada-recovery-review.json"
 NAME = re.compile(r"generation-[0-9]{8}T[0-9]{12}Z-[0-9a-f]{32}\.json")
 SESSION = re.compile(r"sessions/[A-Za-z0-9][A-Za-z0-9_.-]{0,159}\.json")
-CORE = ("ledger.json", "queue.json", "state.json", "control.json", "progress.jsonl")
+SCHEDULE_BINDING = ".checkpoint-schedule-binding.json"
+CORE = ("ledger.json", "queue.json", "state.json", "control.json", "progress.jsonl", SCHEDULE_BINDING)
 SECRET_KEYS = {"token", "password", "api_key", "apikey", "authorization",
                "cookie", "secret", "credentials", "access_token", "refresh_token"}
 
@@ -146,7 +147,10 @@ def _validate_files(records, *, legacy_queue=False):
                 _no_secrets(row)
         else:
             docs[name] = _json(data)
-            if external_journals.member(name):
+            if name == SCHEDULE_BINDING:
+                from . import checkpoint_schedule
+                checkpoint_schedule.validate_binding(docs[name])
+            elif external_journals.member(name):
                 external_journals.validate_member(name, data, docs[name])
             elif name in runtime_journals.NAMES:
                 if len(data) > runtime_journals.byte_limit(name):
@@ -317,6 +321,8 @@ def _guard_continuity(previous, current):
         old = queue.validate(_json(previous["queue.json"]))
         new = queue.validate(_json(current["queue.json"]))
         check_rows(old["items"], new["items"], ("repository", "fingerprint", "title", "depends_on"))
+    if SCHEDULE_BINDING in previous and previous[SCHEDULE_BINDING] != current.get(SCHEDULE_BINDING):
+        raise RecoveryError("schedule identity removed or changed; preserve original")
     runtime_journals.guard_continuity(previous, current, _json)
     external_journals.guard_continuity(previous, current, _json)
 
@@ -339,7 +345,7 @@ def require_primary(root, config):
             if not path.is_file() or path.is_symlink() or ("/" in name and path.parent.is_symlink()):
                 raise RecoveryError("previously recorded primary state missing; use recovery preview")
         current = {name: _raw(state / name, MAX_STATE_BYTES)
-                   for name in ("ledger.json", "queue.json") if name in previous}
+                   for name in ("ledger.json", "queue.json", SCHEDULE_BINDING) if name in previous}
         current.update(runtime_journals.collect(state))
         current.update(external_journals.collect(root, config, previous))
         _guard_continuity(previous, current)
@@ -404,6 +410,8 @@ def _checkpoint_locked(root, config, directory, state):
         from . import recovery_profile
         recovery_profile.verify(root, config, directory)
     old = [_decode(path, profile) for path in previous]
+    from . import checkpoint_schedule
+    pending_baseline = checkpoint_schedule.retention_baseline(root, config, directory, old[-1] if old else {})
     records = _collect_profile(root, config, state, old[-1] if old else {})
     if config.get("managed_recovery") and recovery_profile._inventory(state, records, managed=True):
         raise RecoveryError("unclassified managed records require independent review")
@@ -414,6 +422,8 @@ def _checkpoint_locked(root, config, directory, state):
     if _collect_profile(root, config, state, old[-1] if old else {}) != records:
         raise RecoveryError("primary changed during checkpoint")
     if old and records == old[-1]:
+        if len(previous) > MAX_GENERATIONS and previous[0].name == pending_baseline:
+            raise RecoveryError("pending schedule baseline cannot be pruned")
         if config.get("managed_recovery"):
             recovery_profile.write_anchor(directory, previous[-1], profile)
         status = "unchanged"
@@ -427,6 +437,9 @@ def _checkpoint_locked(root, config, directory, state):
                 "files": len(records), "dispatch_allowed": False}
     if len(previous) > MAX_GENERATIONS:
         raise RecoveryError("interrupted retention requires manual review")
+    rotation = previous[:max(0, len(previous) + 1 - MAX_GENERATIONS)]
+    if any(path.name == pending_baseline for path in rotation):
+        raise RecoveryError("pending schedule baseline cannot be pruned")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     name = f"generation-{stamp}-{uuid.uuid4().hex}.json"
     if previous and name <= previous[-1].name:
@@ -435,7 +448,7 @@ def _checkpoint_locked(root, config, directory, state):
     if config.get("managed_recovery"):
         recovery_profile.write_anchor(directory, target, profile)
     # Only after a complete verified generation may old known-good files rotate.
-    for path in previous[:max(0, len(previous) + 1 - MAX_GENERATIONS)]:
+    for path in rotation:
         path.unlink()
     return {"status": "checkpoint_verified", "generation": target.name,
             "files": len(records), "dispatch_allowed": False}

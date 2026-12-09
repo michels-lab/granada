@@ -44,7 +44,7 @@ class CheckpointScheduleTests(unittest.TestCase):
         self.assertEqual(report["status"],"schedule_checkpoint_verified")
         self.assertEqual(report["next_due"],DUE+4500)
         self.assertFalse(report["scheduler_installed"])
-        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),2)
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),3)
         before=self.record.read_bytes()
         self.assertEqual(s.tick(self.root,self.cfg,ident,now=DUE+3600)["status"],"schedule_not_due")
         self.assertEqual(self.record.read_bytes(),before)
@@ -78,7 +78,7 @@ class CheckpointScheduleTests(unittest.TestCase):
         self.assertEqual(result["status"],"schedule_reconciled_existing")
         self.assertEqual(result["receipt_kind"],"reconciled_existing")
         self.assertFalse(result["claim_mutation_allowed"])
-        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),1)
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),2)
 
     def test_reconcile_wrong_digest_or_changed_primary_preserves_intent(self):
         ident=self.create()
@@ -142,18 +142,25 @@ class CheckpointScheduleTests(unittest.TestCase):
             report=s.reconcile(self.root,self.cfg,ident,evidence["generation"],evidence["archive_sha256"],now=DUE+60)
             run.assert_not_called()
         self.assertEqual(report["receipt_kind"],"reconciled_existing")
-        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),2)
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),3)
 
-    def test_review_rejects_lost_baseline_after_manual_generation_rotation(self):
+    def test_review_preserves_baseline_during_manual_generation_rotation(self):
         ident=self.create()
         with patch.object(r,"_checkpoint_locked",side_effect=OSError("fixture")):
             s.tick(self.root,self.cfg,ident,now=DUE)
         before=self.record.read_bytes()
+        baseline=json.loads(before)["pending"]["generation"]
         for i in range(3):
             doc=ledger.load(self.root,self.cfg)
             ledger.add_task(doc,task_id="fixture-"+str(i),title="fixture "+str(i),repository="fixture/app")
             ledger.save(self.root,self.cfg,doc)
-            r.checkpoint(self.root,self.cfg)
+            if i < 2:
+                r.checkpoint(self.root,self.cfg)
+            else:
+                with self.assertRaises(ValueError):
+                    r.checkpoint(self.root,self.cfg)
+        self.assertTrue((self.vault/baseline).is_file())
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),3)
         with self.assertRaises(ValueError):
             s.review(self.root,self.cfg,ident)
         self.assertEqual(self.record.read_bytes(),before)
@@ -170,6 +177,38 @@ class CheckpointScheduleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             s.reconcile(self.root,self.cfg,ident,evidence["generation"],evidence["archive_sha256"],now=DUE+10)
         self.assertEqual(self.record.read_bytes(),before)
+
+    def test_schedule_binding_loss_or_record_loss_never_resets(self):
+        ident=self.create()
+        binding=config.state_dir(self.root,self.cfg)/r.SCHEDULE_BINDING
+        data=binding.read_bytes()
+        self.assertIn(r.SCHEDULE_BINDING,r._decode(self.vault/profile.verify(self.root,self.cfg,self.vault)["generation"],self.cfg["recovery_profile_id"]))
+        self.record.unlink()
+        self.assertEqual(s.status(self.root,self.cfg)["status"],"schedule_invalid")
+        with self.assertRaises(ValueError):
+            s.create(self.root,self.cfg,15,now=DUE)
+        binding.unlink()
+        self.assertEqual(s.status(self.root,self.cfg)["status"],"schedule_invalid")
+        with self.assertRaises(ValueError):
+            s.create(self.root,self.cfg,15,now=DUE)
+        self.assertFalse(self.record.exists())
+        self.assertFalse(binding.exists())
+
+    def test_interrupted_schedule_creation_preserves_partial_binding(self):
+        original=s.save_json
+        def write(path,doc):
+            if path==self.record:
+                raise OSError("fixture interrupted creation")
+            return original(path,doc)
+        with patch.object(s,"save_json",side_effect=write):
+            with self.assertRaises(OSError):
+                self.create()
+        binding=config.state_dir(self.root,self.cfg)/r.SCHEDULE_BINDING
+        self.assertTrue(binding.is_file())
+        self.assertFalse(self.record.exists())
+        self.assertEqual(s.status(self.root,self.cfg)["status"],"schedule_invalid")
+        with self.assertRaises(ValueError):
+            self.create()
 
     def test_invalid_schedule_and_absent_do_not_initialize(self):
         self.assertEqual(s.status(self.root,self.cfg)["status"],"schedule_not_configured")

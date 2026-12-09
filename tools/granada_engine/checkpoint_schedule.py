@@ -92,11 +92,52 @@ def validate(doc):
     return doc
 
 
+def _binding(doc):
+    return {k: doc[k] for k in ("schema", "product", "profile", "schedule_id", "config_sha256")}
+
+
+def validate_binding(doc):
+    if (not isinstance(doc, dict) or set(doc) != {"schema", "product", "profile", "schedule_id", "config_sha256"}
+            or type(doc["schema"]) is not int or doc["schema"] != 1 or doc["product"] != r.PRODUCT
+            or not _identity(doc["profile"]) or not _identity(doc["schedule_id"]) or not _hex(doc["config_sha256"])):
+        _fail("invalid checkpoint schedule binding")
+    return doc
+
+
+def _binding_path(config):
+    return cfg.state_dir(Path(config["_root"]), config) / r.SCHEDULE_BINDING
+
+
+def _exists(path):
+    return path.exists() or path.is_symlink()
+
+
 def _read(directory, config):
     doc = validate(r._json(r._raw(directory / RECORD, 8192)))
     if doc["profile"] != r._profile(config) or doc["config_sha256"] != _digest(config):
         _fail("checkpoint schedule profile or configuration changed")
+    if validate_binding(r._json(r._raw(_binding_path(config), 2048))) != _binding(doc):
+        _fail("checkpoint schedule binding missing or changed")
     return doc
+
+
+def retention_baseline(root, config, directory, previous):
+    """Called with vault guard already held; preserve unresolved baseline bytes."""
+    if not config.get("managed_recovery"):
+        return None
+    if not _exists(directory / RECORD) and not _exists(_binding_path(config)):
+        if r.SCHEDULE_BINDING in previous:
+            _fail("previously recorded schedule missing")
+        return None
+    doc = _read(directory, config)
+    if doc["pending"] is None:
+        return None
+    intent = doc["pending"]
+    path = directory / intent["generation"]
+    r._decode(path, r._profile(config))
+    if r._hash(r._raw(path, r.MAX_ARCHIVE)) != intent["archive_sha256"]:
+        _fail("pending schedule baseline missing or changed")
+    return path.name
 
 
 def _archive(directory, config, *, current_anchor=True):
@@ -130,8 +171,9 @@ def status(root, config, *, now=None):
     try:
         directory = r.vault(root, config)
         path = directory / RECORD
-        if not path.exists() and not path.is_symlink():
-            return _report("schedule_not_configured")
+        if not _exists(path) and not _exists(_binding_path(config)):
+            previous = r._latest(directory, r._profile(config))
+            return _report("schedule_invalid" if r.SCHEDULE_BINDING in previous else "schedule_not_configured")
         _bound(root, config)
         doc = _read(directory, config)
         if doc != _read(directory, config):
@@ -150,10 +192,10 @@ def create(root, config, interval_minutes, *, now=None):
     now = _clock(now)
     if type(interval_minutes) is not int or not MIN_INTERVAL <= interval_minutes <= MAX_INTERVAL:
         _fail("checkpoint interval must be 15..1440 minutes")
-    with try_file_lock(directory / LOCK), profile.operation(root, config), r.checkpoint_guards(root, config):
+    with try_file_lock(directory / LOCK), profile.operation(root, config), r.checkpoint_guards(root, config) as (locked, state):
         path = directory / RECORD
-        if path.exists() or path.is_symlink():
-            _fail("schedule already exists; never reset pending evidence")
+        if _exists(path) or _exists(_binding_path(config)) or r.SCHEDULE_BINDING in r._latest(directory, r._profile(config)):
+            _fail("schedule already exists or was lost; never reset pending evidence")
         if _bound(root, config) != directory:
             _fail("profile changed before schedule publication")
         _archive(directory, config)
@@ -162,9 +204,13 @@ def create(root, config, interval_minutes, *, now=None):
                         "interval_minutes": interval_minutes, "created_at": now,
                         "last_observed": now, "next_due": now + interval_minutes * 60,
                         "pending": None, "receipt": None})
+        save_json(_binding_path(config), _binding(doc))
         save_json(path, doc)
         if _read(directory, config) != doc:
             _fail("schedule publication could not be verified")
+        # The binding itself is a durable member of the first new generation.
+        # A partial creation is held by either surviving file; no silent reset.
+        r._checkpoint_locked(root, config, locked, state)
         return {**_report("schedule_created", doc), "schedule_id": doc["schedule_id"]}
 
 
