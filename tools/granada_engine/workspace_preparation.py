@@ -95,10 +95,10 @@ def prepare(authority,contract,claim,source,destination,*,hostname=None,source_c
     # Lock in Git common dir; does not touch product worktree or branch.
     with EngineLock(common/"granada-prepare.owner"):
         _check_new(root,common,dest,branch)
-        before=binding._authority_check(authority,contract,claim)
+        before=binding._authority_check(authority,contract,claim,new_work=True)
         if check(root,contract)!=contract.source_proof():
             raise SupervisorError("source proof unavailable")
-        if binding._authority_check(authority,contract,claim)!=before:
+        if binding._authority_check(authority,contract,claim,new_work=True)!=before:
             raise SupervisorError("master changed before local preparation")
         _check_new(root,common,dest,branch)
         # Reserve exclusive destination; no implicit reuse, no forced checkout.
@@ -107,7 +107,7 @@ def prepare(authority,contract,claim,source,destination,*,hostname=None,source_c
         git._git(root,"-c","submodule.recurse=false","worktree","add","-b",
                  claim["branch"],"--",str(dest),contract.base_sha)
         _check_prepared(root,common,dest,branch,contract)
-        if check(root,contract)!=contract.source_proof() or binding._authority_check(authority,contract,claim)!=before:
+        if check(root,contract)!=contract.source_proof() or binding._authority_check(authority,contract,claim,new_work=True)!=before:
             raise SupervisorError("authority or source changed; preserve prepared worktree")
     return {"schema":1,"mode":"development_worktree_preparation",
             "status":"isolated_worktree_prepared","base_sha":contract.base_sha,

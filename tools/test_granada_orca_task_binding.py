@@ -91,6 +91,24 @@ class BoundTests(unittest.TestCase):
             binding.prepare_spec(self.authority,self.contract,self.claim,path,hostname=LAB)
         self.assertEqual(path.read_bytes(),before)
 
+    def test_owner_disabled_mode_blocks_new_spec_but_keeps_historical_review(self):
+        m=self.master
+        m.git("-C",str(m.seed),"pull","--ff-only","origin","main")
+        path=m.seed/bridge.CLAIMS
+        doc=json.loads(path.read_text(encoding="utf-8"))
+        doc["reservation_mode"]="disabled"
+        path.write_text(json.dumps(doc),encoding="utf-8")
+        m.commit(m.seed)
+        m.git("-C",str(m.seed),"push","origin","main")
+        output=m.clone.parent/"private-spec.txt"
+        with self.assertRaisesRegex(ValueError,"preparation disabled"):
+            binding.prepare_spec(self.authority,self.contract,self.claim,output,hostname=LAB)
+        self.assertFalse(output.exists())
+        report=binding.review(self.authority,self.contract,self.claim,fx.SEL,hostname=LAB,
+                              observer=self.observed)
+        self.assertEqual(report["status"],"structurally_correlated")
+        self.assertFalse(report["dispatch_allowed"])
+
     def test_prepare_does_not_publish_when_master_moves(self):
         path=self.master.clone.parent/"private-spec.txt"
         with patch.object(binding,"_authority_check",side_effect=["a"*40,"b"*40]):

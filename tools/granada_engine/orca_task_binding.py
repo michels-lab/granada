@@ -61,11 +61,14 @@ def task_spec(contract,claim):
             json.dumps(envelope,sort_keys=True,separators=(",",":"),ensure_ascii=False))
 
 
-def _authority_check(authority,contract,claim):
+def _authority_check(authority,contract,claim,*,new_work=False):
     # The original claim commit may no longer be the latest main. Verify its
     # historical reservation and fresh current scope under one authority lock.
     with authority.transaction():
         snapshot = lab_preflight._authority_snapshot_locked(authority)
+        if new_work and (snapshot["claims"].get("reservation_mode") is not None
+                         or not bridge._legacy_fixture_enabled()):
+            raise SupervisorError("legacy claim-based preparation disabled by owner")
         authority.git("merge-base","--is-ancestor",claim["claim_commit"],snapshot["sha"])
         past = bridge.validate_claims(strict_json.loads(authority.git("show",claim["claim_commit"]+":"+bridge.CLAIMS)))
         original = past.get(contract.task_id,{})
@@ -139,7 +142,7 @@ def prepare_spec(authority,contract,claim,output,*,hostname=None):
     _validate(contract,claim)
     if (hostname or socket.gethostname()).casefold()!=LAB:
         raise SupervisorError("spec preparation must run on lab")
-    sha = _authority_check(authority,contract,claim)
+    sha = _authority_check(authority,contract,claim,new_work=True)
     body = task_spec(contract,claim)
     if len(body.encode("utf-8")) > 16000:
         raise SupervisorError("native task specification exceeds bound")
@@ -152,7 +155,7 @@ def prepare_spec(authority,contract,claim,output,*,hostname=None):
             stream.write(body.encode("utf-8"))
             stream.flush()
             os.fsync(stream.fileno())
-        if _authority_check(authority,contract,claim)!=sha:
+        if _authority_check(authority,contract,claim,new_work=True)!=sha:
             raise SupervisorError("master changed during spec preparation")
         os.link(temporary,path)
     finally:

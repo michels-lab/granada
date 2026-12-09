@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "P0 #4: deterministic promotion schema-2 preimages, witness-first recovery, source-bound ledger compare-and-swap and retained continuity; prior 3ab9b77 exact CI 4/4. New promotion fixture assertions corrected; exact successor CI pending.",
+  "current_phase": "P0 #4: reservation-free owner migration, stale ledger diagnostic corrected, commit-pinned human/chat development plan, direct legacy claim/launch/preparation fences and exact read-only Git branch comparison. Prior full 3ab9b77 4/4; 47c2054 full failure corrected; 7cac579 both Windows new development and ledger gates passed; successor exact CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -28,7 +28,7 @@
     "run_url": "https://github.com/michels-lab/granada/actions/runs/48408006925",
     "successful_jobs": 4,
     "total_jobs": 4,
-    "qualification": "Prior exact 3ab9b77, not current candidate. Windows 3.12 full regression 867 cases, 865 passed and 2 skips."
+    "qualification": "Prior exact 3ab9b77, not current candidate. 47c2054 failed one diagnostic assertion on both Windows; fixed, early ledger gates passed. Current successor full CI pending."
   },
   "milestones": [
     {
@@ -65,7 +65,7 @@
       "id": 6,
       "name": "Authoritative master claim integration",
       "verified": false,
-      "evidence": "Optional independent reference is checked around source-pinned native candidate/master bookends; paired closure and actual disposable Git remote fixtures; live authority integration unaccepted."
+      "evidence": "Owner reservation mode disabled; new read-only commit-pinned development plan and exact branch comparison, old claim/new worker/preparation fences. Actual new runtime concurrency authority contract and live integration unaccepted."
     },
     {
       "id": 7,
@@ -106,10 +106,10 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Prior exact 3ab9b77 4/4. 14 new methods; c40d66b targeted Windows gate reported two KeyError fixture assertions for absent queued field, corrected in successor; final exact CI pending.",
+    "result": "Prior exact 3ab9b77 4/4. 47c2054 881 cases per Windows job (878 pass, 1 diagnostic assertion failure, 2 skips), correction verified in early ledger gates. 7cac579 both reservation-free development and ledger gates pass. 18 new test methods; integrated successor full exact CI pending.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "c40d66b both Windows compile passed; successor exact pending.",
-    "kind": "Offline disposable ledger/queue transactions, native Windows CI, no actual owner host/provider.",
+    "compile_result": "7cac579 Windows compile succeeded; final exact successor pending.",
+    "kind": "Offline real disposable local Git refs/worktrees, mock/legacy fixtures, native Windows CI. No actual provider or physical owner host.",
     "total": 867
   },
   "pending": [
@@ -244,18 +244,18 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "c40d66bfcf88d6a5bb434638e2431062389cb144",
+    "code_sha": "7cac579c0517729af6eb33009673de9d1bef3005",
     "previous_verified_sha": "3ab9b774067cd3fc2b946a1bd01aba13e1249a0e",
     "previous_ci": "https://github.com/michels-lab/granada/actions/runs/48408006925",
     "ci_status": "pending",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Functional c40d66b plus successor fixture assertion correction and metadata. Exact successor in paired handoff; no false CI acceptance."
+    "qualification": "Functional 7cac579 both Windows new development and ledger gates successful, successor adds preparation fence and documentation. Exact successor in structured handoff; no claim."
   },
   "master_sync": {
     "status": "verify_current_main",
-    "note": "Sync exact candidate and paired handoff without overwriting other rows."
+    "note": "Reservation-free structured handoff and central report; preserve concurrent changes."
   },
   "qa_policy": {
     "primary": "native Windows / PowerShell",
@@ -265,7 +265,7 @@
     ],
     "secondary": "Linux compatibility after both Windows jobs pass",
     "physical_acceptance": "pending; authorized lab host, Orca and Ollama separately",
-    "status": "Prior exact 3ab9b77 4/4; new promotion gate fixture KeyError corrected, final exact Windows and dependent Linux pending.",
+    "status": "Prior 3ab9b77 exact 4/4; 47c2054 regression diagnosed, corrected ledger gate PASS on both Windows; 7cac579 development gate PASS on both Windows; integrated successor full CI pending.",
     "owner_decision": "2026-12-09"
   }
 }

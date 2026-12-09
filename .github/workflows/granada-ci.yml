@@ -54,6 +54,10 @@ jobs:
           python -B -m unittest discover -s tools -p "test_granada_authority_git_integration.py" -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -m unittest discover -s tools -p "test_granada_cluster_cycle.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s tools -p "test_granada_orca_task_binding.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s tools -p "test_granada_workspace_preparation.py" -v
       - name: Ledger persistence and concurrency gate (offline fixtures)
         run: python -B -m unittest discover -s tools -p "test_granada_ledger.py" -v
       - name: Promotion transaction gate (offline fixtures)

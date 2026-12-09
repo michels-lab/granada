@@ -1,5 +1,7 @@
 # Granada
 
+> **Ledger regression correction:** both prior full Windows suites caught a stale-snapshot diagnostic compatibility assertion; the original diagnostic prefix is restored and the complete ledger suite now runs before the full regression. Historical Orca binding is read-only; new spec/worktree preparation remains held under the reservation-free migration.
+
 > **Owner migration (2026-12-09):** reservation-free human/chat backlog planning from committed master documents; historical claims advisory only; legacy new launches disabled; read-only expected-head comparison for one existing branch and one proposed commit. See [ledger and migration boundary](docs/LEDGER.md). No runtime or publication authority.
 
 > **Promotion continuity (2026-12-09):** deterministic preimage-based promotion, byte-exact witness-first transaction recovery and source-bound ledger compare-and-swap. Offline only; see [ledger](docs/LEDGER.md).

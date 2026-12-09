@@ -42,6 +42,16 @@ class WorkspaceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.prepare()
 
+    def test_new_work_authority_hold_never_creates_branch_or_destination(self):
+        from granada_engine.supervisor import SupervisorError
+        with patch.object(workspace.binding,"_authority_check",
+                          side_effect=SupervisorError("legacy preparation disabled")) as authority:
+            with self.assertRaisesRegex(ValueError,"preparation disabled"):
+                self.prepare()
+        authority.assert_called_once_with(self.authority,self.contract,self.claim,new_work=True)
+        self.assertFalse(self.dest.exists())
+        self.assertNotIn(self.claim["branch"],self.app.git("branch","--list"))
+
     def test_preexisting_branch_or_nested_destination_refused(self):
         self.app.git("branch",self.claim["branch"])
         with patch.object(workspace.binding,"_authority_check") as auth:
