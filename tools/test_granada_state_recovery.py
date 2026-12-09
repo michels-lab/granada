@@ -132,6 +132,8 @@ class RecoveryTests(unittest.TestCase):
         destination.mkdir(mode=0o700)
         result = recovery.export_generation(self.root, self.config, name, destination)
         self.assertEqual(result["status"], "export_verified")
+        import hashlib
+        self.assertEqual(result["archive_sha256"], hashlib.sha256((destination / name).read_bytes()).hexdigest())
         self.assertEqual((destination / name).read_bytes(), (self.vault / name).read_bytes())
         restored = self.base / "import"
         result = recovery.import_review(self.root, self.config, destination / name, restored)

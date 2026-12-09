@@ -170,7 +170,9 @@ class ArchivedAuthorityTests(unittest.TestCase):
     def test_terminal_pagination_bounds_and_no_fabricated_completion(self):
         closed=self.close()
         self.terminal_generation(closed)
-        result=a.review_generation(self.root,self.cfg,self.generation,self.master,closed,history_offset=1,history_limit=1)
+        digest=self.review(closed)["archive_sha256"]
+        result=a.review_generation(self.root,self.cfg,self.generation,self.master,closed,history_offset=1,
+                                   history_limit=1,archive_sha256=digest)
         self.assertEqual(result["terminal_total"],1)
         self.assertEqual(result["terminal_reviewed"],0)
         self.assertFalse(result["complete_history_review"])
@@ -185,6 +187,82 @@ class ArchivedAuthorityTests(unittest.TestCase):
             sha=self.commit()
             reader.snapshot(sha)
         self.assertLessEqual(len(reader.cache),a.MAX_SNAPSHOTS)
+
+    def independent_export(self):
+        dest=self.base/"independent"
+        dest.mkdir(mode=0o700)
+        result=r.export_generation(self.root,self.cfg,self.generation,dest)
+        return dest/self.generation,result["archive_sha256"]
+
+    def test_independent_archive_review_survives_primary_and_vault_loss(self):
+        closed=self.close()
+        self.terminal_generation(closed)
+        archive,digest=self.independent_export()
+        before=archive.read_bytes()
+        shutil.rmtree(Path(self.cfg["recovery_vault"]))
+        shutil.rmtree(config.state_dir(self.root,self.cfg))
+        report=a.review_generation(self.root,self.cfg,None,self.master,closed,
+                                   archive=archive,archive_sha256=digest)
+        self.assertEqual(report["terminal_categories"],{"terminal_closure_retained":1})
+        self.assertEqual(report["source_kind"],"independent_export")
+        self.assertTrue(report["archive_digest_explicitly_matched"])
+        self.assertEqual(archive.read_bytes(),before)
+        self.assertFalse(Path(self.cfg["recovery_vault"]).exists())
+        self.assertFalse(config.state_dir(self.root,self.cfg).exists())
+        self.assertFalse(report["activation_allowed"])
+
+    def test_export_selection_requires_digest_and_disjoint_private_location(self):
+        archive,digest=self.independent_export()
+        for path,sha in ((archive,None),(archive,"0"*64),
+                         (Path(self.cfg["recovery_vault"])/self.generation,digest)):
+            with self.assertRaises(ValueError):
+                a.review_generation(self.root,self.cfg,None,self.master,self.start,
+                                    archive=path,archive_sha256=sha)
+        with self.assertRaises(ValueError):
+            a.review_generation(self.root,self.cfg,self.generation,self.master,self.start,
+                                archive=archive,archive_sha256=digest)
+        self.assertEqual(a.review_generation(self.root,self.cfg,None,self.master,self.start,
+                                            archive=archive,archive_sha256=digest)["source_kind"],"independent_export")
+
+    def test_later_history_page_requires_same_archive_digest(self):
+        closed=self.close()
+        self.terminal_generation(closed)
+        first=self.review(closed)
+        for digest in (None,"0"*64):
+            with self.assertRaises(ValueError):
+                a.review_generation(self.root,self.cfg,self.generation,self.master,closed,
+                                    history_offset=1,archive_sha256=digest)
+        self.assertEqual(a.review_generation(self.root,self.cfg,self.generation,self.master,closed,
+                         history_offset=1,archive_sha256=first["archive_sha256"])["terminal_reviewed"],0)
+
+    def test_archive_changed_during_review_is_refused(self):
+        from unittest.mock import patch
+        archive,digest=self.independent_export()
+        initial=archive.read_bytes()
+        original=a._review_records
+        def changed(*args,**kwargs):
+            result=original(*args,**kwargs)
+            archive.write_bytes(initial+b" ")
+            return result
+        with patch.object(a,"_review_records",side_effect=changed):
+            with self.assertRaises(ValueError):
+                a.review_generation(self.root,self.cfg,None,self.master,self.start,
+                                    archive=archive,archive_sha256=digest)
+        self.assertEqual(archive.read_bytes(),initial+b" ")
+
+    def test_export_authority_review_real_isolated_cli(self):
+        import sys
+        archive,digest=self.independent_export()
+        script=Path(__file__).resolve().parent/"granada.py"
+        child=subprocess.run([sys.executable,"-I","-B",str(script),
+            "--root",str(self.root),"--config",self.cfg["_config_path"],"state-recovery",
+            "runtime-authority-review","--archive",str(archive),
+            "--archive-sha256",digest,"--master-checkout",str(self.master),
+            "--master-sha",self.start],capture_output=True,encoding="utf-8",timeout=45)
+        self.assertEqual(child.returncode,0,child.stderr)
+        report=json.loads(child.stdout)
+        self.assertEqual(report["cluster_categories"],{"matching_claim_historical":1})
+        self.assertFalse(report["dispatch_allowed"])
 
 if __name__=="__main__":
     unittest.main()

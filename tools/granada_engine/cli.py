@@ -776,6 +776,8 @@ def cmd_state_recovery(args) -> int:
         elif args.recovery_action == "runtime-authority-review":
             result = archived_authority.review_generation(root, config, args.generation,
                                                          Path(args.master_checkout), args.master_sha,
+                                                         archive=Path(args.archive) if args.archive else None,
+                                                         archive_sha256=args.archive_sha256,
                                                          history_offset=args.history_offset, history_limit=args.history_limit)
         elif args.recovery_action == "runtime-source-plan":
             result = external_journals.plan(root, config, Path(args.source))
@@ -1148,7 +1150,7 @@ def build_parser() -> argparse.ArgumentParser:
                  "migration-preview", "migration-stage"):
         command = recovery_sub.add_parser(name, parents=[common])
         command.set_defaults(func=cmd_state_recovery)
-        if name in ("preview", "export", "restore-review", "runtime-authority-review"):
+        if name in ("preview", "export", "restore-review"):
             command.add_argument("--generation", required=True)
         if name == "schedule-create":
             command.add_argument("--interval-minutes", type=int, default=30)
@@ -1174,6 +1176,10 @@ def build_parser() -> argparse.ArgumentParser:
             selection.add_argument("--archive")
             command.add_argument("--destination", required=True)
         if name == "runtime-authority-review":
+            selection = command.add_mutually_exclusive_group(required=True)
+            selection.add_argument("--generation")
+            selection.add_argument("--archive")
+            command.add_argument("--archive-sha256")
             command.add_argument("--master-checkout", required=True)
             command.add_argument("--master-sha", required=True)
             command.add_argument("--history-offset", type=int, default=0)

@@ -530,7 +530,7 @@ def export_generation(root, config, generation, destination):
     with try_file_lock(dest / ".vault.lock"):
         _publish(dest, generation, payload, records, profile)
     return {"status": "export_verified", "generation": generation, "files": len(records),
-            "dispatch_allowed": False, "overwrite_allowed": False}
+            "archive_sha256": _hash(payload), "dispatch_allowed": False, "overwrite_allowed": False}
 
 
 def import_review(root, config, archive, destination):

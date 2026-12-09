@@ -236,9 +236,53 @@ def _review_records(records, reader, master_sha, *, history_offset=0, history_li
             "activation_allowed": False, "production_hold": True}
 
 
+def _review_source(root, config, generation, archive):
+    if (generation is None) == (archive is None):
+        _fail()
+    if archive is None:
+        if not isinstance(generation, str) or not r.NAME.fullmatch(generation):
+            _fail()
+        return r.vault(root, config) / generation, "vault_generation"
+    from . import recovery_profile
+    path = Path(archive)
+    for component in (path, *path.parents):
+        if component.is_symlink() or getattr(component, "is_junction", lambda: False)():
+            _fail()
+    source = r._external(root, config, path)
+    location = config.get("recovery_vault")
+    if not isinstance(location, str) or r._overlaps(source, r._external(root, config, location)):
+        _fail()
+    recovery_profile._private_directory(source.parent)
+    if not r.NAME.fullmatch(source.name):
+        _fail()
+    return source, "independent_export"
+
+
 def review_generation(root, config, generation, checkout, master_sha, *,
+                      archive=None, archive_sha256=None,
                       history_offset=0, history_limit=MAX_HISTORY_PAGE):
-    """No writes or authority grants; aggregate only, not raw identities."""
-    _, records = r._selected(root, config, generation)
-    return _review_records(records, HistoricalGit(checkout), master_sha,
-                           history_offset=history_offset, history_limit=history_limit)
+    """Select exact archive bytes and review one bounded page.
+
+    Independent exports and later pages require an explicitly retained SHA256.
+    Reject changes even when the new archive has a valid internal manifest.
+    Never restore active state or mutate master authority.
+    """
+    if ((archive is not None or history_offset != 0) and archive_sha256 is None
+            or archive_sha256 is not None and (not isinstance(archive_sha256, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", archive_sha256))):
+        _fail()
+    source, kind = _review_source(root, config, generation, archive)
+    payload = r._raw(source, r.MAX_ARCHIVE)
+    digest = r._hash(payload)
+    if archive_sha256 is not None and digest != archive_sha256:
+        _fail()
+    records = r._decode_bytes(payload, source.name, r._profile(config))
+    del payload
+    result = _review_records(records, HistoricalGit(checkout), master_sha,
+                             history_offset=history_offset, history_limit=history_limit)
+    if (_review_source(root, config, generation, archive) != (source, kind)
+            or r._hash(r._raw(source, r.MAX_ARCHIVE)) != digest):
+        _fail()
+    return {**result, "source_kind": kind, "archive_sha256": digest,
+            "archive_digest_explicitly_matched": archive_sha256 is not None,
+            "archive_bytes_unchanged": True}
