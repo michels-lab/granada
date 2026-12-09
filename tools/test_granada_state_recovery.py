@@ -27,6 +27,7 @@ class RecoveryTests(unittest.TestCase):
         self.vault.mkdir(mode=0o700)
         self.config = config.default_config()
         self.config.update(state_dir=str(self.state), recovery_vault=str(self.vault),
+                           recovery_profile_id="a" * 32,
                            worktree_root=str(self.base / "worktrees"))
         self.add_task("one")
 
@@ -165,6 +166,56 @@ class RecoveryTests(unittest.TestCase):
             with self.assertRaises(config.ConfigError):
                 operation()
             path.write_bytes(old)
+
+    def test_cross_profile_archive_and_rolled_back_primary_are_held(self):
+        first = self.checkpoint()
+        old = (self.state / "ledger.json").read_bytes()
+        self.add_task("newer")
+        latest = self.checkpoint()
+        config2 = {**self.config, "recovery_profile_id": "b" * 32}
+        with self.assertRaises(ValueError):
+            recovery.preview(self.root, config2, latest)
+        (self.state / "ledger.json").write_bytes(old)
+        with self.assertRaises(ValueError):
+            ledger.load(self.root, self.config)
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))), 2)
+        self.assertTrue((self.vault / first).is_file())
+
+    def test_independent_export_import_survives_lost_vault(self):
+        name = self.checkpoint()
+        dest = self.base / "export"
+        dest.mkdir(mode=0o700)
+        recovery.export_generation(self.root, self.config, name, dest)
+        import shutil
+        shutil.rmtree(self.vault)
+        (self.state / "ledger.json").unlink()
+        out = recovery.import_review(self.root, self.config, dest / name, self.base / "review")
+        self.assertEqual(out["status"], "review_ready")
+        self.assertFalse(self.vault.exists())
+        self.assertFalse((self.state / "ledger.json").exists())
+
+    def test_retention_reconciles_real_process_exit_after_publication(self):
+        first = self.checkpoint()
+        for ident in ("two", "three"):
+            self.add_task(ident)
+            self.checkpoint()
+        self.add_task("four")
+        code = ("import json,os,sys; from pathlib import Path; "
+                "from granada_engine import state_recovery as r; "
+                "original=r._write_generation; "
+                "r._write_generation=lambda *a,**k: (original(*a,**k),os._exit(24))[0]; "
+                "r.checkpoint(Path(sys.argv[1]),json.loads(sys.argv[2]))")
+        child = subprocess.run([sys.executable, "-B", "-c", code, str(self.root),
+                                json.dumps(self.config)], timeout=25,
+                               env=dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parent)))
+        self.assertEqual(child.returncode, 24)
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))), 4)
+        result = recovery.checkpoint(self.root, self.config)
+        self.assertEqual(result["status"], "retention_reconciled")
+        self.assertFalse((self.vault / first).exists())
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))), 3)
 
     def test_invalid_generation_is_listed_but_not_rotated(self):
         first = self.checkpoint()

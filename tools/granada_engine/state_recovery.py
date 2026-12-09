@@ -56,7 +56,15 @@ def _external(root, config, value):
     return resolved
 
 
+def _profile(config):
+    value = config.get("recovery_profile_id")
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{32}", value):
+        raise RecoveryError("stable recovery_profile_id required")
+    return value
+
+
 def vault(root, config):
+    _profile(config)
     value = config.get("recovery_vault")
     if not isinstance(value, str) or not value:
         raise RecoveryError("configure an independent absolute recovery_vault first")
@@ -164,18 +172,26 @@ def _collect(state):
         if (state / name).exists() or (state / name).is_symlink():
             raise RecoveryError("unresolved promotion or engine marker; checkpoint held")
     records = {}
+    total = 0
+
+    def add(name, path):
+        nonlocal total
+        if len(records) >= MAX_FILES:
+            raise RecoveryError("too many recovery records")
+        data = _raw(path, min(MAX_STATE_BYTES, MAX_PAYLOAD - total))
+        total += len(data)
+        records[name] = data
+
     for name in CORE:
         path = state / name
         if path.exists() or path.is_symlink():
-            records[name] = _raw(path, MAX_STATE_BYTES)
+            add(name, path)
     directory = state / "sessions"
     if directory.exists() or directory.is_symlink():
         if directory.is_symlink() or not directory.is_dir():
             raise RecoveryError("unsafe sessions inventory")
         for path in directory.glob("*.json"):
-            if len(records) >= MAX_FILES:
-                raise RecoveryError("too many recovery records")
-            records["sessions/" + path.name] = _raw(path, MAX_STATE_BYTES)
+            add("sessions/" + path.name, path)
     return _validate_files(records)
 
 
@@ -188,8 +204,8 @@ def _manifest_digest(doc):
     return _hash(canonical.encode("utf-8"))
 
 
-def _encode(records, name):
-    doc = {"schema": VERSION, "product": PRODUCT, "generation": name,
+def _encode(records, name, profile):
+    doc = {"schema": VERSION, "product": PRODUCT, "profile": profile, "generation": name,
            "created_at": iso(), "files": [
                {"path": path, "bytes": len(data), "sha256": _hash(data),
                 "data": base64.b64encode(data).decode("ascii")}
@@ -198,18 +214,19 @@ def _encode(records, name):
     return doc
 
 
-def _decode(path):
+def _decode(path, profile):
     name = path.name
     if not NAME.fullmatch(name):
         raise RecoveryError("invalid recovery generation name")
-    return _decode_bytes(_raw(path, MAX_ARCHIVE), name)
+    return _decode_bytes(_raw(path, MAX_ARCHIVE), name, profile)
 
 
-def _decode_bytes(payload, name):
+def _decode_bytes(payload, name, profile):
     doc = _json(payload)
     if (not NAME.fullmatch(name) or not isinstance(doc, dict) or
-            set(doc) != {"schema", "product", "generation", "created_at", "files", "manifest_sha256"}
+            set(doc) != {"schema", "product", "profile", "generation", "created_at", "files", "manifest_sha256"}
             or type(doc["schema"]) is not int or doc["schema"] != VERSION or doc["product"] != PRODUCT
+            or doc["profile"] != profile
             or doc["generation"] != name or not isinstance(doc["files"], list)
             or not 1 <= len(doc["files"]) <= MAX_FILES):
         raise RecoveryError("wrong recovery identity, schema or inventory")
@@ -253,9 +270,18 @@ def _generations(directory):
     return paths
 
 
-def _latest(directory):
+def _latest(directory, profile):
     paths = _generations(directory)
-    return _decode(paths[-1]) if paths else {}
+    return _decode(paths[-1], profile) if paths else {}
+
+
+def _guard_revision(previous, current):
+    if "ledger.json" not in previous:
+        return
+    old = ledger.validate(_json(previous["ledger.json"]))
+    new = ledger.validate(_json(current["ledger.json"]))
+    if new["revision"] < old["revision"] or (new["revision"] == old["revision"] and new != old):
+        raise RecoveryError("primary ledger revision rolled back or diverged; preserve evidence")
 
 
 def require_primary(root, config):
@@ -265,23 +291,26 @@ def require_primary(root, config):
     try:
         directory = vault(root, config)
         state = cfg.state_dir(root, config)
-        for name in _latest(directory):
+        previous = _latest(directory, _profile(config))
+        for name in previous:
             path = state / name
             if not path.is_file() or path.is_symlink() or ("/" in name and path.parent.is_symlink()):
                 raise RecoveryError("previously recorded primary state missing; use recovery preview")
+        if "ledger.json" in previous:
+            _guard_revision(previous, {"ledger.json": _raw(state / "ledger.json", MAX_STATE_BYTES)})
     except (OSError, RecursionError) as exc:
         raise RecoveryError("recovery inventory unavailable; preserve primary") from exc
 
 
-def _write_generation(directory, name, records):
-    payload = json.dumps(_encode(records, name), ensure_ascii=True, allow_nan=False,
+def _write_generation(directory, name, records, profile):
+    payload = json.dumps(_encode(records, name, profile), ensure_ascii=True, allow_nan=False,
                          separators=(",", ":")).encode("utf-8") + b"\n"
     if len(payload) > MAX_ARCHIVE:
         raise RecoveryError("recovery archive exceeds bound")
-    return _publish(directory, name, payload, records)
+    return _publish(directory, name, payload, records, profile)
 
 
-def _publish(directory, name, payload, records):
+def _publish(directory, name, payload, records, profile):
     # A crash can leave staging, but never a partial published generation.
     # Preserve unknown remnants and bound space rather than delete blindly.
     if len(list(directory.glob(".generation-*.tmp"))) >= MAX_INTERRUPTED_STAGING:
@@ -296,7 +325,7 @@ def _publish(directory, name, payload, records):
             os.fsync(stream.fileno())
         target = directory / name
         os.link(temporary, target)  # atomic no-overwrite publication
-        if _decode(target) != records:
+        if _decode(target, profile) != records:
             raise RecoveryError("published generation verification failed; preserve it")
         return target
     finally:
@@ -313,14 +342,24 @@ def checkpoint(root, config):
     with try_file_lock(state / "engine.lock.guard"), ledger.writer(root, config), queue._writer(root, config), try_file_lock(state / "control.lock"), try_file_lock(directory / ".vault.lock"):
         previous = _generations(directory)
         # Verify all generations before rotation; corrupt history is never silently removed.
-        old = [_decode(path) for path in previous]
+        profile = _profile(config)
+        old = [_decode(path, profile) for path in previous]
         records = _collect(state)
-        if old and not set(old[-1]).issubset(records):
-            raise RecoveryError("primary inventory lost records; preserve previous generations")
+        if old:
+            if not set(old[-1]).issubset(records):
+                raise RecoveryError("primary inventory lost records; preserve previous generations")
+            _guard_revision(old[-1], records)
         if _collect(state) != records:
             raise RecoveryError("primary changed during checkpoint")
         if old and records == old[-1]:
-            return {"status": "unchanged", "generation": previous[-1].name,
+            status = "unchanged"
+            if len(previous) > MAX_GENERATIONS:
+                # Process died after verifying publication but before pruning.
+                # Exact current/last generation equality plus valid history is
+                # required; never prune when the newest primary is ambiguous.
+                previous[0].unlink()
+                status = "retention_reconciled"
+            return {"status": status, "generation": previous[-1].name,
                     "files": len(records), "dispatch_allowed": False}
         if len(previous) > MAX_GENERATIONS:
             raise RecoveryError("interrupted retention requires manual review")
@@ -328,7 +367,7 @@ def checkpoint(root, config):
         name = f"generation-{stamp}-{uuid.uuid4().hex}.json"
         if previous and name <= previous[-1].name:
             raise RecoveryError("generation clock rollback")
-        target = _write_generation(directory, name, records)
+        target = _write_generation(directory, name, records, profile)
         # Only after a complete verified generation may old known-good files rotate.
         for path in previous[:max(0, len(previous) + 1 - MAX_GENERATIONS)]:
             path.unlink()
@@ -340,7 +379,7 @@ def _selected(root, config, generation):
     directory = vault(root, config)
     if not isinstance(generation, str) or not NAME.fullmatch(generation):
         raise RecoveryError("invalid generation selector")
-    return directory, _decode(directory / generation)
+    return directory, _decode(directory / generation, _profile(config))
 
 
 def list_generations(root, config):
@@ -348,7 +387,7 @@ def list_generations(root, config):
     rows = []
     for path in _generations(directory):
         try:
-            records = _decode(path)
+            records = _decode(path, _profile(config))
             rows.append({"generation": path.name, "status": "verified", "files": len(records)})
         except (OSError, ValueError, RecursionError):
             rows.append({"generation": path.name, "status": "invalid_preserved"})
@@ -363,14 +402,15 @@ def export_generation(root, config, generation, destination):
     if not isinstance(generation, str) or not NAME.fullmatch(generation):
         raise RecoveryError("invalid generation selector")
     payload = _raw(directory / generation, MAX_ARCHIVE)
-    records = _decode_bytes(payload, generation)
+    profile = _profile(config)
+    records = _decode_bytes(payload, generation, profile)
     dest = _external(root, config, destination)
     if _overlaps(dest, directory) or not dest.is_dir():
         raise RecoveryError("independent existing export directory required")
     if os.name != "nt" and dest.stat().st_mode & 0o077:
         raise RecoveryError("export directory must be owner-private (0700)")
     with try_file_lock(dest / ".vault.lock"):
-        _publish(dest, generation, payload, records)
+        _publish(dest, generation, payload, records, profile)
     return {"status": "export_verified", "generation": generation, "files": len(records),
             "dispatch_allowed": False, "overwrite_allowed": False}
 
@@ -380,9 +420,14 @@ def import_review(root, config, archive, destination):
     source = _external(root, config, archive)
     if not source.is_file():
         raise RecoveryError("existing private recovery archive required")
-    directory = vault(root, config)
-    records = _decode(source)
-    return _restore_records(root, config, source.name, records, destination, (directory, source.parent))
+    # An independent export remains usable when the original vault was lost.
+    # The configured vault location is excluded, even when it does not exist.
+    location = config.get("recovery_vault")
+    excluded = (source.parent,)
+    if isinstance(location, str) and location:
+        excluded += (_external(root, config, location),)
+    records = _decode(source, _profile(config))
+    return _restore_records(root, config, source.name, records, destination, excluded)
 
 
 def preview(root, config, generation):

@@ -75,7 +75,7 @@ def load(root: Path, config: dict, *, allow_promotion=False) -> dict:
         from .promotion_tx import require_clear
         require_clear(root,config)
     target = path(root, config)
-    if not target.exists() and config.get("recovery_vault"):
+    if config.get("recovery_vault"):
         from . import state_recovery
         state_recovery.require_primary(root, config)
     return read_file(target)

@@ -32,6 +32,7 @@ def default_config() -> dict:
         "version": 1,
         "state_dir": DEFAULT_STATE_DIR,
         "recovery_vault": None,
+        "recovery_profile_id": None,
         "worktree_root": DEFAULT_WORKTREE_ROOT,
         "engine": {
             "owner": "granada-engine",
@@ -124,6 +125,9 @@ def validate(config: dict) -> list[str]:
     vault = config.get("recovery_vault")
     if vault is not None and (not isinstance(vault, str) or not vault.strip() or not Path(vault).is_absolute()):
         errors.append("recovery_vault must be an explicit absolute private directory")
+    profile = config.get("recovery_profile_id")
+    if vault is not None and (not isinstance(profile, str) or not re.fullmatch(r"[0-9a-f]{32}", profile)):
+        errors.append("recovery_profile_id must be a stable 32-digit lowercase hex identity")
     if not str(config.get("worktree_root") or "").strip():
         errors.append("worktree_root must be a non-empty path")
 
