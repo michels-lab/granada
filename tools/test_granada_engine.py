@@ -798,7 +798,7 @@ class EngineDispatch(unittest.TestCase):
 
     def test_native_model_retry_prefers_another_model(self):
         from types import SimpleNamespace
-        adapter = SimpleNamespace(name="ollama-native", enabled=True,
+        adapter = SimpleNamespace(name="ollama-native", enabled=True, spec={"cost_model":"free"},
             models=[{"id": "qwen"}, {"id": "deepseek"}])
         chosen = choose([adapter], {}, utc_now(), avoid_model="qwen")
         self.assertEqual(chosen[1]["id"], "deepseek")

@@ -556,7 +556,8 @@ def candidate_models(
     adapter: ProviderAdapter, cooldowns: dict, now, *, skip_local=False, avoid_model=None,
 ):
     """Yield only configured, non-cooled free models; preserve preference order."""
-    if not adapter.enabled or adapter.spec.get("cost_model") != "free":
+    spec = getattr(adapter,"spec",None)
+    if not adapter.enabled or not isinstance(spec,dict) or spec.get("cost_model") != "free":
         return
     models = cooldowns.get("models", {}).get(adapter.name, {})
     for model in sorted(adapter.models, key=lambda m: m["id"] == avoid_model):

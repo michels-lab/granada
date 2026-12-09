@@ -216,7 +216,13 @@ class Engine:
             # Never decrement attempts or automatically release a reservation.
         queue_module.save(self.root, self.config, queue_doc)
         for session in recovered:
-            sessions_module.update(self.root, self.config, session["id"], recovery_pending=False)
+            # Queue settlement is not process settlement. Retain a separate
+            # capacity hold for ambiguous modern or tracked interrupted work.
+            held=(session.get("capacity_hold") is True or
+                  (session["state"]=="interrupted" and
+                   (session.get("launch_phase") is not None or session.get("tracked_task_id") or session.get("claim_owner"))))
+            sessions_module.update(self.root, self.config, session["id"], recovery_pending=False,
+                                   **({"capacity_hold":True} if held else {}))
         self._bump("recovered", len(recovered))
         self._record("engine.recovered", sessions=[s["id"] for s in recovered],
                      worktrees=[s.get("worktree") for s in recovered])
@@ -417,25 +423,26 @@ class Engine:
             return report
         report["polled"] = self.poll()
         report.update(self.heartbeat())
+        attempted=set()
         while True:
             self.apply_control()
             if self.state.get("mode")=="paused":
                 break
             queue_doc = queue_module.load(self.root, self.config)
-            pending = queue_module.pending(queue_doc)
+            pending = queue_module.pending(queue_doc,skip=attempted)
             if not pending:
                 break
             item = pending[0]
+            attempted.add(item["id"])
             outcome, detail = self.dispatch(item, queue_doc)
             queue_module.save(self.root, self.config, queue_doc)
             if outcome == "dispatched":
                 report["dispatched"] += 1
                 continue
             report["blocked"].append({"task": item.get("id"), "reason": detail})
-            # A permanently blocked item must not starve independent work.
-            if item.get("state") == "blocked":
-                continue
-            break
+            # Try each eligible task at most once per tick, including after a
+            # transient hold. A native-only task must not starve an independent
+            # task that can use another configured provider.
         return report
 
     # -- dispatch -------------------------------------------------------------
@@ -460,8 +467,16 @@ class Engine:
         now = self.clock()
         state = self.state
         cooldowns = self._cooldowns(state)
-        running = [s for s in sessions_module.load_all(self.root,self.config)
-                   if s.get("state")=="running" or s.get("recovery_pending") is True]
+        running = [s for s in sessions_module.load_all(self.root,self.config) if sessions_module.capacity_reserved(s)]
+        if any(s["task_id"]==item["id"] for s in running):
+            reason="unresolved session already owns task; identity review required"
+            queue_module.touch(item,state="blocked",outcome="recovery_review",reason=reason)
+            return "blocked",reason
+        repo=(item.get("repository") or "").casefold()
+        if repo and any(s.get("capacity_hold") is True and (s.get("repository") or "").casefold()==repo for s in running):
+            reason="repository held by interrupted session; independent review required"
+            queue_module.touch(item,reason=reason)
+            return "blocked",reason
         ram_cooled = providers_module.is_cooled(cooldowns.get("ram"), now)
 
         # Search eligible free models before declaring a resource hold.

@@ -67,6 +67,19 @@ class CapacityTests(unittest.TestCase):
         self.assertEqual([(a.name,m["id"]) for a,m in providers.candidates([paid,free],cooldowns,now)],[("free","ok")])
 
 
+    def test_missing_cost_contract_holds_without_exception(self):
+        from types import SimpleNamespace
+        from granada_engine.util import utc_now
+        adapter=SimpleNamespace(name="unknown",enabled=True,models=[{"id":"x"}])
+        self.assertIsNone(providers.choose([adapter],{},utc_now()))
+
+    def test_durable_capacity_hold_counts_after_recovery_settlement(self):
+        row=dict(state="interrupted",capacity_hold=True,recovery_pending=False,local=True,ram_mb=4096)
+        result=self.check([row],local=True,ram_mb=4096)
+        self.assertFalse(result.allowed)
+        self.assertEqual(result.local_used,1)
+
+
 class RotationTests(unittest.TestCase):
     def test_fixture_rotates_past_unaffordable_local_model(self):
         fixture=Fixture()

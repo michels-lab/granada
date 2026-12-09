@@ -176,7 +176,7 @@ def _validate_files(records, *, legacy_queue=False):
     for name, row in docs.items():
         if name.startswith("sessions/"):
             sessions.validate(row, expected=Path(name).stem)
-            if row["state"] == "running" or row.get("recovery_pending"):
+            if sessions.capacity_reserved(row):
                 raise RecoveryError("unresolved session; preserve live journals")
     runtime_journals.validate_set(docs)
     external_journals.validate_groups(records, _json)
@@ -321,6 +321,18 @@ def _guard_continuity(previous, current):
         old = queue.validate(_json(previous["queue.json"]))
         new = queue.validate(_json(current["queue.json"]))
         check_rows(old["items"], new["items"], ("repository", "fingerprint", "title", "depends_on"))
+    for name,data in previous.items():
+        if name.startswith("sessions/"):
+            if name not in current:
+                raise RecoveryError("durable session journal missing; preserve evidence")
+            try:
+                old=sessions.validate(_json(data),expected=Path(name).stem)
+                new=sessions.validate(_json(current[name]),expected=Path(name).stem)
+                sessions.guard_transition(old,new)
+                if sessions.capacity_reserved(new):
+                    raise ValueError("session capacity unresolved")
+            except ValueError as exc:
+                raise RecoveryError("durable session evidence changed; preserve primary") from exc
     if SCHEDULE_BINDING in previous and previous[SCHEDULE_BINDING] != current.get(SCHEDULE_BINDING):
         raise RecoveryError("schedule identity removed or changed; preserve original")
     runtime_journals.guard_continuity(previous, current, _json)
@@ -345,7 +357,8 @@ def require_primary(root, config):
             if not path.is_file() or path.is_symlink() or ("/" in name and path.parent.is_symlink()):
                 raise RecoveryError("previously recorded primary state missing; use recovery preview")
         current = {name: _raw(state / name, MAX_STATE_BYTES)
-                   for name in ("ledger.json", "queue.json", SCHEDULE_BINDING) if name in previous}
+                   for name in previous if name in ("ledger.json", "queue.json", SCHEDULE_BINDING)
+                   or name.startswith("sessions/")}
         current.update(runtime_journals.collect(state))
         current.update(external_journals.collect(root, config, previous))
         _guard_continuity(previous, current)

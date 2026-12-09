@@ -201,6 +201,72 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.engine.state["mode"],"paused")
 
 
+    def test_restart_retains_capacity_after_queue_settlement(self):
+        self.running()
+        sessions.save(self.root,self.cfg,self.row(pid=None,launch_phase="launch_intent",
+                      repository="acme/Demo",local=True,ram_mb=4096))
+        self.engine.recover_interrupted()
+        row=sessions.find(self.root,self.cfg,"orphan")
+        self.assertFalse(row["recovery_pending"])
+        self.assertTrue(row["capacity_hold"])
+        self.assertTrue(sessions.capacity_reserved(row))
+        self.assertEqual(self.current()["state"],"blocked")
+        self.assertEqual(self.engine.recover_interrupted(),[])
+        with self.assertRaisesRegex(ValueError,"capacity hold"):
+            sessions.update(self.root,self.cfg,"orphan",capacity_hold=False)
+        self.assertTrue(sessions.find(self.root,self.cfg,"orphan")["capacity_hold"])
+
+    def test_interrupted_checkpoint_keeps_capacity_for_already_written_session(self):
+        self.running()
+        sessions.save(self.root,self.cfg,self.row(state="interrupted",launch_phase="spawned",
+                      recovery_pending=True,local=False,ram_mb=256))
+        self.engine.recover_interrupted()
+        self.assertTrue(sessions.find(self.root,self.cfg,"orphan")["capacity_hold"])
+
+    def test_session_identity_and_terminal_transition_are_immutable(self):
+        row=self.row(repository="acme/Demo",local=True,ram_mb=4096,launch_phase="spawned")
+        sessions.save(self.root,self.cfg,row)
+        path=sessions.path(self.root,self.cfg,"orphan")
+        before=path.read_bytes()
+        for changed in ({"provider":"other"},{"repository":"other/repo"},{"ram_mb":0},
+                        {"local":False},{"pid":123},{"launch_phase":"launch_intent","pid":None}):
+            with self.assertRaises(ValueError):
+                sessions.update(self.root,self.cfg,"orphan",**changed)
+            self.assertEqual(before,path.read_bytes())
+        sessions.update(self.root,self.cfg,"orphan",state="interrupted",capacity_hold=True)
+        with self.assertRaises(ValueError):
+            sessions.update(self.root,self.cfg,"orphan",state="running")
+
+    def test_same_task_or_held_repository_cannot_redispatch(self):
+        sessions.save(self.root,self.cfg,self.row(state="interrupted",capacity_hold=True,
+                      repository="ACME/demo",local=False,ram_mb=0))
+        with patch.object(self.engine,"_prepare_worktree") as prepare:
+            outcome,_=self.engine.dispatch(self.item,self.doc)
+            self.assertEqual(outcome,"blocked")
+            self.assertEqual(self.item["state"],"blocked")
+            other=make_item("other",repository="acme/Demo")
+            queue.add(self.doc,other)
+            outcome,reason=self.engine.dispatch(other,self.doc)
+            self.assertEqual(outcome,"blocked")
+            self.assertIn("repository held",reason)
+            self.assertEqual(other["state"],"pending")
+            prepare.assert_not_called()
+
+    def test_transient_hold_does_not_starve_next_task(self):
+        second=make_item("block-2")
+        queue.add(self.doc,second)
+        queue.save(self.root,self.cfg,self.doc)
+        calls=[]
+        def dispatch(item,doc):
+            calls.append(item["id"])
+            return "blocked","temporary resource hold"
+        with patch.object(self.engine,"dispatch",side_effect=dispatch):
+            result=self.engine.tick()
+        self.assertEqual(set(calls),{"block-1","block-2"})
+        self.assertEqual(len(calls),2)
+        self.assertEqual(len(result["blocked"]),2)
+
+
 class EngineFenceTests(unittest.TestCase):
     def test_real_process_cannot_take_lock_even_if_marker_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -258,6 +324,7 @@ class EngineFenceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     store.save_json(path,{"new":"value"})
             self.assertEqual(path.read_bytes(),before)
+
 
 
 if __name__ == "__main__":

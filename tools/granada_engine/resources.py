@@ -112,7 +112,8 @@ class Admission:
 
 def _live_sessions(sessions: list[dict]) -> list[dict]:
     # Durable reservations own capacity. Missing PID is not proven exit.
-    return [s for s in sessions if s.get("state") == "running" or s.get("recovery_pending") is True]
+    return [s for s in sessions if s.get("state") == "running" or s.get("recovery_pending") is True
+            or s.get("capacity_hold") is True]
 
 
 def admission(
@@ -139,7 +140,7 @@ def admission(
             or type(local) is not bool):
         return held("invalid capacity policy or inventory; fail closed")
     if any(s.get("state") not in ("running","finished","failed","interrupted","terminated")
-           or ("recovery_pending" in s and type(s["recovery_pending"]) is not bool) for s in sessions):
+           or any(k in s and type(s[k]) is not bool for k in ("recovery_pending","capacity_hold")) for s in sessions):
         return held("unverified session state; capacity held")
     live = _live_sessions(sessions)
     if any(type(s.get("local")) is not bool or not valid_int(s.get("ram_mb")) for s in live):

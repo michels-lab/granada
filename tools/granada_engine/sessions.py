@@ -44,11 +44,17 @@ def validate(doc, *, expected=None):
             or not isinstance(doc.get("task_id"),str) or not doc["task_id"].strip()
             or doc.get("state") not in STATES
             or type(doc.get("version",VERSION)) is not int or doc.get("version",VERSION)!=VERSION
-            or ("recovery_pending" in doc and type(doc["recovery_pending"]) is not bool)):
+            or any(k in doc and type(doc[k]) is not bool for k in ("recovery_pending","capacity_hold","local"))
+            or ("ram_mb" in doc and (type(doc["ram_mb"]) is not int or doc["ram_mb"]<0))
+            or doc.get("launch_phase") not in (None,"launch_intent","spawned")
+            or (doc.get("capacity_hold") is True and doc["state"]!="interrupted")):
         raise ValueError("invalid or mismatched session journal")
     for key in ("pid","engine_pid"):
         if doc.get(key) is not None and (type(doc[key]) is not int or doc[key]<=0):
             raise ValueError("invalid session PID")
+    if (doc.get("launch_phase")=="launch_intent" and doc.get("pid") is not None
+            or doc.get("launch_phase")=="spawned" and (doc.get("pid") is None or doc.get("engine_pid") is None)):
+        raise ValueError("inconsistent session launch identity")
     receipt=doc.get("child_exit")
     if receipt is not None:
         if (not isinstance(receipt,dict) or set(receipt)!={"scope","pid","engine_pid","returncode","observed_at","descendants_confirmed"}
@@ -64,6 +70,31 @@ def validate(doc, *, expected=None):
         except (ValueError,TypeError,KeyError,OverflowError) as exc:
             raise ValueError("invalid child exit chronology") from exc
     return doc
+
+
+def capacity_reserved(doc):
+    return doc["state"]=="running" or doc.get("recovery_pending") is True or doc.get("capacity_hold") is True
+
+
+def guard_transition(old,new):
+    """Keep observed identity, terminal state and unresolved capacity monotonic."""
+    for key in ("id","task_id","repository","branch","base_sha","worktree","provider","model",
+                "local","ram_mb","dispatch_mode","tracked_task_id","claim_owner","engine_pid","started_at"):
+        if key in old and old[key]!=new.get(key):
+            raise ValueError("session identity changed: "+key)
+    if old.get("pid") is not None and old["pid"]!=new.get("pid"):
+        raise ValueError("session PID identity changed")
+    if old.get("launch_phase")=="spawned" and new.get("launch_phase")!="spawned":
+        raise ValueError("session launch phase regressed")
+    if old.get("launch_phase")=="launch_intent" and new.get("launch_phase") not in ("launch_intent","spawned"):
+        raise ValueError("session launch intent disappeared")
+    if old["state"]!="running" and (new["state"]!=old["state"]
+            or any(k in old and old[k]!=new.get(k) for k in ("ended_at","exit_code","outcome","launch_phase","pid"))):
+        raise ValueError("terminal session evidence changed")
+    if old.get("capacity_hold") is True and new.get("capacity_hold") is not True:
+        raise ValueError("unresolved capacity hold is immutable")
+    if old.get("child_exit") is not None and old["child_exit"]!=new.get("child_exit"):
+        raise ValueError("owned child exit receipt is immutable")
 
 
 def record_child_exit(root,config,session,proc,returncode):
@@ -86,15 +117,14 @@ def record_child_exit(root,config,session,proc,returncode):
 def save(root: Path, config: dict, session: dict) -> None:
     validate(session)
     target=path(root,config,session["id"])
+    if target.parent.is_symlink() or target.is_symlink():
+        raise ValueError("unsafe session journal")
     if not target.exists() and config.get("recovery_vault"):
         from . import state_recovery
         state_recovery.require_primary(root,config)
     if target.exists():
         old=validate(load_json(target,None),expected=session["id"])
-        if old["task_id"]!=session["task_id"]:
-            raise ValueError("session task identity conflict")
-        if old.get("child_exit") is not None and old["child_exit"]!=session.get("child_exit"):
-            raise ValueError("owned child exit receipt is immutable")
+        guard_transition(old,session)
     save_json(target,session)
 
 
@@ -113,13 +143,15 @@ def load_all(root: Path, config: dict) -> list[dict]:
     seen=set()
     active_tasks=set()
     for file in sorted(directory.glob("*.json")):
+        if file.is_symlink() or not file.is_file():
+            raise ValueError("unsafe session journal")
         doc=validate(load_json(file,None),expected=file.stem)
         path(root,config,doc["id"])
         ident=doc["id"].casefold()
         if ident in seen:
             raise ValueError("ambiguous session identity")
         seen.add(ident)
-        if doc["state"]=="running" or doc.get("recovery_pending"):
+        if capacity_reserved(doc):
             if doc["task_id"] in active_tasks:
                 raise ValueError("multiple unresolved sessions for task")
             active_tasks.add(doc["task_id"])
@@ -133,7 +165,7 @@ def active(root: Path, config: dict) -> list[dict]:
 
 def find(root: Path, config: dict, session_id: str) -> dict | None:
     target=path(root,config,session_id)
-    if target.is_symlink():
+    if target.parent.is_symlink() or target.is_symlink():
         raise ValueError("unsafe session journal")
     if not target.exists():
         if config.get("recovery_vault"):
@@ -209,6 +241,8 @@ def recover(
         session.update(state="interrupted", ended_at=iso(), outcome="interrupted",
                        detail=clip("worker PID absent or unconfirmed; worktree preserved"),
                        updated_at=iso(), recovery_pending=True)
+        if session.get("launch_phase") is not None or session.get("tracked_task_id") or session.get("claim_owner"):
+            session["capacity_hold"]=True
         save(root, config, session)
         recovered.append(session)
     return recovered
@@ -221,11 +255,14 @@ def prune(root: Path, config: dict, keep: int = 200) -> int:
         return 0
     if type(keep) is not int or keep<0:
         raise ValueError("invalid retention limit")
+    # Managed checkpoint membership is retained; pruning would invalidate the vault.
+    if config.get("recovery_vault"):
+        return 0
     # Validate the complete inventory before deleting any historical record.
     rows=load_all(root,config)
     finished = sorted(
         (path(root,config,row["id"]) for row in rows if row["state"] in ("finished","failed")
-         and not row.get("recovery_pending") and not row.get("tracked_task_id")
+         and not capacity_reserved(row) and not row.get("tracked_task_id")
          and not row.get("claim_owner")),
         key=lambda f: f.stat().st_mtime,
     )

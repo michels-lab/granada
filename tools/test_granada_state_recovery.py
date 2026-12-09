@@ -349,5 +349,32 @@ class RecoveryTests(unittest.TestCase):
         self.assertNotEqual(self.checkpoint(), name)
 
 
+
+    def test_session_identity_rollback_cannot_replace_checkpoint(self):
+        from granada_engine import sessions
+        row={"id":"historical","task_id":"one","state":"finished",
+             "provider":"codex","model":"free","local":False,"ram_mb":256}
+        sessions.save(self.root,self.config,row)
+        self.checkpoint()
+        path=self.state/"sessions"/"historical.json"
+        old=path.read_bytes()
+        path.write_text(json.dumps({**row,"provider":"other"}),encoding="utf-8")
+        with self.assertRaises(ValueError):
+            sessions.load_all(self.root,self.config)
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        path.write_bytes(old)
+        self.assertEqual(sessions.load_all(self.root,self.config)[0],row)
+
+    def test_capacity_hold_prevents_checkpoint_even_after_queue_settlement(self):
+        from granada_engine import sessions
+        self.checkpoint()
+        sessions.save(self.root,self.config,{"id":"held","task_id":"one","state":"interrupted",
+                      "capacity_hold":True,"recovery_pending":False,"local":True,"ram_mb":4096})
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        self.assertTrue((self.state/"sessions"/"held.json").exists())
+
+
 if __name__ == "__main__":
     unittest.main()
