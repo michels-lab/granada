@@ -143,6 +143,9 @@ def recent_events(state, root, limit=60):
 def ledger_summary(state, root):
     try:
         source = state / "ledger.json"
+        intent = state / "promotion-intent.json"
+        if intent.exists() or intent.is_symlink():
+            return None
         if source.is_symlink():
             return None
         doc = read_json(safe_inside(source, root), strict=True)

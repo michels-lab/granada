@@ -413,9 +413,56 @@ class LedgerTests(unittest.TestCase):
         queue_module.touch(item,state="done")
         with self.assertRaises(ledger.LedgerError):
             ledger.enqueue_ready(self.root,self.config,before,q)
-        self.assertFalse(ledger.task(before,"one")["queued"])
+        self.assertFalse(ledger.task(before,"one").get("queued",False))
         ledger.sync_from_queue(before,q)
         self.assertEqual(ledger.task(before,"one")["state"],"done")
+
+    def test_blocked_attempt_holds_repository_until_independent_review(self):
+        self.add("one",priority="P0")
+        self.add("same",repository="LAB/APP")
+        self.add("other",repository="lab/other")
+        ledger.register_worker(self.doc,worker_id="w1",host="lab")
+        q=queue_module.load(self.root,self.config)
+        ledger.enqueue_ready(self.root,self.config,self.doc,q,limit=1)
+        item=queue_module.get(q,"one")
+        item["attempts"]=1
+        queue_module.touch(item,state="blocked",outcome="recovery_review")
+        self.assertEqual(ledger.sync_from_queue(self.doc,q),["one"])
+        row=ledger.task(self.doc,"one")
+        self.assertEqual(row["state"],"leased")
+        self.assertTrue(row["lease"]["quarantined_at"])
+        self.assertEqual(ledger.summary(self.doc)["quarantined_leases"],1)
+        before=ledger.snapshot(self.doc)
+        self.assertEqual(ledger.sync_from_queue(self.doc,q),[])
+        self.assertEqual(before,self.doc)
+        with self.assertRaises(ledger.LedgerError):
+            ledger.lease_task(self.doc,task_id="same",worker_id="w1")
+        self.assertEqual(ledger.enqueue_ready(self.root,self.config,self.doc,q),["other"])
+        item=queue_module.get(q,"one")
+        queue_module.touch(item,state="done")
+        before=ledger.snapshot(self.doc)
+        with self.assertRaises(ledger.LedgerError):
+            ledger.sync_from_queue(self.doc,q)
+        self.assertEqual(self.doc,before)
+
+    def test_never_started_dependency_block_does_not_claim_exit(self):
+        self.add("one")
+        q=queue_module.load(self.root,self.config)
+        ledger.enqueue_ready(self.root,self.config,self.doc,q)
+        queue_module.touch(queue_module.get(q,"one"),state="blocked",outcome="dependency_failed")
+        ledger.sync_from_queue(self.doc,q)
+        self.assertEqual(ledger.task(self.doc,"one")["state"],"blocked")
+        self.assertEqual(ledger.summary(self.doc)["quarantined_leases"],0)
+
+    def test_terminal_completion_is_idempotent_not_rewrite(self):
+        self.add("one")
+        ledger.finish_task(self.doc,task_id="one",state="done",outcome="verified",note="proof")
+        before=ledger.snapshot(self.doc)
+        ledger.finish_task(self.doc,task_id="one",state="done")
+        self.assertEqual(self.doc,before)
+        with self.assertRaises(ledger.LedgerError):
+            ledger.finish_task(self.doc,task_id="one",state="done",note="replacement")
+        self.assertEqual(self.doc,before)
 
     def test_queue_crash_window_recovers_marker_without_manual_lease(self):
         self.add("one")

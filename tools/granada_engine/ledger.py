@@ -135,7 +135,9 @@ def validate(doc: dict) -> dict:
             raise LedgerError("invalid durable lease chronology")
         if queued:
             if (lease.get("worker_id") != "queue-coordinator" or lease.get("host") != "coordinator"
-                    or lease.get("token") is not None):
+                    or lease.get("token") is not None
+                    or ("quarantined_at" in lease and (_moment(lease["quarantined_at"]) is None
+                        or _moment(lease["quarantined_at"]) < acquired))):
                 raise LedgerError("invalid queue mirror lease")
             continue
         worker_id, host, token = (lease.get(k) for k in ("worker_id","host","token"))
@@ -683,8 +685,11 @@ def finish_task(
         raise LedgerError("queue-owned task must be synchronized through the queue")
     if row.get("state") == "leased" or worker_id is not None or lease_token is not None:
         _require_live_lease(row, worker_id, lease_token, _now(now))
-    if row.get("state") in TERMINAL and state != row.get("state"):
-        raise LedgerError(f"task {task_id} is already terminal ({row.get('state')})")
+    if row.get("state") in TERMINAL:
+        if (state != row["state"] or (outcome is not None and outcome != row.get("outcome"))
+                or (note is not None and note != row.get("last_reason"))):
+            raise LedgerError(f"task {task_id} is already terminal; preserve recorded outcome")
+        return row
     row["state"] = state
     row["lease"] = None
     row["outcome"] = outcome or state
@@ -748,8 +753,9 @@ def summary(doc: dict) -> dict:
         "active_leases": sum(1 for row in doc.get("tasks", [])
                              if row.get("state") == "leased"),
         "quarantined_leases": sum(1 for row in doc.get("tasks", [])
-                                  if row.get("state") == "leased" and not row.get("queued")
-                                  and _expired(row.get("lease") or {}, utc_now())),
+                                  if row.get("state") == "leased" and
+                                  (bool((row.get("lease") or {}).get("quarantined_at")) or
+                                   (not row.get("queued") and _expired(row.get("lease") or {}, utc_now())))),
         "duplicate_rejections": sum(1 for entry in doc.get("history", [])
                                     if entry.get("event") == "task.duplicate_rejected"),
     }
@@ -783,10 +789,16 @@ def queue_repository_reserved(queue_doc, row, *, exclude_self=False):
     repo=row["repository"].casefold()
     return any(item["repository"].casefold()==repo
                and (not exclude_self or item["id"]!=row["id"])
-               and (item["state"] in ("pending","running") or
-                    (item["state"]=="blocked" and item.get("last_outcome") in
-                     ("recovery_review","claim_review","review_required","unverified")))
+               and (item["state"] in ("pending","running") or queue_exit_review(item))
                for item in _queue_index(queue_doc).values())
+
+
+def queue_exit_review(item):
+    """A blocked dispatch with any worker/claim ambiguity is not a release."""
+    return (item.get("state")=="blocked" and
+            (item.get("attempts",0)>0 or bool(item.get("session_id"))
+             or bool(item.get("tracked_task_id")) or item.get("last_outcome") in
+             ("recovery_review","claim_review","review_required","unverified")))
 
 
 def _queue_index(queue_doc):
@@ -912,7 +924,11 @@ def _sync_from_queue(doc: dict, queue_doc: dict) -> list[str]:
             raise LedgerError(f"queue identity conflict for {row['id']}; manual reconciliation required")
         if row.get("state") == "leased" and not row.get("queued"):
             raise LedgerError(f"manual lease conflicts with queue item {row['id']}")
-        target = mapping.get(item.get("state"))
+        if row.get("queued") and (row.get("lease") or {}).get("quarantined_at"):
+            if not queue_exit_review(item):
+                raise LedgerError("quarantined queue reservation requires independent exit review")
+            continue
+        target = "leased" if queue_exit_review(item) else mapping.get(item.get("state"))
         if row.get("state") == target == "blocked" and not row.get("queued"):
             continue
         # Recover a queue write completed before its ledger marker was saved.
@@ -939,6 +955,11 @@ def _sync_from_queue(doc: dict, queue_doc: dict) -> list[str]:
                     "heartbeat_at": iso(),
                     "expires_at": iso(utc_now() + timedelta(seconds=DEFAULT_LEASE_SECONDS)),
                 }
+                row["updated_at"] = iso()
+                changed.append(row["id"])
+            if queue_exit_review(item):
+                row["lease"]["quarantined_at"] = iso()
+                row["last_reason"] = "queue worker or claim exit unconfirmed; reservation preserved"
                 row["updated_at"] = iso()
                 changed.append(row["id"])
             continue

@@ -43,7 +43,7 @@ class PromotionTests(unittest.TestCase):
         with self.assertRaises(ledger.LedgerError):
             ledger.load(self.root,self.cfg)
         self.assertEqual(self.recover()["status"],"no_queue_commit")
-        self.assertFalse(ledger.task(ledger.load(self.root,self.cfg),"one")["queued"])
+        self.assertFalse(ledger.task(ledger.load(self.root,self.cfg),"one").get("queued",False))
         self.assertEqual(self.promote(),["one"])
 
     def test_queue_committed_ledger_recovered_exactly_once(self):

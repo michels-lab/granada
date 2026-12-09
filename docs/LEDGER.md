@@ -112,3 +112,7 @@ Promotion and synchronization stage and validate both inventories before committ
 ### Recoverable promotion transaction
 
 `ledger promote` holds ledger then queue locks and writes a private `promotion-intent.json` binding logical snapshot digests and the exact next ledger revision, then queue, then ledger, then removes the intent. Ordinary ledger/queue reads and writes hold while the intent exists. `ledger recover-promotion` under both locks recognizes no queue commit, exact queue commit with missing ledger revision, or both already committed. Any other combination preserves all records for independent review. The recovery never overwrites a changed queue, releases claims or launches workers. Old queue-first gaps without an intent still fence manual leases by repository, not just task ID. This is process-interruption recovery, not a power-loss or remote transaction guarantee.
+
+### Queue exit quarantine and terminal evidence
+
+A blocked queue row with an attempt, session, tracked identity or explicit review outcome remains a repository reservation. Synchronization records a queue-coordinator quarantine lease without a token and preserves it even if the queue later reports a different state. No automatic exit confirmation is implied. Never-started dependency failures remain ordinary blocked rows. Terminal manual completion is idempotent and rejects replacement evidence. A queue-origin hold counts in the ledger's quarantine summary.
