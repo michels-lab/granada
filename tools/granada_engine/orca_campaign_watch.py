@@ -91,10 +91,21 @@ def _load(path, fingerprint, count):
     if not path.exists():
         return {"schema":1,"fingerprint":fingerprint,"cursor":0,"steps":0,
                 "slots":[{"state":"unobserved","ticks":0} for _ in range(count)]}
-    doc=_read(path,MAX_STATE)
+    return validate(_read(path,MAX_STATE),fingerprint=fingerprint,count=count)
+
+
+def validate(doc, *, fingerprint=None, count=None):
+    """Shared structural validation; optional manifest identity bookend."""
+    if not isinstance(doc,dict) or not isinstance(doc.get("slots"),list):
+        raise SupervisorError("invalid campaign slots")
+    if count is None:
+        count=len(doc["slots"])
+    if not 1<=count<=MAX_ENTRIES:
+        raise SupervisorError("invalid campaign size")
     if (not isinstance(doc,dict) or set(doc)!={"schema","fingerprint","cursor","steps","slots"}
             or type(doc["schema"]) is not int or doc["schema"]!=1
-            or doc["fingerprint"]!=fingerprint
+            or not journal_module._hash(doc["fingerprint"])
+            or (fingerprint is not None and doc["fingerprint"]!=fingerprint)
             or type(doc["cursor"]) is not int or not 0<=doc["cursor"]<count
             or type(doc["steps"]) is not int or not 0<=doc["steps"]<=10**9
             or not isinstance(doc["slots"],list) or len(doc["slots"])!=count):
@@ -136,7 +147,7 @@ def _verify_slot(path,slot,contract,claim,selector):
     if not path.is_file():
         raise SupervisorError("invalid slot journal type")
     doc=journal_module._read(path,_slot_identity(contract,claim,selector))
-    if not slot["ticks"]<=doc["ticks"]<=slot["ticks"]+1:
+    if not slot["ticks"]<=doc["ticks"]<=slot["ticks"]+1 or (slot["state"] in TERMINAL and doc["ticks"]!=slot["ticks"]):
         raise SupervisorError("slot and campaign counters conflict")
     if slot["state"]=="quarantined" and not doc["quarantined"]:
         raise SupervisorError("slot quarantine marker lost")

@@ -160,7 +160,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(dashboard.snapshot(self.root)["coordination"]["request_watch"]["state"],"not_observed")
         doc={"schema":1,"salt":"a"*64,"selector_digest":"b"*64,"dispatch_digest":"c"*64,
              "ticks":1,"quarantined":False,"exit_seen":True,"completed_seen":True,
-             "history":[{"tick":1,"at":"private-time","state":"completed",
+             "history":[{"tick":1,"at":"2026-12-08T20:00:00Z","state":"completed",
                          "liveness":"exit_reported_not_authorized","binding":True,
                          "status":"exit_review_required"}]}
         self.write(path,doc)
@@ -171,7 +171,8 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(result["exit_confirmed"])
         self.assertFalse(result["dispatch_allowed"])
         self.assertNotIn(doc["salt"],json.dumps(result))
-        self.assertNotIn("private-time",json.dumps(result))
+        self.assertNotIn("2026-12-08T20:00:00Z",json.dumps(result))
+        self.assertFalse(result["selector_binding_verified"])
         self.assertEqual(before,path.read_bytes())
         doc["exit_seen"]=False
         self.write(path,doc)
@@ -185,6 +186,8 @@ class DashboardTests(unittest.TestCase):
         before=path.read_bytes()
         result=dashboard.snapshot(self.root)["coordination"]["request_campaign"]
         self.assertEqual(result["state"],"campaign_history")
+        self.assertFalse(result["manifest_binding_verified"])
+        self.assertFalse(result["slot_journals_verified"])
         self.assertEqual(result["slots"][0]["state"],"exit_review")
         self.assertFalse(result["live_worker_verified"])
         self.assertFalse(result["dispatch_allowed"])
@@ -196,6 +199,21 @@ class DashboardTests(unittest.TestCase):
         doc["cursor"]=5
         self.write(path,doc)
         self.assertEqual(dashboard.snapshot(self.root)["coordination"]["request_campaign"]["state"],"invalid")
+
+    def test_campaign_and_watch_projection_reject_contradictory_counters(self):
+        campaign={"schema":1,"fingerprint":"a"*64,"cursor":0,"steps":0,
+                  "slots":[{"state":"observed","ticks":1}]}
+        self.write(self.state/"request-campaign.json",campaign)
+        watch={"schema":1,"salt":"a"*64,"selector_digest":"b"*64,"dispatch_digest":"c"*64,
+               "ticks":1,"quarantined":True,"exit_seen":False,"completed_seen":True,
+               "history":[{"tick":1,"at":"2026-12-08T20:00:00Z","state":"completed",
+                           "liveness":"live","binding":True,"status":"correlated"}]}
+        self.write(self.state/"request-watch.json",watch)
+        before={p:p.read_bytes() for p in self.state.glob("request-*.json")}
+        result=dashboard.snapshot(self.root)["coordination"]
+        self.assertEqual(result["request_campaign"]["state"],"invalid")
+        self.assertEqual(result["request_watch"]["state"],"invalid")
+        self.assertEqual(before,{p:p.read_bytes() for p in self.state.glob("request-*.json")})
 
     def test_provider_inventory_projection_is_read_only_and_not_readiness(self):
         import test_granada_lab_provider_probe as fixture

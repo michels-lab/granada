@@ -35,3 +35,7 @@ If the selected private state directory contains a fixed `provider-observation.j
 ### Combined lab evidence card
 
 The fixed private `lab-preflight.json` in the selected campaign state directory is independently reviewed on every dashboard read. It presents separate structural Orca/master/provider checks, missing evidence, historical freshness and fixed quarantine/review reasons. It never exposes raw evidence. Duplicate keys and invalid reports are held; a recent structural pass remains distinct from authenticated runtime, functional QA or owner acceptance. No action is exposed. Only place a privately reviewed capture there; do not commit real captures.
+
+### Shared native-watch structural validation
+
+The dashboard uses the same pure validators as the native request and campaign journals, rejecting contradictory history, timestamps, terminal markers and campaign counters. It explicitly does not verify selector binding, manifest binding or individual slot journals; use the private independent campaign review for that structural correlation. No raw identifiers, timestamps or manifest hashes are projected. No runtime authorization follows a valid summary.

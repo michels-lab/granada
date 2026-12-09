@@ -64,6 +64,11 @@ def _read(path, selector):
         history = doc.get("history")
         if isinstance(history,list) and all(isinstance(r,dict) for r in history):
             doc["exit_seen"] = any(r.get("status")=="exit_review_required" for r in history)
+    return validate(doc, selector=selector)
+
+
+def validate(doc, *, selector=None):
+    """Shared structural validation. Without selector, no identity proof."""
     if (not isinstance(doc,dict) or set(doc) != {"schema","salt","selector_digest",
             "dispatch_digest","ticks","history","quarantined","completed_seen","exit_seen"} or type(doc["schema"]) is not int
             or doc["schema"] != 1 or not _hash(doc["salt"]) or not _hash(doc["selector_digest"])
@@ -75,7 +80,7 @@ def _read(path, selector):
             or not isinstance(doc["history"],list)
             or len(doc["history"]) != min(doc["ticks"],MAX_HISTORY)):
         raise SupervisorError("invalid watch journal; preserve for review")
-    if not hmac.compare_digest(doc["selector_digest"], _selector_digest(doc["salt"],selector)):
+    if selector is not None and not hmac.compare_digest(doc["selector_digest"], _selector_digest(doc["salt"],selector)):
         raise SupervisorError("watch selector changed; preserve existing journal")
     previous = None
     terminal = False
