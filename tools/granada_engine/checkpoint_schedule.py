@@ -140,14 +140,25 @@ def retention_baseline(root, config, directory, previous):
     return path.name
 
 
-def _archive(directory, config, *, current_anchor=True):
+def _archive(directory, config, *, current_anchor=True, schedule_doc=None):
     anchor = profile.verify(Path(config["_root"]), config, directory)
     paths = r._generations(directory)
     if not paths or len(paths) > r.MAX_GENERATIONS:
         _fail("generation retention requires review")
-    for path in paths:
-        r._decode(path, r._profile(config))
+    snapshots = [r._decode(path, r._profile(config)) for path in paths]
     latest = paths[-1]
+    if schedule_doc is not None:
+        member = snapshots[-1].get(r.SCHEDULE_BINDING)
+        if member is None or validate_binding(r._json(member)) != _binding(schedule_doc):
+            _fail("schedule identity is not in the current verified generation")
+        receipt = schedule_doc["receipt"]
+        if receipt is not None:
+            retained = directory / receipt["generation"]
+            if retained in paths:
+                if r._hash(r._raw(retained, r.MAX_ARCHIVE)) != receipt["archive_sha256"]:
+                    _fail("schedule receipt archive changed")
+            elif receipt["generation"] >= paths[0].name:
+                _fail("schedule receipt archive unexpectedly missing or generation regressed")
     if current_anchor and latest.name != anchor["generation"]:
         _fail("checkpoint anchor requires review")
     return {"generation": latest.name, "archive_sha256": r._hash(r._raw(latest, r.MAX_ARCHIVE))}
@@ -156,6 +167,7 @@ def _archive(directory, config, *, current_anchor=True):
 def _report(status, doc=None):
     result = {"status": status, "dispatch_allowed": False, "activation_allowed": False,
               "claim_mutation_allowed": False, "scheduler_installed": False,
+              "os_registration_verified": False,
               "historical_only": True, "automatic_retry_allowed": False}
     if doc is not None:
         result.update(interval_minutes=doc["interval_minutes"], next_due=doc["next_due"],
@@ -182,6 +194,9 @@ def status(root, config, *, now=None):
             return _report("schedule_pending_review", doc)
         if _clock(now) < doc["last_observed"]:
             return _report("schedule_clock_review", doc)
+        _archive(directory, config, schedule_doc=doc)
+        if doc != _read(directory, config):
+            return _report("schedule_invalid")
         return _report("schedule_due" if _clock(now) >= doc["next_due"] else "schedule_ready", doc)
     except (OSError, ValueError, RuntimeError, TypeError, RecursionError):
         return _report("schedule_invalid")
@@ -247,7 +262,7 @@ def tick(root, config, schedule_id, *, now=None):
             return _report("schedule_not_due", doc)
         if _bound(root, config) != locked:
             _fail("profile changed before checkpoint intent")
-        baseline = _archive(locked, config)
+        baseline = _archive(locked, config, schedule_doc=doc)
         doc["pending"] = {"started_at": started, **baseline}
         validate(doc)
         save_json(directory / RECORD, doc)
@@ -255,7 +270,7 @@ def tick(root, config, schedule_id, *, now=None):
             _fail("schedule intent could not be verified")
         try:
             report = r._checkpoint_locked(root, config, locked, state)
-            evidence = _archive(locked, config)
+            evidence = _archive(locked, config, schedule_doc=doc)
             if evidence["generation"] != report["generation"] or _bound(root, config) != locked:
                 _fail("checkpoint/configuration changed before receipt")
             finished = _finish(directory, config, doc, evidence, "checkpoint_returned", _clock(now))
@@ -269,7 +284,7 @@ def _review_locked(root, config, directory, state, doc):
     intent = doc["pending"]
     if intent is None:
         _fail("no pending checkpoint intent")
-    evidence = _archive(directory, config)
+    evidence = _archive(directory, config, schedule_doc=doc)
     if evidence["generation"] < intent["generation"]:
         _fail("generation regressed after pending intent")
     baseline = directory / intent["generation"]

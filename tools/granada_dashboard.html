@@ -66,7 +66,7 @@ function renderCoordination(d){
  add(hold,'div','No se inicia ningún agente desde este panel.','muted');
  const pr=d.managed_recovery||{};
  const rc=add(root,'article',null,'card');add(rc,'strong','Perfil persistente · recuperación');
- const recoveryLabels={not_configured:'Sin perfil seleccionado',not_managed:'Perfil sin gestión persistente',baseline_only:'Respaldo inicial · falta redundancia',protected:'Checkpoint verificado',checkpoint_pending:'Checkpoint pendiente · no repetir',promotion_pending:'Promoción interrumpida',runtime_review_required:'Runtime pendiente de revisión',external_inventory_review_required:'Inventario externo parcial',retention_review_required:'Retención pendiente de revisión',inventory_review_required:'Inventario incompleto',recovery_required:'Recuperación necesaria'};
+ const recoveryLabels={not_configured:'Sin perfil seleccionado',not_managed:'Perfil sin gestión persistente',baseline_only:'Respaldo inicial · falta redundancia',protected:'Checkpoint verificado',checkpoint_pending:'Checkpoint pendiente · no repetir',promotion_pending:'Promoción interrumpida',runtime_review_required:'Runtime pendiente de revisión',schedule_pending_review:'Checkpoint programado interrumpido',schedule_invalid:'Programación requiere revisión',schedule_clock_review:'Reloj de programación requiere revisión',external_inventory_review_required:'Inventario externo parcial',retention_review_required:'Retención pendiente de revisión',inventory_review_required:'Inventario incompleto',recovery_required:'Recuperación necesaria'};
  add(rc,'h3',recoveryLabels[pr.status]||'Sin evidencia');
  if(Number.isInteger(pr.verified_generations))add(rc,'div','Generaciones verificadas: '+pr.verified_generations);
  if(Number.isInteger(pr.external_source_count))add(rc,'div','Orígenes externos revisados: '+pr.external_source_count);
@@ -74,6 +74,13 @@ function renderCoordination(d){
  if(Number.isInteger(pr.external_unclassified_count))add(rc,'div','Registros externos excluidos: '+pr.external_unclassified_count);
  if(pr.checkpoint_current===true)add(rc,'small','Copia coincide con el estado observado; no equivale a autoridad.');
  if(Number.isInteger(pr.unclassified_count))add(rc,'div','Registros sin clasificar: '+pr.unclassified_count);
+ const schedule=pr.schedule||{};
+ const scheduleLabels={schedule_not_configured:'Sin plan de respaldo',schedule_ready:'Plan local · aún no vence',schedule_due:'Plan local · vencido',schedule_pending_review:'Intención pendiente · no repetir',schedule_invalid:'Plan inválido o evidencia perdida',schedule_clock_review:'Reloj no confiable'};
+ if(schedule.status){add(rc,'div',scheduleLabels[schedule.status]||'Programación sin evidencia');
+ if(Number.isInteger(schedule.interval_minutes))add(rc,'small','Intervalo: '+schedule.interval_minutes+' min');
+ if(Number.isInteger(schedule.next_due))add(rc,'small','Siguiente elegibilidad: '+time(new Date(schedule.next_due*1000).toISOString()));
+ if(schedule.receipt_kind)add(rc,'small',schedule.receipt_kind==='reconciled_existing'?'Recibo: copia existente reconciliada':'Recibo: checkpoint retornado');
+ add(rc,'small','Plan offline · registro del programador de Windows no verificado.');}
  if(pr.observed_at)add(rc,'small','Observación: '+time(pr.observed_at)+(pr.cached?' · en caché':''));
  add(rc,'small','Solo lectura · no restaura, no autoriza dispatch y no acredita recuperación física.');
  const c=add(root,'article',null,'card');add(c,'strong','Campaña / revisión');

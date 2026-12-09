@@ -129,6 +129,7 @@ def plan(root, config, schedule_id, pythonw, user_sid, destination, *, verify=Fa
     doc = schedule._select(directory, config, schedule_id)
     if doc["pending"] is not None:
         _fail("pending schedule requires review before task definition")
+    schedule._archive(directory, config, schedule_doc=doc)
     data = render(root, config_path, pythonw, user_sid, schedule_id,
                   doc["interval_minutes"], doc["created_at"])
     # Recheck binding and schedule before any output. No task state is mutated.

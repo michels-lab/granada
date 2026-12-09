@@ -152,6 +152,8 @@ def status(root, config):
         snapshots = [r._decode(path, profile) for path in paths]
         result["verified_generations"] = len(snapshots)
         result["redundancy_ready"] = len(snapshots) >= 2
+        from . import checkpoint_schedule
+        result["schedule"] = checkpoint_schedule.status(root, config)
         for name, held in (("promotion-intent.json", "promotion_pending"),
                            ("engine.lock", "runtime_review_required")):
             marker = state / name
@@ -187,6 +189,8 @@ def status(root, config):
             result["status"] = ("runtime_review_required" if runtime["status"] == "runtime_review_required" or ext["review_required"] else
                                 "external_inventory_review_required" if ext["excluded_count"] else
                                 "protected" if result["redundancy_ready"] else "baseline_only")
+            if result["schedule"]["status"] in ("schedule_pending_review", "schedule_invalid", "schedule_clock_review"):
+                result["status"] = result["schedule"]["status"]
     except (OSError, ValueError, RuntimeError, TypeError, RecursionError):
         result.update(status="recovery_required", checkpoint_current=False)
     return result
@@ -198,11 +202,9 @@ def _migration_snapshot_managed(state):
 
 
 def require_checkpoint(root, config):
-    from . import checkpoint_schedule
-    schedule = checkpoint_schedule.status(root, config)
-    if schedule["status"] in ("schedule_pending_review", "schedule_invalid", "schedule_clock_review"):
-        raise r.RecoveryError("managed mutation held by checkpoint schedule; independent review required")
     report = status(root, config)
+    if report.get("schedule", {}).get("status") in ("schedule_pending_review", "schedule_invalid", "schedule_clock_review"):
+        raise r.RecoveryError("managed mutation held by checkpoint schedule; independent review required")
     if report["status"] not in ("protected", "baseline_only"):
         raise r.RecoveryError("managed mutation held: " + report["status"] +
                               "; inspect profile-status and reconcile checkpoint, do not replay")

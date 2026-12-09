@@ -210,6 +210,32 @@ class CheckpointScheduleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.create()
 
+    def test_partial_creation_requires_anchored_binding_before_tick(self):
+        with patch.object(r,"_checkpoint_locked",side_effect=OSError("before binding checkpoint")):
+            with self.assertRaises(OSError):
+                self.create()
+        doc=json.loads(self.record.read_text())
+        ident=doc["schedule_id"]
+        self.assertEqual(s.status(self.root,self.cfg,now=DUE)["status"],"schedule_invalid")
+        with self.assertRaises(ValueError):
+            s.tick(self.root,self.cfg,ident,now=DUE)
+        self.assertIsNone(json.loads(self.record.read_text())["pending"])
+        r.checkpoint(self.root,self.cfg)
+        self.assertEqual(s.status(self.root,self.cfg,now=DUE)["status"],"schedule_due")
+
+    def test_receipt_archive_digest_tampering_is_invalid_even_with_valid_json(self):
+        ident=self.create()
+        self.add()
+        s.tick(self.root,self.cfg,ident,now=DUE)
+        doc=json.loads(self.record.read_text())
+        doc["receipt"]["archive_sha256"]="0"*64
+        save_json(self.record,doc)
+        self.assertEqual(s.status(self.root,self.cfg,now=DUE+900)["status"],"schedule_invalid")
+        with patch.object(r,"_checkpoint_locked") as run:
+            with self.assertRaises(ValueError):
+                s.tick(self.root,self.cfg,ident,now=DUE+900)
+            run.assert_not_called()
+
     def test_invalid_schedule_and_absent_do_not_initialize(self):
         self.assertEqual(s.status(self.root,self.cfg)["status"],"schedule_not_configured")
         with self.assertRaises(ValueError):

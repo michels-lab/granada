@@ -113,6 +113,36 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(dashboard.recovery_projection(path)["status"], "recovery_required")
             self.assertEqual(dashboard.recovery_projection(None)["status"], "not_configured")
 
+    def test_schedule_projection_pending_never_implies_scheduler_or_authority(self):
+        from granada_engine import config, recovery_profile, checkpoint_schedule, state_recovery
+        from granada_engine.store import save_json
+        import time as clock
+        with tempfile.TemporaryDirectory() as outside:
+            base=Path(outside).resolve()
+            source=base/"repo"
+            source.mkdir()
+            cfg=config.default_config()
+            cfg["worktree_root"]=str(base/"jobs")
+            made=recovery_profile.create(source,cfg,base/"profile",base/"vault")
+            path=Path(made["config"])
+            live=config.load(source,path)
+            now=int(clock.time())-1800
+            ident=checkpoint_schedule.create(source,live,15,now=now)["schedule_id"]
+            with patch.object(state_recovery,"_checkpoint_locked",side_effect=OSError("fixture")):
+                checkpoint_schedule.tick(source,live,ident,now=now+900)
+            before={p:p.read_bytes() for p in base.rglob("*") if p.is_file()}
+            with patch.object(dashboard.config_module,"ROOT",source):
+                projection=dashboard.recovery_projection(path)
+            self.assertTrue(projection["checkpoint_current"])
+            self.assertEqual(projection["status"],"schedule_pending_review")
+            schedule=projection["schedule"]
+            self.assertFalse(schedule["os_registration_verified"])
+            self.assertFalse(schedule["dispatch_allowed"])
+            self.assertFalse(schedule["automatic_retry_allowed"])
+            self.assertNotIn(ident,json.dumps(projection))
+            self.assertNotIn(str(base),json.dumps(projection))
+            self.assertEqual({p:p.read_bytes() for p in base.rglob("*") if p.is_file()},before)
+
     def test_unknown_campaign_cannot_select_arbitrary_path(self):
         with self.assertRaises(ValueError):
             dashboard.snapshot(self.root, "../../outside")
