@@ -215,6 +215,7 @@ def projection(records, decode):
                for values in inventory.values()]
     return {"source_count": len(results),
             "journal_count": sum(row["journal_count"] for row in results),
+            "process_cohort_count": sum(row["process_cohort"] is not None for row in results),
             "excluded_count": sum(decode(values[INVENTORY])["excluded_count"] for values in inventory.values()),
             "review_required": any(row["status"] == "runtime_review_required" for row in results),
             "dispatch_allowed": False, "historical_only": True}

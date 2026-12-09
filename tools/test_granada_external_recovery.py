@@ -361,5 +361,51 @@ class ExternalRecoveryTests(unittest.TestCase):
         records["external/"+self.ident+"/"+j.CLUSTER]=journal("task-two",repo="fixture/other")
         self.assertFalse(j.cross_inventory_conflicts(records,r._json)["review_required"])
 
+    def test_process_cohort_external_checkpoint_continuity_and_missing_primary_hold(self):
+        from granada_engine import process_cohort as c
+        from granada_engine.supervisor import LAB
+        from test_granada_process_cohort import Reader, SELECTOR, STAMP
+        (self.source/j.WATCH).unlink()
+        path=self.source/c.NAME
+        c.sample(SELECTOR,path,hostname=LAB,reader=Reader({101:1},{101:1000}),now=STAMP)
+        first=path.read_bytes()
+        self.register()
+        initial=self.checkpoint()
+        c.sample(SELECTOR,path,hostname=LAB,reader=Reader({101:1,102:101},{101:1000,102:1001}),now=STAMP)
+        latest=self.checkpoint()
+        self.assertNotEqual(initial,latest)
+        records=r._decode(self.vault/latest,self.cfg["recovery_profile_id"])
+        key="external/"+self.ident+"/"+c.NAME
+        self.assertEqual(records[key],path.read_bytes())
+        self.assertEqual(profile.status(self.root,self.cfg)["status"],"runtime_review_required")
+        self.assertEqual(j.read_projection(self.root,self.cfg)["external_process_cohort_count"],1)
+        before=path.read_bytes()
+        path.write_bytes(first)
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        path.write_bytes(before)
+        path.unlink()
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        self.assertTrue((self.vault/latest).exists())
+
+    def test_process_cohort_writer_lock_blocks_checkpoint_and_review_stays_quarantined(self):
+        from granada_engine import process_cohort as c
+        from granada_engine.supervisor import LAB
+        from test_granada_process_cohort import Reader, SELECTOR, STAMP
+        path=self.source/c.NAME
+        c.sample(SELECTOR,path,hostname=LAB,reader=Reader({101:1},{101:1000}),now=STAMP)
+        self.register()
+        name=self.checkpoint()
+        with try_file_lock(self.source/c.GUARD):
+            with self.assertRaises(RuntimeError):
+                self.checkpoint()
+        review=self.base/"cohort-review"
+        r.restore_review(self.root,self.cfg,name,review)
+        recovered=review/"data"/"external"/self.ident/c.NAME
+        self.assertEqual(c.projection(c.read(recovered))["known_members"],1)
+        with self.assertRaises(ValueError):
+            c.sample(SELECTOR,recovered,hostname=LAB,reader=Reader({},{}),now=STAMP)
+
 if __name__=="__main__":
     unittest.main()

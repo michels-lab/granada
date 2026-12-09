@@ -114,3 +114,30 @@ class CohortTests(unittest.TestCase):
         self.assertEqual(report["status"],"process_review_required")
         self.assertFalse(report["root_identity_observed"])
         self.assertFalse(report["exit_confirmed"])
+
+    def test_lower_pid_child_already_known_is_not_false_cycle(self):
+        reader=Reader({101:1,99:101},{101:1000,99:1001})
+        self.sample(reader)
+        second=self.sample(reader)
+        self.assertEqual(second["ambiguous_count"],0)
+        self.assertEqual(second["status"],"known_members_observed")
+
+    def test_initial_missing_root_cannot_be_retroactively_certified(self):
+        self.sample(Reader({},{}))
+        second=self.sample(Reader({101:1},{101:1000}))
+        self.assertTrue(second["root_identity_observed"])
+        self.assertFalse(second["baseline_observed"])
+        self.assertTrue(second["historical_uncertainty"])
+
+    def test_cli_status_real_process_without_native_probe(self):
+        import subprocess
+        import sys
+        self.sample(Reader({101:1},{101:1000}))
+        script=Path(__file__).resolve().parent/"granada.py"
+        p=subprocess.run([sys.executable,"-I","-B",str(script),"supervisor-process-cohort",
+                          "status","--journal",str(self.path)],capture_output=True,
+                         encoding="utf-8",timeout=30)
+        self.assertEqual(p.returncode,2,p.stderr)
+        report=json.loads(p.stdout)
+        self.assertEqual(report["known_members"],1)
+        self.assertFalse(report["exit_confirmed"])

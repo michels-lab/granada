@@ -956,6 +956,24 @@ def cmd_supervisor_verify_handoff(args) -> int:
     return 2
 
 
+def cmd_supervisor_process_cohort(args) -> int:
+    from . import process_cohort, orca_worker_receipt
+    try:
+        if args.cohort_action == "prepare":
+            result = process_cohort.prepare_selector(orca_worker_receipt.read_selector(args.worker_selector),
+                                                     args.pid, args.destination)
+        elif args.cohort_action == "sample":
+            result = process_cohort.sample(process_cohort.read_selector(args.selector), args.journal)
+        else:
+            result = process_cohort.projection(process_cohort.read(args.journal))
+        if getattr(args, "output", None):
+            lab_preflight.save_capture(args.output, result)
+    except (OSError, ValueError, TypeError, RuntimeError, RecursionError):
+        raise CliError("process cohort held; preserve journal and existing workers") from None
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return 2
+
+
 def cmd_supervisor_post_exit_review(args) -> int:
     from . import post_exit_review, orca_task_binding, orca_request_receipt
     try:
@@ -1274,6 +1292,22 @@ def build_parser() -> argparse.ArgumentParser:
         verify_handoff.add_argument("--" + option, required=True)
     verify_handoff.add_argument("--output")
     verify_handoff.set_defaults(func=cmd_supervisor_verify_handoff)
+
+    cohort = sub.add_parser("supervisor-process-cohort", parents=[common],
+                            help="private Windows process evidence; no launch, stop or exit authorization")
+    cohort_sub = cohort.add_subparsers(dest="cohort_action", required=True)
+    cohort_prepare = cohort_sub.add_parser("prepare", parents=[common])
+    cohort_prepare.add_argument("--worker-selector", required=True)
+    cohort_prepare.add_argument("--pid", required=True, type=int)
+    cohort_prepare.add_argument("--destination", required=True)
+    cohort_prepare.set_defaults(func=cmd_supervisor_process_cohort)
+    for action in ("sample", "status"):
+        command = cohort_sub.add_parser(action, parents=[common])
+        command.add_argument("--journal", required=True)
+        if action == "sample":
+            command.add_argument("--selector", required=True)
+        command.add_argument("--output")
+        command.set_defaults(func=cmd_supervisor_process_cohort)
 
     post_exit = sub.add_parser("supervisor-post-exit-review",parents=[common],
                                help="correlate existing native exit checkpoint, candidate and handoff")

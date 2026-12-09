@@ -17,9 +17,11 @@ SUPERVISOR = "supervisor-cycle.json"
 WATCH = "request-watch.json"
 CAMPAIGN = "request-campaign.json"
 SLOTS = tuple(f"request-slot-{i}.json" for i in range(1, 4))
-NAMES = (CLUSTER, SUPERVISOR, WATCH, CAMPAIGN, *SLOTS)
+COHORT = "process-cohort.json"
+COHORT_GUARD = COHORT + ".lock"
+NAMES = (CLUSTER, SUPERVISOR, WATCH, CAMPAIGN, *SLOTS, COHORT)
 GUARD_NAMES = frozenset({".granada-recovery.lock", "supervisor-cycle.lock",
-                         "request-campaign.owner.guard",
+                         "request-campaign.owner.guard", COHORT_GUARD,
                          *(name + ".owner.guard" for name in (WATCH, *SLOTS))})
 MARKERS = tuple(name + ".owner" for name in (WATCH, *SLOTS)) + ("request-campaign.owner",)
 
@@ -46,6 +48,8 @@ def require_writable(path):
 
 
 def byte_limit(name):
+    if name == COHORT:
+        return 1_000_000
     if name == CAMPAIGN:
         return 32_000
     if name == WATCH or name in SLOTS:
@@ -54,7 +58,7 @@ def byte_limit(name):
 
 
 def validate(name, doc):
-    from . import cluster_cycle, supervisor_cycle, orca_request_watch, orca_campaign_watch
+    from . import cluster_cycle, supervisor_cycle, orca_request_watch, orca_campaign_watch, process_cohort
     try:
         if name == CLUSTER:
             cluster_cycle.validate_journal(doc)
@@ -62,6 +66,8 @@ def validate(name, doc):
             supervisor_cycle.validate(doc)
         elif name == CAMPAIGN:
             orca_campaign_watch.validate(doc)
+        elif name == COHORT:
+            process_cohort.validate(doc)
         elif name == WATCH or name in SLOTS:
             orca_request_watch.validate(doc)
         else:
@@ -97,6 +103,7 @@ def guards(state):
         stack.enter_context(try_file_lock(state / "request-campaign.owner.guard"))
         for name in (WATCH, *SLOTS):
             stack.enter_context(try_file_lock(state / (name + ".owner.guard")))
+        stack.enter_context(try_file_lock(state / COHORT_GUARD))
         if any((state / name).exists() or (state / name).is_symlink() for name in MARKERS):
             _fail("coordination ownership marker remains; preserve and review")
         yield
@@ -157,9 +164,11 @@ def projection(docs):
     supervisor = docs.get(SUPERVISOR, {})
     watches = [docs[name] for name in (WATCH, *SLOTS) if name in docs]
     campaign = docs.get(CAMPAIGN, {})
+    from . import process_cohort
+    cohort = process_cohort.projection(docs[COHORT]) if COHORT in docs else None
     unresolved = (cluster.get("active") is not None or supervisor.get("pending") is not None
                   or bool(watches) or campaign.get("inflight") is not None
-                  or bool(campaign.get("steps")))
+                  or bool(campaign.get("steps")) or cohort is not None)
     return {"status": "runtime_review_required" if unresolved else
                     "historical_records" if any(name in docs for name in NAMES) else "not_observed",
             "journal_count": sum(name in docs for name in NAMES),
@@ -170,6 +179,7 @@ def projection(docs):
             "watch_count": len(watches), "watch_ticks": sum(w["ticks"] for w in watches),
             "watch_held_count": sum(w["quarantined"] or w["exit_seen"] for w in watches),
             "campaign_inflight": campaign.get("inflight") is not None,
+            "process_cohort": cohort,
             "historical_only": True, "dispatch_allowed": False, "retry_allowed": False,
             "claim_mutation_allowed": False, "activation_allowed": False}
 
@@ -232,6 +242,7 @@ def read_projection(root, config):
         result["external_source_count"] = summary["source_count"]
         result["external_journal_count"] = summary["journal_count"]
         result["external_unclassified_count"] = summary["excluded_count"]
+        result["external_process_cohort_count"] = summary["process_cohort_count"]
         result["journal_count"] += summary["journal_count"]
         if summary["review_required"] or summary["excluded_count"] or conflicts["review_required"]:
             result["status"] = "runtime_review_required"
@@ -446,5 +457,8 @@ def guard_continuity(previous, current, decode):
                     or (old.get("inflight") is not None and old["inflight"] != new.get("inflight"))):
                 _fail("campaign changed without a committed step")
             _pending_sample_proven(previous, current, old, new, decode)
+        elif name == COHORT:
+            from . import process_cohort
+            process_cohort.guard_continuity(old, new)
         else:
             _watch_progress(old, new)

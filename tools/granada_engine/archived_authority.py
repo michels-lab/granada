@@ -191,7 +191,7 @@ def _review_records(records, reader, master_sha, *, history_offset=0, history_li
     inventories = [{name: data for name, data in records.items() if name in j.NAMES},
                    *(groups[key] for key in sorted(groups))]
     counts, terminal_counts = Counter(), Counter()
-    watch_count = supervisor_count = total = 0
+    watch_count = supervisor_count = total = cohort_count = 0
     for inventory in inventories:
         if j.CLUSTER in inventory:
             doc = r._json(inventory[j.CLUSTER])
@@ -216,6 +216,7 @@ def _review_records(records, reader, master_sha, *, history_offset=0, history_li
         if j.SUPERVISOR in inventory:
             supervisor_count += r._json(inventory[j.SUPERVISOR])["pending"] is not None
         watch_count += sum(name in inventory for name in (j.WATCH, *j.SLOTS))
+        cohort_count += j.COHORT in inventory
     if total > MAX_HISTORY_ROWS or history_offset > total:
         _fail()
     reviewed = sum(terminal_counts.values())
@@ -230,6 +231,7 @@ def _review_records(records, reader, master_sha, *, history_offset=0, history_li
             "complete_history_review": history_offset == 0 and reviewed == total,
             "supervisor_intents_require_review": supervisor_count,
             "watch_records_require_review": watch_count,
+            "process_cohorts_require_review": cohort_count,
             "historical_only": True, "fresh_fetch": False,
             "authority_authenticity_verified": False, "live_worker_verified": False,
             "exit_confirmed": False, "dispatch_allowed": False,

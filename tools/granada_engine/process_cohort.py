@@ -88,9 +88,13 @@ def _private_path(value, *, journal=False):
     path = Path(value)
     if not path.is_absolute() or (journal and path.name != NAME):
         _fail()
+    if ".." in path.parts:
+        _fail()
     for part in (path, *path.parents):
         if part.is_symlink() or getattr(part, "is_junction", lambda: False)():
             _fail()
+    if any((parent / ".git").exists() or (parent / ".git").is_symlink() for parent in path.parents):
+        _fail()
     _private_directory(path.parent)
     return path
 
@@ -240,7 +244,7 @@ def _scan(reader, doc):
             continue
         visited.add(parent)
         for pid in sorted(children.get(parent,[])):
-            if pid == parent or pid in visited:
+            if pid == parent:
                 ambiguous.add(pid)
                 continue
             created=get(pid)
@@ -266,7 +270,7 @@ def _scan(reader, doc):
         if (pid not in active and parent not in active
                 and _hash(salt,"pid:"+str(parent)) in tracked_pids):
             ambiguous.add(pid)
-    return results, added, len(ambiguous)
+    return results, added, frozenset(ambiguous)
 
 
 def _sample(reader, doc, now):
@@ -284,7 +288,7 @@ def _sample(reader, doc, now):
             members.append(member)
             known.add(member["identity_digest"])
     row={"at":now.isoformat(),"known_count":len(members),"stable":stable and not overflow,
-         "ambiguous":min(win.MAX_PROCESSES,max(ambiguity1,ambiguity2)+overflow),
+         "ambiguous":min(win.MAX_PROCESSES,len(ambiguity1 | ambiguity2)+overflow),
          **{key:[] for key in KINDS}}
     for member in members:
         ident=member["identity_digest"]
@@ -300,13 +304,14 @@ def projection(doc):
     row=doc["history"][-1]
     root=doc["members"][0]["identity_digest"]
     root_seen=any(r["stable"] and root in r["observed"] for r in doc["history"])
-    held=(not root_seen or any(not r["stable"] or r["ambiguous"] or r["unreadable"] or r["reused"]
+    baseline=doc["history"][0]["stable"] and root in doc["history"][0]["observed"]
+    held=(not baseline or any(not r["stable"] or r["ambiguous"] or r["unreadable"] or r["reused"]
                                 for r in doc["history"]))
     status=("process_review_required" if held else "known_members_observed" if row["observed"]
             else "known_members_not_observed")
     return {"status":status,"samples":len(doc["history"]),"known_members":len(doc["members"]),
             **{key+"_count":len(row[key]) for key in KINDS},"ambiguous_count":row["ambiguous"],
-            "root_identity_observed":root_seen,"historical_uncertainty":held,
+            "root_identity_observed":root_seen,"baseline_observed":baseline,"historical_uncertainty":held,
             "operator_association_verified":False,"complete_process_tree_verified":False,
             "exit_confirmed":False,"retry_allowed":False,"dispatch_allowed":False,
             "claim_mutation_allowed":False,"activation_allowed":False,"production_hold":True}
