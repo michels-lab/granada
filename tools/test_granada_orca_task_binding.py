@@ -99,6 +99,20 @@ class BoundTests(unittest.TestCase):
         self.assertFalse(out["request_binding_observed"])
         self.assertIn("master_changed_during_native_observation",out["findings"])
 
+    def test_claim_selector_rejects_directory_and_symlink(self):
+        path=self.master.clone.parent/"private-claim.json"
+        path.write_text(json.dumps(self.claim),encoding="utf-8")
+        self.assertEqual(binding.read_claim(path),self.claim)
+        with self.assertRaises(ValueError):
+            binding.read_claim(path.parent)
+        link=path.with_suffix(".link")
+        try:
+            link.symlink_to(path)
+        except (OSError,NotImplementedError):
+            self.skipTest("symlink creation unavailable")
+        with self.assertRaises(ValueError):
+            binding.read_claim(link)
+
     def test_wrong_claim_digest_refused_before_native_read(self):
         spy=Mock()
         with self.assertRaises(ValueError):

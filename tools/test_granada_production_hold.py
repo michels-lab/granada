@@ -31,14 +31,19 @@ class ProductionHoldTests(unittest.TestCase):
 
     def test_held_repositories_never_reach_provider(self):
         from granada_engine.engine import Engine
+        from granada_engine import config
         from granada_engine.product_policy import blocked_reason
-        for repo in ("michels-lab/granada", "MICHELS-LAB/GRANADA",
+        from pathlib import Path
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            instance = Engine(Path(tmp), config.default_config(), adapters=[])
+            for repo in ("michels-lab/granada", "MICHELS-LAB/GRANADA",
                      "realmichelduarte/LouderMe", "michels-lab/LouderMe-Releases"):
-            item = {"id": "held", "repository": repo, "state": "pending"}
-            outcome, reason = Engine.dispatch(object(), item, {"items": [item]})
-            self.assertEqual(outcome, "blocked")
-            self.assertEqual(item["state"], "blocked")
-            self.assertEqual(reason, blocked_reason(repo))
+                item = {"id": "held", "repository": repo, "state": "pending"}
+                outcome, reason = instance.dispatch(item, {"items": [item]})
+                self.assertEqual(outcome, "blocked")
+                self.assertEqual(item["state"], "blocked")
+                self.assertEqual(reason, blocked_reason(repo))
         self.assertIsNone(blocked_reason("michels-lab/FoamLens"))
         self.assertIsNone(blocked_reason("michels-lab/MichelsLife"))
 
@@ -60,6 +65,12 @@ class ProductionHoldTests(unittest.TestCase):
                 with self.assertRaisesRegex(engine.EngineError,"GRANADA DEVELOPMENT HOLD"):
                     method(*args)
             self.assertEqual(item["state"],"pending")
+            for repo in ("michels-lab/granada", "michels-lab/LouderMe-Releases", None):
+                held={"repository":repo,"state":"pending"}
+                before=held.copy()
+                with self.assertRaisesRegex(engine.EngineError,"GRANADA DEVELOPMENT HOLD"):
+                    instance.dispatch(held,{"items":[held]})
+                self.assertEqual(held,before)
             self.assertFalse(instance.state_dir.exists())
 
     def test_direct_legacy_recovery_never_loads_configuration(self):

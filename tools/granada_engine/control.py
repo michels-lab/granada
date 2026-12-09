@@ -106,11 +106,11 @@ def request_action(
         raise ControlError("campaign selector is too long")
     with file_lock(path(root, config).with_suffix(".lock")):
         doc = load(root, config)
-        # Deduplicate only the last request for this scope: pause, resume,
-        # pause must not collapse into pause, resume.
-        last = next((entry for entry in reversed(doc["pending"])
-                     if entry.get("campaign") == campaign), None)
-        duplicate = last if last and last["action"] == action else None
+        # The legacy consumer applies a global mode, even when a campaign
+        # label is supplied. Only adjacent identical requests can collapse;
+        # an intervening request for another label may change that mode.
+        last = doc["pending"][-1] if doc["pending"] else None
+        duplicate = last if last and last.get("campaign") == campaign and last["action"] == action else None
         if duplicate is not None:
             return duplicate
         if len(doc["pending"]) >= MAX_PENDING:
@@ -134,13 +134,16 @@ def consume(root: Path, config: dict, apply, *, consumer: str = "engine") -> lis
     The callback must be idempotent using the request ID. Failed application
     leaves the head pending; later requests never overtake it.
     """
+    if not isinstance(consumer,str) or not ACTOR_RE.fullmatch(consumer):
+        raise ControlError("consumer must be a short safe identifier")
     applied=[]
     with file_lock(path(root, config).with_suffix(".lock")):
         doc=load(root,config)
         while doc["pending"]:
             entry=dict(doc["pending"][0])
             stamp=iso()
-            if _time(stamp)<_time(entry["requested_at"]):
+            if (_time(stamp)<_time(entry["requested_at"]) or
+                    (doc["history"] and _time(stamp)<_time(doc["history"][-1]["consumed_at"]))):
                 raise ControlError("control clock rollback")
             apply(entry)
             taken=doc["pending"].pop(0)
@@ -153,6 +156,8 @@ def consume(root: Path, config: dict, apply, *, consumer: str = "engine") -> lis
 
 def drain(root: Path, config: dict, *, consumer: str = "engine") -> list[dict]:
     """Legacy explicit receipt drain; not used to apply engine state."""
+    if not isinstance(consumer,str) or not ACTOR_RE.fullmatch(consumer):
+        raise ControlError("consumer must be a short safe identifier")
     with file_lock(path(root, config).with_suffix(".lock")):
         doc = load(root, config)
         taken = list(doc["pending"])

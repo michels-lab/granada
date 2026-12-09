@@ -443,12 +443,12 @@ class Engine:
         ]
 
     def dispatch(self, item: dict, queue_doc: dict) -> tuple[str, str]:
+        self._require_development_fixture()
         from .product_policy import blocked_reason
         reason = blocked_reason(item.get("repository"))
         if reason:
             queue_module.touch(item, state="blocked", reason=reason)
             return "blocked", reason
-        self._require_development_fixture()
         now = self.clock()
         state = self.state
         cooldowns = self._cooldowns(state)

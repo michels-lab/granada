@@ -237,6 +237,16 @@ class EngineFenceTests(unittest.TestCase):
                 store.save_json(path,{"ram":float("inf")})
             self.assertEqual(path.read_bytes(),raw)
 
+    def test_state_store_rejects_serialized_key_collision(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"state.json"
+            store.save_json(path,{"existing":True})
+            before=path.read_bytes()
+            with self.assertRaises(ValueError):
+                store.save_json(path,{"nested":{1:"first","1":"second"}})
+            self.assertEqual(path.read_bytes(),before)
+            self.assertEqual(store.load_json(path,{}),{"existing":True})
+
     def test_state_store_rejects_oversize_without_replacement(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/"state.json"

@@ -55,6 +55,9 @@ def save_json(path: Path, payload) -> None:
     text = json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
     if len(text.encode("utf-8")) > MAX_STATE_BYTES:
         raise ValueError("state exceeds size bound")
+    # json.dumps can coerce distinct Python keys to the same JSON key.
+    # Never atomically replace readable state with our own unreadable output.
+    strict_json.loads(text)
     if path.is_symlink() or (path.exists() and not path.is_file()):
         raise ValueError("unsafe state file")
     path.parent.mkdir(parents=True, exist_ok=True)

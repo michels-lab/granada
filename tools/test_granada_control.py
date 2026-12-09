@@ -70,6 +70,35 @@ class ControlTests(unittest.TestCase):
         engine.apply_control()
         self.assertEqual(engine.state["mode"],"paused")
 
+    def test_interleaved_campaign_labels_preserve_global_order(self):
+        for action, label in (("pause","a"),("resume","b"),("pause","a")):
+            control.request_action(self.root,self.config,action=action,campaign=label)
+        self.assertEqual([r["action"] for r in control.peek(self.root,self.config)],
+                         ["pause","resume","pause"])
+        engine=engine_module.Engine(self.root,self.config,adapters=[])
+        engine.apply_control()
+        self.assertEqual(engine.state["mode"],"paused")
+
+    def test_invalid_consumer_never_applies_pending_action(self):
+        control.request_action(self.root,self.config,action="pause")
+        before=control.path(self.root,self.config).read_bytes()
+        callback=Mock()
+        with self.assertRaises(control.ControlError):
+            control.consume(self.root,self.config,callback,consumer="bad\nconsumer")
+        callback.assert_not_called()
+        self.assertEqual(control.path(self.root,self.config).read_bytes(),before)
+
+    def test_ack_clock_cannot_regress_past_previous_ack(self):
+        with patch.object(control,"iso",return_value="2026-12-09T01:00:00+00:00"):
+            control.request_action(self.root,self.config,action="pause")
+            control.request_action(self.root,self.config,action="resume")
+        callback=Mock()
+        with patch.object(control,"iso",side_effect=["2026-12-09T02:00:00+00:00", "2026-12-09T02:00:00+00:00","2026-12-09T01:30:00+00:00"]):
+            with self.assertRaises(control.ControlError):
+                control.consume(self.root,self.config,callback)
+        self.assertEqual(callback.call_count,1)
+        self.assertEqual(control.peek(self.root,self.config)[0]["action"],"resume")
+
     def test_state_write_failure_leaves_request_pending(self):
         entry=control.request_action(self.root,self.config,action="pause")
         engine=engine_module.Engine(self.root,self.config,adapters=[])

@@ -19,7 +19,10 @@ MAX_EXPECTED = 16000
 
 
 def read_claim(path):
-    with Path(path).open("rb") as stream:
+    path = Path(path)
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("unsafe private claim selector")
+    with path.open("rb") as stream:
         raw = stream.read(MAX_EXPECTED+1)
     if len(raw) > MAX_EXPECTED:
         raise ValueError("claim selector too large")
