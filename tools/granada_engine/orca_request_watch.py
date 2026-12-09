@@ -212,6 +212,8 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
         raise SupervisorError("invalid watch binding context")
     identity = selector if binding_context is None else {"selector":selector,"binding":binding_context}
     path = Path(journal)
+    from .runtime_journals import require_writable
+    require_writable(path)
     if path.is_symlink():
         raise SupervisorError("unsafe watch journal")
     path = path.resolve()

@@ -325,6 +325,8 @@ def run(authority, rows, directory, *, samples=12, interval=30,
     path=root/"request-campaign.json"
     if path.is_symlink():
         raise SupervisorError("unsafe campaign state path")
+    from .runtime_journals import require_writable
+    require_writable(path)
     watcher=watcher or bound.watch
     sleep=sleep or time.sleep
     fingerprint=_fingerprint(rows)

@@ -176,7 +176,7 @@ class DashboardTests(unittest.TestCase):
     def test_coordination_projection_is_read_only_and_omits_secret_fields(self):
         active = {"task_id": "photo", "repository": "michels-lab/FoamLens",
                   "phase": "review_required", "owner": "private-owner",
-                  "branch": "granada/lab-x", "base_sha": "a"*40, "target": "a.js",
+                  "branch": "granada/lab-x", "node_id": "lab", "base_sha": "a"*40, "target": "a.js",
                   "result": {"state": "candidate", "commit": "b"*40,
                              "exit_confirmed": True, "detail": "private-detail"}}
         self.write(self.state / "cluster-journal.json", {"version": 1, "active": active,

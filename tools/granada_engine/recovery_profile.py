@@ -177,7 +177,10 @@ def status(root, config):
             result["status"] = "checkpoint_pending"
         else:
             result["checkpoint_current"] = True
-            result["status"] = "protected" if result["redundancy_ready"] else "baseline_only"
+            runtime = runtime_journals.projection({name: r._json(records[name]) for name in runtime_journals.NAMES if name in records})
+            result["runtime_journal_count"] = runtime["journal_count"]
+            result["status"] = ("runtime_review_required" if runtime["status"] == "runtime_review_required" else
+                                "protected" if result["redundancy_ready"] else "baseline_only")
     except (OSError, ValueError, RuntimeError, TypeError, RecursionError):
         result.update(status="recovery_required", checkpoint_current=False)
     return result

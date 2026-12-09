@@ -28,6 +28,21 @@ def _fail(reason):
     raise RecoveryError(reason)
 
 
+def require_writable(path):
+    """Direct writer entrypoints must not consume restored or managed evidence."""
+    from pathlib import Path
+    path = Path(path)
+    if path.is_symlink():
+        _fail("unsafe journal path")
+    resolved = path.resolve()
+    for parent in (resolved.parent, *resolved.parent.parents):
+        for name in (".granada-recovery-review.json", ".granada-profile-initializing.json",
+                     ".granada-profile.json"):
+            marker = parent / name
+            if marker.exists() or marker.is_symlink():
+                _fail("quarantined or managed profile cannot run coordination writers")
+
+
 def validate(name, doc):
     from . import cluster_cycle, supervisor_cycle, orca_request_watch, orca_campaign_watch
     try:
@@ -119,6 +134,58 @@ def validate_set(docs):
               or not campaign._matches_checkpoint(intent, w)):
             _fail("unowned or regressed campaign sample")
     return
+
+
+def projection(docs):
+    """Historical structural counts only; no identity, paths, or dispatch."""
+    validate_set(docs)
+    cluster = docs.get(CLUSTER, {})
+    supervisor = docs.get(SUPERVISOR, {})
+    watches = [docs[name] for name in (WATCH, *SLOTS) if name in docs]
+    campaign = docs.get(CAMPAIGN, {})
+    unresolved = (cluster.get("active") is not None or supervisor.get("pending") is not None
+                  or bool(watches) or campaign.get("inflight") is not None
+                  or bool(campaign.get("steps")))
+    return {"status": "runtime_review_required" if unresolved else
+                    "historical_records" if any(name in docs for name in NAMES) else "not_observed",
+            "journal_count": sum(name in docs for name in NAMES),
+            "cluster_attempts": len(cluster.get("attempted", [])),
+            "cluster_outstanding": cluster.get("active") is not None,
+            "supervisor_outstanding": supervisor.get("pending") is not None,
+            "quota_hold_count": len(supervisor.get("quota_holds", [])),
+            "watch_count": len(watches), "watch_ticks": sum(w["ticks"] for w in watches),
+            "watch_held_count": sum(w["quarantined"] or w["exit_seen"] for w in watches),
+            "campaign_inflight": campaign.get("inflight") is not None,
+            "historical_only": True, "dispatch_allowed": False, "retry_allowed": False,
+            "claim_mutation_allowed": False, "activation_allowed": False}
+
+
+def read_projection(root, config):
+    """Read only fixed bounded files twice; unknown or changing state is held."""
+    from . import config as cfg, state_recovery as r
+    state = cfg.state_dir(root, config)
+    def read():
+        docs = {}
+        for name in NAMES:
+            path = state / name
+            if path.exists() or path.is_symlink():
+                doc = r._json(r._raw(path, min(r.MAX_STATE_BYTES, 2_000_000)))
+                validate(name, doc)
+                r._no_secrets(secret_projection(name, doc))
+                docs[name] = doc
+        return docs
+    try:
+        first = read()
+        if first != read():
+            _fail("coordination inventory changed")
+        result = projection(first)
+        if any((state / name).exists() or (state / name).is_symlink() for name in MARKERS):
+            result["status"] = "runtime_review_required"
+        return result
+    except (OSError, ValueError, TypeError, RuntimeError, RecursionError):
+        return {"status": "runtime_review_required", "journal_count": None,
+                "historical_only": True, "dispatch_allowed": False, "retry_allowed": False,
+                "claim_mutation_allowed": False, "activation_allowed": False}
 
 
 def _prefix(old, new, label):

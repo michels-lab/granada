@@ -106,6 +106,8 @@ class Journal:
         self.doc = validate_journal(self.doc)
 
     def save(self):
+        from .runtime_journals import require_writable
+        require_writable(self.path)
         validate_journal(self.doc)
         save_json(self.path, self.doc)
 
@@ -162,6 +164,8 @@ class Cycle:
     def tick(self):
         """Lock the local node before reading or changing its durable intent."""
         from .recovery import exclusive
+        from .runtime_journals import require_writable
+        require_writable(self.journal.path)
         self.journal.path.parent.mkdir(parents=True, exist_ok=True)
         with exclusive(self.journal.path.parent):
             self.journal = Journal(self.journal.path)

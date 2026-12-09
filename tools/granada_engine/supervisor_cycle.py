@@ -260,6 +260,8 @@ def tick(path, snapshot, *, receipt=None, now=None):
     if now.tzinfo is None:
         raise supervisor.SupervisorError("clock must be timezone aware")
     path = Path(path)
+    from .runtime_journals import require_writable
+    require_writable(path)
     with file_lock(path.with_suffix(".lock")):
         doc = _load(path)
         # The last durable resolution is a lower time bound for new proposals.

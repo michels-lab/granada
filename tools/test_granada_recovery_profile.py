@@ -170,7 +170,7 @@ class RecoveryProfileTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             profile.stage_migration(self.root, self.legacy, preview["source_digest"], self.dest)
         self.assertFalse(self.dest.exists())
-        unknown = ledger.path(self.root, self.legacy).parent / "request-watch.json"
+        unknown = ledger.path(self.root, self.legacy).parent / "unclassified-runtime.json"
         unknown.write_text("private state", encoding="utf-8")
         preview = profile.migration_preview(self.root, self.legacy)
         self.assertEqual(preview["excluded_count"], 1)
@@ -251,7 +251,7 @@ class RecoveryProfileTests(unittest.TestCase):
         cfg = self.create()
         self.assertEqual(self.invoke("ledger", "add", "--id", "one", "--title", "one",
                                      "--repository", "fixture/app")[0], 0)
-        private = self.dest / "state" / "request-watch.json"
+        private = self.dest / "state" / "unclassified-runtime.json"
         private.write_text("private-journal", encoding="utf-8")
         result = profile.status(self.root, cfg)
         self.assertEqual(result["status"], "inventory_review_required")

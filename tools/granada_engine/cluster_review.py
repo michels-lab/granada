@@ -34,6 +34,8 @@ def _active(journal):
 def record_candidate(path, checkout, contract, *, syntax="commonjs"):
     """Bind exact Git/Node evidence to the already finished worker journal."""
     path = Path(path)
+    from .runtime_journals import require_writable
+    require_writable(path)
     if not path.is_file():
         raise ClusterError("existing journal required")
     with recovery.exclusive(path.parent):
@@ -139,6 +141,8 @@ def reconcile(path, authority):
     A failed or missing proof leaves the journal byte-for-byte unchanged.
     """
     path = Path(path)
+    from .runtime_journals import require_writable
+    require_writable(path)
     if not path.is_file():
         raise ClusterError("existing journal required")
     with recovery.exclusive(path.parent):

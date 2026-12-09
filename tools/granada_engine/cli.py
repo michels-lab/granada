@@ -738,10 +738,12 @@ def _cmd_ledger(args, root, config) -> int:
 
 
 def cmd_state_recovery(args) -> int:
-    from . import recovery, recovery_profile
+    from . import recovery, recovery_profile, runtime_journals
     root, config = _load(args, recovery_review=True)
     try:
-        if args.recovery_action == "profile-status":
+        if args.recovery_action == "runtime-status":
+            result = runtime_journals.read_projection(root, config)
+        elif args.recovery_action == "profile-status":
             result = recovery_profile.status(root, config)
         elif args.recovery_action == "profile-create":
             result = recovery_profile.create(root, config, Path(args.destination), Path(args.vault))
@@ -765,6 +767,8 @@ def cmd_state_recovery(args) -> int:
         raise CliError("state recovery held: " + str(exc)) from exc
     _emit(result, json.dumps(result, indent=2), args.json)
     if args.recovery_action == "profile-status" and result["status"] not in ("protected", "baseline_only"):
+        return 2
+    if args.recovery_action == "runtime-status" and result["status"] != "historical_records":
         return 2
     return 0
 
@@ -1086,7 +1090,7 @@ def build_parser() -> argparse.ArgumentParser:
     state_recovery = sub.add_parser("state-recovery", help="offline durable state generations; no activation")
     recovery_sub = state_recovery.add_subparsers(dest="recovery_action", required=True)
     for name in ("checkpoint", "list", "preview", "export", "restore-review", "import-review",
-                 "profile-create", "profile-status", "migration-preview", "migration-stage"):
+                 "profile-create", "profile-status", "runtime-status", "migration-preview", "migration-stage"):
         command = recovery_sub.add_parser(name, parents=[common])
         command.set_defaults(func=cmd_state_recovery)
         if name in ("preview", "export", "restore-review"):

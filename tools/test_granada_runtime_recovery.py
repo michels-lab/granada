@@ -131,6 +131,52 @@ class RuntimeRecoveryTests(unittest.TestCase):
         self.assertTrue((self.state/"request-campaign.owner").exists())
         self.assertTrue((self.vault/name).exists())
 
+    def test_direct_writers_cannot_replay_quarantined_runtime_records(self):
+        from granada_engine import cluster_cycle, cluster, supervisor_intent
+        self.put(j.CLUSTER, {"version":1,"active":None,"attempted":[],"history":[]})
+        self.put(j.SUPERVISOR,supervisor_cycle._empty())
+        self.put(j.WATCH,watch_doc())
+        name=self.checkpoint()
+        dest=self.base/"review"
+        r.restore_review(self.root,self.cfg,name,dest)
+        state=dest/"data"
+        before={p.name:p.read_bytes() for p in state.iterdir()}
+        authority=Mock()
+        probe=Mock()
+        execute=Mock()
+        cycle=cluster_cycle.Cycle(authority,cluster.node_profile("lab"),
+                                 cluster_cycle.Journal(state/j.CLUSTER),[],probe,execute)
+        with self.assertRaises(ValueError):
+            cycle.tick()
+        with self.assertRaises(ValueError):
+            supervisor_cycle.tick(state/j.SUPERVISOR,supervisor_cycle.fixture(
+                __import__("datetime").datetime.now(__import__("datetime").timezone.utc)))
+        authority.read_plan.assert_not_called()
+        probe.assert_not_called()
+        execute.assert_not_called()
+        self.assertEqual({p.name:p.read_bytes() for p in state.iterdir()},before)
+
+    def test_runtime_status_no_identity_and_invalid_is_not_idle(self):
+        from granada_engine import cli
+        import contextlib
+        import io
+        self.put(j.WATCH,watch_doc())
+        cfgfile=self.base/"config.json"
+        save_json(cfgfile,self.cfg)
+        output=io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code=cli.main(["--root",str(self.root),"--config",str(cfgfile),
+                           "state-recovery","runtime-status"])
+        self.assertEqual(code,2)
+        report=json.loads(output.getvalue())
+        self.assertEqual(report["status"],"runtime_review_required")
+        self.assertEqual(report["watch_count"],1)
+        self.assertFalse(report["retry_allowed"])
+        self.assertNotIn("a"*64,output.getvalue())
+        self.assertNotIn(str(self.base),output.getvalue())
+        (self.state/j.WATCH).write_bytes(b"{corrupt")
+        self.assertIsNone(j.read_projection(self.root,self.cfg)["journal_count"])
+
     def test_secret_or_corrupt_runtime_record_preserves_prior_generation(self):
         name=self.checkpoint()
         doc=supervisor_cycle._empty()

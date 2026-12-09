@@ -119,6 +119,8 @@ def reserve_document(doc: dict, decision: dict, *, now=None) -> dict:
 
 def reserve(path: Path, decision: dict) -> dict:
     """Serialize a simulated request before a future side effect."""
+    from .runtime_journals import require_writable
+    require_writable(path)
     with file_lock(path.with_suffix(".lock")):
         doc = _load(path)
         row = reserve_document(doc, decision)
@@ -172,6 +174,8 @@ def reconcile_document(doc: dict, receipt: dict, *, now=None) -> None:
 
 def reconcile(path: Path, receipt: dict) -> None:
     """Reconcile a fixture receipt; accepted is not exited."""
+    from .runtime_journals import require_writable
+    require_writable(path)
     with file_lock(path.with_suffix(".lock")):
         doc = _load(path)
         reconcile_document(doc, receipt)
