@@ -1,5 +1,16 @@
 # Granada - Project Audit Log
 
+## 2026-12-08 — GRANADA GRANDE: native observation continuity and archived handoff correlation
+
+**33% → 33% (4/12).** Previous exact [4381449 CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48197384301), 498 tests.
+- [4fa8849](https://github.com/michels-lab/granada/commit/4fa8849a9ac2d14f003a6db969666c270c06d024): strict native request journal, timestamp chronology and terminal marker validation before observation; rollback and corruption preserve bytes.
+- [fc2e3e2](https://github.com/michels-lab/granada/commit/fc2e3e2c62d83fc60555b45a700edd2ed6d566cc): aggregate step accounting and ordered slot checkpoint recovery; independently advanced later slots held; eligible independent work continues.
+- [db78c29](https://github.com/michels-lab/granada/commit/db78c2921fdc62714695d6e3d82af6add726a0c6): strict historical claim source/role and unique archive/handoff identity, package and chronological closure; actual disposable Git paired closure fixture.
+- [351763c](https://github.com/michels-lab/granada/commit/351763cd0c2bcee1e813389219b2e2254a3a8d76): intermediate [CI failure](https://github.com/michels-lab/granada/actions/runs/48198512611) expected two independent samples instead of three after preflight hold; regression now requires all three actual fixture observations and preserved corrupt bytes. [Corrected intermediate](https://github.com/michels-lab/granada/actions/runs/48198727860) Ubuntu 3.14 PASS, 507 tests.
+- [3607dc8](https://github.com/michels-lab/granada/commit/3607dc8fa5011b85888a75aa325a8c688685edd9): dashboard shares pure watch/campaign validators and explicitly labels unverified selector/manifest/slot correlation. [Functional CI](https://github.com/michels-lab/granada/actions/runs/48198932856) pending at checkpoint. Ten new test methods across this campaign.
+
+Root causes: projection and journal validation diverged, aggregate counters permitted contradictory states, later independent slot advances could masquerade as interrupted campaign steps, completed handoffs could lack archived claim closure. No real worker, provider, claim mutation, release or production activation. Child AGENTS.md absent on previous inspection; master contract applied. Master #135 previous governance PASS but main moved; reentry: reconcile latest main without replacing concurrent progress, verify exact CI and master merge, obtain fresh authorized lab evidence and independent runtime acceptance.
+
 ## 2026-12-08 — GRANADA GRANDE: authority admission, publication recovery and durable task continuity
 
 **33% → 33% (4/12).** Previous exact [eea13ce CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48192780557), 481 tests. Previous master [#131](https://github.com/michels-lab/Michel-Software-Standards/pull/131) merged [dafbb60](https://github.com/michels-lab/Michel-Software-Standards/commit/dafbb60c64d577d78a1a28d014ac5fda3b20bed2).

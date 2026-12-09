@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Four functional blocks: current master source admission (LouderMe source only); fresh authority planning and strict publication/history recovery; ledger structural, lease and repository reservation fences; independent queue promotion and scope validation. Prior exact eea13ce 4/4 PASS (481 tests); current code 3ca2753 both Linux PASS (498 tests observed), Windows pending at checkpoint. Live Orca, actual claim/entitlement and physical acceptance held.",
+  "current_phase": "Four blocks: irreversible native request history and clock validation; ordered campaign checkpoint recovery and independent observation continuity; correlated archived claim/handoff with role, scope and chronology; shared dashboard structural validators. Prior exact 4381449 CI 4/4 PASS (498 tests); intermediate 351763c Ubuntu 3.14 PASS (507 tests), final functional CI pending. Production and live acceptance held.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "eea13ce6d173d77344fd9588366bed5bbf8163be",
+  "source_sha": "4381449b1c2bdb7da390c77bd36de764f50c9a25",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,7 +25,7 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48192780557",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48197384301",
     "successful_jobs": 4,
     "total_jobs": 4
   },
@@ -64,7 +64,7 @@
       "id": 6,
       "name": "Authoritative master claim integration",
       "verified": false,
-      "evidence": "Fresh authority bookends, strict publication marker and history correlation, real disposable Git invalid history test; live authority integration pending."
+      "evidence": "Disposable Git publication recovery and archived claim/handoff correlated by original identity, role, package and chronology; live authority pending."
     },
     {
       "id": 7,
@@ -82,7 +82,7 @@
       "id": 9,
       "name": "Continuous deterministic supervision with non-overlapping restart",
       "verified": false,
-      "evidence": "Persistent fixture cycle and real local two-repository review/handoff continuation pass; no live unattended schedule."
+      "evidence": "Ordered campaign checkpoint recovery, terminal hold and independent slot continuity in offline fixtures; no live unattended schedule."
     },
     {
       "id": 10,
@@ -105,11 +105,11 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Previous exact eea13ce CI 4/4 PASS (481 tests); current code 3ca2753 Linux 3.12/3.14 PASS, 498 tests observed Ubuntu 3.12, Windows pending at checkpoint.",
+    "result": "Previous exact 4381449 matrix 4/4 PASS (498 tests); intermediate 351763c Linux 3.14 PASS (507 tests); latest functional SHA pending at checkpoint.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "Previous exact matrix 4/4 success; current Linux 2/2",
+    "compile_result": "Previous exact matrix 4/4 success",
     "kind": "offline real disposable Git repositories/worktrees and local fixture subprocesses plus deterministic tests; no actual Orca/provider/lab",
-    "total": 481
+    "total": 498
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
@@ -125,7 +125,7 @@
     "progress": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/PROJECT_PROGRESS.md",
     "log": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/PROJECT_LOG.md",
     "ledger_doc": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/LEDGER.md",
-    "master_progress_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/131",
+    "master_progress_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/135",
     "evidence_review": "https://github.com/michels-lab/granada/pull/2",
     "lab_preflight": "https://github.com/michels-lab/granada/blob/bcdc8a644c0bc4f079bd8fbb79cc600668bae275/docs/LAB_PREFLIGHT.md",
     "lifecycle_campaign": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/GRANADA_LIFECYCLE_CAMPAIGN.md",
@@ -243,24 +243,25 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "3ca2753bdc26a55663ddd5d8fa683fa71505c18f",
-    "previous_verified_sha": "eea13ce6d173d77344fd9588366bed5bbf8163be",
+    "code_sha": "3607dc8fa5011b85888a75aa325a8c688685edd9",
+    "previous_verified_sha": "4381449b1c2bdb7da390c77bd36de764f50c9a25",
     "commits": [
-      "395702f1145784ec97ff201336819ee605654280",
-      "043857aad81f86f52a7f5e93e790e3071e590bc3",
-      "741c2ae034b25dcbf4ced4f5351b9f4dee8cc5d6",
-      "3ca2753bdc26a55663ddd5d8fa683fa71505c18f"
+      "4fa8849a9ac2d14f003a6db969666c270c06d024",
+      "fc2e3e2c62d83fc60555b45a700edd2ed6d566cc",
+      "db78c2921fdc62714695d6e3d82af6add726a0c6",
+      "351763cd0c2bcee1e813389219b2e2254a3a8d76",
+      "3607dc8fa5011b85888a75aa325a8c688685edd9"
     ],
-    "ci": "https://github.com/michels-lab/granada/actions/runs/48197141401",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/48198932856",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Four functional blocks: current master source admission (LouderMe source only); fresh authority planning and strict publication/history recovery; ledger structural, lease and repository reservation fences; independent queue promotion and scope validation. Prior exact eea13ce 4/4 PASS (481 tests); current code 3ca2753 both Linux PASS (498 tests observed), Windows pending at checkpoint. Live Orca, actual claim/entitlement and physical acceptance held."
+    "qualification": "Four blocks: irreversible native request history and clock validation; ordered campaign checkpoint recovery and independent observation continuity; correlated archived claim/handoff with role, scope and chronology; shared dashboard structural validators. Prior exact 4381449 CI 4/4 PASS (498 tests); intermediate 351763c Ubuntu 3.14 PASS (507 tests), final functional CI pending. Production and live acceptance held."
   },
   "master_sync": {
-    "status": "pending_current_sync",
+    "status": "MASTER_SYNC_BLOCKED",
     "previous_verified_merge": "dafbb60c64d577d78a1a28d014ac5fda3b20bed2",
-    "previous_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/131",
-    "qualification": "Previous sync verified merged. Latest master at cc15dac again contains four duplicate supplemental FoamLens references in primary evidence; reconcile current board without changing another product's progress or evidence."
+    "pending_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/135",
+    "reason": "Prior PR #135 governance PASS but main advanced; reconcile on current main, preserve all other project changes and verify new exact governance before merge."
   }
 }
