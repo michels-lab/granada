@@ -248,7 +248,7 @@ class PostExitTests(unittest.TestCase):
         selector={"runtime_id":fx.SEL["runtime_id"],"dispatch_id":fx.DISPATCH,
                   "root_pid":101,"root_created":1000}
         now=datetime.now(timezone.utc)
-        c.sample(selector,path,hostname=LAB,reader=Reader({101:1},{101:1000}),now=now)
+        c.initialize(selector,path,hostname=LAB,reader=Reader({101:1},{101:1000}),now=now)
         if missing:
             c.sample(selector,path,hostname=LAB,reader=Reader({},{}),now=now)
         return path,selector

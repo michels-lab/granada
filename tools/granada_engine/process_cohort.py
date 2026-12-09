@@ -24,6 +24,7 @@ from .supervisor import LAB, SupervisorError
 from .store import try_file_lock, save_json
 
 NAME = "process-cohort.json"
+ORIGIN = "process-cohort-origin.json"
 GUARD = NAME + ".lock"
 MAX_MEMBERS = 128
 MAX_SAMPLES = 60
@@ -118,7 +119,7 @@ def prepare_selector(worker_selector, pid, destination, *, hostname=None, reader
     path = _private_path(destination)
     from .runtime_journals import require_writable
     require_writable(path)
-    if path.name == NAME or path.name == GUARD:
+    if path.name in (NAME, ORIGIN, GUARD):
         _fail()
     reader = reader or win.WindowsProcesses()
     first = reader.identity(pid)
@@ -190,8 +191,78 @@ def validate(doc, selector=None):
     return doc
 
 
+def _initial_origin(doc):
+    validate(doc)
+    first=doc["history"][0]
+    initial={**doc,"members":doc["members"][:first["known_count"]],"history":[first]}
+    digest=hashlib.sha256(json.dumps(initial,sort_keys=True,separators=(",",":"),
+                                     ensure_ascii=True,allow_nan=False).encode("ascii")).hexdigest()
+    return {"schema":1,"selector_digest":doc["selector_digest"],"initial_sha256":digest}
+
+
+def validate_origin(origin):
+    if (not isinstance(origin,dict) or set(origin)!={"schema","selector_digest","initial_sha256"}
+            or type(origin["schema"]) is not int or origin["schema"]!=1
+            or not _hex(origin["selector_digest"]) or not _hex(origin["initial_sha256"])):
+        _fail()
+    return origin
+
+
+def validate_pair(doc, origin):
+    validate_origin(origin)
+    if _initial_origin(doc)!=origin:
+        _fail()
+
+
+def _read_origin(path):
+    return validate_origin(strict_json.loads(_raw(path.with_name(ORIGIN),4096).decode("utf-8")))
+
+
 def read(path, selector=None):
-    return validate(strict_json.loads(_raw(_private_path(path,journal=True),MAX_BYTES).decode("utf-8")),selector)
+    path=_private_path(path,journal=True)
+    doc=validate(strict_json.loads(_raw(path,MAX_BYTES).decode("utf-8")),selector)
+    validate_pair(doc,_read_origin(path))
+    return doc
+
+
+def _missing_report(status):
+    return {"status":status,"exit_confirmed":False,"dispatch_allowed":False,
+            "retry_allowed":False,"claim_mutation_allowed":False,"activation_allowed":False,
+            "complete_process_tree_verified":False,"production_hold":True}
+
+
+def status(journal):
+    """Read-only projection; a surviving origin never authorizes initialization."""
+    path=_private_path(journal,journal=True)
+    origin=path.with_name(ORIGIN)
+    if not path.exists() and not path.is_symlink():
+        if origin.exists() or origin.is_symlink():
+            _read_origin(path)
+            return _missing_report("primary_missing_or_initialization_unresolved")
+        return _missing_report("not_observed")
+    if not origin.exists() and not origin.is_symlink():
+        validate(strict_json.loads(_raw(path,MAX_BYTES).decode("utf-8")))
+        return _missing_report("origin_missing_review")
+    first=read(path)
+    if read(path)!=first:
+        _fail()
+    return projection(first)
+
+
+def _publish_new(path, doc):
+    """Flush a complete file then publish no-clobber; never replace evidence."""
+    temporary=None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb",dir=path.parent,prefix=".cohort-",
+                                         suffix=".tmp",delete=False) as f:
+            temporary=Path(f.name)
+            f.write((json.dumps(doc,indent=2,ensure_ascii=True,allow_nan=False)+"\n").encode("ascii"))
+            f.flush()
+            os.fsync(f.fileno())
+        os.link(temporary,path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def _new(selector):
@@ -337,26 +408,54 @@ def projection(doc):
             "claim_mutation_allowed":False,"activation_allowed":False,"production_hold":True}
 
 
-def sample(selector, journal, *, hostname=None, reader=None, now=None):
-    """One explicit bounded observation; restart never resets known membership."""
+def _write_sample(selector,journal,*,initializing,hostname=None,reader=None,now=None):
     _host(hostname)
     selector=validate_selector(selector)
     path=_private_path(journal,journal=True)
+    origin=path.with_name(ORIGIN)
     from .runtime_journals import require_writable
     require_writable(path)
+    require_writable(origin)
     reader=reader or win.WindowsProcesses()
     with try_file_lock(path.with_name(GUARD)):
-        existed=path.exists()
-        doc=read(path,selector) if existed else _new(selector)
+        if initializing:
+            if any(p.exists() or p.is_symlink() for p in (path,origin)):
+                _fail()
+            doc=_new(selector)
+        else:
+            doc=read(path,selector)
+            original_origin=_read_origin(path)
         now=now or datetime.now(timezone.utc)
         if (not isinstance(now,datetime) or now.tzinfo is None or len(doc["history"])>=MAX_SAMPLES
                 or doc["history"] and now<_stamp(doc["history"][-1]["at"])):
             _fail()
         proposed=_sample(reader,doc,now)
-        if (path.exists()!=existed or (existed and read(path,selector)!=doc)):
+        if initializing:
+            # Publish immutable initialization evidence first. Interruption
+            # after this boundary is unresolved, not permission to recreate.
+            initial=_initial_origin(proposed)
+            _publish_new(origin,initial)
+            if _read_origin(path)!=initial:
+                _fail()
+            _publish_new(path,proposed)
+        else:
+            if read(path,selector)!=doc or _read_origin(path)!=original_origin:
+                _fail()
+            validate_pair(proposed,original_origin)
+            save_json(path,proposed)
+        if read(path,selector)!=proposed:
             _fail()
-        save_json(path,proposed)
         return projection(proposed)
+
+
+def initialize(selector,journal,*,hostname=None,reader=None,now=None):
+    """Explicit new cohort only; neither primary nor origin may exist."""
+    return _write_sample(selector,journal,initializing=True,hostname=hostname,reader=reader,now=now)
+
+
+def sample(selector,journal,*,hostname=None,reader=None,now=None):
+    """Append only to an existing anchored cohort; never initialize on loss."""
+    return _write_sample(selector,journal,initializing=False,hostname=hostname,reader=reader,now=now)
 
 
 def guard_continuity(old,new):

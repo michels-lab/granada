@@ -367,7 +367,7 @@ class ExternalRecoveryTests(unittest.TestCase):
         from test_granada_process_cohort import Reader, SELECTOR, STAMP
         (self.source/j.WATCH).unlink()
         path=self.source/c.NAME
-        c.sample(SELECTOR,path,hostname=LAB,reader=Reader({101:1},{101:1000}),now=STAMP)
+        c.initialize(SELECTOR,path,hostname=LAB,reader=Reader({101:1},{101:1000}),now=STAMP)
         first=path.read_bytes()
         self.register()
         initial=self.checkpoint()
@@ -394,7 +394,7 @@ class ExternalRecoveryTests(unittest.TestCase):
         from granada_engine.supervisor import LAB
         from test_granada_process_cohort import Reader, SELECTOR, STAMP
         path=self.source/c.NAME
-        c.sample(SELECTOR,path,hostname=LAB,reader=Reader({101:1},{101:1000}),now=STAMP)
+        c.initialize(SELECTOR,path,hostname=LAB,reader=Reader({101:1},{101:1000}),now=STAMP)
         self.register()
         name=self.checkpoint()
         with try_file_lock(self.source/c.GUARD):
@@ -406,6 +406,24 @@ class ExternalRecoveryTests(unittest.TestCase):
         self.assertEqual(c.projection(c.read(recovered))["known_members"],1)
         with self.assertRaises(ValueError):
             c.sample(SELECTOR,recovered,hostname=LAB,reader=Reader({},{}),now=STAMP)
+
+    def test_interrupted_cohort_origin_only_is_backed_up_without_activation(self):
+        from granada_engine import process_cohort as c
+        from granada_engine.supervisor import LAB
+        from test_granada_process_cohort import Reader, SELECTOR, STAMP
+        (self.source/j.WATCH).unlink()
+        path=self.source/c.NAME
+        c.initialize(SELECTOR,path,hostname=LAB,reader=Reader({101:1},{101:1000}),now=STAMP)
+        path.unlink()  # source first observed after an interruption or cleanup
+        self.register()
+        name=self.checkpoint()
+        records=r._decode(self.vault/name,self.cfg["recovery_profile_id"])
+        self.assertIn("external/"+self.ident+"/"+c.ORIGIN,records)
+        self.assertNotIn("external/"+self.ident+"/"+c.NAME,records)
+        self.assertEqual(profile.status(self.root,self.cfg)["status"],"runtime_review_required")
+        self.assertEqual(j.read_projection(self.root,self.cfg)["external_process_cohort_count"],1)
+        with self.assertRaises(ValueError):
+            c.initialize(SELECTOR,path,hostname=LAB,reader=Reader({},{}),now=STAMP)
 
 if __name__=="__main__":
     unittest.main()

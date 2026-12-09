@@ -962,10 +962,11 @@ def cmd_supervisor_process_cohort(args) -> int:
         if args.cohort_action == "prepare":
             result = process_cohort.prepare_selector(orca_worker_receipt.read_selector(args.worker_selector),
                                                      args.pid, args.destination)
-        elif args.cohort_action == "sample":
-            result = process_cohort.sample(process_cohort.read_selector(args.selector), args.journal)
+        elif args.cohort_action in ("initialize", "sample"):
+            operation = process_cohort.initialize if args.cohort_action == "initialize" else process_cohort.sample
+            result = operation(process_cohort.read_selector(args.selector), args.journal)
         else:
-            result = process_cohort.projection(process_cohort.read(args.journal))
+            result = process_cohort.status(args.journal)
         if getattr(args, "output", None):
             lab_preflight.save_capture(args.output, result)
     except (OSError, ValueError, TypeError, RuntimeError, RecursionError):
@@ -1305,10 +1306,10 @@ def build_parser() -> argparse.ArgumentParser:
     cohort_prepare.add_argument("--pid", required=True, type=int)
     cohort_prepare.add_argument("--destination", required=True)
     cohort_prepare.set_defaults(func=cmd_supervisor_process_cohort)
-    for action in ("sample", "status"):
+    for action in ("initialize", "sample", "status"):
         command = cohort_sub.add_parser(action, parents=[common])
         command.add_argument("--journal", required=True)
-        if action == "sample":
+        if action in ("initialize", "sample"):
             command.add_argument("--selector", required=True)
         command.add_argument("--output")
         command.set_defaults(func=cmd_supervisor_process_cohort)

@@ -30,8 +30,9 @@ class CohortTests(unittest.TestCase):
         self.root=Path(tmp.name).resolve()
         self.path=self.root/c.NAME
     def sample(self,reader,**kwargs):
-        return c.sample(SELECTOR,self.path,reader=reader,hostname=LAB,
-                        now=kwargs.pop("now",STAMP),**kwargs)
+        operation=c.sample if self.path.exists() else c.initialize
+        return operation(SELECTOR,self.path,reader=reader,hostname=LAB,
+                         now=kwargs.pop("now",STAMP),**kwargs)
     def test_descendant_survives_root_disappearance_and_restart(self):
         first=self.sample(Reader({101:1,102:101,103:102,404:1},
                                  {101:1000,102:1001,103:1002,404:1003}))
@@ -165,7 +166,7 @@ class CohortTests(unittest.TestCase):
                                  stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL) as child:
             try:
                 selector={**SELECTOR,"root_pid":child.pid,"root_created":reader.identity(child.pid)}
-                first=c.sample(selector,self.path,reader=reader,hostname=LAB,now=STAMP)
+                first=c.initialize(selector,self.path,reader=reader,hostname=LAB,now=STAMP)
                 self.assertEqual(first["observed_count"],1)
             finally:
                 child.stdin.close()
@@ -173,3 +174,54 @@ class CohortTests(unittest.TestCase):
         second=c.sample(selector,self.path,reader=reader,hostname=LAB,now=STAMP+timedelta(seconds=1))
         self.assertEqual(second["observed_count"],0)
         self.assertFalse(second["exit_confirmed"])
+
+    def test_missing_primary_does_not_silently_restart_even_if_initialize_requested(self):
+        self.sample(Reader({101:1,102:101},{101:1000,102:1001}))
+        origin=self.root/c.ORIGIN
+        retained=origin.read_bytes()
+        self.path.unlink()
+        self.assertEqual(c.status(self.path)["status"],"primary_missing_or_initialization_unresolved")
+        for operation in (c.sample,c.initialize):
+            with self.assertRaises(ValueError):
+                operation(SELECTOR,self.path,reader=Reader({101:1},{101:1000}),hostname=LAB,now=STAMP)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(origin.read_bytes(),retained)
+
+    def test_lost_origin_and_tampered_initial_sample_never_reanchor(self):
+        self.sample(Reader({101:1},{101:1000}))
+        origin=self.root/c.ORIGIN
+        original=origin.read_bytes()
+        before=self.path.read_bytes()
+        origin.unlink()
+        self.assertEqual(c.status(self.path)["status"],"origin_missing_review")
+        with self.assertRaises(ValueError):
+            c.sample(SELECTOR,self.path,reader=Reader({},{}),hostname=LAB,now=STAMP)
+        self.assertEqual(self.path.read_bytes(),before)
+        origin.write_bytes(original)
+        doc=c.read(self.path)
+        doc["history"][0]["at"]="2026-12-09T11:59:00+00:00"
+        self.path.write_text(json.dumps(doc),encoding="utf-8")
+        with self.assertRaises(ValueError):
+            c.read(self.path)
+
+    def test_interrupted_initial_publication_retains_origin_and_requires_review(self):
+        from unittest.mock import patch
+        original=c._publish_new
+        def stop(path,doc):
+            if path.name==c.NAME:
+                raise OSError("fixture interrupted after origin")
+            original(path,doc)
+        with patch.object(c,"_publish_new",side_effect=stop):
+            with self.assertRaises(OSError):
+                c.initialize(SELECTOR,self.path,reader=Reader({101:1},{101:1000}),hostname=LAB,now=STAMP)
+        self.assertTrue((self.root/c.ORIGIN).exists())
+        self.assertFalse(self.path.exists())
+        self.assertEqual(c.status(self.path)["status"],"primary_missing_or_initialization_unresolved")
+        with self.assertRaises(ValueError):
+            c.initialize(SELECTOR,self.path,reader=Reader({},{}),hostname=LAB,now=STAMP)
+
+    def test_sample_without_any_evidence_is_not_an_initialization_command(self):
+        with self.assertRaises(ValueError):
+            c.sample(SELECTOR,self.path,reader=Reader({},{}),hostname=LAB,now=STAMP)
+        self.assertFalse(self.path.exists())
+        self.assertFalse((self.root/c.ORIGIN).exists())
