@@ -1,0 +1,188 @@
+"""Read-only historical authority review of a verified recovery generation.
+
+Local immutable Git objects are read at an explicit SHA. No fetch, checkout,
+push, claim change, live worker query, or active-state restoration. A local
+object/ancestry match is not proof that it is currently published or genuine.
+"""
+from collections import Counter
+import os
+from pathlib import Path
+import re
+import subprocess
+
+from . import cluster_review, master_bridge as bridge, quiet_process, strict_json
+from . import runtime_journals as j, external_journals as ext, state_recovery as r
+
+SHA = re.compile(r"[0-9a-f]{40}")
+MAX_AUTHORITY = 8_000_000
+
+
+def _fail():
+    raise r.RecoveryError("historical authority evidence unavailable or invalid; preserve generation")
+
+
+class HistoricalGit:
+    """Restricted local Git reader, never the mutable MasterCheckout bridge."""
+    def __init__(self, checkout):
+        path = Path(checkout)
+        if not path.is_absolute() or path.is_symlink() or not path.is_dir():
+            _fail()
+        self.root = path.resolve(strict=True)
+        if not (self.root / ".git").is_dir() or (self.root / ".git").is_symlink():
+            _fail()
+        self.cache = {}
+
+    def _git(self, *args):
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+        env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1",
+                   GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0",
+                   GCM_INTERACTIVE="Never")
+        try:
+            result = quiet_process.run(["git", "-c", "protocol.allow=never",
+                     "-c", "core.hooksPath=" + os.devnull, "-c", "core.fsmonitor=false",
+                     "-c", "maintenance.auto=false", "-C", str(self.root), *args],
+                     env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                     timeout=30, encoding="utf-8", errors="strict")
+        except (OSError, UnicodeError, subprocess.TimeoutExpired):
+            _fail()
+        if result.returncode:
+            _fail()
+        return result.stdout.strip()
+
+    def _commit(self, sha):
+        if not isinstance(sha, str) or not SHA.fullmatch(sha) or self._git("cat-file", "-t", sha) != "commit":
+            _fail()
+
+    def _document(self, sha, path):
+        if path not in (bridge.CLAIMS, bridge.HANDOFFS):
+            _fail()
+        target = sha + ":" + path
+        if self._git("cat-file", "-t", target) != "blob":
+            _fail()
+        size = self._git("cat-file", "-s", target)
+        if not size.isdigit() or int(size) > MAX_AUTHORITY:
+            _fail()
+        try:
+            doc = strict_json.loads(self._git("cat-file", "blob", target))
+        except (ValueError, RecursionError):
+            _fail()
+        if not isinstance(doc, dict):
+            _fail()
+        return doc
+
+    def snapshot(self, sha):
+        self._commit(sha)
+        if sha not in self.cache:
+            claims = self._document(sha, bridge.CLAIMS)
+            handoffs = self._document(sha, bridge.HANDOFFS)
+            bridge.validate_claims(claims)
+            if (type(handoffs.get("version")) is not int or handoffs["version"] != 1
+                    or not isinstance(handoffs.get("latest"), dict)
+                    or not isinstance(handoffs.get("history"), list)):
+                _fail()
+            self.cache[sha] = {"sha": sha, "claims": claims, "handoffs": handoffs,
+                               "fresh_fetch": False}
+        return self.cache[sha]
+
+    def ancestor(self, before, after):
+        self._commit(before)
+        self._commit(after)
+        try:
+            self._git("merge-base", "--is-ancestor", before, after)
+        except r.RecoveryError:
+            return False
+        return True
+
+
+def _matching_identity(claim, row):
+    return isinstance(claim, dict) and all(claim.get(k) == row.get(k)
+                   for k in ("task_id", "repository", "owner", "branch"))
+
+
+def _active_cluster(row, snapshot, reader):
+    active = bridge.validate_claims(snapshot["claims"])
+    live = [claim for claim in active.values() if claim["task_id"] == row["task_id"]
+            or claim["repository"].casefold() == row["repository"].casefold()]
+    if live and (len(live) != 1 or not _matching_identity(live[0], row)):
+        return "conflicting_claim"
+    base = row.get("claim_commit")
+    if not isinstance(base, str) or not SHA.fullmatch(base):
+        return "claim_intent_unproven"
+    if not reader.ancestor(base, snapshot["sha"]):
+        return "claim_revision_unproven"
+    original = bridge.validate_claims(reader.snapshot(base)["claims"]).get(row["task_id"])
+    if not _matching_identity(original, row):
+        return "claim_revision_unproven"
+    if row.get("contract_schema") == 2:
+        meta = original.get("granada_contract")
+        if not isinstance(meta, dict) or meta.get("sha256") != row.get("contract_sha256"):
+            return "contract_review_required"
+    if live:
+        if any(live[0].get(k) != original.get(k) for k in
+               ("role", "source", "claimed_at", "granada_contract", "granada_cluster")):
+            return "conflicting_claim"
+        return "matching_claim_historical"
+    try:
+        proof = cluster_review.handoff_structure(row, snapshot)
+    except (bridge.BridgeError, ValueError, TypeError, KeyError, AttributeError):
+        return "closure_review_required"
+    old = reader.snapshot(base)["handoffs"]["history"]
+    ident = proof["handoff_id"]
+    if any(isinstance(v, dict) and v.get("handoff_id") == ident for v in old):
+        return "closure_review_required"
+    archives = [v for v in snapshot["claims"]["history"] if isinstance(v, dict)
+                and v.get("handoff_id") == ident]
+    if len(archives) != 1:
+        return "closure_review_required"
+    archive = archives[0]
+    latest = snapshot["handoffs"]["latest"][row["task_id"]]
+    if (not _matching_identity(archive, row)
+            or archive.get("status") != proof["status"]
+            or any(archive.get(k) != original.get(k) for k in
+                   ("role", "source", "claimed_at", "granada_contract", "granada_cluster"))
+            or archive.get("role") != latest.get("from_role")):
+        return "closure_review_required"
+    from .supervisor_intent import stamp
+    try:
+        if not (stamp(original["claimed_at"]) <= stamp(archive["heartbeat_at"])
+                <= stamp(archive["closed_at"]) == stamp(latest["created_at"])):
+            return "closure_review_required"
+    except (ValueError, KeyError, TypeError):
+        return "closure_review_required"
+    return "closure_structure_matches"
+
+
+def review_generation(root, config, generation, checkout, master_sha):
+    """No writes or authority grants; aggregate only, not raw identities."""
+    _, records = r._selected(root, config, generation)
+    reader = HistoricalGit(checkout)
+    snapshot = reader.snapshot(master_sha)
+    inventories = [{name: data for name, data in records.items() if name in j.NAMES},
+                   *ext.groups(records).values()]
+    counts = Counter()
+    watch_count = supervisor_count = 0
+    for inventory in inventories:
+        if j.CLUSTER in inventory:
+            doc = r._json(inventory[j.CLUSTER])
+            row = doc["active"]
+            if row is None:
+                counts["no_outstanding_cluster_record"] += 1
+            else:
+                try:
+                    category = _active_cluster(row, snapshot, reader)
+                except (ValueError, RuntimeError, KeyError, TypeError, AttributeError, RecursionError):
+                    category = "historical_evidence_unavailable"
+                counts[category] += 1
+        if j.SUPERVISOR in inventory:
+            # A fixture pending row is not bound to an authoritative owner.
+            supervisor_count += r._json(inventory[j.SUPERVISOR])["pending"] is not None
+        watch_count += sum(name in inventory for name in (j.WATCH, *j.SLOTS))
+    return {"status": "historical_authority_review", "master_sha": master_sha,
+            "cluster_categories": dict(sorted(counts.items())),
+            "supervisor_intents_require_review": supervisor_count,
+            "watch_records_require_review": watch_count,
+            "historical_only": True, "fresh_fetch": False,
+            "authority_authenticity_verified": False, "live_worker_verified": False,
+            "exit_confirmed": False, "dispatch_allowed": False,
+            "retry_allowed": False, "claim_mutation_allowed": False,
+            "activation_allowed": False, "production_hold": True}

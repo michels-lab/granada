@@ -1,0 +1,116 @@
+"""Historical archive/authority review using a disposable real local Git repo."""
+import copy
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from granada_engine import archived_authority as a, config, master_bridge as b
+from granada_engine import recovery_profile as profile, state_recovery as r, runtime_journals as j
+from granada_engine.store import save_json
+
+STAMP="2026-12-09T12:00:00Z"
+LATER="2026-12-09T12:01:00Z"
+
+
+@unittest.skipUnless(shutil.which("git"),"Git required")
+class ArchivedAuthorityTests(unittest.TestCase):
+    def setUp(self):
+        temp=tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base=Path(temp.name).resolve()
+        self.root=self.base/"engine"
+        self.root.mkdir()
+        self.master=self.base/"master"
+        self.master.mkdir()
+        self.git("init")
+        self.git("config","user.email","fixture@example.invalid")
+        self.git("config","user.name","fixture")
+        self.claim={"task_id":"private-task","repository":"fixture/app","owner":"private-owner",
+                    "branch":"granada/fixture","role":"app-maintainer","source":"automation",
+                    "claimed_at":STAMP,"heartbeat_at":STAMP}
+        self.claims={"version":1,"claims":{"private-task":self.claim},"history":[]}
+        self.handoffs={"version":1,"latest":{},"history":[]}
+        self.start=self.commit()
+        legacy=config.default_config()
+        legacy["worktree_root"]=str(self.base/"jobs")
+        made=profile.create(self.root,legacy,self.base/"profile",self.base/"vault")
+        self.cfg=config.load(self.root,Path(made["config"]))
+        self.row={**{k:self.claim[k] for k in ("task_id","repository","owner","branch")},
+                  "node_id":"lab","phase":"release_intent","claim_commit":self.start,
+                  "result":{"state":"blocked","detail":"fixture","commit":None,"exit_confirmed":True}}
+        self.path=config.state_dir(self.root,self.cfg)/j.CLUSTER
+        save_json(self.path,{"version":1,"active":self.row,"attempted":["private-task"],"history":[]})
+        self.generation=r.checkpoint(self.root,self.cfg)["generation"]
+
+    def git(self,*args):
+        return subprocess.check_output(["git","-C",str(self.master),*args],
+                         stderr=subprocess.DEVNULL,encoding="utf-8").strip()
+
+    def commit(self):
+        save_json(self.master/b.CLAIMS,self.claims)
+        save_json(self.master/b.HANDOFFS,self.handoffs)
+        self.git("add",".")
+        self.git("commit","-m","fixture")
+        return self.git("rev-parse","HEAD")
+
+    def close(self):
+        handoff={"task_id":"private-task","repository":"fixture/app","from_owner":"private-owner",
+                 "branch":"granada/fixture","from_role":"app-maintainer","handoff_id":"fixture-handoff",
+                 "status":"released","evidence_status":"blocked","blockers":["fixture"],
+                 "created_at":LATER}
+        self.claims["claims"]={}
+        self.claims["history"]=[{**self.claim,"handoff_id":"fixture-handoff","status":"released",
+                                  "closed_at":LATER}]
+        self.handoffs["latest"]["private-task"]=handoff
+        self.handoffs["history"]=[handoff]
+        return self.commit()
+
+    def review(self,sha):
+        return a.review_generation(self.root,self.cfg,self.generation,self.master,sha)
+
+    def test_historical_matching_claim_is_not_live_authority(self):
+        before=self.path.read_bytes()
+        result=self.review(self.start)
+        self.assertEqual(result["cluster_categories"],{"matching_claim_historical":1})
+        self.assertFalse(result["fresh_fetch"])
+        self.assertFalse(result["dispatch_allowed"])
+        self.assertFalse(result["authority_authenticity_verified"])
+        self.assertNotIn("private-owner",json.dumps(result))
+        self.assertNotIn("private-task",json.dumps(result))
+        self.assertEqual(self.path.read_bytes(),before)
+        self.assertEqual(self.git("rev-parse","HEAD"),self.start)
+        self.assertEqual(self.git("status","--porcelain"),"")
+
+    def test_closure_requires_unique_correlated_archive_and_handoff(self):
+        closed=self.close()
+        result=self.review(closed)
+        self.assertEqual(result["cluster_categories"],{"closure_structure_matches":1})
+        self.assertFalse(result["exit_confirmed"])
+        self.assertFalse(result["claim_mutation_allowed"])
+        self.claims["history"].append(copy.deepcopy(self.claims["history"][0]))
+        changed=self.commit()
+        self.assertEqual(self.review(changed)["cluster_categories"],{"closure_review_required":1})
+
+    def test_reacquired_repository_claim_preserves_conflict(self):
+        self.close()
+        self.claims["claims"]["another"]={**self.claim,"task_id":"another","owner":"other"}
+        changed=self.commit()
+        self.assertEqual(self.review(changed)["cluster_categories"],{"conflicting_claim":1})
+
+    def test_missing_object_and_non_sha_are_not_authority(self):
+        for sha in ("HEAD","f"*40):
+            with self.assertRaises(ValueError):
+                self.review(sha)
+
+    def test_wrong_handoff_owner_and_missing_archive_hold(self):
+        self.close()
+        self.claims["history"]=[]
+        changed=self.commit()
+        self.assertEqual(self.review(changed)["cluster_categories"],{"closure_review_required":1})
+
+if __name__=="__main__":
+    unittest.main()

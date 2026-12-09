@@ -73,6 +73,13 @@ def handoff_proof(row, snapshot):
     """
     if not _sha(snapshot.get("sha")) or snapshot.get("fresh_fetch") is not True:
         raise master_bridge.BridgeError("fresh master handoff required")
+    return handoff_structure(row, snapshot)
+
+
+def handoff_structure(row, snapshot):
+    """Shared historical structural predicate, deliberately no freshness claim."""
+    if not _sha(snapshot.get("sha")):
+        raise master_bridge.BridgeError("master revision missing")
     active = master_bridge.validate_claims(snapshot["claims"])
     if row["task_id"] in active or any(
             c["repository"].casefold() == row["repository"].casefold() for c in active.values()):

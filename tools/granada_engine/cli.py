@@ -738,11 +738,14 @@ def _cmd_ledger(args, root, config) -> int:
 
 
 def cmd_state_recovery(args) -> int:
-    from . import recovery, recovery_profile, runtime_journals, external_journals, state_recovery
+    from . import recovery, recovery_profile, runtime_journals, external_journals, state_recovery, archived_authority
     root, config = _load(args, recovery_review=True)
     try:
         if args.recovery_action == "runtime-status":
             result = runtime_journals.read_projection(root, config)
+        elif args.recovery_action == "runtime-authority-review":
+            result = archived_authority.review_generation(root, config, args.generation,
+                                                         Path(args.master_checkout), args.master_sha)
         elif args.recovery_action == "runtime-source-plan":
             result = external_journals.plan(root, config, Path(args.source))
         elif args.recovery_action == "checkpoint-series":
@@ -1101,12 +1104,15 @@ def build_parser() -> argparse.ArgumentParser:
     recovery_sub = state_recovery.add_subparsers(dest="recovery_action", required=True)
     for name in ("checkpoint", "list", "preview", "export", "restore-review", "import-review",
                  "profile-create", "profile-status", "runtime-status", "runtime-preview", "runtime-stage",
-                 "runtime-source-plan", "checkpoint-series",
+                 "runtime-source-plan", "checkpoint-series", "runtime-authority-review",
                  "migration-preview", "migration-stage"):
         command = recovery_sub.add_parser(name, parents=[common])
         command.set_defaults(func=cmd_state_recovery)
-        if name in ("preview", "export", "restore-review"):
+        if name in ("preview", "export", "restore-review", "runtime-authority-review"):
             command.add_argument("--generation", required=True)
+        if name == "runtime-authority-review":
+            command.add_argument("--master-checkout", required=True)
+            command.add_argument("--master-sha", required=True)
         if name in ("export", "restore-review", "import-review", "profile-create", "migration-stage", "runtime-stage"):
             command.add_argument("--destination", required=True)
         if name == "profile-create":
