@@ -289,20 +289,24 @@ def status(journal):
     return result or _missing_report("not_observed")
 
 
-def _publish_new(path, doc):
+def _publish_bytes_new(path, raw):
     """Flush a complete file then publish no-clobber; never replace evidence."""
     temporary=None
     try:
         with tempfile.NamedTemporaryFile(mode="wb",dir=path.parent,prefix=".cohort-",
                                          suffix=".tmp",delete=False) as f:
             temporary=Path(f.name)
-            f.write((json.dumps(doc,indent=2,ensure_ascii=True,allow_nan=False)+"\n").encode("ascii"))
+            f.write(raw)
             f.flush()
             os.fsync(f.fileno())
         os.link(temporary,path)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+
+
+def _publish_new(path, doc):
+    _publish_bytes_new(path,(json.dumps(doc,indent=2,ensure_ascii=True,allow_nan=False)+"\n").encode("ascii"))
 
 
 def _new(selector):

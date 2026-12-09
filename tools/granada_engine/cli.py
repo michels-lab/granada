@@ -973,6 +973,11 @@ def cmd_supervisor_process_cohort(args) -> int:
                 result=cohort_bundle.verify(args.bundle,args.bundle_sha256)
             else:
                 result=cohort_bundle.compare(args.journal,args.bundle,args.bundle_sha256)
+        elif args.cohort_action=="recover-missing-copy":
+            from . import cohort_recovery
+            result=cohort_recovery.recover_missing_copy(args.journal,
+                    process_cohort.read_selector(args.selector),args.component,args.expected_digest,
+                    reference_bundle=args.reference_bundle,reference_sha256=args.reference_sha256)
         elif args.cohort_action in ("review-recovery","recover-primary"):
             from . import cohort_recovery
             selector=process_cohort.read_selector(args.selector)
@@ -1334,6 +1339,14 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--output")
         command.set_defaults(func=cmd_supervisor_process_cohort)
 
+    missing=cohort_sub.add_parser("recover-missing-copy",parents=[common])
+    missing.add_argument("--journal",required=True)
+    missing.add_argument("--selector",required=True)
+    missing.add_argument("--component",choices=("origin","witness"),required=True)
+    missing.add_argument("--expected-digest",required=True)
+    missing.add_argument("--reference-bundle",required=True)
+    missing.add_argument("--reference-sha256",required=True)
+    missing.set_defaults(func=cmd_supervisor_process_cohort)
     for action in ("export-review","verify-review","compare-review"):
         command=cohort_sub.add_parser(action,parents=[common])
         if action!="verify-review":

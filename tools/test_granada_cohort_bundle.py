@@ -111,3 +111,61 @@ class CohortBundleTests(unittest.TestCase):
                              report["bundle_sha256"]],capture_output=True,encoding="utf-8",timeout=30)
         self.assertEqual(proc.returncode,2,proc.stderr)
         self.assertTrue(json.loads(proc.stdout)["bundle_verified"])
+
+
+    def test_exact_independent_reference_repairs_only_missing_witness(self):
+        self.advance()
+        original=r.snapshot(self.path)[0]
+        ref=b.export(self.path,self.bundle)
+        (self.source/c.WITNESS).unlink()
+        plan=r.review(self.path,SELECTOR)
+        self.assertTrue(plan["missing_copy_reference_required"])
+        out=r.recover_missing_copy(self.path,SELECTOR,"witness",plan["review_digest"],
+                    reference_bundle=self.bundle,reference_sha256=ref["bundle_sha256"])
+        self.assertEqual(r.snapshot(self.path)[0],original)
+        self.assertEqual(out["recovered_component"],"witness")
+        self.assertFalse(out["exit_confirmed"])
+        with self.assertRaises(ValueError):
+            r.recover_missing_copy(self.path,SELECTOR,"witness",plan["review_digest"],
+                    reference_bundle=self.bundle,reference_sha256=ref["bundle_sha256"])
+
+    def test_exact_independent_reference_repairs_origin_without_reanchoring(self):
+        original=r.snapshot(self.path)[0]
+        ref=b.export(self.path,self.bundle)
+        (self.source/c.ORIGIN).unlink()
+        plan=r.review(self.path,SELECTOR)
+        self.assertTrue(plan["missing_copy_reference_required"])
+        out=r.recover_missing_copy(self.path,SELECTOR,"origin",plan["review_digest"],
+                    reference_bundle=self.bundle,reference_sha256=ref["bundle_sha256"])
+        self.assertEqual(r.snapshot(self.path)[0],original)
+        self.assertEqual(out["recovered_component"],"origin")
+        self.assertFalse(out["claim_mutation_allowed"])
+
+    def test_old_or_incomplete_reference_cannot_recreate_missing_copy(self):
+        ref=b.export(self.path,self.bundle)
+        self.advance()
+        (self.source/c.WITNESS).unlink()
+        plan=r.review(self.path,SELECTOR)
+        with self.assertRaises(ValueError):
+            r.recover_missing_copy(self.path,SELECTOR,"witness",plan["review_digest"],
+                    reference_bundle=self.bundle,reference_sha256=ref["bundle_sha256"])
+        partial=self.backup/"cohort-review-partial.json"
+        receipt=b.export(self.path,partial)
+        with self.assertRaises(ValueError):
+            r.recover_missing_copy(self.path,SELECTOR,"witness",plan["review_digest"],
+                    reference_bundle=partial,reference_sha256=receipt["bundle_sha256"])
+        self.assertFalse((self.source/c.WITNESS).exists())
+
+    def test_missing_copy_repair_requires_exact_survivor_bytes_and_review_digest(self):
+        ref=b.export(self.path,self.bundle)
+        (self.source/c.ORIGIN).unlink()
+        plan=r.review(self.path,SELECTOR)
+        with self.assertRaises(ValueError):
+            r.recover_missing_copy(self.path,SELECTOR,"origin","0"*64,
+                    reference_bundle=self.bundle,reference_sha256=ref["bundle_sha256"])
+        self.path.write_bytes(self.path.read_bytes()+b" ")
+        plan=r.review(self.path,SELECTOR)
+        with self.assertRaises(ValueError):
+            r.recover_missing_copy(self.path,SELECTOR,"origin",plan["review_digest"],
+                    reference_bundle=self.bundle,reference_sha256=ref["bundle_sha256"])
+        self.assertFalse((self.source/c.ORIGIN).exists())

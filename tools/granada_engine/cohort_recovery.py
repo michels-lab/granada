@@ -52,6 +52,9 @@ def _plan(records, decoded):
     eligible=status in ("primary_missing_review","witness_ahead_review")
     return {**c._missing_report(status),"review_digest":digest(records),
             "repair_primary_eligible":eligible,
+            "missing_copy_reference_required":(
+                status=="witness_missing_review" and set(records)=={c.NAME,c.ORIGIN}
+                or status=="origin_missing_review" and set(records)=={c.NAME,c.WITNESS}),
             "retained_samples":len(docs[c.WITNESS]["history"]) if c.WITNESS in docs else None,
             "historical_only":True,"source_authenticity_verified":False}
 
@@ -113,8 +116,51 @@ def recover(journal, selector, expected_digest, *, reference_bundle=None, refere
         if (current.get(c.NAME)!=witness or after.get(c.ORIGIN)!=records[c.ORIGIN]
                 or after.get(c.WITNESS)!=records[c.WITNESS] or c.read(path,selector)!=witness):
             c._fail()
+        if reference is not None and bundle._read(target,reference_sha256,selector)!=reference:
+            c._fail()
         return {**report,"repair_status":"primary_recovered_for_review",
                 "prior_primary_present":c.NAME in records,
                 "recovered_samples":len(witness["history"]),"historical_only":True,
                 "source_authenticity_verified":False,
                 "independent_reference_checked":reference is not None}
+
+
+def recover_missing_copy(journal, selector, component, expected_digest, *,
+                         reference_bundle, reference_sha256):
+    """Restore exactly one missing origin or witness from an exact reference.
+
+    Both other original files must still exist and match the complete
+    reference byte-for-byte. The reference is never synthesized from the
+    surviving files. No existing file is changed, even if it is invalid.
+    """
+    from . import cohort_bundle as bundle
+    if component not in ("origin","witness") or not c._hex(expected_digest):
+        c._fail()
+    path=c._private_path(journal,journal=True)
+    selector=c.validate_selector(selector)
+    target=bundle._path(reference_bundle)
+    bundle._separate(path,target)
+    missing=c.ORIGIN if component=="origin" else c.WITNESS
+    required=set(FILES)-{missing}
+    for name in FILES:
+        require_writable(path.with_name(name))
+    with try_file_lock(path.with_name(c.GUARD)):
+        before=snapshot(path,selector)
+        records,(docs,report)=before
+        if set(records)!=required or digest(records)!=expected_digest:
+            c._fail()
+        reference=bundle._read(target,reference_sha256,selector)
+        ref_records,(ref_docs,ref_report)=reference[1]
+        if (set(ref_records)!=set(FILES) or ref_docs[c.NAME]!=ref_docs[c.WITNESS]
+                or any(records[name]!=ref_records[name] for name in required)):
+            c._fail()
+        if snapshot(path,selector)!=before or bundle._read(target,reference_sha256,selector)!=reference:
+            c._fail()
+        c._publish_bytes_new(path.with_name(missing),ref_records[missing])
+        after=snapshot(path,selector)
+        if (after[0]!=ref_records or c.read(path,selector)!=ref_docs[c.NAME]
+                or bundle._read(target,reference_sha256,selector)!=reference):
+            c._fail()
+        return {**after[1][1],"repair_status":"missing_copy_recovered_for_review",
+                "recovered_component":component,"independent_reference_checked":True,
+                "historical_only":True,"source_authenticity_verified":False}
