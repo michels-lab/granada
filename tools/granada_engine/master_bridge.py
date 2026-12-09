@@ -15,7 +15,7 @@ from pathlib import Path
 from functools import wraps
 from .store import file_lock, save_json
 
-from . import quiet_process
+from . import quiet_process, strict_json
 
 MASTER = "michels-lab/Michel-Software-Standards"
 REMOTE = "https://github.com/" + MASTER + ".git"
@@ -164,21 +164,37 @@ class MasterCheckout:
         return self.root / ".git" / "granada-pending-transaction.json"
 
     def pending_transaction(self):
-        if not self.pending_path.exists():
-            return None
         try:
+            self.pending_path.lstat()
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise BridgeError("unreadable pending transaction") from exc
+        try:
+            if self.pending_path.is_symlink() or not self.pending_path.is_file():
+                raise ValueError("invalid transaction file type")
             with self.pending_path.open("rb") as stream:
                 raw = stream.read(32_001)
             if len(raw) > 32_000:
                 raise ValueError("oversize transaction")
-            doc = json.loads(raw)
+            doc = strict_json.loads(raw.decode("utf-8"))
         except (OSError, ValueError, RecursionError) as exc:
             raise BridgeError("invalid pending transaction; preserve for review") from exc
-        if not isinstance(doc, dict) or not re.fullmatch(r"[0-9a-f]{40}", str(doc.get("base", ""))):
+        if not isinstance(doc, dict) or not isinstance(doc.get("base"), str) or not re.fullmatch(r"[0-9a-f]{40}", doc["base"]):
             raise BridgeError("invalid pending transaction; manual reconciliation required")
-        if doc.get("phase") == "commit_intent" and doc.get("commit") is None:
+        # Older records remain visible but can never be automatically cleared.
+        if set(doc) == {"base", "commit"}:
+            if isinstance(doc["commit"], str) and re.fullmatch(r"[0-9a-f]{40}", doc["commit"]):
+                return doc
+            raise BridgeError("invalid legacy pending transaction")
+        if (set(doc) != {"base", "commit", "message", "phase"}
+                or not isinstance(doc["message"], str)
+                or not re.fullmatch(r"(claim|heartbeat|release) [A-Za-z0-9][A-Za-z0-9_.:/-]{0,179}", doc["message"])):
+            raise BridgeError("invalid pending transaction; preserve for review")
+        if doc["phase"] == "commit_intent" and doc["commit"] is None:
             return doc
-        if not re.fullmatch(r"[0-9a-f]{40}", str(doc.get("commit", ""))):
+        if (doc["phase"] != "push_intent" or not isinstance(doc["commit"], str)
+                or not re.fullmatch(r"[0-9a-f]{40}", doc["commit"]) or doc["commit"] == doc["base"]):
             raise BridgeError("invalid pending transaction; manual reconciliation required")
         return doc
 
@@ -210,8 +226,15 @@ class MasterCheckout:
             if paths != expected:
                 raise BridgeError("transaction path scope mismatch")
             task_id = message.split(" ", 1)[1]
-            before = validate_claims(json.loads(self.git("show", base + ":" + CLAIMS)))
-            after = validate_claims(json.loads(self.git("show", commit + ":" + CLAIMS)))
+            before_doc = strict_json.loads(self.git("show", base + ":" + CLAIMS))
+            after_doc = strict_json.loads(self.git("show", commit + ":" + CLAIMS))
+            before = validate_claims(before_doc)
+            after = validate_claims(after_doc)
+            if {k:v for k,v in before_doc.items() if k not in ("claims", "history")} != {
+                    k:v for k,v in after_doc.items() if k not in ("claims", "history")}:
+                raise BridgeError("transaction changed claim policy")
+            if not message.startswith("release ") and before_doc["history"] != after_doc["history"]:
+                raise BridgeError("transaction changed claim history")
             if {k:v for k,v in before.items() if k != task_id} != {
                     k:v for k,v in after.items() if k != task_id}:
                 raise BridgeError("transaction changed unrelated reservations")
@@ -227,22 +250,54 @@ class MasterCheckout:
             else:
                 if not old or new is not None:
                     raise BridgeError("invalid release transition")
-                handoffs = json.loads(self.git("show", commit + ":" + HANDOFFS))
-                handoff = handoffs.get("latest", {}).get(task_id, {})
-                if (handoff.get("task_id") != task_id or handoff.get("repository") != old["repository"]
-                        or handoff.get("from_owner") != old["owner"]
-                        or handoff.get("branch") != old.get("branch")
-                        or handoff.get("status") != "released"):
-                    raise BridgeError("release handoff mismatch")
+                before_handoffs = strict_json.loads(self.git("show", base + ":" + HANDOFFS))
+                handoffs = strict_json.loads(self.git("show", commit + ":" + HANDOFFS))
+                self._verify_release_history(task_id, old, before_doc, after_doc,
+                                             before_handoffs, handoffs)
             if self.git("ls-remote", "--exit-code", "origin", "refs/heads/main").split() != [
                     remote_head, "refs/heads/main"]:
                 raise BridgeError("master moved during publication proof")
-        except (BridgeError, ValueError, TypeError, AttributeError) as exc:
+        except (BridgeError, ValueError, TypeError, AttributeError, KeyError, RecursionError) as exc:
             raise BridgeError("unpublished or ambiguous master transaction; preserve checkout and reconcile") from exc
         self.pending_path.unlink()
         return {"state": "published_transaction_reconciled", "commit": commit,
                 "master_sha": remote_head, "action": action, "dispatch_allowed": False,
                 "claim_mutation_allowed": False, "production_hold": True}
+
+    @staticmethod
+    def _verify_release_history(task_id, old, before, after, prior, current):
+        """Accept only one correlated append; never erase unrelated history.
+
+        Master history pruning is deliberately held for independent review.
+        """
+        for doc in (prior, current):
+            if (not isinstance(doc, dict) or type(doc.get("version")) is not int
+                    or doc["version"] != 1 or not isinstance(doc.get("latest"), dict)
+                    or not isinstance(doc.get("history"), list)):
+                raise BridgeError("invalid release handoff inventory")
+        if {k:v for k,v in prior.items() if k not in ("latest","history")} != {
+                k:v for k,v in current.items() if k not in ("latest","history")}:
+            raise BridgeError("release changed handoff policy")
+        if {k:v for k,v in prior["latest"].items() if k != task_id} != {
+                k:v for k,v in current["latest"].items() if k != task_id}:
+            raise BridgeError("release changed unrelated handoffs")
+        h = current["latest"].get(task_id)
+        if (not isinstance(h, dict) or h.get("task_id") != task_id
+                or h.get("repository") != old["repository"] or h.get("from_owner") != old["owner"]
+                or h.get("from_role") != old.get("role") or h.get("branch") != old.get("branch")
+                or h.get("status") != "released" or h.get("evidence_status") != "blocked"
+                or not isinstance(h.get("handoff_id"), str) or not h["handoff_id"]
+                or not isinstance(h.get("blockers"), list) or not h["blockers"]):
+            raise BridgeError("release handoff mismatch")
+        if (any(isinstance(row,dict) and row.get("handoff_id") == h["handoff_id"] for row in prior["history"])
+                or current["history"] != prior["history"] + [h]):
+            raise BridgeError("release handoff history not a unique append")
+        if len(after["history"]) != len(before["history"])+1 or after["history"][:-1] != before["history"]:
+            raise BridgeError("release claim history not a unique append")
+        closed = after["history"][-1]
+        if (not isinstance(closed, dict) or any(closed.get(k) != v for k,v in old.items())
+                or closed.get("status") != "released" or closed.get("handoff_id") != h["handoff_id"]):
+            raise BridgeError("release archive identity mismatch")
 
     @serialized
     def recover_publication(self):
@@ -269,7 +324,10 @@ class MasterCheckout:
         return base
 
     def document(self, path):
-        return json.loads((self.root / path).read_text(encoding="utf-8"))
+        try:
+            return strict_json.loads((self.root / path).read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError) as exc:
+            raise BridgeError("invalid master document") from exc
 
     def current_queue(self):
         queue = self.document(QUEUE)
@@ -286,13 +344,24 @@ class MasterCheckout:
         # Never check out or mutate the worktree to display the backlog.
         # Fetch is explicit and updates only Git's object/ref metadata.
         if fetch:
-            self.git("fetch", "--no-tags", "origin", "refs/heads/main")
-        base = self.git("rev-parse", "--verify", "FETCH_HEAD" if fetch else "refs/remotes/origin/main")
-        if not re.fullmatch(r"[0-9a-f]{40}", base):
-            raise BridgeError("invalid master snapshot")
-        def read(path):
-            return json.loads(self.git("show", base + ":" + path))
-        queue, claims, apps, handoffs = (read(p) for p in (QUEUE, CLAIMS, APPS, HANDOFFS))
+            from .lab_preflight import _authority_snapshot_locked, PreflightError
+            try:
+                snapshot = _authority_snapshot_locked(self)
+            except (PreflightError, ValueError) as exc:
+                raise BridgeError("fresh master planning snapshot unavailable") from exc
+            base = snapshot["sha"]
+            queue, claims, apps, handoffs = (snapshot[k] for k in ("queue", "claims", "registry", "handoffs"))
+        else:
+            if self.pending_transaction() is not None:
+                raise BridgeError("master transaction unresolved")
+            base = self.git("rev-parse", "--verify", "refs/remotes/origin/main")
+            if not re.fullmatch(r"[0-9a-f]{40}", base):
+                raise BridgeError("invalid master snapshot")
+            try:
+                queue, claims, apps, handoffs = (strict_json.loads(self.git("show", base + ":" + p))
+                                                   for p in (QUEUE, CLAIMS, APPS, HANDOFFS))
+            except (ValueError, RecursionError) as exc:
+                raise BridgeError("invalid cached master document") from exc
         if not isinstance(handoffs.get("latest"), dict):
             raise BridgeError("invalid master handoffs")
         for item in index_items(queue).values():
@@ -377,7 +446,7 @@ class MasterCheckout:
         if not isinstance(claim_commit, str) or not re.fullmatch(r"[0-9a-f]{40}", claim_commit):
             raise BridgeError("invalid historical claim commit")
         self.git("merge-base", "--is-ancestor", claim_commit, snapshot["sha"])
-        prior = validate_claims(json.loads(self.git("show", claim_commit + ":" + CLAIMS)))
+        prior = validate_claims(strict_json.loads(self.git("show", claim_commit + ":" + CLAIMS)))
         original = prior.get(row.get("task_id"), {})
         if (original.get("owner") != row.get("owner")
                 or original.get("branch") != row.get("branch")

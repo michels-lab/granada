@@ -66,6 +66,59 @@ class LocalGitAuthorityTests(unittest.TestCase):
         self.git("-C", str(directory), "add", ".")
         self.git("-C", str(directory), "commit", "-m", "fixture")
 
+    def test_plan_fetch_is_bookended_and_preserves_dirty_checkout(self):
+        local=self.clone / bridge.QUEUE
+        local.write_text("operator changes",encoding="utf-8")
+        report=self.checkout.read_plan(approved=("photo",),fetch=True)
+        self.assertTrue(report["tasks"][0]["eligible"])
+        self.assertEqual(report["master_sha"],self.sha)
+        self.assertEqual(local.read_text(encoding="utf-8"),"operator changes")
+
+    def test_corrupt_marker_blocks_recovery_without_git_or_writes(self):
+        for raw in (b'{"base":"a","base":"b"}',b'null',b'{"base":NaN}',b'{}'):
+            self.checkout.pending_path.write_bytes(raw)
+            with patch.object(self.checkout,"git") as git:
+                with self.assertRaises(bridge.BridgeError):
+                    self.checkout.recover_publication()
+                git.assert_not_called()
+            self.assertEqual(self.checkout.pending_path.read_bytes(),raw)
+
+    def test_actual_published_claim_with_history_tamper_cannot_clear(self):
+        path=self.clone / bridge.CLAIMS
+        doc=json.loads(path.read_text(encoding="utf-8"))
+        doc["claims"]["photo"]={"task_id":"photo","repository":"michels-lab/FoamLens",
+                                "owner":"granada-test"}
+        doc["history"].append({"task_id":"unrelated","status":"released"})
+        path.write_text(json.dumps(doc),encoding="utf-8")
+        self.git("-C",str(self.clone),"add",bridge.CLAIMS)
+        self.git("-C",str(self.clone),"commit","-m","granada: claim photo")
+        commit=self.git("-C",str(self.clone),"rev-parse","HEAD")
+        self.git("-C",str(self.clone),"push","origin","HEAD:refs/heads/main")
+        self.checkout.pending_path.write_text(json.dumps({"base":self.sha,"commit":commit,
+                "phase":"push_intent","message":"claim photo"}),encoding="utf-8")
+        before=self.checkout.pending_path.read_bytes()
+        with self.assertRaises(bridge.BridgeError):
+            self.checkout.recover_publication()
+        self.assertEqual(self.checkout.pending_path.read_bytes(),before)
+
+    def test_release_history_requires_unique_correlated_append(self):
+        old={"task_id":"photo","repository":"michels-lab/FoamLens","owner":"granada-test",
+             "role":"app-maintainer","branch":"granada/photo"}
+        h={"task_id":"photo","repository":old["repository"],"from_owner":old["owner"],
+           "from_role":old["role"],"branch":old["branch"],"status":"released",
+           "evidence_status":"blocked","handoff_id":"id","blockers":["review"]}
+        before={"history":[{"task_id":"other"}]}
+        after={"history":before["history"]+[{**old,"status":"released","handoff_id":"id"}]}
+        prior={"version":1,"latest":{},"history":[]}
+        current={"version":1,"latest":{"photo":h},"history":[h]}
+        self.checkout._verify_release_history("photo",old,before,after,prior,current)
+        for bad in ({**current,"history":[h,h]},
+                    {**current,"latest":{"photo":h,"other":h}}):
+            with self.assertRaises(bridge.BridgeError):
+                self.checkout._verify_release_history("photo",old,before,after,prior,bad)
+        with self.assertRaises(bridge.BridgeError):
+            self.checkout._verify_release_history("photo",old,before,{"history":after["history"][1:]},prior,current)
+
     def test_real_fetch_reads_commit_not_dirty_worktree(self):
         local = self.clone / bridge.QUEUE
         local.write_text("local changes must survive", encoding="utf-8")
