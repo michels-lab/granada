@@ -13,7 +13,8 @@ Owner issue [#4](https://github.com/michels-lab/granada/issues/4) adopts the mas
 | Session journals | sessions.py, state_dir/sessions/*.json | bounded regular files, validated identities; running or unresolved sessions hold |
 | Local event journal | progress.py, state_dir/progress.jsonl | optional strict complete JSONL; incomplete/corrupt line holds |
 | Transaction intent/engine lock | promotion_tx.py and store.py, state_dir/promotion-intent.json and engine.lock | unresolved marker blocks checkpoint; use existing promotion review/recovery, not deletion |
-| Other coordinator/Orca evidence | private supervisor/cluster/request journals and worktree files | not included in this bounded core snapshot; preserve originals and reconcile independently |
+| Fixed coordinator/Orca evidence | cluster-journal.json, supervisor-cycle.json, request-watch.json, request-campaign.json and request-slot-1..3.json | bounded validated private records included when co-located with the configured state; preserve ambiguous holds and exact bytes, never replay |
+| Other private runtime evidence | manifest, selectors, provider capture, arbitrary journal paths, worktree/authority records | excluded from fixed inventory; separate independent review, no credentials imported |
 | Configuration, provider credentials, lease tokens, logs | config.json, provider/runtime logs and private selectors | configuration and arbitrary provider logs/selectors are excluded; recognized secret fields/credential-shaped strings and manual lease tokens block checkpoint, not silently redact or release |
 | Cache, temporary staging | separate operator-selected disposable cache; vault .generation-*.tmp staging | cache never part of snapshot; at most three interrupted staging files before hold; preserve ambiguous leftovers for review |
 
@@ -104,3 +105,42 @@ The startup-selected configuration supplies status and generation counts only; H
 ### Remaining acceptance
 
 No owner profile was created or migrated. Current implementation is explicitly selected, offline and restricted to core durable records. Complete runtime/supervisor inventory coverage, activation/cutover and rollback authority, installer/reinstall and uninstall behavior, independent physical Windows ACL, power-loss and actual lab acceptance remain pending. No release, live worker, or production authorization. See [project progress](PROJECT_PROGRESS.md) for exact CI.
+
+## Coordination journal continuity and external review (candidate, 2026-12-09)
+
+The existing core vault now includes the following fixed local names, when present in the configured state directory. These are **historical evidence**, not an authority ledger or live worker census. No native Orca request, claim mutation, process launch, release or worker replay is made by recovery.
+
+| Durable class | Writer / reader | Per-file bound and validation |
+|---|---|---|
+| Cluster attempts and active intent | cluster_cycle.Journal / cluster_review / coordination_status | cluster-journal.json, 2 MB; strict unique JSON, ordered attempt/history identity, active phase and released handoff identity |
+| Supervisor fixture intent, quota holds and settlement history | supervisor_cycle.tick / supervisor_cycle.validate | supervisor-cycle.json, 2 MB; validated intent and settlement chronology |
+| Standalone request observation | orca_request_watch.watch / validate | request-watch.json, 128 KB; bounded observation sequence, selector/dispatch digest, irreversible completion/exit/quarantine markers |
+| Multi-request observation | orca_campaign_watch.run / validate | request-campaign.json, 32 KB; request-slot-1.json through request-slot-3.json, 128 KB each; fingerprint, cursor, counters and sample checkpoint ownership |
+
+When checkpointing, existing engine → ledger → queue → control guards are followed by the real cluster recovery lock, supervisor lock, campaign guard, individual watch/slot guards, then vault lock. Acquisition of these additional runtime guards is nonblocking. Guard files remain as OS synchronization primitives; stale ownership markers remain untouched and block checkpoint instead of being mistaken for a worker exit. The fixed journal inventory is reread under these locks. No arbitrary manifests, private selectors, provider credentials, claims or live worktree content is copied. The validated campaign inflight token is a random local sample nonce, **not** an authentication/lease token; only this specific field is excluded from the generic secret scan. The private identity salt and hashes are retained byte-exactly in the owner-private vault, not published in status. Unknown formats/names are not certified; ordinary credential-shaped content is rejected. This is not a universal secret detector.
+
+Cross-journal validation refuses missing or extra slots, an unowned advanced sample, mismatched slot state or missing inflight baseline. A one-step advanced journal whose nonce and retained prefix match the persisted inflight sample may be preserved as an interrupted observation, but no replay or reconciliation of that sample is executed by backup. Across generations, cluster attempts and settled history cannot disappear, active identity and phase cannot regress, supervisor quota/exclusion/settlement evidence cannot disappear, and watch/campaign counters, overlapping observation rows, identity digests and irreversible exit/quarantine flags cannot regress. A structurally valid old archive is not proof of a live claim or verified worker exit.
+
+```text
+python -B tools/granada.py --config PROFILE_CONFIG state-recovery runtime-status
+python -B tools/granada.py --config PROFILE_CONFIG state-recovery checkpoint
+python -B tools/granada.py --config PROFILE_CONFIG state-recovery preview --generation GENERATION_FILENAME
+python -B tools/granada.py --config PROFILE_CONFIG state-recovery restore-review --generation GENERATION_FILENAME --destination NEW_PRIVATE_REVIEW_DIRECTORY
+```
+
+Runtime-status is a read-only count/status projection; it compares against the latest available validated profile generation when configured. Missing/malformed or regressed evidence, ownership markers, and outstanding or historical watch records require independent review. The exit code is 2 for absent or review-required runtime evidence and 0 only for structurally valid historical records without outstanding observation. It does not report idle, dispatch permission or current liveness. Managed profile status reports the known runtime journal count after an exact matching checkpoint and retains a runtime review hold for outstanding intent/observations. Direct cluster/supervisor/Orca watch/campaign writer entrypoints refuse managed, initialization-quarantined and restored review paths before effects. This restriction does not authenticate manually copied bytes outside those paths. Existing hold remains binding.
+
+### Standalone external coordination folder (review only)
+
+Orca campaign journals may live outside the configured state folder. The operator may explicitly select an existing absolute owner-private source directory disjoint from checkout, primary state and worktrees. No automatic search or host invocation.
+
+```text
+python -B tools/granada.py --config PROFILE_CONFIG state-recovery runtime-preview --source ABSOLUTE_PRIVATE_SOURCE
+python -B tools/granada.py --config PROFILE_CONFIG state-recovery runtime-stage --source ABSOLUTE_PRIVATE_SOURCE --expected-digest SOURCE_DIGEST --destination NEW_PRIVATE_REVIEW_DIRECTORY
+```
+
+Preview computes a digest over exact known member hashes and the list of unclassified names (names/contents not printed). Stage locks original writer domains, rechecks the digest, writes only validated known members under a new quarantine marker, verifies their bytes, rechecks source and finalizes the review marker. Unknown entries are never read or copied; the output explicitly says partial_review_ready when excluded entries exist. Source operational bytes are unchanged, though OS guard files may be created. A source change, malformed member, stale ownership marker, unsafe/overlapping path or existing destination holds. The staged directory is not an active profile or a new independent automatic vault. For co-located known members the existing generation/retention mechanism is used, not a second backup implementation. Older readers may reject archives containing newly recognized members rather than silently drop them.
+
+### Remaining limits
+
+Coverage is fixed-name evidence only. External staging is an explicit offline review, not automatic ongoing backup of arbitrary external journals. Active-state restoration, authority transfer/retirement, independent process-tree exit proof, full provider/runtime inventory, installed update/reinstall and actual physical Windows ACL/power-loss/host recovery remain unaccepted. No owner data changed. The exact candidate test matrix is separately recorded in project progress. Issue #4 remains open.

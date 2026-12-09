@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Owner issue #4: managed private profile bootstrap with matching location-bound identities and anchored generation, checkpoint-debt mutation fencing and secret preflight, immutable legacy queue v1-to-v2 migration review, explicit read-only dashboard health and direct runtime/control hold. Prior exact 6b0b97a CI 4/4 PASS (580 tests); functional 5142a52 CI 4/4 PASS at checkpoint (604 tests observed both Linux and 2 Windows job(s)). No actual owner migration, runtime, production or active restore acceptance.",
+  "current_phase": "Owner issue #4: fixed cluster/supervisor/Orca watch journals in existing verified recovery vault, cross-slot and inter-generation continuity, restored/managed writer hold, read-only runtime status, external source-digest review staging, and transactional cluster journal publication with post-release failure fencing. Prior exact b3e6eab CI 4/4 PASS (604 tests); functional 765a045 CI 3/4 PASS at checkpoint (622 tests observed both Linux and 1 Windows job(s)). No live workers, full runtime backup, active restoration, production or physical acceptance.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "5142a5203e0a44b1769c2e39a1559cabc6fcce61",
+  "source_sha": "b3e6eabc512c52a9a0eb208d163181882da581cf",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,7 +25,7 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48300252488",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48301326173",
     "successful_jobs": 4,
     "total_jobs": 4
   },
@@ -52,13 +52,13 @@
       "id": 4,
       "name": "Local ledger atomic transactions and stale-lease fencing",
       "verified": true,
-      "evidence": "Managed profile identity/anchor, private recovery generations, checkpoint debt and migration review; actual physical power-loss, complete runtime inventory and installed migration pending."
+      "evidence": "Private core and fixed coordination recovery generations, validated runtime history and stale writer fences; actual physical/installed recovery pending."
     },
     {
       "id": 5,
       "name": "Ledger/queue crash consistency and dispatch fencing in runtime",
       "verified": false,
-      "evidence": "Disposable process interruption after committed ledger plus promotion recovery, source-verified migration review; live dispatch, descendants and actual runtime integration pending."
+      "evidence": "Offline promotion and cluster transaction recovery, exact runtime journal continuity and replay hold; live dispatch/descendant/authority reconciliation remain pending."
     },
     {
       "id": 6,
@@ -82,7 +82,7 @@
       "id": 9,
       "name": "Continuous deterministic supervision with non-overlapping restart",
       "verified": false,
-      "evidence": "Durable campaign sample intent, baseline and nonce plus shared fresh bound evidence contract. Actual unattended supervision not accepted."
+      "evidence": "Persistent observed campaign ownership plus recovery cross-slot nonce/identity/counter checks; no actual unattended supervision acceptance."
     },
     {
       "id": 10,
@@ -105,7 +105,7 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Owner issue #4: managed private profile bootstrap with matching location-bound identities and anchored generation, checkpoint-debt mutation fencing and secret preflight, immutable legacy queue v1-to-v2 migration review, explicit read-only dashboard health and direct runtime/control hold. Prior exact 6b0b97a CI 4/4 PASS (580 tests); functional 5142a52 CI 4/4 PASS at checkpoint (604 tests observed both Linux and 2 Windows job(s)). No actual owner migration, runtime, production or active restore acceptance.",
+    "result": "Owner issue #4: fixed cluster/supervisor/Orca watch journals in existing verified recovery vault, cross-slot and inter-generation continuity, restored/managed writer hold, read-only runtime status, external source-digest review staging, and transactional cluster journal publication with post-release failure fencing. Prior exact b3e6eab CI 4/4 PASS (604 tests); functional 765a045 CI 3/4 PASS at checkpoint (622 tests observed both Linux and 1 Windows job(s)). No live workers, full runtime backup, active restoration, production or physical acceptance.",
     "compile_command": "python -B -m compileall -q tools",
     "compile_result": "Prior exact matrix plus observed functional candidate jobs; no physical acceptance",
     "kind": "offline real disposable Git repositories/worktrees and local fixture subprocesses plus deterministic tests; no actual Orca/provider/lab",
@@ -243,25 +243,24 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "5142a5203e0a44b1769c2e39a1559cabc6fcce61",
-    "previous_verified_sha": "6b0b97a433bedfa4cb0e181aa2f1a7dfd89d9d76",
+    "code_sha": "765a0458ffa894c6990881d155e0b527c8ffa6eb",
+    "previous_verified_sha": "b3e6eabc512c52a9a0eb208d163181882da581cf",
     "commits": [
-      "9242c749e2ef7dcdb81f9aa5fa44f5ebe585888a",
-      "5c222c3bcb1164dafbaeaaa794fbeb3287716fc1",
-      "2cebf54ad64c0b1428a2fc926346205b012d8a7e",
-      "4afab2673e9fe8f6074e7dd80371f50c0f5b77f9",
-      "5142a5203e0a44b1769c2e39a1559cabc6fcce61"
+      "9cce0976975b824d03c2b8382fde6f166f50c67b",
+      "aefbdac01876e2b115d24f88310079ee1309a6cf",
+      "a38790c28ddb41fe7d09e686ff1e5c60cb7d79b8",
+      "765a0458ffa894c6990881d155e0b527c8ffa6eb"
     ],
-    "ci": "https://github.com/michels-lab/granada/actions/runs/48300252488",
-    "ci_status": "success",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/48306532621",
+    "ci_status": "checkpoint_3_of_4_pass",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Owner issue #4: managed private profile bootstrap with matching location-bound identities and anchored generation, checkpoint-debt mutation fencing and secret preflight, immutable legacy queue v1-to-v2 migration review, explicit read-only dashboard health and direct runtime/control hold. Prior exact 6b0b97a CI 4/4 PASS (580 tests); functional 5142a52 CI 4/4 PASS at checkpoint (604 tests observed both Linux and 2 Windows job(s)). No actual owner migration, runtime, production or active restore acceptance."
+    "qualification": "Owner issue #4: fixed cluster/supervisor/Orca watch journals in existing verified recovery vault, cross-slot and inter-generation continuity, restored/managed writer hold, read-only runtime status, external source-digest review staging, and transactional cluster journal publication with post-release failure fencing. Prior exact b3e6eab CI 4/4 PASS (604 tests); functional 765a045 CI 3/4 PASS at checkpoint (622 tests observed both Linux and 1 Windows job(s)). No live workers, full runtime backup, active restoration, production or physical acceptance."
   },
   "master_sync": {
     "status": "verify_current_main",
-    "previous_verified_main": "5c76164aaab0a0b21310c132bd711df819fafa39",
-    "note": "Current campaign synchronization receipt is published in the master progress row and structured handoff after this source commit; verify live main. Do not infer sync from this pre-sync record."
+    "previous_verified_main": "71011897234b8ef72cc7749ff773cd32db052134",
+    "note": "Current campaign synchronization receipt is published in master row and paired handoff after this source commit. Verify live main, not this pre-sync record."
   }
 }

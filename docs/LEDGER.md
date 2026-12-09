@@ -140,3 +140,7 @@ For configured private profiles, successful offline ledger CLI mutations attempt
 ### Managed offline profile fencing (2026-12-09)
 
 A managed profile has independent, location-bound primary/vault identity and an anchored verified generation. New local ledger CLI writes serialize mutation plus checkpoint; missing generations, invalid bindings, changed inventory or a pending checkpoint stop the next mutation. A completed mutation with failed checkpoint is not safe to replay. Existing promotion review/recovery remains the only permitted reconciliation of an interrupted promotion; no worker or authority transfer. Manual execution lease tokens are rejected in managed profiles before they can create unarchivable durable state. The old ledger API and compatibility fixtures remain distinct. See [state recovery](STATE_RECOVERY.md).
+
+### Runtime journal recovery boundary (2026-12-09)
+
+The core generation can include fixed cluster/supervisor/request-watch/campaign journals. Existing OS writer guards and cross-member validation preserve prior attempt history, quota holds and terminal watch evidence. Managed runtime evidence holds new local ledger mutation until independently reviewed; restored review state cannot activate a writer. External source runtime staging is separate non-activating review, not authoritative queue or claim import. See [state recovery](STATE_RECOVERY.md).

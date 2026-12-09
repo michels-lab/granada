@@ -1,5 +1,7 @@
 # Granada
 
+> **Development status (2026-12-09):** fixed cluster/supervisor/Orca watch journals participate in verified recovery generations, with cross-slot checks, continuity fences, external private review staging and transactional cluster journal transitions. No worker, external replay, authority transfer or active restore. See [runtime recovery](docs/STATE_RECOVERY.md), [supervisor](docs/SUPERVISOR.md) and [progress](docs/PROJECT_PROGRESS.md).
+
 > **Development status (2026-12-09):** managed private profiles, anchored recovery generations, checkpoint-debt fencing, immutable legacy queue migration review and read-only dashboard recovery projection implemented in candidate. No active migration, restore, real agent execution, or production acceptance. See [state recovery](docs/STATE_RECOVERY.md), [migration](docs/MIGRATION.md) and [progress](docs/PROJECT_PROGRESS.md).
 
 > **Development status (2026-12-09):** verified private recovery generations and non-activating export/restore implemented in candidate. Opt-in, offline only; no active-state restore, physical acceptance, or production. See [state recovery](docs/STATE_RECOVERY.md) and [progress](docs/PROJECT_PROGRESS.md).
