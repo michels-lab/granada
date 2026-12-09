@@ -1,0 +1,116 @@
+"""Durable cohort fixture: no actual Orca or owner process invocation."""
+import copy
+from datetime import datetime, timezone, timedelta
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from granada_engine import process_cohort as c
+from granada_engine.supervisor import LAB
+from granada_engine.store import try_file_lock
+
+STAMP=datetime(2026,12,9,12,tzinfo=timezone.utc)
+SELECTOR={"runtime_id":"fixture-runtime","dispatch_id":"fixture-dispatch","root_pid":101,"root_created":1000}
+
+
+class Reader:
+    def __init__(self, rows, times):
+        self.rows, self.times=rows,times
+    def parents(self):
+        return dict(self.rows)
+    def identity(self,pid):
+        return self.times.get(pid)
+
+
+class CohortTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root=Path(tmp.name).resolve()
+        self.path=self.root/c.NAME
+    def sample(self,reader,**kwargs):
+        return c.sample(SELECTOR,self.path,reader=reader,hostname=LAB,
+                        now=kwargs.pop("now",STAMP),**kwargs)
+    def test_descendant_survives_root_disappearance_and_restart(self):
+        first=self.sample(Reader({101:1,102:101,103:102,404:1},
+                                 {101:1000,102:1001,103:1002,404:1003}))
+        self.assertEqual(first["known_members"],3)
+        self.assertEqual(first["observed_count"],3)
+        second=self.sample(Reader({102:101,103:102,104:103},{102:1001,103:1002,104:1004}),
+                           now=STAMP+timedelta(seconds=1))
+        self.assertEqual(second["known_members"],4)
+        self.assertEqual(second["observed_count"],3)
+        self.assertEqual(second["missing_count"],1)
+        self.assertFalse(second["exit_confirmed"])
+        third=self.sample(Reader({},{}),now=STAMP+timedelta(seconds=2))
+        self.assertEqual(third["status"],"known_members_not_observed")
+        self.assertFalse(third["complete_process_tree_verified"])
+        self.assertFalse(third["retry_allowed"])
+    def test_reused_pid_not_adopted_and_ambiguity_stays_held(self):
+        self.sample(Reader({101:1},{101:1000}))
+        second=self.sample(Reader({101:1,102:101},{101:9000,102:9001}))
+        self.assertEqual(second["known_members"],1)
+        self.assertEqual(second["reused_count"],1)
+        self.assertEqual(second["ambiguous_count"],1)
+        self.assertEqual(second["status"],"process_review_required")
+        self.assertTrue(self.sample(Reader({},{}))["historical_uncertainty"])
+    def test_unreadable_or_inverted_child_chronology_is_not_exit(self):
+        self.sample(Reader({101:1,102:101},{101:1000,102:999}))
+        first=c.projection(c.read(self.path))
+        self.assertEqual(first["ambiguous_count"],1)
+        second=self.sample(Reader({101:1},{101:None}))
+        self.assertEqual(second["unreadable_count"],1)
+        self.assertFalse(second["exit_confirmed"])
+    def test_two_snapshots_disagree_and_preserve_discovered_identity(self):
+        class Changing(Reader):
+            def parents(self):
+                value=super().parents()
+                self.rows.pop(102,None)
+                return value
+        report=self.sample(Changing({101:1,102:101},{101:1000,102:1001}))
+        self.assertEqual(report["known_members"],2)
+        self.assertEqual(report["unreadable_count"],1)
+        self.assertEqual(report["status"],"process_review_required")
+    def test_selector_mismatch_clock_rollback_and_lock_do_not_overwrite(self):
+        self.sample(Reader({101:1},{101:1000}))
+        prior=self.path.read_bytes()
+        with self.assertRaises(ValueError):
+            c.sample({**SELECTOR,"root_created":1001},self.path,reader=Reader({},{}),hostname=LAB)
+        with self.assertRaises(ValueError):
+            self.sample(Reader({},{}),now=STAMP-timedelta(seconds=1))
+        with try_file_lock(self.root/c.GUARD):
+            with self.assertRaises(RuntimeError):
+                self.sample(Reader({},{}))
+        self.assertEqual(self.path.read_bytes(),prior)
+    def test_prepare_selector_private_noclobber_and_unverified_association(self):
+        path=self.root/"selector.json"
+        native={k:SELECTOR[k] for k in ("runtime_id","dispatch_id")}
+        reader=Reader({101:1},{101:1000})
+        result=c.prepare_selector(native,101,path,reader=reader,hostname=LAB)
+        self.assertEqual(c.read_selector(path),SELECTOR)
+        self.assertFalse(result["operator_association_verified"])
+        prior=path.read_bytes()
+        with self.assertRaises(FileExistsError):
+            c.prepare_selector(native,101,path,reader=reader,hostname=LAB)
+        self.assertEqual(path.read_bytes(),prior)
+    def test_append_only_identity_and_sample_validation(self):
+        self.sample(Reader({101:1},{101:1000}))
+        old=c.read(self.path)
+        self.sample(Reader({101:1,102:101},{101:1000,102:1001}))
+        new=c.read(self.path)
+        c.guard_continuity(old,new)
+        with self.assertRaises(ValueError):
+            c.guard_continuity(new,old)
+        broken=copy.deepcopy(new)
+        broken["history"][-1]["observed"].clear()
+        with self.assertRaises(ValueError):
+            c.validate(broken)
+        serialized=self.path.read_text(encoding="utf-8")
+        self.assertNotIn(SELECTOR["dispatch_id"],serialized)
+        self.assertNotIn("root_pid",serialized)
+    def test_missing_initial_root_never_confirms_exit_or_baseline(self):
+        report=self.sample(Reader({},{}))
+        self.assertEqual(report["status"],"process_review_required")
+        self.assertFalse(report["root_identity_observed"])
+        self.assertFalse(report["exit_confirmed"])
