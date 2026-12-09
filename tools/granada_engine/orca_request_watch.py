@@ -12,9 +12,10 @@ import json
 import secrets
 import socket
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
-from . import orca_request_receipt as receipt
+from . import orca_request_receipt as receipt, strict_json
 from .store import EngineLock, save_json
 from .supervisor import LAB, SupervisorError
 from .util import iso
@@ -39,6 +40,8 @@ def _hash(value):
 
 
 def _read(path, selector):
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise SupervisorError("unsafe watch journal")
     if not path.exists():
         salt = secrets.token_hex(32)
         return {"schema":1,"salt":salt,"selector_digest":_selector_digest(salt,selector),
@@ -48,7 +51,7 @@ def _read(path, selector):
         raw = stream.read(MAX_JOURNAL+1)
     if len(raw) > MAX_JOURNAL:
         raise SupervisorError("watch journal exceeds bound")
-    doc = json.loads(raw.decode("utf-8"),object_pairs_hook=receipt.worker._unique_pairs)
+    doc = strict_json.loads(raw.decode("utf-8"))
     # No migration of a legacy journal without the irreversible completion
     # marker; derive it from history only if the history has never truncated.
     if isinstance(doc,dict) and "completed_seen" not in doc and type(doc.get("ticks")) is int and doc["ticks"] <= MAX_HISTORY:
@@ -74,12 +77,37 @@ def _read(path, selector):
         raise SupervisorError("invalid watch journal; preserve for review")
     if not hmac.compare_digest(doc["selector_digest"], _selector_digest(doc["salt"],selector)):
         raise SupervisorError("watch selector changed; preserve existing journal")
+    previous = None
+    terminal = False
     for i,row in enumerate(doc["history"],doc["ticks"]-len(doc["history"])+1):
-        if (not isinstance(row,dict) or set(row) != {"tick","at","state","liveness","binding","status"}
-                or row["tick"] != i or row["state"] not in STATES or row["liveness"] not in LIVENESS
+        if (terminal or not isinstance(row,dict) or set(row) != {"tick","at","state","liveness","binding","status"}
+                or type(row["tick"]) is not int or row["tick"] != i
+                or not isinstance(row["state"],str) or row["state"] not in STATES
+                or not isinstance(row["liveness"],str) or row["liveness"] not in LIVENESS
                 or type(row["binding"]) is not bool or row["status"] not in
                 ("correlated","review_required","identity_conflict","exit_review_required","authority_review_required")):
             raise SupervisorError("invalid watch history")
+        moment = _timestamp(row["at"])
+        if previous is not None and moment < previous:
+            raise SupervisorError("watch history clock regression")
+        previous = moment
+        status, state, live, bound = row["status"], row["state"], row["liveness"], row["binding"]
+        if bound and (state not in ("completed","pending_accepted") or live == "unverifiable"
+                      or doc["dispatch_digest"] is None):
+            raise SupervisorError("contradictory bound watch history")
+        if (status == "correlated" and (not bound or live != "live")
+                or status == "exit_review_required" and (not bound or live != "exit_reported_not_authorized")
+                or status == "authority_review_required" and (bound or state != "unverifiable" or live != "unverifiable")
+                or status == "review_required" and bound):
+            raise SupervisorError("contradictory observation history")
+        terminal = status in ("identity_conflict","exit_review_required","authority_review_required")
+    if doc["history"]:
+        last = doc["history"][-1]["status"]
+        if (doc["quarantined"] != (last in ("identity_conflict","authority_review_required"))
+                or doc["exit_seen"] != (last == "exit_review_required")):
+            raise SupervisorError("terminal watch marker disagrees with history")
+    elif doc["quarantined"] or doc["exit_seen"] or doc["completed_seen"] or doc["dispatch_digest"]:
+        raise SupervisorError("empty watch has durable observation markers")
     if any(r["binding"] and r["state"]=="completed" for r in doc["history"]) and not doc["completed_seen"]:
         raise SupervisorError("completion marker missing")
     if any(r["status"]=="authority_review_required" for r in doc["history"]) and not doc["quarantined"]:
@@ -89,10 +117,29 @@ def _read(path, selector):
     return doc
 
 
+def _timestamp(value):
+    if not isinstance(value,str):
+        raise SupervisorError("invalid watch timestamp")
+    try:
+        moment = datetime.fromisoformat(value.replace("Z","+00:00"))
+    except (ValueError,OverflowError) as exc:
+        raise SupervisorError("invalid watch timestamp") from exc
+    if moment.tzinfo is None:
+        raise SupervisorError("watch timezone required")
+    return moment
+
+
 def _record(doc, report, dispatch):
+    if not isinstance(report,dict) or type(report.get("request_binding_observed")) is not bool:
+        raise SupervisorError("invalid observation shape")
+    stamp = iso()
+    if doc["history"] and _timestamp(stamp) < _timestamp(doc["history"][-1]["at"]):
+        raise SupervisorError("watch clock rollback; preserve journal")
+    if doc["ticks"] >= 10**9:
+        raise SupervisorError("watch counter exhausted")
     state, live = report.get("request_state"),report.get("direct_liveness")
     bound = report.get("request_binding_observed") is True
-    if (state not in STATES or live not in LIVENESS or
+    if (not isinstance(state,str) or state not in STATES or not isinstance(live,str) or live not in LIVENESS or
             report.get("dispatch_allowed") is not False or report.get("exit_confirmed") is not False
             or report.get("retry_allowed") is not False or (bound and (
                 state not in ("completed","pending_accepted") or not isinstance(dispatch,str)
@@ -122,7 +169,7 @@ def _record(doc, report, dispatch):
         doc["quarantined"] = True
         status = "identity_conflict"
     doc["ticks"] += 1
-    row = {"tick":doc["ticks"],"at":iso(),"state":state,"liveness":live,
+    row = {"tick":doc["ticks"],"at":stamp,"state":state,"liveness":live,
            "binding":bound,"status":status}
     doc["history"] = (doc["history"]+[row])[-MAX_HISTORY:]
     return row
@@ -140,7 +187,10 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
     if binding_context is not None and not _hash(binding_context):
         raise SupervisorError("invalid watch binding context")
     identity = selector if binding_context is None else {"selector":selector,"binding":binding_context}
-    path = Path(journal).resolve()
+    path = Path(journal)
+    if path.is_symlink():
+        raise SupervisorError("unsafe watch journal")
+    path = path.resolve()
     # Dedicated lock file separate from atomic state file, one observer at a
     # time. Do not delete state on interrupt or after a stopped observation.
     with EngineLock(path.with_name(path.name+".owner")):
@@ -148,6 +198,10 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
         count = 0
         if not doc["quarantined"] and not doc["exit_seen"]:
             for i in range(ticks):
+                if doc["history"] and _timestamp(iso()) < _timestamp(doc["history"][-1]["at"]):
+                    raise SupervisorError("watch clock rollback; preserve journal")
+                if doc["ticks"] >= 10**9:
+                    raise SupervisorError("watch counter exhausted")
                 try:
                     report, dispatch = observer(selector)
                 except (OSError,ValueError,TypeError,RuntimeError):

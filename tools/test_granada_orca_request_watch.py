@@ -3,7 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from granada_engine import orca_request_watch as watch
 from granada_engine.supervisor import LAB
 import test_granada_orca_request_receipt as fx
@@ -104,3 +104,40 @@ class WatchTests(unittest.TestCase):
         out=self.run_watch(worker)
         worker.assert_not_called()
         self.assertTrue(out["exit_review_required"])
+
+    def test_duplicate_json_and_terminal_contradiction_preserved(self):
+        self.run_watch(Mock(return_value=obs()),ticks=1)
+        good=json.loads(self.path.read_bytes())
+        for raw in (b'{"schema":1,"schema":1}',json.dumps({**good,"quarantined":True}).encode(),
+                    json.dumps({**good,"exit_seen":True}).encode()):
+            self.path.write_bytes(raw)
+            observer=Mock()
+            with self.assertRaises(ValueError):
+                self.run_watch(observer,ticks=1)
+            observer.assert_not_called()
+            self.assertEqual(self.path.read_bytes(),raw)
+
+    def test_clock_rollback_holds_before_native_observation(self):
+        with patch.object(watch,"iso",return_value="2026-12-08T20:00:00+00:00"):
+            self.run_watch(Mock(return_value=obs()),ticks=1)
+        before=self.path.read_bytes()
+        observer=Mock()
+        with patch.object(watch,"iso",return_value="2026-12-08T19:59:59+00:00"):
+            with self.assertRaises(ValueError):
+                self.run_watch(observer,ticks=1)
+        observer.assert_not_called()
+        self.assertEqual(self.path.read_bytes(),before)
+
+    def test_malformed_history_tick_and_timestamp_rejected(self):
+        self.run_watch(Mock(return_value=obs()),ticks=1)
+        good=json.loads(self.path.read_bytes())
+        for field,value in (("tick",True),("at","2026-12-08T20:00:00"),("binding",False)):
+            doc=json.loads(json.dumps(good))
+            doc["history"][0][field]=value
+            self.path.write_text(json.dumps(doc),encoding="utf-8")
+            before=self.path.read_bytes()
+            observer=Mock()
+            with self.assertRaises(ValueError):
+                self.run_watch(observer,ticks=1)
+            observer.assert_not_called()
+            self.assertEqual(self.path.read_bytes(),before)

@@ -163,3 +163,7 @@ LouderMe source development and QA were reactivated by the owner in the master; 
 ### Master publication recovery and fresh planning
 
 Fresh planning now uses the same fetched, remote-bookended authority snapshot as lab observation; an unresolved publication blocks both. Cached planning remains labeled unfetched. Pending transaction JSON is bounded and strictly decoded, with legacy records held for review, and malformed markers never removed. Publication recovery checks claim policy/history as well as active rows; release recovery requires a unique matching archived claim and handoff append, preserving unrelated rows. Master-side history pruning is conservatively held for independent review rather than assumed safe. Real disposable Git tests cover dirty checkout preservation, corrupted markers and a published but invalid history change. No live GitHub claim is exercised in these tests.
+
+### Native request journal integrity
+
+The existing request watcher now refuses ambiguous JSON, invalid timestamps, clock rollback, inconsistent terminal markers and contradictory bound samples before any new native read. Exit and quarantine remain irreversible; no polling, retry, dispatch or release follows a terminal hold. The check preserves journal bytes and rejects symlink journals. Regression tests use private temporary files and fixture observations only.
