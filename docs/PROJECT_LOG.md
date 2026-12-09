@@ -1,5 +1,15 @@
 # Granada - Project Audit Log
 
+## 2026-12-08 — GRANADA GRANDE: durable execution state, operator recovery and session fencing
+
+**33% → 33% (4/12).** Previous exact [443e681 CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48199095135), 508 tests.
+- [edbc5a5](https://github.com/michels-lab/granada/commit/edbc5a5d6625557bbb4f28bb11254abb16664b0c): incorporated the ten archived Sources files from main a6f8d92 without rewriting either branch.
+- [64373c5](https://github.com/michels-lab/granada/commit/64373c584ea08f0f6bfc12997cd58e70dc1d3356): strict bounded JSON including exponent overflow; FIFO operator control stores durable mode/ID before acknowledgement, preserves alternating requests and holds on corruption. Six new tests; [514 tests Ubuntu 3.12 PASS](https://github.com/michels-lab/granada/actions/runs/48201158120).
+- [6f5388c5](https://github.com/michels-lab/granada/commit/6f5388c5226affac99481118fce5b073a4e81916): queue baseline prevents stale ownership overwrite, accepts concurrent append, validates inventory and dependency DAG. Three tests; [517 tests Ubuntu 3.14 PASS](https://github.com/michels-lab/granada/actions/runs/48201405796).
+- [6c7035d](https://github.com/michels-lab/granada/commit/6c7035d3fc77c2300d353eb57354a03fd63ef3ff): session identity/path and inventory validation, ambiguous unresolved sessions held, unresolved/tracked records excluded from pruning, inner tick checks pause before dispatch. Four tests; [functional CI](https://github.com/michels-lab/granada/actions/runs/48201559676) Ubuntu 3.14 PASS 521 tests, remaining matrix pending at checkpoint.
+
+Root causes: permissive JSON and drain-before-apply window, stale queue replacement, ambiguous session inventory and outer-loop-only pause check. 13 new regression methods. Control state and inbox are separate files with a durable replay marker, not an exactly-once progress-log or power-loss transaction. Historical cleanup functions and real dispatch remain held; no real worker, provider, claim mutation, release or deployment. Existing PR remains draft; no new functional branch. Main Sources archive reconciled. Master #135 previous governance success but main advanced; reconcile current board, confirm exact CI and master merge, then fresh authorized lab capture and independent runtime acceptance.
+
 ## 2026-12-08 — GRANADA GRANDE: native observation continuity and archived handoff correlation
 
 **33% → 33% (4/12).** Previous exact [4381449 CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48197384301), 498 tests.

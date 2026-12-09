@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Four blocks: irreversible native request history and clock validation; ordered campaign checkpoint recovery and independent observation continuity; correlated archived claim/handoff with role, scope and chronology; shared dashboard structural validators. Prior exact 4381449 CI 4/4 PASS (498 tests); intermediate 351763c Ubuntu 3.14 PASS (507 tests), final functional CI pending. Production and live acceptance held.",
+  "current_phase": "Four related lifecycle improvements: strict bounded durable JSON, FIFO state-before-ack operator control, stale queue snapshot fencing, session inventory and pause fencing; converged archived Sources from main. Prior exact 443e681 CI 4/4 PASS (508 tests); current functional 6c7035d Ubuntu 3.14 PASS (521 tests), remaining matrix pending at checkpoint. Production and physical runtime acceptance held.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "4381449b1c2bdb7da390c77bd36de764f50c9a25",
+  "source_sha": "443e6810477053e6e1f830184ca560598ba3234e",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,7 +25,7 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48197384301",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48199095135",
     "successful_jobs": 4,
     "total_jobs": 4
   },
@@ -58,7 +58,7 @@
       "id": 5,
       "name": "Ledger/queue crash consistency and dispatch fencing in runtime",
       "verified": false,
-      "evidence": "Ledger graph and reservation validation, scoped queue promotion/sync, real local subprocess restart and worktree tests; actual runtime dispatch fencing pending."
+      "evidence": "Strict bounded JSON, FIFO control state-before-ack, stale queue baseline, session inventory and pause fencing; local fixtures pass, real runtime dispatch/worker and power-loss durability not certified."
     },
     {
       "id": 6,
@@ -105,11 +105,11 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Previous exact 4381449 matrix 4/4 PASS (498 tests); intermediate 351763c Linux 3.14 PASS (507 tests); latest functional SHA pending at checkpoint.",
+    "result": "Previous exact 443e681 4/4 PASS (508 tests); intermediate strict state/control 514 tests Ubuntu 3.12 PASS; queue 517 Ubuntu 3.14 PASS; latest functional 6c7035d Ubuntu 3.14 PASS 521 tests, remaining matrix pending.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "Previous exact matrix 4/4 success",
+    "compile_result": "Previous exact matrix 4/4 success; current Ubuntu 3.14 success",
     "kind": "offline real disposable Git repositories/worktrees and local fixture subprocesses plus deterministic tests; no actual Orca/provider/lab",
-    "total": 498
+    "total": 508
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
@@ -243,25 +243,24 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "3607dc8fa5011b85888a75aa325a8c688685edd9",
-    "previous_verified_sha": "4381449b1c2bdb7da390c77bd36de764f50c9a25",
+    "code_sha": "6c7035d3fc77c2300d353eb57354a03fd63ef3ff",
+    "previous_verified_sha": "443e6810477053e6e1f830184ca560598ba3234e",
     "commits": [
-      "4fa8849a9ac2d14f003a6db969666c270c06d024",
-      "fc2e3e2c62d83fc60555b45a700edd2ed6d566cc",
-      "db78c2921fdc62714695d6e3d82af6add726a0c6",
-      "351763cd0c2bcee1e813389219b2e2254a3a8d76",
-      "3607dc8fa5011b85888a75aa325a8c688685edd9"
+      "edbc5a5d6625557bbb4f28bb11254abb16664b0c",
+      "64373c584ea08f0f6bfc12997cd58e70dc1d3356",
+      "6f5388c5226affac99481118fce5b073a4e81916",
+      "6c7035d3fc77c2300d353eb57354a03fd63ef3ff"
     ],
-    "ci": "https://github.com/michels-lab/granada/actions/runs/48198932856",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/48201559676",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Four blocks: irreversible native request history and clock validation; ordered campaign checkpoint recovery and independent observation continuity; correlated archived claim/handoff with role, scope and chronology; shared dashboard structural validators. Prior exact 4381449 CI 4/4 PASS (498 tests); intermediate 351763c Ubuntu 3.14 PASS (507 tests), final functional CI pending. Production and live acceptance held."
+    "qualification": "Four related lifecycle improvements: strict bounded durable JSON, FIFO state-before-ack operator control, stale queue snapshot fencing, session inventory and pause fencing; converged archived Sources from main. Prior exact 443e681 CI 4/4 PASS (508 tests); current functional 6c7035d Ubuntu 3.14 PASS (521 tests), remaining matrix pending at checkpoint. Production and physical runtime acceptance held."
   },
   "master_sync": {
     "status": "MASTER_SYNC_BLOCKED",
     "previous_verified_merge": "dafbb60c64d577d78a1a28d014ac5fda3b20bed2",
     "pending_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/135",
-    "reason": "Prior PR #135 governance PASS but main advanced; reconcile on current main, preserve all other project changes and verify new exact governance before merge."
+    "reason": "Earlier PR #135 exact governance passed but main advanced; reconcile with latest main and verify merged evidence."
   }
 }
