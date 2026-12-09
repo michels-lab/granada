@@ -94,7 +94,21 @@ class WitnessTests(unittest.TestCase):
         first=replace(BASE,total=3,active=2,member_pids=(123,124))
         second=replace(first,member_pids=(123,125))
         w=job.Witness(self.reader(first,second,second,second))
+        self.assertEqual(w.observe()["status"],"identity_or_accounting_review")
+        self.assertFalse(w.observe()["owned_job_drained_observed"])
+
+    def test_partial_bookend_preserves_validated_exit_before_transient_read(self):
+        first=replace(BASE,root_signaled=True,active=0,root_exit_time=110,member_pids=())
+        changed=replace(first,root_exit_time=111)
+        w=job.Witness(self.reader(first,job.JobChanging("transient"),changed,changed))
         self.assertEqual(w.observe()["status"],"changing_review")
+        self.assertEqual(w.observe()["status"],"identity_or_accounting_review")
+
+    def test_partial_bookend_preserves_membership_growth_before_read_failure(self):
+        first=replace(BASE,total=2,active=2,member_pids=(123,124))
+        w=job.Witness(self.reader(first,job.JobChanging("transient"),BASE,BASE))
+        self.assertEqual(w.observe()["status"],"changing_review")
+        self.assertEqual(w.observe()["status"],"identity_or_accounting_review")
 
     def test_root_exit_time_must_be_exact_and_monotonic(self):
         good=replace(BASE,root_signaled=True,active=0,root_exit_time=110,member_pids=())

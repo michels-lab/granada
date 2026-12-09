@@ -25,6 +25,10 @@ JOB_OBJECT_QUERY = 0x0004
 PROCESS_QUERY_SYNC = 0x1000 | 0x00100000
 
 
+class JobContradiction(ValueError):
+    """An exact retained witness contradicts previously accepted evidence."""
+
+
 class JobChanging(ValueError):
     """A bounded native observation crossed a process lifecycle transition."""
 
@@ -97,6 +101,7 @@ class Witness:
                 and (row.pid,row.created,row.flags)==
                     (self.initial.pid,self.initial.created,self.initial.flags)
                 and row.total>=previous.total
+                and len(set(row.member_pids)-set(previous.member_pids)) <= row.total-previous.total
                 and row.limit_terminated>=previous.limit_terminated
                 and (not previous.root_signaled or (row.root_signaled and row.root_exit_time == previous.root_exit_time))
                 and (row.root_signaled or (row.member and row.active>=1))
@@ -112,24 +117,31 @@ class Witness:
         # in an unbounded internal loop.
         try:
             first=self.reader.read()
+            if not self._check(first,self.previous):
+                raise JobContradiction("job observation identity or accounting mismatch")
+            # Keep each validated sample even when the second native read
+            # crosses a transition. Otherwise a later rollback could erase
+            # the first observed root exit or newly enrolled member.
+            self.previous=first
             second=self.reader.read()
-            if not self._check(first,self.previous) or not self._check(second,first):
-                self.held=True
-                status="identity_or_accounting_review"
-            elif first != second:
-                self.previous=second
+            if not self._check(second,first):
+                raise JobContradiction("job observation identity or accounting mismatch")
+            self.previous=second
+            if first != second:
                 status="changing_review"
             else:
-                self.previous=second
                 status=("owned_job_drained" if second.root_signaled and second.active==0
                         else "root_exited_members_remain" if second.root_signaled
                         else "root_or_members_active")
         except JobChanging:
             status="changing_review"
+        except JobContradiction:
+            self.held=True
+            status="identity_or_accounting_review"
         except (OSError,ValueError,TypeError,AttributeError,RuntimeError):
             self.held=True
             status="observation_unavailable"
-        if self.held and status in ("owned_job_drained","root_exited_members_remain","root_or_members_active"):
+        if self.held and status in ("owned_job_drained","root_exited_members_remain","root_or_members_active","changing_review"):
             status="identity_or_accounting_review"
         stable=status in ("owned_job_drained","root_exited_members_remain","root_or_members_active")
         return {"schema":1,"scope":"retained_owned_job_development",
@@ -146,6 +158,19 @@ class Witness:
                 "release_allowed":False,"retry_allowed":False,
                 "dispatch_allowed":False,"claim_mutation_allowed":False,
                 "production_hold":True}
+
+    def _review_samples(self, pid, created):
+        """Return private immutable samples only for an explicitly matched root.
+
+        Fresh retained-handle observation is mandatory. A returned pair is
+        historical structural evidence, not authenticated provider ownership.
+        """
+        with self._guard:
+            if (not valid_pid(pid) or not valid_creation(created)
+                    or (pid,created)!=(self.initial.pid,self.initial.created)
+                    or not self._observe_locked()["owned_job_drained_observed"]):
+                raise ValueError("exact retained job drain unavailable")
+            return self.initial,self.previous
 
 
 def _types(c,w):
@@ -273,7 +298,9 @@ class NativeJobReader:
             raise ValueError("root signal regressed")
         creation=(int(created.dwHighDateTime)<<32)|int(created.dwLowDateTime)
         exit_time=((int(exited.dwHighDateTime)<<32)|int(exited.dwLowDateTime)) if state==0 else 0
-        if state==258 and (not member.value or pid not in pids):
+        if state==258 and not member.value:
+            raise JobContradiction("live root is not a member of retained job")
+        if state==258 and pid not in pids:
             raise JobChanging("live root and job inventory disagree")
         return Sample(pid,creation,state==0,bool(member.value),
                       int(limits.BasicLimitInformation.LimitFlags),int(account.TotalProcesses),
