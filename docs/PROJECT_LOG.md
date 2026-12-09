@@ -1,5 +1,15 @@
 # Granada - Project Audit Log
 
+## 2026-12-09 — GRANADA GRANDE: deterministic promotion replay, durable witness and source-bound ledger writes
+
+**33% → 33% (4/12).** P0 [#4](https://github.com/michels-lab/granada/issues/4), draft [PR #1](https://github.com/michels-lab/granada/pull/1). Previous exact [3ab9b77 CI](https://github.com/michels-lab/granada/actions/runs/48408006925) 4/4 SUCCESS, Windows Python 3.12 full regression 867 cases (865 passed, 2 skips); both Windows and Linux jobs successful. Three related functional packages:
+
+- [dab0cf6](https://github.com/michels-lab/granada/commit/dab0cf62ee3030b4afdf711e6a413267860409c9): deterministic schema-2 promotion exact preimages, fixed timestamp and limit, whole target/history and queue reconstruction; no-clobber intent and exact state/marker bookends. Legacy schema-1 intents held.
+- [002e47f](https://github.com/michels-lab/granada/commit/002e47f763ebd9ecb742a0a70448a3af0d055cd7): witness-first publication and marker-first retirement, exact pair, surviving witness classification and explicit recovery; missing witness/conflict held; checkpoint/profile guard.
+- [c40d66b](https://github.com/michels-lab/granada/commit/c40d66bfcf88d6a5bb434638e2431062389cb144): source-bound exact logical compare-and-swap ledger writes and continuity guard shared with generation recovery; protect immutable scope, attempts, terminal outcomes, retained history, worker and quarantine evidence; targeted early promotion gate. 14 new test methods total (10 promotion, three ledger, one recovery). First targeted Windows 3.14 run [48412608463](https://github.com/michels-lab/granada/actions/runs/48412608463) reported two KeyError errors in new assertions for legacy absent queued field; correct test assertions to get(queued, False), keep all product checks unchanged. Exact successor CI pending; intermediate runs superseded, not certified.
+
+Full local clone unavailable (DNS); connector/hosted CI used. No production, self-development, provider call, owner host, physical acceptance, merge or release. Both transaction copies disappearing or being coherently rewritten is not independently authenticated; schema-1 markers without exact preimages require independent review. Bounded retained history with no overlap holds. Reentry: exact Windows promotion and recovery gates, full regression, then Linux; independently verify actual Orca provider-root and master/live authority integration and physical lab acceptance. No runtime dispatch authority added.
+
 ## 2026-12-09 — GRANADA GRANDE: independent archive identity, retained operational history and full recovery chain
 
 **33% → 33% (4/12).** P0 [#4](https://github.com/michels-lab/granada/issues/4), draft [PR #1](https://github.com/michels-lab/granada/pull/1), Windows-first. Previous exact [1836667 CI](https://github.com/michels-lab/granada/actions/runs/48382180492) 4/4 SUCCESS; Windows Python 3.12 and 3.14 each ran 846 cases (844 passed, 2 skipped), then both Linux jobs succeeded. Four related implementation packages:

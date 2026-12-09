@@ -153,7 +153,7 @@ class PromotionTests(unittest.TestCase):
             store.save_json(tx.path(self.root,self.cfg),forged)
             with self.assertRaises(ledger.LedgerError):
                 self.recover()
-            self.assertFalse(ledger.task(ledger.read_file(ledger.path(self.root,self.cfg)),"one")["queued"])
+            self.assertFalse(ledger.task(ledger.read_file(ledger.path(self.root,self.cfg)),"one").get("queued",False))
         path.write_bytes(original)
         self.assertEqual(self.recover()["status"],"ledger_recovered")
 
@@ -195,7 +195,7 @@ class PromotionTests(unittest.TestCase):
             with self.assertRaises(ledger.LedgerError):
                 self.promote()
         self.assertTrue(marker_path.exists())
-        self.assertFalse(ledger.task(ledger.read_file(ledger.path(self.root,self.cfg)),"one")["queued"])
+        self.assertFalse(ledger.task(ledger.read_file(ledger.path(self.root,self.cfg)),"one").get("queued",False))
         with self.assertRaises(ledger.LedgerError):
             self.recover()
         marker_path.write_bytes(tx.witness_path(self.root,self.cfg).read_bytes())

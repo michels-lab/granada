@@ -1,5 +1,7 @@
 # Granada
 
+> **Promotion continuity (2026-12-09):** deterministic preimage-based promotion, byte-exact witness-first transaction recovery and source-bound ledger compare-and-swap. Offline only; see [ledger](docs/LEDGER.md).
+
 > **Recovery continuity (2026-12-09):** archive-bound quarantine, retained queue/control/progress history and optional independently pinned generation checks before vault rotation. Offline only; see [state recovery](docs/STATE_RECOVERY.md).
 
 > **Native containment review continuity (2026-12-09):** least-privilege retained handles, exact root exit chronology, bounded membership reconciliation, committed private historical attachment to the exact cohort reference and read-only independent verification CLI. No live provider ownership or exit authorization. See [process continuity](docs/PROCESS_COHORT.md).
