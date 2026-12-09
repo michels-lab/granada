@@ -191,6 +191,46 @@ class RecoveryProfileTests(unittest.TestCase):
         self.assertEqual(recovered["status"], "unchanged")
         self.assertEqual(profile.verify(self.root, cfg, self.vault)["generation"], recovered["generation"])
 
+    def test_late_archive_change_during_anchor_write_prevents_rotation(self):
+        cfg = self.create()
+        self.add(cfg, "one")
+        recovery.checkpoint(self.root, cfg)
+        self.add(cfg, "two")
+        recovery.checkpoint(self.root, cfg)
+        old = sorted(self.vault.glob("generation-*.json"))
+        self.assertEqual(len(old), 3)
+        self.add(cfg, "three")
+        write = profile.write_anchor
+        def late_change(*args, **kwargs):
+            write(*args, **kwargs)
+            old[0].write_bytes(old[0].read_bytes() + b" ")
+        with patch.object(profile, "write_anchor", side_effect=late_change):
+            with self.assertRaisesRegex(ValueError, "generation chain changed before retention"):
+                recovery.checkpoint(self.root, cfg)
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))), 4)
+        self.assertTrue(all(path.is_file() for path in old))
+
+    def test_late_anchor_corruption_prevents_rotation(self):
+        cfg = self.create()
+        self.add(cfg, "one")
+        recovery.checkpoint(self.root, cfg)
+        self.add(cfg, "two")
+        recovery.checkpoint(self.root, cfg)
+        old = list(self.vault.glob("generation-*.json"))
+        self.add(cfg, "three")
+        write = profile.write_anchor
+        def corrupt(*args, **kwargs):
+            write(*args, **kwargs)
+            marker = self.vault / profile.ANCHOR
+            doc = json.loads(marker.read_bytes())
+            doc["archive_sha256"] = "f" * 64
+            save_json(marker, doc)
+        with patch.object(profile, "write_anchor", side_effect=corrupt):
+            with self.assertRaises(ValueError):
+                recovery.checkpoint(self.root, cfg)
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))), 4)
+        self.assertTrue(all(path.is_file() for path in old))
+
     def invoke(self, *args):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):

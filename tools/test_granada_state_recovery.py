@@ -102,6 +102,28 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(set(p.name for p in self.vault.glob("generation-*.json")),
                          {second, third, fourth})
 
+    def test_primary_changes_after_publication_preserves_old_generations(self):
+        first = self.checkpoint()
+        self.add_task("two")
+        second = self.checkpoint()
+        self.add_task("three")
+        third = self.checkpoint()
+        self.add_task("four")
+        source = self.state / "ledger.json"
+        before = source.read_bytes()
+        original = recovery._write_generation
+        def late_change(*args, **kwargs):
+            target = original(*args, **kwargs)
+            source.write_bytes(before + b" ")
+            return target
+        with patch.object(recovery, "_write_generation", side_effect=late_change):
+            with self.assertRaisesRegex(ValueError, "primary changed after checkpoint"):
+                self.checkpoint()
+        self.assertEqual(source.read_bytes(), before + b" ")
+        names = {p.name for p in self.vault.glob("generation-*.json")}
+        self.assertEqual(len(names), 4)
+        self.assertTrue({first, second, third}.issubset(names))
+
     def test_wrong_product_traversal_duplicate_digest_or_schema_refused(self):
         name = self.checkpoint()
         path = self.vault / name

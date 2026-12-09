@@ -510,6 +510,25 @@ def checkpoint(root, config, *, reference_archive=None, reference_sha256=None):
         return _checkpoint_locked(root, config, directory, state, reference=reference)
 
 
+def _final_checkpoint_bookend(root, config, directory, state, profile, paths,
+                              snapshots, baseline, records, reference):
+    """After publication/anchor writes, recheck all sources before pruning.
+
+    Cooperative writers are locked; a late external change is not permission
+    to discard the previous generation. The new generation/anchor may already
+    exist on error and must be reconciled explicitly, never replayed.
+    """
+    if _collect_profile(root, config, state, baseline) != records:
+        raise RecoveryError("primary changed after checkpoint publication; preserve all files")
+    if _generation_chain(directory, profile) != (paths, snapshots):
+        raise RecoveryError("generation chain changed before retention; preserve all files")
+    if config.get("managed_recovery"):
+        from . import recovery_profile
+        if recovery_profile.verify(root, config, directory)["generation"] != paths[-1].name:
+            raise RecoveryError("checkpoint anchor changed before retention; preserve all files")
+    _reference_guard(reference, paths, snapshots, profile)
+
+
 def _checkpoint_locked(root, config, directory, state, *, reference=None):
     """Caller owns every checkpoint guard; no nested locks."""
     # Verify the complete retained chain before rotation; structurally
@@ -540,6 +559,8 @@ def _checkpoint_locked(root, config, directory, state, *, reference=None):
             raise RecoveryError("pending schedule baseline cannot be pruned")
         if config.get("managed_recovery"):
             recovery_profile.write_anchor(directory, previous[-1], profile)
+        _final_checkpoint_bookend(root, config, directory, state, profile, previous,
+                                  snapshots, old[-1], records, reference)
         status = "unchanged"
         if len(previous) > MAX_GENERATIONS:
             # Process died after verifying publication but before pruning.
@@ -568,6 +589,8 @@ def _checkpoint_locked(root, config, directory, state, *, reference=None):
     _reference_guard(reference, paths, current, profile)
     if config.get("managed_recovery"):
         recovery_profile.write_anchor(directory, target, profile)
+    _final_checkpoint_bookend(root, config, directory, state, profile, paths,
+                              current, old[-1] if old else {}, records, reference)
     # Only after a complete verified generation may old known-good files rotate.
     for path in rotation:
         path.unlink()

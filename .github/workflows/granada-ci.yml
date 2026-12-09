@@ -69,7 +69,10 @@ jobs:
       - name: Durable lock identity gate (offline fixtures)
         run: python -B -m unittest discover -s tools -p "test_granada_guard_identity.py" -v
       - name: Durable state recovery gate (offline fixtures)
-        run: python -B -m unittest discover -s tools -p "test_granada_state_recovery.py" -v
+        run: |
+          python -B -m unittest discover -s tools -p "test_granada_state_recovery.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s tools -p "test_granada_recovery_profile.py" -v
       - name: Offline regression suite
         run: python -B -m unittest discover -s tools -p "test_granada*.py" -v
       - name: Scientific photo contract self-test
