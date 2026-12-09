@@ -122,7 +122,7 @@ def _no_secrets(value):
             raise RecoveryError("credential-shaped state; checkpoint held")
 
 
-def _validate_files(records):
+def _validate_files(records, *, legacy_queue=False):
     if not records or len(records) > MAX_FILES or not any(k in records for k in ("ledger.json", "queue.json")):
         raise RecoveryError("no initialized ledger/queue inventory to preserve")
     if sum(map(len, records.values())) > MAX_PAYLOAD:
@@ -145,7 +145,8 @@ def _validate_files(records):
             docs[name] = _json(data)
             _no_secrets(docs[name])
     ld = ledger.validate(docs.get("ledger.json", ledger._empty()))
-    q = queue.validate(docs.get("queue.json", {"version": queue.VERSION, "items": []}))
+    raw_queue = docs.get("queue.json", {"version": queue.VERSION, "items": []})
+    q = queue.normalize_document(raw_queue) if legacy_queue else queue.validate(raw_queue)
     ledger.validate_bridge(ld, q)
     if any(row["state"] == "running" for row in q["items"]):
         raise RecoveryError("running queue; no offline checkpoint")
@@ -165,7 +166,7 @@ def _validate_files(records):
     return records
 
 
-def _collect(state):
+def _collect(state, *, legacy_queue=False):
     if state.is_symlink() or not state.is_dir():
         raise RecoveryError("initialized primary state directory required")
     for name in ("promotion-intent.json", "engine.lock"):
@@ -192,7 +193,7 @@ def _collect(state):
             raise RecoveryError("unsafe sessions inventory")
         for path in directory.glob("*.json"):
             add("sessions/" + path.name, path)
-    return _validate_files(records)
+    return _validate_files(records, legacy_queue=legacy_queue)
 
 
 def _manifest_digest(doc):
@@ -486,7 +487,7 @@ def restore_review(root, config, generation, destination):
     return _restore_records(root, config, generation, records, destination, (directory,))
 
 
-def _restore_records(root, config, generation, records, destination, excluded):
+def _restore_records(root, config, generation, records, destination, excluded, *, finalize=True):
     dest = _external(root, config, destination)
     if any(_overlaps(dest, path) for path in excluded):
         raise RecoveryError("restore destination overlaps recovery source")
@@ -507,6 +508,7 @@ def _restore_records(root, config, generation, records, destination, excluded):
             os.fsync(stream.fileno())
         if _raw(target, MAX_STATE_BYTES) != data:
             raise RecoveryError("restore member verification failed; preserve quarantine")
-    report["status"] = "review_ready"
-    save_json(marker, report)
+    if finalize:
+        report["status"] = "review_ready"
+        save_json(marker, report)
     return report

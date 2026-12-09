@@ -115,7 +115,7 @@ def _inventory(state, records, *, managed=False):
 
 
 def _migration_snapshot(state):
-    records = r._collect(state)
+    records = r._collect(state, legacy_queue=True)
     excluded = _inventory(state, records)
     digest = r._hash(json.dumps({"files": {name: r._hash(data) for name, data in sorted(records.items())},
                                   "excluded": excluded}, sort_keys=True,
@@ -240,6 +240,12 @@ def create(root, source_config, destination, vault_path):
             "legacy_modified": False}
 
 
+def _queue_version(records):
+    if "queue.json" not in records:
+        return None
+    return r._json(records["queue.json"]).get("version", 1)
+
+
 def migration_preview(root, config):
     """A read-only bounded snapshot of the legacy core; no profile mutation."""
     if config.get("managed_recovery"):
@@ -250,6 +256,7 @@ def migration_preview(root, config):
         raise r.RecoveryError("legacy state changed during preview")
     return {"status": "partial_inventory_review" if excluded else "migration_review_available",
             "files": len(records), "excluded_count": len(excluded), "source_digest": digest,
+            "source_queue_version": _queue_version(records), "candidate_queue_version": queue.VERSION if "queue.json" in records else None,
             "dispatch_allowed": False, "activation_allowed": False}
 
 
@@ -268,7 +275,26 @@ def stage_migration(root, config, expected_digest, destination):
             raise r.RecoveryError("legacy preview is stale; no migration written")
         if excluded:
             raise r.RecoveryError("unclassified legacy records require independent review before staging")
-        result = r._restore_records(root, config, "legacy-preview-" + digest, records, dest, ())
+        result = r._restore_records(root, config, "legacy-preview-" + digest, records, dest, (), finalize=False)
+        version = _queue_version(records)
+        result["source_queue_version"] = version
+        result["candidate_queue_version"] = queue.VERSION if version is not None else None
+        if version == 1:
+            source_queue = r._json(records["queue.json"])
+            normalized = queue.normalize_document(source_queue)
+            candidate = dest / "normalized" / "queue.json"
+            candidate.parent.mkdir(mode=0o700)
+            save_json(candidate, normalized)
+            restored = r._json(r._raw(candidate, r.MAX_STATE_BYTES))
+            if restored != normalized:
+                raise r.RecoveryError("normalized queue verification failed; preserve quarantine")
+            # Revalidate the complete projected inventory against the ledger,
+            # without replacing the byte-exact old queue in data/.
+            projected = {**records, "queue.json": r._raw(candidate, r.MAX_STATE_BYTES)}
+            r._validate_files(projected)
+            result["normalized_queue_sha256"] = r._hash(projected["queue.json"])
+        if _migration_snapshot(state) != (records, excluded, digest):
+            raise r.RecoveryError("source changed during staging; preserve incomplete quarantine")
         result["status"] = "migration_review_ready"
         result["source_digest"] = digest
         result["activation_allowed"] = False

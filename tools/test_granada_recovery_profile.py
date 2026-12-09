@@ -107,6 +107,62 @@ class RecoveryProfileTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ledger.load(self.root, {**self.legacy, "state_dir": str(self.dest / "data")})
 
+    def legacy_queue(self):
+        self.add(self.legacy, "one")
+        source = queue.path(self.root, self.legacy)
+        row = queue.make_item(item_id="unrelated", title="legacy item", repository="fixture/other", brief="legacy")
+        row.pop("fingerprint")
+        row.pop("depends_on")
+        save_json(source, {"version": 1, "items": [row]})
+        return source
+
+    def test_legacy_queue_v1_migrates_only_in_quarantined_projection(self):
+        source = self.legacy_queue()
+        original = source.read_bytes()
+        preview = profile.migration_preview(self.root, self.legacy)
+        self.assertEqual(preview["source_queue_version"], 1)
+        self.assertEqual(preview["candidate_queue_version"], 2)
+        result = profile.stage_migration(self.root, self.legacy, preview["source_digest"], self.dest)
+        self.assertEqual(result["status"], "migration_review_ready")
+        self.assertEqual(source.read_bytes(), original)
+        self.assertEqual((self.dest / "data" / "queue.json").read_bytes(), original)
+        normalized = json.loads((self.dest / "normalized" / "queue.json").read_text())
+        self.assertEqual(normalized["version"], 2)
+        self.assertEqual(normalized["items"][0]["depends_on"], [])
+        self.assertEqual(normalized["items"][0]["fingerprint"],
+                         queue.fingerprint("fixture/other", "legacy item"))
+        self.assertFalse(result["activation_allowed"])
+        self.assertEqual(queue.load(self.root, self.legacy), normalized)
+
+    def test_unsupported_queue_version_never_initializes_or_stages(self):
+        source = self.legacy_queue()
+        doc = json.loads(source.read_text())
+        doc["version"] = 3
+        save_json(source, doc)
+        before = source.read_bytes()
+        with self.assertRaises(ValueError):
+            profile.migration_preview(self.root, self.legacy)
+        with self.assertRaises(ValueError):
+            profile.stage_migration(self.root, self.legacy, "0" * 64, self.dest)
+        self.assertFalse(self.dest.exists())
+        self.assertEqual(source.read_bytes(), before)
+
+    def test_interrupted_legacy_normalization_never_marked_ready(self):
+        source = self.legacy_queue()
+        before = source.read_bytes()
+        preview = profile.migration_preview(self.root, self.legacy)
+        def write(path, payload):
+            if path.parent.name == "normalized":
+                raise OSError("fixture disk full")
+            save_json(path, payload)
+        with patch.object(profile, "save_json", side_effect=write):
+            with self.assertRaises(OSError):
+                profile.stage_migration(self.root, self.legacy, preview["source_digest"], self.dest)
+        marker = json.loads((self.dest / recovery.REVIEW_MARKER).read_text())
+        self.assertEqual(marker["status"], "incomplete")
+        self.assertEqual(source.read_bytes(), before)
+        self.assertEqual((self.dest / "data" / "queue.json").read_bytes(), before)
+
     def test_stale_preview_and_unknown_inventory_refuse_staging(self):
         self.add(self.legacy, "one")
         preview = profile.migration_preview(self.root, self.legacy)

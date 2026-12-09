@@ -90,9 +90,15 @@ def load(root: Path, config: dict, *, allow_promotion=False) -> dict:
         from . import state_recovery
         state_recovery.require_primary(root,config)
     doc=load_json(target,{"version":VERSION,"items":[]})
+    return QueueSnapshot(normalize_document(doc))
+
+
+def normalize_document(doc):
+    """Pure legacy v1 -> v2 projection; never change the source document."""
     if (not isinstance(doc,dict) or not isinstance(doc.get("items"),list)
             or type(doc.get("version",1)) is not int or doc.get("version",1) not in (1,VERSION)):
         raise QueueError("invalid queue schema; preserve for review")
+    doc=copy.deepcopy(doc)
     if doc.get("version",1)==1:
         doc["version"]=VERSION
         for row in doc["items"]:
@@ -100,7 +106,7 @@ def load(root: Path, config: dict, *, allow_promotion=False) -> dict:
                 row.setdefault("depends_on",[])
                 if isinstance(row.get("repository"),str) and isinstance(row.get("title"),str):
                     row.setdefault("fingerprint",fingerprint(row["repository"],row["title"]))
-    return QueueSnapshot(validate(doc))
+    return validate(doc)
 
 
 def save(root: Path, config: dict, doc: dict) -> None:
