@@ -1,6 +1,6 @@
 """Offline cluster admission tests; no external writes or inference."""
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from contextlib import nullcontext
 
 from granada_engine import cluster, master_bridge as bridge
@@ -57,8 +57,9 @@ class ClusterTests(unittest.TestCase):
         obj.document = Mock(side_effect=[claims, registry])
         obj.publish_claims = Mock(return_value="b" * 40)
         obj.git = Mock(return_value="b" * 40 + "\trefs/heads/main")
-        result = obj.claim("photo", "granada-home-test", "granada/photo",
-                           approved=("photo",), node=cluster.node_profile("home"))
+        with patch.object(bridge, "_legacy_fixture_enabled", return_value=True):
+            result = obj.claim("photo", "granada-home-test", "granada/photo",
+                               approved=("photo",), node=cluster.node_profile("home"))
         self.assertEqual(result["granada_cluster"]["inference_host"], "home")
         self.assertEqual(result["claim_commit"], "b" * 40)
         self.assertEqual(obj.publish_claims.call_args.args[0]["claims"]["photo"],

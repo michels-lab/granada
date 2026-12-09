@@ -29,6 +29,43 @@ class ReviewFlowTests(unittest.TestCase):
         self.contract = self.app.contract
         self.node = cluster.node_profile("lab")
         self.claim = None
+        # The public plan is deliberately non-dispatchable after migration.
+        # Keep historical round-trips in this disposable file:// fixture only.
+        self.public_plan = self.master.checkout.read_plan
+        adapter = patch.object(self.master.checkout, "read_plan", side_effect=self.historical_plan)
+        adapter.start()
+        self.addCleanup(adapter.stop)
+
+    def historical_plan(self, approved=(), excluded=(), *, fetch=False):
+        checkout = self.master.checkout
+        self.assertEqual(checkout.git("remote", "get-url", "origin"), self.master.url)
+        with checkout.transaction():
+            if fetch:
+                checkout.refresh()
+            claims = checkout.document(bridge.CLAIMS)
+            if "reservation_mode" in claims:
+                raise bridge.BridgeError("historical fixture requires pre-migration policy")
+            return {"tasks": bridge.plan(checkout.current_queue(), claims,
+                         checkout.document(bridge.APPS), approved, excluded)}
+
+    def test_public_plan_never_uses_historical_fixture_eligibility(self):
+        public = self.public_plan(approved=(self.contract.task_id,), fetch=True)
+        self.assertTrue(public["tasks"][0]["human_candidate"])
+        self.assertFalse(public["tasks"][0]["eligible"])
+        self.assertFalse(public["dispatch_allowed"])
+        fixture = self.historical_plan(approved=(self.contract.task_id,), fetch=True)
+        self.assertTrue(fixture["tasks"][0]["eligible"])
+
+    def test_historical_fixture_refuses_explicit_migrated_policy(self):
+        path = self.master.seed / bridge.CLAIMS
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc["reservation_mode"] = "disabled"
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        self.master.commit(self.master.seed)
+        self.master.git("-C", str(self.master.seed), "push", "origin", "main")
+        with self.assertRaises(bridge.BridgeError):
+            self.historical_plan(approved=(self.contract.task_id,), fetch=True)
+        self.assertFalse(self.path.exists())
 
     def cycle(self, executor):
         return Cycle(self.master.checkout, self.node, Journal(self.path),
