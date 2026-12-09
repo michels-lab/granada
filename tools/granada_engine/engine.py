@@ -388,9 +388,16 @@ class Engine:
         self.apply_control()
         self.reconcile_queue_dependencies()
         report = {"polled": 0, "dispatched": 0, "blocked": []}
+        # A pause may arrive after the outer run loop read its mode. Do not
+        # dispatch after applying that request in the inner tick.
+        if self.state.get("mode")=="paused":
+            return report
         report["polled"] = self.poll()
         report.update(self.heartbeat())
         while True:
+            self.apply_control()
+            if self.state.get("mode")=="paused":
+                break
             queue_doc = queue_module.load(self.root, self.config)
             pending = queue_module.pending(queue_doc)
             if not pending:

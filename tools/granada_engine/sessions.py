@@ -1,14 +1,14 @@
 """Session journal and interrupted-session recovery.
 
 Every dispatch is journaled before the provider process starts. Recovery runs
-before any new dispatch: a session that outlived its engine is terminated,
-journalled as interrupted, and its queue item is returned to the pending
-pool without losing the worktree or any local edits.
+before any new dispatch. Historical PIDs do not authorize termination;
+ambiguous sessions and their worktrees are preserved for review.
 """
 
 from __future__ import annotations
 
 import shutil
+import re
 from pathlib import Path
 
 from .config import state_dir
@@ -23,45 +23,91 @@ def sessions_dir(root: Path, config: dict) -> Path:
     return state_dir(root, config) / "sessions"
 
 
+SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,159}")
+
+
 def path(root: Path, config: dict, session_id: str) -> Path:
-    safe = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in session_id)
-    return sessions_dir(root, config) / f"{safe}.json"
+    if not isinstance(session_id,str) or not SESSION_ID.fullmatch(session_id) or ".." in session_id:
+        raise ValueError("invalid session identity")
+    # Reject ambiguous Windows device names, including on Linux fixtures.
+    if re.fullmatch(r"(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])",session_id.split(".")[0]):
+        raise ValueError("reserved session identity")
+    return sessions_dir(root,config) / f"{session_id}.json"
+
+
+def validate(doc, *, expected=None):
+    if (not isinstance(doc,dict) or not isinstance(doc.get("id"),str)
+            or not SESSION_ID.fullmatch(doc["id"]) or ".." in doc["id"]
+            or (expected is not None and doc["id"]!=expected)
+            or not isinstance(doc.get("task_id"),str) or not doc["task_id"].strip()
+            or doc.get("state") not in STATES
+            or type(doc.get("version",VERSION)) is not int or doc.get("version",VERSION)!=VERSION
+            or ("recovery_pending" in doc and type(doc["recovery_pending"]) is not bool)):
+        raise ValueError("invalid or mismatched session journal")
+    for key in ("pid","engine_pid"):
+        if doc.get(key) is not None and (type(doc[key]) is not int or doc[key]<=0):
+            raise ValueError("invalid session PID")
+    return doc
 
 
 def save(root: Path, config: dict, session: dict) -> None:
-    save_json(path(root, config, session["id"]), session)
+    validate(session)
+    target=path(root,config,session["id"])
+    if target.exists():
+        old=validate(load_json(target,None),expected=session["id"])
+        if old["task_id"]!=session["task_id"]:
+            raise ValueError("session task identity conflict")
+    save_json(target,session)
 
 
 def load_all(root: Path, config: dict) -> list[dict]:
-    directory = sessions_dir(root, config)
+    directory=sessions_dir(root,config)
+    if directory.is_symlink():
+        raise ValueError("unsafe session directory")
     if not directory.exists():
         return []
-    sessions = []
+    if not directory.is_dir():
+        raise ValueError("invalid session directory")
+    rows=[]
+    seen=set()
+    active_tasks=set()
     for file in sorted(directory.glob("*.json")):
-        doc = load_json(file, None)
-        if isinstance(doc, dict) and doc.get("id"):
-            sessions.append(doc)
-    return sessions
+        doc=validate(load_json(file,None),expected=file.stem)
+        path(root,config,doc["id"])
+        ident=doc["id"].casefold()
+        if ident in seen:
+            raise ValueError("ambiguous session identity")
+        seen.add(ident)
+        if doc["state"]=="running" or doc.get("recovery_pending"):
+            if doc["task_id"] in active_tasks:
+                raise ValueError("multiple unresolved sessions for task")
+            active_tasks.add(doc["task_id"])
+        rows.append(doc)
+    return rows
 
 
 def active(root: Path, config: dict) -> list[dict]:
-    return [s for s in load_all(root, config) if s.get("state") == "running"]
+    return [s for s in load_all(root,config) if s["state"]=="running"]
 
 
 def find(root: Path, config: dict, session_id: str) -> dict | None:
-    target = path(root, config, session_id)
+    target=path(root,config,session_id)
+    if target.is_symlink():
+        raise ValueError("unsafe session journal")
     if not target.exists():
         return None
-    return load_json(target, None)
+    return validate(load_json(target,None),expected=session_id)
 
 
 def update(root: Path, config: dict, session_id: str, **fields) -> dict | None:
-    session = find(root, config, session_id)
+    session=find(root,config,session_id)
     if session is None:
         return None
+    if "id" in fields or "task_id" in fields:
+        raise ValueError("session identity is immutable")
     session.update(fields)
-    session["updated_at"] = iso()
-    save(root, config, session)
+    session["updated_at"]=iso()
+    save(root,config,session)
     return session
 
 
@@ -129,8 +175,14 @@ def prune(root: Path, config: dict, keep: int = 200) -> int:
     directory = sessions_dir(root, config)
     if not directory.exists():
         return 0
+    if type(keep) is not int or keep<0:
+        raise ValueError("invalid retention limit")
+    # Validate the complete inventory before deleting any historical record.
+    rows=load_all(root,config)
     finished = sorted(
-        (f for f in directory.glob("*.json") if _state_of(f) in ("finished", "failed")),
+        (path(root,config,row["id"]) for row in rows if row["state"] in ("finished","failed")
+         and not row.get("recovery_pending") and not row.get("tracked_task_id")
+         and not row.get("claim_owner")),
         key=lambda f: f.stat().st_mtime,
     )
     remove = finished[: max(0, len(finished) - keep)]

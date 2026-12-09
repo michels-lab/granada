@@ -100,3 +100,7 @@ Shared JSON reads reject duplicate keys, non-finite constants/exponents, oversiz
 ### Queue snapshot fencing
 
 Loaded queue snapshots carry an in-memory baseline. Save accepts concurrent appended IDs but refuses changed, deleted or colliding existing rows rather than restoring old ownership. Repeated saves refresh the baseline without breaking row references. Queue reads/writes validate identity, state, fingerprint and dependency DAG; legacy version-1 migration is explicit and missing dependencies are retained for blocking reconciliation. Ledger promotion validates both documents before writing the queue.
+
+### Session inventory and pause fencing
+
+Session paths no longer normalize ambiguous identities. Malformed or mismatched journals, duplicate unresolved task sessions and ambiguous case-folded IDs hold the inventory before recovery. Retention never prunes unresolved or tracked sessions. The inner tick rechecks control before dispatch so a pause received after the outer loop's mode read does not authorize a new worker. These are offline lifecycle guarantees, not live Orca acceptance or descendant exit proof.

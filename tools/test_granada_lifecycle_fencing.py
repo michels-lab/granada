@@ -127,6 +127,40 @@ class LifecycleTests(unittest.TestCase):
             self.engine.recover_interrupted()
         self.assertEqual(self.current()["session_id"], "different")
 
+    def test_malformed_session_blocks_recovery_without_mutation(self):
+        self.running()
+        path=sessions.sessions_dir(self.root,self.cfg)/"orphan.json"
+        path.parent.mkdir(parents=True,exist_ok=True)
+        raw=b'{"id":"different","task_id":"block-1","state":"running"}'
+        path.write_bytes(raw)
+        with self.assertRaises(ValueError):
+            self.engine.recover_interrupted()
+        self.assertEqual(path.read_bytes(),raw)
+        self.assertEqual(self.current()["state"],"running")
+
+    def test_duplicate_unresolved_task_sessions_block_inventory(self):
+        sessions.save(self.root,self.cfg,self.row(pid=None))
+        sessions.save(self.root,self.cfg,{**self.row(pid=None),"id":"second"})
+        with self.assertRaisesRegex(ValueError,"multiple unresolved"):
+            sessions.active(self.root,self.cfg)
+
+    def test_prune_preserves_unresolved_or_tracked_sessions(self):
+        for ident,fields in (("pending",{"recovery_pending":True}),
+                             ("tracked",{"tracked_task_id":"task"}),
+                             ("closed",{})):
+            sessions.save(self.root,self.cfg,{**self.row(),**fields,"id":ident,"task_id":ident,"state":"finished"})
+        self.assertEqual(sessions.prune(self.root,self.cfg,keep=0),1)
+        self.assertEqual({x["id"] for x in sessions.load_all(self.root,self.cfg)},{"pending","tracked"})
+
+    def test_pause_received_in_tick_prevents_dispatch(self):
+        from granada_engine import control
+        control.request_action(self.root,self.cfg,action="pause")
+        with patch.object(self.engine,"dispatch") as dispatch:
+            result=self.engine.tick()
+            dispatch.assert_not_called()
+        self.assertEqual(result["dispatched"],0)
+        self.assertEqual(self.engine.state["mode"],"paused")
+
 
 class EngineFenceTests(unittest.TestCase):
     def test_real_process_cannot_take_lock_even_if_marker_missing(self):
