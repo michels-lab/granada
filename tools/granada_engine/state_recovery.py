@@ -195,7 +195,7 @@ def _validate_files(records, *, legacy_queue=False):
 def _collect(state, *, legacy_queue=False):
     if state.is_symlink() or not state.is_dir():
         raise RecoveryError("initialized primary state directory required")
-    for name in ("promotion-intent.json", "engine.lock"):
+    for name in ("promotion-intent.json", "promotion-witness.json", "engine.lock"):
         if (state / name).exists() or (state / name).is_symlink():
             raise RecoveryError("unresolved promotion or engine marker; checkpoint held")
     records = {}

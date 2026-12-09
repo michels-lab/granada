@@ -23,9 +23,16 @@ def path(root, config):
     return state_dir(root,config)/"promotion-intent.json"
 
 
+def witness_path(root, config):
+    return state_dir(root, config) / "promotion-witness.json"
+
+
+def _present(path):
+    return path.exists() or path.is_symlink() or getattr(path, "is_junction", lambda: False)()
+
+
 def require_clear(root,config):
-    marker=path(root,config)
-    if marker.exists() or marker.is_symlink():
+    if any(_present(p) for p in (path(root,config), witness_path(root,config))):
         raise ledger.LedgerError("pending queue promotion; use ledger recover-promotion")
 
 
@@ -108,16 +115,43 @@ def _publish_new(marker_path, marker):
     return raw, marker
 
 
+def _pair(root, config):
+    """Witness-first publication, marker-first retirement.
+
+    A surviving witness can classify the exact transaction after a missing
+    primary marker; a primary without its earlier witness is ambiguous.
+    """
+    marker_path, witness = path(root,config), witness_path(root,config)
+    if not _present(witness):
+        raise ledger.LedgerError("promotion witness missing; preserve all records")
+    snapshot = _snapshot(witness)
+    primary = _present(marker_path)
+    if primary and _snapshot(marker_path) != snapshot:
+        raise ledger.LedgerError("promotion copies disagree; preserve all records")
+    if _snapshot(witness) != snapshot or _present(marker_path) != primary:
+        raise ledger.LedgerError("promotion copies changed during observation")
+    return (*snapshot, primary)
+
+
 def _bookend(root, config, snapshot, expected_status):
-    marker_path = path(root, config)
-    if _snapshot(marker_path) != snapshot:
-        raise ledger.LedgerError("promotion marker changed; preserve all records")
+    if _pair(root,config) != snapshot:
+        raise ledger.LedgerError("promotion copies changed; preserve all records")
     current = ledger.load(root, config, allow_promotion=True)
     q = queue.load(root, config, allow_promotion=True)
     if classify(snapshot[1], current, q) != expected_status:
         raise ledger.LedgerError("promotion records changed; preserve all records")
-    if _snapshot(marker_path) != snapshot:
-        raise ledger.LedgerError("promotion marker changed; preserve all records")
+    if _pair(root,config) != snapshot:
+        raise ledger.LedgerError("promotion copies changed; preserve all records")
+
+
+def _retire(root, config, snapshot, expected_status):
+    _bookend(root, config, snapshot, expected_status)
+    if snapshot[2]:
+        path(root,config).unlink()
+        snapshot = (*snapshot[:2], False)
+    # A crash here leaves the witness to prevent unguarded new mutations.
+    _bookend(root, config, snapshot, expected_status)
+    witness_path(root,config).unlink()
 
 
 def promote_locked(root,config,doc,q,*,limit):
@@ -145,7 +179,11 @@ def promote_locked(root,config,doc,q,*,limit):
               "base_revision": before_ledger["revision"], "before_ledger_doc": before_ledger,
               "before_queue_doc": dict(before_queue), "limit": limit, "stamp": stamp}
     try:
-        snapshot = _publish_new(path(root, config), marker)
+        witness = _publish_new(witness_path(root,config), marker)
+        primary = _publish_new(path(root, config), marker)
+        if witness != primary:
+            raise ledger.LedgerError("promotion publication copies differ")
+        snapshot = (*witness, True)
         _bookend(root, config, snapshot, "no_queue_commit" if marker["after_queue"] != marker["before_queue"] else "ledger_recoverable")
         if digest(proposed) != marker["before_queue"]:
             save_json(queue.path(root, config), proposed)
@@ -154,8 +192,7 @@ def promote_locked(root,config,doc,q,*,limit):
             # Adoption of a pre-existing matching queue has no queue effect.
             _bookend(root, config, snapshot, "ledger_recoverable")
         save_json(ledger.path(root, config), target)
-        _bookend(root, config, snapshot, "already_committed")
-        path(root, config).unlink()
+        _retire(root, config, snapshot, "already_committed")
     except (OSError, ValueError, RecursionError) as exc:
         raise ledger.LedgerError("promotion interrupted; preserve intent and reconcile") from exc
     doc.update(target)
@@ -178,11 +215,10 @@ def classify(marker,current,q):
 
 def inspect_locked(root,config):
     """Read-only, caller owns both locks; no raw task or worker data."""
-    marker_path=path(root,config)
-    if not marker_path.exists() and not marker_path.is_symlink():
+    if not any(_present(p) for p in (path(root,config),witness_path(root,config))):
         return {"status":"no_pending_promotion","dispatch_allowed":False}
     try:
-        snapshot = _snapshot(marker_path)
+        snapshot = _pair(root,config)
         current=ledger.load(root,config,allow_promotion=True)
         q=queue.load(root,config,allow_promotion=True)
         status=classify(snapshot[1],current,q)
@@ -194,11 +230,10 @@ def inspect_locked(root,config):
 
 def recover_locked(root,config):
     """Caller owns both locks. No writes on ambiguous or changed snapshots."""
-    marker_path=path(root,config)
-    if not marker_path.exists() and not marker_path.is_symlink():
+    if not any(_present(p) for p in (path(root,config),witness_path(root,config))):
         return {"status":"no_pending_promotion","dispatch_allowed":False}
     try:
-        snapshot = _snapshot(marker_path)
+        snapshot = _pair(root,config)
         marker = snapshot[1]
         current=ledger.load(root,config,allow_promotion=True)
         q=queue.load(root,config,allow_promotion=True)
@@ -210,11 +245,10 @@ def recover_locked(root,config):
                 _no_secrets(marker["after_ledger"])
                 _no_secrets(q)
             save_json(ledger.path(root,config),marker["after_ledger"])
-            _bookend(root, config, snapshot, "already_committed")
+            _retire(root, config, snapshot, "already_committed")
             status="ledger_recovered"
         else:
-            _bookend(root, config, snapshot, status)
-        marker_path.unlink()
+            _retire(root, config, snapshot, status)
         return {"status":status,"dispatch_allowed":False}
     except (OSError,ValueError,RecursionError) as exc:
         raise ledger.LedgerError("promotion recovery requires independent review") from exc

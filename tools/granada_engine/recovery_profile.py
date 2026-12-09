@@ -161,6 +161,7 @@ def status(root, config):
         from . import checkpoint_schedule
         result["schedule"] = checkpoint_schedule.status(root, config)
         for name, held in (("promotion-intent.json", "promotion_pending"),
+                           ("promotion-witness.json", "promotion_pending"),
                            ("engine.lock", "runtime_review_required")):
             marker = state / name
             if marker.exists() or marker.is_symlink():

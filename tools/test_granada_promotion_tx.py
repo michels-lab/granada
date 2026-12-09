@@ -138,7 +138,9 @@ class PromotionTests(unittest.TestCase):
 
     def test_replay_binds_history_and_complete_target(self):
         self.interrupt(ledger.path(self.root,self.cfg))
-        marker=store.load_json(tx.path(self.root,self.cfg),None)
+        path=tx.path(self.root,self.cfg)
+        original=path.read_bytes()
+        marker=store.load_json(path,None)
         for field in ("history","updated_at"):
             forged=copy.deepcopy(marker)
             if field=="history":
@@ -150,7 +152,7 @@ class PromotionTests(unittest.TestCase):
             with self.assertRaises(ledger.LedgerError):
                 self.recover()
             self.assertFalse(ledger.task(ledger.read_file(ledger.path(self.root,self.cfg)),"one")["queued"])
-        store.save_json(tx.path(self.root,self.cfg),marker)
+        path.write_bytes(original)
         self.assertEqual(self.recover()["status"],"ledger_recovered")
 
     def test_forged_queue_append_cannot_be_adopted_by_intent(self):
@@ -190,6 +192,9 @@ class PromotionTests(unittest.TestCase):
                 self.promote()
         self.assertTrue(marker_path.exists())
         self.assertFalse(ledger.task(ledger.read_file(ledger.path(self.root,self.cfg)),"one")["queued"])
+        with self.assertRaises(ledger.LedgerError):
+            self.recover()
+        marker_path.write_bytes(tx.witness_path(self.root,self.cfg).read_bytes())
         self.assertEqual(self.recover()["status"],"ledger_recovered")
 
     def test_matching_legacy_mirror_adoption_is_replayed_without_queue_write(self):
@@ -201,3 +206,78 @@ class PromotionTests(unittest.TestCase):
         self.assertEqual(self.promote(),[])
         self.assertEqual(queue.path(self.root,self.cfg).read_bytes(),before)
         self.assertTrue(ledger.task(ledger.load(self.root,self.cfg),"one")["queued"])
+
+    def test_missing_primary_intent_retains_queue_reservation_and_recovers(self):
+        self.interrupt(ledger.path(self.root,self.cfg))
+        marker=tx.path(self.root,self.cfg)
+        witness=tx.witness_path(self.root,self.cfg)
+        self.assertEqual(marker.read_bytes(),witness.read_bytes())
+        marker.unlink()
+        for operation in (lambda: ledger.load(self.root,self.cfg),
+                          lambda: queue.load(self.root,self.cfg)):
+            with self.assertRaises(ledger.LedgerError):
+                operation()
+        with ledger.writer(self.root,self.cfg),queue._writer(self.root,self.cfg):
+            self.assertEqual(tx.inspect_locked(self.root,self.cfg)["status"],"ledger_recoverable")
+        self.assertEqual(self.recover()["status"],"ledger_recovered")
+        self.assertFalse(witness.exists())
+        self.assertTrue(ledger.task(ledger.load(self.root,self.cfg),"one")["queued"])
+
+    def test_missing_witness_or_disagreement_does_not_authorize_recovery(self):
+        self.interrupt(ledger.path(self.root,self.cfg))
+        marker=tx.path(self.root,self.cfg)
+        witness=tx.witness_path(self.root,self.cfg)
+        original=witness.read_bytes()
+        witness.unlink()
+        with self.assertRaises(ledger.LedgerError):
+            self.recover()
+        witness.write_bytes(original+b" ")
+        with self.assertRaises(ledger.LedgerError):
+            self.recover()
+        self.assertTrue(marker.exists())
+        self.assertEqual(witness.read_bytes(),original+b" ")
+
+    def test_interruption_between_witness_and_primary_publication(self):
+        real=tx._publish_new
+        def publish(path,marker):
+            if path==tx.path(self.root,self.cfg):
+                raise OSError("fixture interruption")
+            return real(path,marker)
+        with patch.object(tx,"_publish_new",side_effect=publish):
+            with self.assertRaises(ledger.LedgerError):
+                self.promote()
+        self.assertFalse(tx.path(self.root,self.cfg).exists())
+        self.assertTrue(tx.witness_path(self.root,self.cfg).exists())
+        self.assertEqual(self.recover()["status"],"no_queue_commit")
+        self.assertEqual(self.promote(),["one"])
+
+    def test_interruption_after_primary_retirement_retains_witness(self):
+        witness=tx.witness_path(self.root,self.cfg)
+        real=Path.unlink
+        def unlink(path,*a,**k):
+            if path==witness:
+                raise OSError("fixture interruption")
+            return real(path,*a,**k)
+        with patch.object(Path,"unlink",unlink):
+            with self.assertRaises(ledger.LedgerError):
+                self.promote()
+        self.assertFalse(tx.path(self.root,self.cfg).exists())
+        self.assertTrue(witness.exists())
+        with self.assertRaises(ledger.LedgerError):
+            self.promote()
+        before=ledger.path(self.root,self.cfg).read_bytes()
+        self.assertEqual(self.recover()["status"],"already_committed")
+        self.assertEqual(ledger.path(self.root,self.cfg).read_bytes(),before)
+
+    def test_pending_witness_holds_checkpoint_even_if_primary_deleted(self):
+        from granada_engine import state_recovery
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        vault=Path(tmp.name).resolve()
+        self.cfg.update(recovery_vault=str(vault),recovery_profile_id="a"*32,
+                        worktree_root=str(self.root/"worktrees"))
+        self.interrupt(ledger.path(self.root,self.cfg))
+        tx.path(self.root,self.cfg).unlink()
+        with self.assertRaises(ValueError):
+            state_recovery.checkpoint(self.root,self.cfg)
+        self.assertTrue(tx.witness_path(self.root,self.cfg).exists())
