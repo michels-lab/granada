@@ -144,3 +144,68 @@ Preview computes a digest over exact known member hashes and the list of unclass
 ### Remaining limits
 
 Coverage is fixed-name evidence only. External staging is an explicit offline review, not automatic ongoing backup of arbitrary external journals. Active-state restoration, authority transfer/retirement, independent process-tree exit proof, full provider/runtime inventory, installed update/reinstall and actual physical Windows ACL/power-loss/host recovery remain unaccepted. No owner data changed. The exact candidate test matrix is separately recorded in project progress. Issue #4 remains open.
+
+## Registered external runtime sources and checkpoint series (candidate, 2026-12-09)
+
+This extends the existing managed offline profile and vault rather than introducing a new authority, ledger or backup repository. A standalone journal folder can now participate in the same bounded generations when explicitly registered. No automatic discovery of owner folders or activation. The earlier external preview/stage remains an independent quarantined review path.
+
+### 1. Review and register a private source
+
+```text
+python -B tools/granada.py --config PROFILE_CONFIG state-recovery runtime-source-plan --source ABSOLUTE_PRIVATE_SOURCE
+```
+
+The command is read-only: returns a new random source_id, initial_digest, count and partial inventory review information; it does not write config or register itself. After explicit operator review, add one descriptor to the managed profile's **private local** config. Example placeholders (not real data):
+
+```json
+{
+  "external_recovery_sources": [
+    {
+      "id": "0123456789abcdef0123456789abcdef",
+      "path": "ABSOLUTE_PRIVATE_SOURCE",
+      "initial_digest": "64 lowercase hex characters from plan"
+    }
+  ]
+}
+```
+
+Use the actual absolute source path and plan-generated identity/digest. Do not commit the local config. At most three sources, disjoint from each other, checkout, state, worktree root and vault. POSIX owner-private directory permissions required; Windows inherited ACLs still require physical verification. Symlink and junction path components are rejected for registered sources. The initial checkpoint must match the exact planned digest; if evidence changed, review again before the first successful checkpoint. No reset or replacement of a previously archived descriptor by omitting, renaming, or rebinding it.
+
+Fixed recognized journals are stored byte-exactly under `external/<source_id>/<journal>` in the same generation manifest. `source.json` binds the group ID, initial review digest and location hash; `inventory.json` records bounded count and digest of excluded **names**, not names or contents. Group membership is validated independently: no arbitrary nested paths, duplicate locations, cross-group slots or missing metadata. The config path stays private; the location digest is integrity evidence, not a secret or anonymity guarantee. Only the explicitly validated sample nonce is exempt from generic credential scan. Unrecognized names, manifests, selectors, credentials, worktrees and raw provider inputs are never read as archive members. Changes in excluded-name inventory are recorded, not certified as complete coverage.
+
+### 2. Checkpoint continuity
+
+```text
+python -B tools/granada.py --config PROFILE_CONFIG state-recovery checkpoint
+python -B tools/granada.py --config PROFILE_CONFIG state-recovery checkpoint-series --samples 4 --interval 30
+python -B tools/granada.py --config PROFILE_CONFIG state-recovery profile-status
+python -B tools/granada.py --config PROFILE_CONFIG state-recovery runtime-status
+```
+
+An ordinary checkpoint (including existing automatic ledger checkpoints) incorporates registered sources. The explicit foreground series samples automatically for 1..12 iterations with 15..300 seconds between samples, at most one series per vault and one profile operation per sample. The CLI rechecks the original configuration before each sample. It exits after the bounded series or the first hold; no indefinite polling, automatic retry, scheduler installation, provider probe or worker launch. A new invocation is an operator decision. On ambiguity `series_held` is exit 2; the completed count refers to successfully returned checkpoints, not necessarily all effects of an interrupted write.
+
+The lock order is engine → ledger → queue → control → local runtime guards → registered runtime guards (stable source-ID order) → vault. Existing runtime writers use those guard files. Busy guards, stale ownership markers, missing known source records, source rebinding, rollback of history, invalid inputs or changed first digest hold; no deletion of prior good generation. A previously backed-up campaign inflight nonce must be accounted for by a preserved exact slot sample or a matching sample row in a later journal. If the sample has already fallen out of retained history without an earlier archived proof, require independent review. Counter increases alone are insufficient. A changed CLI configuration stops a running series rather than adopting new source scope. This is a bounded cooperative-writer model, not a guarantee against arbitrary external filesystem modification between reads.
+
+Managed profile/dashboard status shows known external source and journal counts and excluded count. `external_inventory_review_required` indicates partial external coverage even if known bytes match. Runtime observation/intent continues to require independent review even with a current checkpoint. No raw path, selector, task ID or credential is displayed. The monitor remains read-only.
+
+### 3. Independent recovery verification
+
+```text
+python -B tools/granada.py --config PROFILE_CONFIG state-recovery export --generation GENERATION_FILENAME --destination EXISTING_PRIVATE_EXPORT_DIRECTORY
+python -B tools/granada.py --config PROFILE_CONFIG state-recovery import-review --archive EXPORTED_GENERATION --destination NEW_PRIVATE_REVIEW
+python -B tools/granada.py --config PROFILE_CONFIG state-recovery review-verify --archive EXPORTED_GENERATION --destination NEW_PRIVATE_REVIEW
+```
+
+Alternatively use `review-verify --generation GENERATION_FILENAME --destination EXISTING_REVIEW` for a generation in the original vault. Verification checks the complete quarantine marker and bounded exact membership/byte hashes twice, including external group directories. Missing, extra, changed, unreadable or unsafe members, mismatched/incomplete marker or changing inventory hold; success `review_bytes_verified` means the included bytes match the verified archive, not authenticity, complete source coverage or activation. Independent export/import/review can be used even when original vault and external source are unavailable, using the original private profile identity. No changes to source or restored bytes. Restore paths cannot overlap registered originals. Do not remove quarantine markers to activate state.
+
+### 4. Historical authority review
+
+```text
+python -B tools/granada.py --config PROFILE_CONFIG state-recovery runtime-authority-review --generation GENERATION_FILENAME --master-checkout ABSOLUTE_LOCAL_MASTER_CHECKOUT --master-sha FULL_40_HEX_SHA
+```
+
+This reads only local immutable Git objects (restricted local Git commands, bounded claim/handoff blobs, no network or checkout) and the selected verified generation. Cluster outstanding records, including external groups, are compared with the selected historical claims, original claim commit ancestry, matching owner/repository/branch/contract evidence and unique archived closure/handoff. Results are aggregate categories such as matching_claim_historical, conflicting_claim, closure_structure_matches or review-required. No raw task/owner/branch output. Supervisor pending rows and watch records require separate independent review because fixture intent or hashed observation does not bind live authority. Always `fresh_fetch:false`, `authority_authenticity_verified:false`, `exit_confirmed:false`, `dispatch_allowed:false`, `claim_mutation_allowed:false`, `activation_allowed:false`. A matching historical structure cannot retire a live claim or prove worker exit. Current remote authority still requires the separately reviewed live protocol.
+
+### Remaining gates
+
+No actual source registration, foreground backup series, physical disk loss, owner configuration edit, runtime execution, remote claim, migration cutover or active restore was performed on owner equipment. CI fixtures include disposable Git histories and process interruption before anchor publication. No automatic OS scheduler installed. Managed profile remains offline and providers disabled. Coverage stays fixed to supported journal names and approved scope; arbitrary runtime/provider/worktree records, source retirement/relocation with live authority, actual host/process-tree exit, physical ACL/power loss and installed update/reinstall remain independent acceptance gates. The issue remains open.

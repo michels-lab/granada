@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Owner issue #4: fixed cluster/supervisor/Orca watch journals in existing verified recovery vault, cross-slot and inter-generation continuity, restored/managed writer hold, read-only runtime status, external source-digest review staging, and transactional cluster journal publication with post-release failure fencing. Prior exact b3e6eab CI 4/4 PASS (604 tests); functional 765a045 CI 3/4 PASS at checkpoint (622 tests observed both Linux and 1 Windows job(s)). No live workers, full runtime backup, active restoration, production or physical acceptance.",
+  "current_phase": "Owner issue #4: explicitly registered external journal groups in the existing managed vault; bounded automatic foreground checkpoint series and configuration fencing; historical Git authority review of archived cluster intent; independent exact quarantine verification from exported archive; prior inflight sample nonce continuity and real disposable process interruption. Prior exact 8536eb1 CI 4/4 PASS (622 tests); functional 25f46cf CI 4/4 PASS (645 tests on Windows/Linux Python 3.12/3.14). No live authority, installed scheduler, active migration/restoration, actual worker, physical or production acceptance.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "b3e6eabc512c52a9a0eb208d163181882da581cf",
+  "source_sha": "25f46cf9605b97f336490d62cc61e0b895948fbd",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,7 +25,7 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48301326173",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48311754781",
     "successful_jobs": 4,
     "total_jobs": 4
   },
@@ -52,19 +52,19 @@
       "id": 4,
       "name": "Local ledger atomic transactions and stale-lease fencing",
       "verified": true,
-      "evidence": "Private core and fixed coordination recovery generations, validated runtime history and stale writer fences; actual physical/installed recovery pending."
+      "evidence": "Managed core and explicit external recovery groups, verified private generations and independent export/restore byte verification; physical/installed migration pending."
     },
     {
       "id": 5,
       "name": "Ledger/queue crash consistency and dispatch fencing in runtime",
       "verified": false,
-      "evidence": "Offline promotion and cluster transaction recovery, exact runtime journal continuity and replay hold; live dispatch/descendant/authority reconciliation remain pending."
+      "evidence": "Offline transaction/nonce recovery, external journal continuity, disposable process exit before anchor; live runtime and process tree/authority reconciliation pending."
     },
     {
       "id": 6,
       "name": "Authoritative master claim integration",
       "verified": false,
-      "evidence": "Synthetic settlement requires later master and unique archive/handoff closure; disposable Git authority/claim tests. Live claim integration pending."
+      "evidence": "Historical exact local Git authority review, original claim ancestry and paired closure/handoff comparison without fresh authority; live integration not accepted."
     },
     {
       "id": 7,
@@ -82,7 +82,7 @@
       "id": 9,
       "name": "Continuous deterministic supervision with non-overlapping restart",
       "verified": false,
-      "evidence": "Persistent observed campaign ownership plus recovery cross-slot nonce/identity/counter checks; no actual unattended supervision acceptance."
+      "evidence": "Bounded foreground checkpoint series and config/source fences, not installed or actual unattended supervision."
     },
     {
       "id": 10,
@@ -105,11 +105,11 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Owner issue #4: fixed cluster/supervisor/Orca watch journals in existing verified recovery vault, cross-slot and inter-generation continuity, restored/managed writer hold, read-only runtime status, external source-digest review staging, and transactional cluster journal publication with post-release failure fencing. Prior exact b3e6eab CI 4/4 PASS (604 tests); functional 765a045 CI 3/4 PASS at checkpoint (622 tests observed both Linux and 1 Windows job(s)). No live workers, full runtime backup, active restoration, production or physical acceptance.",
+    "result": "Owner issue #4: explicitly registered external journal groups in the existing managed vault; bounded automatic foreground checkpoint series and configuration fencing; historical Git authority review of archived cluster intent; independent exact quarantine verification from exported archive; prior inflight sample nonce continuity and real disposable process interruption. Prior exact 8536eb1 CI 4/4 PASS (622 tests); functional 25f46cf CI 4/4 PASS (645 tests on Windows/Linux Python 3.12/3.14). No live authority, installed scheduler, active migration/restoration, actual worker, physical or production acceptance.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "Prior exact matrix plus observed functional candidate jobs; no physical acceptance",
+    "compile_result": "Exact functional matrix 4/4 success; no physical or live runtime acceptance",
     "kind": "offline real disposable Git repositories/worktrees and local fixture subprocesses plus deterministic tests; no actual Orca/provider/lab",
-    "total": 604
+    "total": 645
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
@@ -243,24 +243,25 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "765a0458ffa894c6990881d155e0b527c8ffa6eb",
-    "previous_verified_sha": "b3e6eabc512c52a9a0eb208d163181882da581cf",
+    "code_sha": "25f46cf9605b97f336490d62cc61e0b895948fbd",
+    "previous_verified_sha": "8536eb17a649db7b6ad9cacd588e2b4c14194073",
     "commits": [
-      "9cce0976975b824d03c2b8382fde6f166f50c67b",
-      "aefbdac01876e2b115d24f88310079ee1309a6cf",
-      "a38790c28ddb41fe7d09e686ff1e5c60cb7d79b8",
-      "765a0458ffa894c6990881d155e0b527c8ffa6eb"
+      "f1fdbfa9b39231a55afd54d9180c1e30211f7601",
+      "a4b5f82b38bcb0320ebb11d2d32f16d37067078f",
+      "1f6745762159cc23eaef2bb69483e6bcdc4a8fe9",
+      "dfa42d1235a34e145239781869ab068d6da912d4",
+      "25f46cf9605b97f336490d62cc61e0b895948fbd"
     ],
-    "ci": "https://github.com/michels-lab/granada/actions/runs/48306532621",
-    "ci_status": "checkpoint_3_of_4_pass",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/48311754781",
+    "ci_status": "success",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Owner issue #4: fixed cluster/supervisor/Orca watch journals in existing verified recovery vault, cross-slot and inter-generation continuity, restored/managed writer hold, read-only runtime status, external source-digest review staging, and transactional cluster journal publication with post-release failure fencing. Prior exact b3e6eab CI 4/4 PASS (604 tests); functional 765a045 CI 3/4 PASS at checkpoint (622 tests observed both Linux and 1 Windows job(s)). No live workers, full runtime backup, active restoration, production or physical acceptance."
+    "qualification": "Owner issue #4: explicitly registered external journal groups in the existing managed vault; bounded automatic foreground checkpoint series and configuration fencing; historical Git authority review of archived cluster intent; independent exact quarantine verification from exported archive; prior inflight sample nonce continuity and real disposable process interruption. Prior exact 8536eb1 CI 4/4 PASS (622 tests); functional 25f46cf CI 4/4 PASS (645 tests on Windows/Linux Python 3.12/3.14). No live authority, installed scheduler, active migration/restoration, actual worker, physical or production acceptance."
   },
   "master_sync": {
     "status": "verify_current_main",
-    "previous_verified_main": "71011897234b8ef72cc7749ff773cd32db052134",
-    "note": "Current campaign synchronization receipt is published in master row and paired handoff after this source commit. Verify live main, not this pre-sync record."
+    "previous_verified_main": "5f2d70857409b3175a2119687816a3bf9480b89f",
+    "note": "Current campaign synchronization receipt must be checked in master row and paired handoff after this source commit."
   }
 }

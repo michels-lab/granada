@@ -144,3 +144,7 @@ A managed profile has independent, location-bound primary/vault identity and an 
 ### Runtime journal recovery boundary (2026-12-09)
 
 The core generation can include fixed cluster/supervisor/request-watch/campaign journals. Existing OS writer guards and cross-member validation preserve prior attempt history, quota holds and terminal watch evidence. Managed runtime evidence holds new local ledger mutation until independently reviewed; restored review state cannot activate a writer. External source runtime staging is separate non-activating review, not authoritative queue or claim import. See [state recovery](STATE_RECOVERY.md).
+
+### External runtime backup and authority boundary (2026-12-09)
+
+The managed profile checkpoint includes explicitly reviewed external journal groups and immutable source identity metadata. Existing ledger mutation/checkpoint fencing is retained. New bounded checkpoint series uses the profile operation guard per sample and stops on changed configuration or ambiguous evidence. Source removal/rebinding, journal loss and cross-generation sample nonce regression block rotation. Historical master Git comparison of an archived intent is read-only and never settles local ledger or remote claims. Independent quarantine verification confirms archive bytes, not activation. See [state recovery](STATE_RECOVERY.md).

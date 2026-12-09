@@ -43,3 +43,7 @@ The dashboard uses the same pure validators as the native request and campaign j
 ## Managed profile recovery projection (candidate, 2026-12-09)
 
 The optional absolute `--recovery-config` startup argument selects a single read-only managed profile status. It is not an HTTP query parameter, does not expand legacy campaign discovery, and never admits a managed or quarantined state directory to the control endpoint. The coordination panel displays the recovery status, verified-generation count, unclassified count when applicable, and observation timestamp (with cache label). The server bounds archive rechecks to one per 15 seconds; the observation is historical and never grants activation, dispatch, replay or claim authority. No profile path, ID, archive contents, task IDs or secrets are exposed. Browser visual/physical acceptance remains pending. See [state recovery](STATE_RECOVERY.md).
+
+## Registered external source counts (2026-12-09 candidate)
+
+The explicit startup-selected managed profile projection also reports counts of registered external sources, known journal records and excluded names. A matching checkpoint can coexist with a runtime or external inventory review hold. The timestamped historical observation never exposes source paths/identities, content or authority; no control, restore or scheduler action is added. See [state recovery](STATE_RECOVERY.md).

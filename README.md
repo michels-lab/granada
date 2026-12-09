@@ -1,5 +1,7 @@
 # Granada
 
+> **Development status (2026-12-09):** managed external coordination source registration, bounded automatic foreground checkpoints, historical authority review of archived cluster intents, and independent quarantine byte verification. Cross-generation campaign sample nonce continuity is enforced. No actual owner data migration, scheduler, live workers, active restore, production acceptance or release. See [recovery](docs/STATE_RECOVERY.md), [supervisor](docs/SUPERVISOR.md) and [progress](docs/PROJECT_PROGRESS.md).
+
 > **Development status (2026-12-09):** fixed cluster/supervisor/Orca watch journals participate in verified recovery generations, with cross-slot checks, continuity fences, external private review staging and transactional cluster journal transitions. No worker, external replay, authority transfer or active restore. See [runtime recovery](docs/STATE_RECOVERY.md), [supervisor](docs/SUPERVISOR.md) and [progress](docs/PROJECT_PROGRESS.md).
 
 > **Development status (2026-12-09):** managed private profiles, anchored recovery generations, checkpoint-debt fencing, immutable legacy queue migration review and read-only dashboard recovery projection implemented in candidate. No active migration, restore, real agent execution, or production acceptance. See [state recovery](docs/STATE_RECOVERY.md), [migration](docs/MIGRATION.md) and [progress](docs/PROJECT_PROGRESS.md).
