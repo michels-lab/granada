@@ -1,0 +1,229 @@
+"""Windows job accounting and creation-time containment, disposable CI only."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import Mock
+
+from granada_engine import windows_job as job
+
+BASE=job.Sample(123,100,False,True,job.KILL_ON_CLOSE,1,1,0)
+
+
+class WitnessTests(unittest.TestCase):
+    def reader(self,*rows):
+        return Mock(read=Mock(side_effect=[BASE,*rows]))
+
+    def test_root_exit_does_not_clear_descendant_capacity(self):
+        active=replace(BASE,root_signaled=True,total=2,active=1)
+        drained=replace(active,active=0)
+        witness=job.Witness(self.reader(active,active,drained,drained))
+        self.assertEqual(witness.observe()["status"],"root_exited_members_remain")
+        report=witness.observe()
+        self.assertTrue(report["owned_job_drained_observed"])
+        for key in ("provider_root_verified","complete_process_tree_verified","exit_confirmed",
+                    "release_allowed","retry_allowed","dispatch_allowed","claim_mutation_allowed"):
+            self.assertFalse(report[key])
+        self.assertNotIn("pid",json.dumps(report))
+        self.assertNotIn("created",json.dumps(report))
+
+    def test_wrong_initial_job_and_breakaway_rejected(self):
+        for row in (replace(BASE,member=False),replace(BASE,active=0),
+                    replace(BASE,total=2),replace(BASE,root_signaled=True),
+                    replace(BASE,flags=job.KILL_ON_CLOSE|job.BREAKAWAY),
+                    replace(BASE,flags=job.KILL_ON_CLOSE|job.SILENT_BREAKAWAY),
+                    replace(BASE,flags=0)):
+            with self.assertRaises(ValueError):
+                job.Witness(Mock(read=Mock(return_value=row)))
+
+    def test_identity_or_policy_change_latches_hold(self):
+        for row in (replace(BASE,created=101),replace(BASE,pid=124),
+                    replace(BASE,flags=job.KILL_ON_CLOSE|8),
+                    replace(BASE,limit_terminated=2),replace(BASE,active=2)):
+            good=replace(BASE,root_signaled=True,active=0)
+            w=job.Witness(self.reader(row,row,good,good))
+            self.assertEqual(w.observe()["status"],"identity_or_accounting_review")
+            self.assertFalse(w.observe()["owned_job_drained_observed"])
+
+    def test_changing_accounting_requires_stable_bookends(self):
+        active=replace(BASE,total=2,active=2)
+        stopped=replace(active,root_signaled=True,active=0)
+        w=job.Witness(self.reader(active,stopped,stopped,stopped))
+        self.assertEqual(w.observe()["status"],"changing_review")
+        self.assertTrue(w.observe()["owned_job_drained_observed"])
+
+    def test_missing_observation_and_counter_rollback_hold(self):
+        good=replace(BASE,root_signaled=True,total=2,active=0)
+        w=job.Witness(self.reader(OSError("private"),good,good))
+        self.assertEqual(w.observe()["status"],"observation_unavailable")
+        self.assertFalse(w.observe()["owned_job_drained_observed"])
+        w=job.Witness(self.reader(good,good,replace(good,total=1),replace(good,total=1)))
+        self.assertTrue(w.observe()["owned_job_drained_observed"])
+        self.assertFalse(w.observe()["owned_job_drained_observed"])
+
+    def test_job_cannot_be_repopulated_after_observed_drain(self):
+        good=replace(BASE,root_signaled=True,active=0)
+        repopulated=replace(good,total=2,active=1)
+        w=job.Witness(self.reader(good,good,repopulated,repopulated))
+        self.assertTrue(w.observe()["owned_job_drained_observed"])
+        self.assertEqual(w.observe()["status"],"identity_or_accounting_review")
+
+    @unittest.skipIf(os.name=="nt","non-Windows native refusal")
+    def test_non_windows_never_emulates_job_handle(self):
+        with self.assertRaises(ValueError):
+            job.NativeJobReader(1,2)
+
+
+# This harness is deliberately in tests, not the application. It creates
+# exactly one fresh private job and one suspended Python fixture; no provider,
+# owner process, external handle, name, shell or breakaway can be supplied.
+class DisposableJob:
+    def __init__(self,code):
+        import ctypes as c
+        from ctypes import wintypes as w
+        self.c,self.w=c,w
+        k=c.WinDLL("kernel32",use_last_error=True)
+        def bind(name,args,result):
+            f=getattr(k,name)
+            f.argtypes,f.restype=args,result
+            return f
+        class Startup(c.Structure):
+            _fields_=[("cb",w.DWORD),("lpReserved",w.LPWSTR),("lpDesktop",w.LPWSTR),("lpTitle",w.LPWSTR),
+                      *[(n,w.DWORD) for n in ("dwX","dwY","dwXSize","dwYSize","dwXCountChars",
+                         "dwYCountChars","dwFillAttribute","dwFlags")],
+                      ("wShowWindow",w.WORD),("cbReserved2",w.WORD),("lpReserved2",c.c_void_p),
+                      ("hStdInput",w.HANDLE),("hStdOutput",w.HANDLE),("hStdError",w.HANDLE)]
+        class StartupEx(c.Structure):
+            _fields_=[("StartupInfo",Startup),("lpAttributeList",c.c_void_p)]
+        class Process(c.Structure):
+            _fields_=[("hProcess",w.HANDLE),("hThread",w.HANDLE),("dwProcessId",w.DWORD),("dwThreadId",w.DWORD)]
+        create_job=bind("CreateJobObjectW",[c.c_void_p,w.LPCWSTR],w.HANDLE)
+        self.close_handle=bind("CloseHandle",[w.HANDLE],w.BOOL)
+        set_job=bind("SetInformationJobObject",[w.HANDLE,c.c_int,c.c_void_p,w.DWORD],w.BOOL)
+        init=bind("InitializeProcThreadAttributeList",[c.c_void_p,w.DWORD,w.DWORD,c.POINTER(c.c_size_t)],w.BOOL)
+        update=bind("UpdateProcThreadAttribute",[c.c_void_p,w.DWORD,c.c_size_t,c.c_void_p,c.c_size_t,
+                    c.c_void_p,c.c_void_p],w.BOOL)
+        delete=bind("DeleteProcThreadAttributeList",[c.c_void_p],None)
+        create=bind("CreateProcessW",[w.LPCWSTR,w.LPWSTR,c.c_void_p,c.c_void_p,w.BOOL,w.DWORD,
+                    c.c_void_p,w.LPCWSTR,c.POINTER(StartupEx),c.POINTER(Process)],w.BOOL)
+        self.resume_thread=bind("ResumeThread",[w.HANDLE],w.DWORD)
+        self.wait=bind("WaitForSingleObject",[w.HANDLE,w.DWORD],w.DWORD)
+        self.job=create_job(None,None)
+        self.process=Process()
+        if not self.job:
+            raise c.WinError(c.get_last_error())
+        try:
+            limits=job._types(c,w)[0]()
+            limits.BasicLimitInformation.LimitFlags=job.KILL_ON_CLOSE
+            if not set_job(self.job,9,c.byref(limits),c.sizeof(limits)):
+                raise c.WinError(c.get_last_error())
+            size=c.c_size_t()
+            init(None,1,0,c.byref(size))
+            if not 0<size.value<=65536:
+                raise ValueError("invalid attribute list size")
+            buffer=c.create_string_buffer(size.value)
+            if not init(buffer,1,0,c.byref(size)):
+                raise c.WinError(c.get_last_error())
+            try:
+                handles=(w.HANDLE*1)(self.job)
+                # PROC_THREAD_ATTRIBUTE_JOB_LIST, assigned at creation,
+                # not a later PID-based assignment window.
+                if not update(buffer,0,0x0002000D,handles,c.sizeof(handles),None,None):
+                    raise c.WinError(c.get_last_error())
+                start=StartupEx()
+                start.StartupInfo.cb=c.sizeof(start)
+                start.lpAttributeList=c.cast(buffer,c.c_void_p)
+                command=c.create_unicode_buffer(subprocess.list2cmdline([sys.executable,"-I","-B","-c",code]))
+                flags=0x00080000|subprocess.CREATE_NO_WINDOW|0x4
+                if not create(sys.executable,command,None,None,False,flags,None,None,
+                              c.byref(start),c.byref(self.process)):
+                    raise c.WinError(c.get_last_error())
+            finally:
+                delete(buffer)
+        except BaseException:
+            self.close()
+            raise
+
+    def resume(self):
+        if self.resume_thread(self.process.hThread)!=1:
+            raise RuntimeError("fixture did not resume from single suspension")
+
+    def close(self):
+        # Closing the fresh private job kills only its own disposable
+        # processes. Never open or terminate another process by PID.
+        if self.job:
+            self.close_handle(self.job)
+            self.job=None
+        if self.process.hProcess:
+            self.wait(self.process.hProcess,15000)
+        for name in ("hThread","hProcess"):
+            handle=getattr(self.process,name)
+            if handle:
+                self.close_handle(handle)
+                setattr(self.process,name,None)
+
+    def __enter__(self):
+        return self
+    def __exit__(self,*_):
+        self.close()
+
+
+@unittest.skipUnless(os.name=="nt","native Windows job containment")
+class NativeJobTests(unittest.TestCase):
+    def test_real_root_exits_before_grandchild_and_job_drains(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            ready,release=root/"ready",root/"release"
+            grandchild=("import time; from pathlib import Path; "
+                        f"Path({str(ready)!r}).write_text('ready'); "
+                        f"p=Path({str(release)!r}); "
+                        "deadline=time.monotonic()+30; "
+                        "\nwhile not p.exists() and time.monotonic()<deadline: time.sleep(.05)")
+            child=("import subprocess,sys,time; from pathlib import Path; "
+                   f"subprocess.Popen([sys.executable,'-I','-B','-c',{grandchild!r}],"
+                   "stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,"
+                   "creationflags=subprocess.CREATE_NO_WINDOW); "
+                   f"p=Path({str(ready)!r}); deadline=time.monotonic()+15; "
+                   "\nwhile not p.exists() and time.monotonic()<deadline: time.sleep(.05)"
+                   "\nassert p.exists()")
+            with DisposableJob(child) as fixture, job.NativeJobReader(fixture.job,fixture.process.hProcess) as reader:
+                witness=job.Witness(reader)
+                self.assertEqual(witness.observe()["active_members"],1)
+                fixture.resume()
+                self.assertEqual(fixture.wait(fixture.process.hProcess,20000),0)
+                self.assertTrue(ready.exists())
+                deadline=time.monotonic()+8
+                while True:
+                    report=witness.observe()
+                    if report["status"]=="root_exited_members_remain" or time.monotonic()>=deadline:
+                        break
+                    time.sleep(.05)
+                self.assertEqual(report["status"],"root_exited_members_remain",report)
+                self.assertGreaterEqual(report["total_members"],2)
+                self.assertGreaterEqual(report["active_members"],1)
+                release.write_text("release")
+                deadline=time.monotonic()+15
+                while True:
+                    report=witness.observe()
+                    if report["owned_job_drained_observed"] or time.monotonic()>=deadline:
+                        break
+                    time.sleep(.05)
+                self.assertTrue(report["owned_job_drained_observed"],report)
+                self.assertFalse(report["release_allowed"])
+
+    def test_closed_reader_cannot_reopen_or_claim_exit(self):
+        with DisposableJob("pass") as fixture:
+            reader=job.NativeJobReader(fixture.job,fixture.process.hProcess)
+            witness=job.Witness(reader)
+            reader.close()
+            self.assertEqual(witness.observe()["status"],"observation_unavailable")
+            self.assertFalse(witness.observe()["exit_confirmed"])
+
+
+if __name__=="__main__":
+    unittest.main()
