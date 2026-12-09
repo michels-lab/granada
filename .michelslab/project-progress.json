@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "P0 #4: exact retained Windows job and process handle evidence, native disposable creation-time containment and controller-loss fixtures. Previous exact e42296d CI 4/4 success; combined candidate CI pending.",
+  "current_phase": "P0 #4: native retained job/accounting and process handle evidence; disposable Windows creation-time containment, controller-loss and suspended-root closure; serialized observation, early Windows native gate. Exact e42296d 4/4 verified; final combined CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -244,13 +244,14 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "7355c6cded2d8db02b97b05797b19d28cbc86827",
+    "code_sha": "2f9d917abfbb11dff1f21cecb46b1611a7027a74",
     "previous_verified_sha": "e42296d405a96cf1e3f9b1575ca8fd39f23bf5f7",
     "previous_ci": "https://github.com/michels-lab/granada/actions/runs/48374713000",
     "ci_status": "pending",
     "merged": false,
     "release": false,
-    "owner_acceptance": false
+    "owner_acceptance": false,
+    "qualification": "Intermediate code SHA, final integrated candidate exact CI pending."
   },
   "master_sync": {
     "status": "verify_current_main",

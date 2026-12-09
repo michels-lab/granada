@@ -11,6 +11,7 @@ receipt after a controller crash.
 from __future__ import annotations
 
 import os
+import threading
 from dataclasses import dataclass
 
 from .windows_processes import valid_creation, valid_pid
@@ -54,6 +55,7 @@ class Witness:
     """
     def __init__(self, reader):
         self.reader = reader
+        self._guard=threading.RLock()
         self.initial = reader.read()
         if (not isinstance(self.initial,Sample) or not self.initial.valid()
                 or self.initial.root_signaled or not self.initial.member
@@ -74,6 +76,10 @@ class Witness:
                 and (previous.active!=0 or row.active==0 and row.total==previous.total))
 
     def observe(self):
+        with self._guard:
+            return self._observe_locked()
+
+    def _observe_locked(self):
         # Bookend both kernel accounting and root state. A transition is not
         # a stable drain; it can be observed again explicitly, never retried
         # in an unbounded internal loop.
@@ -157,6 +163,7 @@ class NativeJobReader:
         self._times=bind("GetProcessTimes",[w.HANDLE,*([c.POINTER(w.FILETIME)]*4)],w.BOOL)
         self._wait=bind("WaitForSingleObject",[w.HANDLE,w.DWORD],w.DWORD)
         self.job=self.root=None
+        self._guard=threading.RLock()
         try:
             # DuplicateHandle is constrained to current-process handles.
             self.job=self._dup(job_handle)
@@ -178,11 +185,12 @@ class NativeJobReader:
     def close(self):
         # The caller must still own its original job handle. Close only our
         # duplicates, never terminate or change a job's configuration.
-        for attr in ("root","job"):
-            handle=getattr(self,attr,None)
-            if handle:
-                setattr(self,attr,None)
-                self._close(handle)
+        with self._guard:
+            for attr in ("root","job"):
+                handle=getattr(self,attr,None)
+                if handle:
+                    setattr(self,attr,None)
+                    self._close(handle)
 
     def __enter__(self):
         return self
@@ -191,6 +199,10 @@ class NativeJobReader:
         self.close()
 
     def read(self):
+        with self._guard:
+            return self._read_locked()
+
+    def _read_locked(self):
         c,w=self._c,self._w
         if not self.job or not self.root:
             raise ValueError("retained handles are closed")

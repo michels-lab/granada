@@ -284,5 +284,28 @@ class NativeJobTests(unittest.TestCase):
                         owner.wait(timeout=15)
 
 
+    def test_last_private_job_handle_closes_suspended_process_before_user_code(self):
+        # No controller child execution is necessary to test this boundary:
+        # close the last private job handle while the root is suspended.
+        with tempfile.TemporaryDirectory() as directory:
+            marker=Path(directory)/"executed"
+            code=f"from pathlib import Path; Path({str(marker)!r}).write_text('unexpected')"
+            with DisposableJob(code) as fixture:
+                pid=int(fixture.process.dwProcessId)
+                reader=processes.WindowsProcesses()
+                created=reader.identity(pid)
+                self.assertTrue(processes.valid_creation(created))
+                with reader.retain(pid,created) as retained:
+                    self.assertFalse(marker.exists())
+                    self.assertEqual(retained.observe()["status"],"same_handle_live")
+                    self.assertTrue(fixture.close_handle(fixture.job))
+                    fixture.job=None
+                    self.assertEqual(reader._wait(retained.handle,15000),0)
+                    report=retained.observe()
+                    self.assertTrue(report["single_process_exit_observed"],report)
+                    self.assertFalse(report["release_allowed"])
+                    self.assertFalse(marker.exists())
+
+
 if __name__=="__main__":
     unittest.main()

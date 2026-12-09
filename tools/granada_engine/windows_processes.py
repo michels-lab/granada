@@ -9,6 +9,7 @@ association; this module does not attest Orca ownership.
 from __future__ import annotations
 
 import os
+import threading
 from dataclasses import dataclass
 
 MAX_PID = 2**32 - 1
@@ -37,6 +38,10 @@ class ProcessSample:
                 and (self.creation<=self.exit_time<=MAX_TIME if self.signaled else self.exit_time==0))
 
 
+class ProcessChanging(ValueError):
+    """A normal live-to-signaled transition needs a new stable observation."""
+
+
 class RetainedProcess:
     """Exact query/sync handle, owned by this object until close.
 
@@ -50,6 +55,7 @@ class RetainedProcess:
             raise ValueError("exact prior process identity required")
         self.reader,self.pid,self.creation=reader,pid,creation
         self.handle=None
+        self._guard=threading.RLock()
         self.last=None
         self.held=False
         handle=reader._open(0x1000|0x00100000,False,pid)
@@ -76,25 +82,40 @@ class RetainedProcess:
             raise ValueError("process times unavailable")
         pid=int(reader._pid(self.handle))
         closing=reader._wait(self.handle,0)
+        if opening==258 and closing==0:
+            raise ProcessChanging("process exited during observation")
         if opening not in (0,258) or opening!=closing:
-            raise ValueError("process state changed during observation")
+            raise ValueError("inconsistent retained process state")
         def ticks(value):
             return (int(value.dwHighDateTime)<<32)|int(value.dwLowDateTime)
-        return ProcessSample(pid,ticks(created),closing==0,ticks(exited))
+        # Win32 documents lpExitTime as undefined while the process is live.
+        return ProcessSample(pid,ticks(created),closing==0,ticks(exited) if closing==0 else 0)
+
+    def _matches(self,row,previous):
+        return (isinstance(row,ProcessSample) and row.valid()
+                and (row.pid,row.creation)==(self.pid,self.creation)
+                and (not previous.signaled or row.signaled and row.exit_time==previous.exit_time))
 
     def observe(self):
+        with self._guard:
+            return self._observe_locked()
+
+    def _observe_locked(self):
         try:
             first=self._sample()
             second=self._sample()
-            if (not first.valid() or first!=second
-                    or (first.pid,first.creation)!=(self.pid,self.creation)
-                    or self.last.signaled and (not first.signaled or first.exit_time!=self.last.exit_time)):
+            if not self._matches(first,self.last) or not self._matches(second,first):
                 raise ValueError("retained process observation mismatch")
-            self.last=first
-            status="same_handle_exited" if first.signaled else "same_handle_live"
+            self.last=second
+            status=("retained_process_changing" if first!=second else
+                    "same_handle_exited" if second.signaled else "same_handle_live")
+        except ProcessChanging:
+            # A transition on the same handle is not lost identity, but
+            # cannot establish exit until an explicitly repeated stable read.
+            if self.last.signaled:
+                self.held=True
+            status="retained_process_changing"
         except (OSError,ValueError,TypeError,AttributeError,RuntimeError):
-            # Access loss or contradiction cannot be cleared by a later
-            # sample, and certainly cannot be repaired via PID reopening.
             self.held=True
             status="retained_identity_review"
         if self.held:
@@ -106,10 +127,11 @@ class RetainedProcess:
                 "dispatch_allowed":False,"claim_mutation_allowed":False,"production_hold":True}
 
     def close(self):
-        if self.handle:
-            handle=self.handle
-            self.handle=None
-            self.reader._close(handle)
+        with self._guard:
+            if self.handle:
+                handle=self.handle
+                self.handle=None
+                self.reader._close(handle)
 
     def __enter__(self):
         return self

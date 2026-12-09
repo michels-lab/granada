@@ -74,3 +74,33 @@ class RetainedProcessTests(unittest.TestCase):
                     self.assertFalse(report["exit_confirmed"])
                     self.assertFalse(report["release_allowed"])
             self.assertEqual(retained.observe()["status"],"retained_identity_review")
+
+
+    def test_stable_handle_can_be_reobserved_after_normal_exit_transition(self):
+        from unittest.mock import Mock
+        import threading
+        retained=object.__new__(w.RetainedProcess)
+        retained.pid,retained.creation=1,100
+        retained._guard=threading.RLock()
+        retained.last=w.ProcessSample(1,100,False,0)
+        retained.held=False
+        exited=w.ProcessSample(1,100,True,101)
+        retained._sample=Mock(side_effect=[w.ProcessChanging("transition"),
+                                        retained.last,exited,exited,exited])
+        self.assertEqual(retained.observe()["status"],"retained_process_changing")
+        self.assertEqual(retained.observe()["status"],"retained_process_changing")
+        self.assertTrue(retained.observe()["single_process_exit_observed"])
+
+    def test_signaled_handle_cannot_regress_or_change_exit_time(self):
+        from unittest.mock import Mock
+        import threading
+        for bad in (w.ProcessSample(1,100,False,0),w.ProcessSample(1,100,True,102),
+                    w.ProcessSample(2,100,True,101)):
+            retained=object.__new__(w.RetainedProcess)
+            retained.pid,retained.creation=1,100
+            retained._guard=threading.RLock()
+            retained.last=w.ProcessSample(1,100,True,101)
+            retained.held=False
+            retained._sample=Mock(side_effect=[bad,bad,retained.last,retained.last])
+            self.assertEqual(retained.observe()["status"],"retained_identity_review")
+            self.assertFalse(retained.observe()["single_process_exit_observed"])

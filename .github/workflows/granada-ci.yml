@@ -39,6 +39,8 @@ jobs:
         run: python -B tools/granada.py ledger summary
       - name: Progress metadata smoke (read-only)
         run: python -B -c "import json,pathlib; json.loads(pathlib.Path('.michelslab/project-progress.json').read_text(encoding='utf-8'))"
+      - name: Native Windows containment gate (disposable fixtures)
+        run: python -B -m unittest discover -s tools -p "test_granada_windows*.py" -v
       - name: Offline regression suite
         run: python -B -m unittest discover -s tools -p "test_granada*.py" -v
       - name: Scientific photo contract self-test
