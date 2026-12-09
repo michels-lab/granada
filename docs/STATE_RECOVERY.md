@@ -296,3 +296,7 @@ CI recurrence note: the first complete 667-case matrix passed three environments
 ## Windows process cohort and origin (2026-12-09)
 
 The fixed runtime inventory now recognizes `process-cohort.json` and `process-cohort-origin.json`, serialized under `process-cohort.json.lock`. Anchor publication precedes the journal, with no-clobber initialization. A missing primary cannot be reinitialized while origin survives; a lost origin is held. A previously archived missing/rolled-back journal holds the generation; origin-only first observation remains quarantined evidence. Export/import and historical review preserve included bytes and report only aggregates. Complete-copy rollback and physical recovery remain unaccepted. See [process continuity](PROCESS_COHORT.md).
+
+## Cohort latest witness and independent review recovery (2026-12-09)
+
+The registered runtime inventory includes the fixed `process-cohort-witness.json` under the same writer lock. An interrupted witness-ahead pair can be preserved; previously archived members and history cannot disappear/regress. Exact independent review bundles support verification after source loss, comparison against later evidence and explicit primary repair of a missing or strict-prefix journal. Missing origin or witness may be recreated only from exact reference bytes with both surviving files matched; legacy sources without such reference remain held. Restored review and managed state cannot be repaired or consumed as live sources. See [process continuity](PROCESS_COHORT.md).

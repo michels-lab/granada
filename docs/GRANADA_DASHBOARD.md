@@ -59,3 +59,7 @@ Read-only checkpoint status distinguishes missing primary, witness or seal, inva
 ## Windows process evidence (2026-12-09)
 
 The recovery card shows local process-cohort state and external cohort counts, aggregate recorded identities and fixed reason categories. These are historical counts, possibly duplicated across sources, not running-worker counts. The card cannot sample, initialize, repair, stop or release a worker. See [process continuity](PROCESS_COHORT.md).
+
+## Cohort continuity diagnosis (2026-12-09)
+
+The redacted dashboard distinguishes missing primary, missing witness, witness ahead and divergent copies in the existing recovery card. It provides no repair button, process operation or authority mutation. See [process continuity](PROCESS_COHORT.md).

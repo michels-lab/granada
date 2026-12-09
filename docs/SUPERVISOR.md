@@ -219,3 +219,7 @@ Paired historical claim/closure validation is shared with the bookended remote r
 ## Windows process continuity and native review (2026-12-09)
 
 The optional process selector/cohort gate in post-exit review compares durable known identities against a fresh Windows targeted census on both sides of the candidate/authority review; conflicts hold. PID-to-dispatch association is operator supplied. Neither disappearance nor native exit proves full process-tree exit; no worker termination, claim release, dispatch or retry. Native and cluster handoff review share the paired archive predicate; active heartbeat cannot regress. See [process continuity](PROCESS_COHORT.md).
+
+## Independent cohort reference bookends (2026-12-09)
+
+Optional process reference flags require both existing cohort inputs and exact independent bundle SHA256. Native post-exit review verifies the retained history and exact cohort bytes before and after the native, candidate and master checks. No authenticated PID association, full process-tree exit, retry or release follows. See [process continuity](PROCESS_COHORT.md).

@@ -164,3 +164,7 @@ A latest handoff alone cannot clear a cluster journal: exact original claim, mat
 ## Process cohort continuity boundary (2026-12-09)
 
 Durable Windows process identity evidence, backed by the immutable initialization origin and generation history, cannot settle a claim or lease. The paired claim/handoff archive predicate is shared by cluster and native post-exit review. Absent/reused PIDs, incomplete parent graph or unknown handles never prove exit or allow automatic takeover. See [process continuity](PROCESS_COHORT.md).
+
+## Cohort latest-history repair fence (2026-12-09)
+
+The immutable first-sample origin is no longer sufficient for live cohort review: matching current primary/witness required. Explicit digest-bound recovery may advance a strict-prefix primary to the complete witness, or restore one missing reference-bound file without clobber. This is historical evidence continuity, never a lease or claim settlement. See [process continuity](PROCESS_COHORT.md).
