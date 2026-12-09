@@ -120,3 +120,7 @@ A blocked queue row with an attempt, session, tracked identity or explicit revie
 ### Operator recovery inspection and abrupt exit regression
 
 `ledger promotion-status` is a read-only classification under the same two locks as recovery. It returns `ledger_recoverable`, `already_committed`, `no_queue_commit`, `no_pending_promotion`, or `independent_review_required` (exit 2); it never exposes the private snapshots. The dashboard signals intent presence and withholds ledger readiness without reading its contents. A spawn-safe disposable child exits with `os._exit(23)` immediately after queue replacement; the parent verifies lock release, exact recovery stage, durable marker preservation during inspection and one reservation after recovery. This does not run a provider or touch a real project.
+
+### Complete mirror provenance and dependency gating
+
+The bridge rejects orphan `ledger_origin`, exact dependency projection drift, missing mirrors, conflicting manual ownership, overlapping queue reservations and progress without completed dependencies. The staged post-state is also checked before persistence. Manual completion cannot bypass unfinished parents; persisted completed ledger rows must have completed dependencies. Promotion recovery validates the same full bridge, so an intent cannot restore a target with contradictory scope. Existing legacy inconsistencies now require explicit review rather than silent adoption.

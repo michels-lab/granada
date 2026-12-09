@@ -156,6 +156,8 @@ def validate(doc: dict) -> dict:
         for dep in row["depends_on"]:
             if dep not in by_id:
                 raise LedgerError("missing durable dependency")
+            if row["state"]=="done" and by_id[dep]["state"]!="done":
+                raise LedgerError("completed task has unfinished dependency")
             children[dep].append(ident)
     ready = [k for k,n in indegree.items() if n == 0]
     visited = 0
@@ -690,6 +692,8 @@ def finish_task(
                 or (note is not None and note != row.get("last_reason"))):
             raise LedgerError(f"task {task_id} is already terminal; preserve recorded outcome")
         return row
+    if state=="done" and dependency_status(doc,row)[0]!="ready":
+        raise LedgerError("cannot complete task with unfinished dependency")
     row["state"] = state
     row["lease"] = None
     row["outcome"] = outcome or state
@@ -778,7 +782,7 @@ def queue_matches(row: dict, item: dict) -> bool:
             and item.get("branch") == (row.get("branch") or f"granada/{_branch_fragment(row['id'])}")
             and not item.get("tracked_task_id") and not item.get("verify_command")
             and not item.get("context")
-            and not any(item.get(k) for k in ("native_target","native_edit","native_extra_targets"))
+            and not any(v for k,v in item.items() if k.startswith("native_"))
             and isinstance(item.get("depends_on"),list)
             and all(isinstance(dep,str) and dep in row["depends_on"] for dep in item["depends_on"])
             and len(set(item["depends_on"])) == len(item["depends_on"]))
@@ -815,19 +819,56 @@ def _queue_index(queue_doc):
     return result
 
 
+def validate_bridge(doc,queue_doc):
+    """Validate the complete origin and dependency projection before adoption."""
+    from . import queue as queue_module
+    validate(doc)
+    queue_module.validate(queue_doc)
+    rows={row["id"]:row for row in doc["tasks"]}
+    index=_queue_index(queue_doc)
+    for ident,item in index.items():
+        origin=item.get("ledger_origin")
+        row=rows.get(ident)
+        if origin is not None and (origin!=ident or row is None):
+            raise LedgerError("orphan or mismatched queue origin")
+        if row is None:
+            continue
+        if (not queue_matches(row,item) or
+                item["depends_on"]!=[dep for dep in row["depends_on"] if dep in index]):
+            raise LedgerError("queue identity or exact dependency projection conflict")
+        if row["state"] in TERMINAL and item["state"]!=row["state"]:
+            raise LedgerError("terminal ledger/queue state conflict")
+        if row["state"]=="leased" and not row.get("queued"):
+            raise LedgerError("manual lease conflicts with queue identity")
+        if item["state"] in ("pending","running","done"):
+            if queue_repository_reserved(queue_doc,row,exclude_self=True) and item["state"]!="done":
+                raise LedgerError("overlapping queue repository reservation")
+            for dep in row["depends_on"]:
+                parent=rows[dep]
+                mirror=index.get(dep)
+                if parent["state"]=="done":
+                    continue
+                if (mirror is None or mirror["state"]!="done"
+                        or parent["state"] in ("failed","cancelled","blocked")
+                        or (parent.get("lease") or {}).get("quarantined_at")):
+                    raise LedgerError("queue progress lacks completed dependency")
+    for ident,row in rows.items():
+        if row.get("queued") and ident not in index:
+            raise LedgerError("missing queue mirror for reserved task")
+    return index
+
+
 def enqueue_ready(root: Path, config: dict, doc: dict, queue_doc: dict,
                   *, limit: int = 10, branch_prefix: str = "granada") -> list[str]:
     """Stage both inventories; commit in memory only after all checks pass."""
     from . import queue as queue_module
-    validate(doc)
-    queue_module.validate(queue_doc)
+    validate_bridge(doc,queue_doc)
     if branch_prefix != "granada":
         raise LedgerError("unsupported queue branch prefix; use explicit task branch")
     staged=copy.deepcopy(doc)
     proposed=copy.deepcopy(dict(queue_doc))
     created=_enqueue_ready(root,config,staged,proposed,limit=limit,branch_prefix=branch_prefix)
-    validate(staged)
-    queue_module.validate(proposed)
+    validate_bridge(staged,proposed)
     doc.update(staged)
     # The caller's queue baseline is retained for disk comparison.
     queue_doc.update(proposed)
@@ -893,11 +934,10 @@ def _enqueue_ready(root: Path, config: dict, doc: dict, queue_doc: dict,
 def sync_from_queue(doc: dict, queue_doc: dict) -> list[str]:
     """Reflect outcomes atomically in memory; a late conflict changes nothing."""
     from . import queue as queue_module
-    validate(doc)
-    queue_module.validate(queue_doc)
+    validate_bridge(doc,queue_doc)
     staged=copy.deepcopy(doc)
     changed=_sync_from_queue(staged,queue_doc)
-    validate(staged)
+    validate_bridge(staged,queue_doc)
     doc.update(staged)
     return changed
 

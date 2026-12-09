@@ -464,6 +464,52 @@ class LedgerTests(unittest.TestCase):
             ledger.finish_task(self.doc,task_id="one",state="done",note="replacement")
         self.assertEqual(self.doc,before)
 
+    def test_missing_projected_dependency_blocks_queue_adoption(self):
+        self.add("parent")
+        self.add("child",depends_on=["parent"])
+        q=queue_module.load(self.root,self.config)
+        ledger.enqueue_ready(self.root,self.config,self.doc,q)
+        queue_module.touch(queue_module.get(q,"parent"),state="done")
+        ledger.sync_from_queue(self.doc,q)
+        ledger.enqueue_ready(self.root,self.config,self.doc,q)
+        child=queue_module.get(q,"child")
+        self.assertEqual(child["depends_on"],["parent"])
+        child["depends_on"]=[]
+        before=ledger.snapshot(self.doc)
+        with self.assertRaises(ledger.LedgerError):
+            ledger.sync_from_queue(self.doc,q)
+        self.assertEqual(self.doc,before)
+
+    def test_orphan_queue_origin_cannot_be_silently_ignored(self):
+        self.add("one")
+        q=queue_module.load(self.root,self.config)
+        item=queue_module.make_item(item_id="unknown",title="unknown",
+                 repository="lab/other",brief="unknown",branch="granada/unknown")
+        item["ledger_origin"]="unknown"
+        queue_module.add(q,item)
+        before=ledger.snapshot(self.doc)
+        with self.assertRaises(ledger.LedgerError):
+            ledger.enqueue_ready(self.root,self.config,self.doc,q)
+        with self.assertRaises(ledger.LedgerError):
+            ledger.sync_from_queue(self.doc,q)
+        self.assertEqual(self.doc,before)
+
+    def test_manual_and_forged_queue_completion_require_completed_parent(self):
+        self.add("parent",repository="lab/parent")
+        self.add("child",repository="lab/child",depends_on=["parent"])
+        before=ledger.snapshot(self.doc)
+        with self.assertRaises(ledger.LedgerError):
+            ledger.finish_task(self.doc,task_id="child",state="done")
+        q=queue_module.load(self.root,self.config)
+        item=queue_module.make_item(item_id="child",title="child",
+                 repository="lab/child",brief="child",branch="granada/child")
+        item["ledger_origin"]="child"
+        queue_module.add(q,item)
+        queue_module.touch(item,state="done")
+        with self.assertRaises(ledger.LedgerError):
+            ledger.sync_from_queue(self.doc,q)
+        self.assertEqual(self.doc,before)
+
     def test_queue_crash_window_recovers_marker_without_manual_lease(self):
         self.add("one")
         ledger.register_worker(self.doc, worker_id="w1", host="lab")

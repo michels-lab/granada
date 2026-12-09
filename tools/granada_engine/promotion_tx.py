@@ -49,6 +49,7 @@ def _verify_target(before, after, q):
     """The intended transition may only mark pending rows as queue-owned."""
     if before["revision"]+1!=after["revision"]:
         raise ledger.LedgerError("promotion revision mismatch")
+    ledger.validate_bridge(after,q)
     if {k:v for k,v in before.items() if k not in ("tasks","history","revision","updated_at")} != {
             k:v for k,v in after.items() if k not in ("tasks","history","revision","updated_at")}:
         raise ledger.LedgerError("promotion changed non-task scope")
