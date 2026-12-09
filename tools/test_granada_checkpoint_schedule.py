@@ -236,6 +236,37 @@ class CheckpointScheduleTests(unittest.TestCase):
                 s.tick(self.root,self.cfg,ident,now=DUE+900)
             run.assert_not_called()
 
+    def test_delayed_checkpoint_keeps_original_cadence_without_catchup(self):
+        ident=self.create()
+        first=s.tick(self.root,self.cfg,ident,now=DUE+43)
+        self.assertEqual(first["next_due"],DUE+900)
+        self.assertEqual(s.tick(self.root,self.cfg,ident,now=DUE+899)["status"],"schedule_not_due")
+        second=s.tick(self.root,self.cfg,ident,now=DUE+900)
+        self.assertEqual(second["status"],"schedule_checkpoint_verified")
+        self.assertEqual(second["next_due"],DUE+1800)
+
+    def test_real_isolated_cli_single_shot_matches_windows_definition_arguments(self):
+        import os
+        import subprocess
+        import sys
+        import time
+        now=int(time.time())-901
+        ident=s.create(self.root,self.cfg,15,now=now)["schedule_id"]
+        self.add()
+        entry=Path(__file__).resolve().parent/"granada.py"
+        argv=[sys.executable,"-I","-B",str(entry),"--root",str(self.root),
+              "--config",str(self.cfgpath),"state-recovery","schedule-tick","--schedule-id",ident]
+        child=subprocess.run(argv,timeout=45,capture_output=True,text=True,encoding="utf-8")
+        self.assertEqual(child.returncode,0,child.stderr)
+        report=json.loads(child.stdout)
+        self.assertEqual(report["status"],"schedule_checkpoint_verified")
+        self.assertFalse(report["dispatch_allowed"])
+        before=self.record.read_bytes()
+        child=subprocess.run(argv,timeout=45,capture_output=True,text=True,encoding="utf-8")
+        self.assertEqual(child.returncode,0,child.stderr)
+        self.assertEqual(json.loads(child.stdout)["status"],"schedule_not_due")
+        self.assertEqual(self.record.read_bytes(),before)
+
     def test_invalid_schedule_and_absent_do_not_initialize(self):
         self.assertEqual(s.status(self.root,self.cfg)["status"],"schedule_not_configured")
         with self.assertRaises(ValueError):

@@ -34,6 +34,12 @@ def _clock(now=None):
     return value
 
 
+def _next_due(created, observed, interval_minutes):
+    """Keep the original UTC cadence; skip missed intervals, never catch up."""
+    period = interval_minutes * 60
+    return _clock(created + ((observed - created) // period + 1) * period)
+
+
 def _digest(config):
     return r._hash(json.dumps(config, sort_keys=True, separators=(",", ":"),
                               ensure_ascii=True, allow_nan=False).encode("ascii"))
@@ -72,7 +78,7 @@ def validate(doc):
             or not MIN_INTERVAL <= doc["interval_minutes"] <= MAX_INTERVAL):
         _fail("invalid checkpoint schedule record")
     created, observed, due = (_clock(doc[k]) for k in ("created_at", "last_observed", "next_due"))
-    if not created <= observed < due or due - observed != doc["interval_minutes"] * 60:
+    if not created <= observed < due or due != _next_due(created, observed, doc["interval_minutes"]):
         _fail("invalid schedule chronology")
     intent = doc["pending"]
     if intent is not None:
@@ -241,7 +247,7 @@ def _finish(directory, config, doc, evidence, kind, now):
         _fail("clock moved backwards during checkpoint")
     updated = copy.deepcopy(doc)
     updated.update(pending=None, receipt={"kind": kind, "at": now, **evidence},
-                   last_observed=now, next_due=now + doc["interval_minutes"] * 60)
+                   last_observed=now, next_due=_next_due(doc["created_at"], now, doc["interval_minutes"]))
     validate(updated)
     save_json(directory / RECORD, updated)
     if _read(directory, config) != updated:
