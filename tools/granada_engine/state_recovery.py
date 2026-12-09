@@ -1,0 +1,364 @@
+"""Verified local recovery generations, deliberately unable to activate state.
+
+Explicit private vault outside checkout/state/worktrees. Snapshots are bounded,
+validated, and published only when quiescent. Restore creates a quarantined
+review directory; no overwrite, replay, claim release, provider or worker.
+"""
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import json
+import os
+import re
+import tempfile
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import config as cfg, control, ledger, queue, sessions, strict_json
+from .store import MAX_STATE_BYTES, save_json, try_file_lock
+from .util import iso, redact
+
+PRODUCT = "michels-lab/granada"
+VERSION = 1
+MAX_GENERATIONS = 3
+MAX_FILES = 512
+MAX_PAYLOAD = 24_000_000
+MAX_ARCHIVE = 34_000_000
+REVIEW_MARKER = ".granada-recovery-review.json"
+NAME = re.compile(r"generation-[0-9]{8}T[0-9]{12}Z-[0-9a-f]{32}\.json")
+SESSION = re.compile(r"sessions/[A-Za-z0-9][A-Za-z0-9_.-]{0,159}\.json")
+CORE = ("ledger.json", "queue.json", "state.json", "control.json", "progress.jsonl")
+SECRET_KEYS = {"token", "password", "api_key", "apikey", "authorization",
+               "cookie", "secret", "credentials", "access_token", "refresh_token"}
+
+
+class RecoveryError(cfg.ConfigError):
+    """Preserve originals; a recovery operation could not be proved safe."""
+
+
+def _overlaps(a, b):
+    return a == b or a.is_relative_to(b) or b.is_relative_to(a)
+
+
+def _external(root, config, value):
+    path = Path(value)
+    if not path.is_absolute() or path.is_symlink():
+        raise RecoveryError("absolute non-symlink private recovery path required")
+    resolved = path.resolve()
+    protected = (Path(root).resolve(), cfg.state_dir(root, config),
+                 cfg.worktree_root(root, config).resolve())
+    if any(_overlaps(resolved, p) for p in protected):
+        raise RecoveryError("recovery location overlaps checkout, state or worktrees")
+    return resolved
+
+
+def vault(root, config):
+    value = config.get("recovery_vault")
+    if not isinstance(value, str) or not value:
+        raise RecoveryError("configure an independent absolute recovery_vault first")
+    path = _external(root, config, value)
+    if not path.is_dir():
+        raise RecoveryError("private recovery vault must already exist")
+    if os.name != "nt" and path.stat().st_mode & 0o077:
+        raise RecoveryError("recovery vault must be owner-private (0700)")
+    return path
+
+
+def _raw(path, limit):
+    if path.is_symlink() or not path.is_file():
+        raise RecoveryError("missing or unsafe recovery record")
+    with path.open("rb") as stream:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise RecoveryError("recovery record exceeds bound")
+    return data
+
+
+def _hash(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def _json(data):
+    try:
+        return strict_json.loads(data.decode("utf-8"))
+    except (UnicodeError, ValueError, RecursionError) as exc:
+        raise RecoveryError("malformed recovery JSON") from exc
+
+
+def _safe_name(name):
+    if not isinstance(name, str):
+        return False
+    if name in CORE:
+        return True
+    if not SESSION.fullmatch(name) or ".." in name:
+        return False
+    stem = Path(name).stem
+    return not re.fullmatch(r"(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])", stem.split(".")[0])
+
+
+def _no_secrets(value):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key.casefold().replace("-", "_") in SECRET_KEYS and item not in (None, ""):
+                raise RecoveryError("credential or active lease token; checkpoint held")
+            _no_secrets(item)
+    elif isinstance(value, list):
+        for item in value:
+            _no_secrets(item)
+    elif isinstance(value, str):
+        if redact(value, len(value) + 1) != value:
+            raise RecoveryError("credential-shaped state; checkpoint held")
+
+
+def _validate_files(records):
+    if not records or len(records) > MAX_FILES or not any(k in records for k in ("ledger.json", "queue.json")):
+        raise RecoveryError("no initialized ledger/queue inventory to preserve")
+    if sum(map(len, records.values())) > MAX_PAYLOAD:
+        raise RecoveryError("recovery inventory exceeds total size bound")
+    seen = set()
+    docs = {}
+    for name, data in records.items():
+        if not _safe_name(name) or name.casefold() in seen or len(data) > MAX_STATE_BYTES:
+            raise RecoveryError("invalid recovery inventory path or size")
+        seen.add(name.casefold())
+        if name == "progress.jsonl":
+            if data and not data.endswith(b"\n"):
+                raise RecoveryError("partial progress journal; preserve original")
+            for line in data.splitlines():
+                row = _json(line)
+                if not isinstance(row, dict) or not isinstance(row.get("event"), str):
+                    raise RecoveryError("invalid progress journal row")
+                _no_secrets(row)
+        else:
+            docs[name] = _json(data)
+            _no_secrets(docs[name])
+    ld = ledger.validate(docs.get("ledger.json", ledger._empty()))
+    q = queue.validate(docs.get("queue.json", {"version": queue.VERSION, "items": []}))
+    ledger.validate_bridge(ld, q)
+    if any(row["state"] == "running" for row in q["items"]):
+        raise RecoveryError("running queue; no offline checkpoint")
+    if "control.json" in docs:
+        control.validate(docs["control.json"])
+    state = docs.get("state.json")
+    if "state.json" in docs and (not isinstance(state, dict)
+            or type(state.get("version")) is not int or state["version"] != 1
+            or state.get("mode") not in ("stopped", "paused", "running")
+            or state.get("pid") is not None):
+        raise RecoveryError("engine state is not independently quiescent")
+    for name, row in docs.items():
+        if name.startswith("sessions/"):
+            sessions.validate(row, expected=Path(name).stem)
+            if row["state"] == "running" or row.get("recovery_pending"):
+                raise RecoveryError("unresolved session; preserve live journals")
+    return records
+
+
+def _collect(state):
+    if state.is_symlink() or not state.is_dir():
+        raise RecoveryError("initialized primary state directory required")
+    for name in ("promotion-intent.json", "engine.lock"):
+        if (state / name).exists() or (state / name).is_symlink():
+            raise RecoveryError("unresolved promotion or engine marker; checkpoint held")
+    records = {}
+    for name in CORE:
+        path = state / name
+        if path.exists() or path.is_symlink():
+            records[name] = _raw(path, MAX_STATE_BYTES)
+    directory = state / "sessions"
+    if directory.exists() or directory.is_symlink():
+        if directory.is_symlink() or not directory.is_dir():
+            raise RecoveryError("unsafe sessions inventory")
+        for path in directory.glob("*.json"):
+            if len(records) >= MAX_FILES:
+                raise RecoveryError("too many recovery records")
+            records["sessions/" + path.name] = _raw(path, MAX_STATE_BYTES)
+    return _validate_files(records)
+
+
+def _encode(records, name):
+    return {"schema": VERSION, "product": PRODUCT, "generation": name,
+            "created_at": iso(), "files": [
+                {"path": path, "bytes": len(data), "sha256": _hash(data),
+                 "data": base64.b64encode(data).decode("ascii")}
+                for path, data in sorted(records.items())]}
+
+
+def _decode(path):
+    name = path.name
+    if not NAME.fullmatch(name):
+        raise RecoveryError("invalid recovery generation name")
+    doc = _json(_raw(path, MAX_ARCHIVE))
+    if (not isinstance(doc, dict) or set(doc) != {"schema", "product", "generation", "created_at", "files"}
+            or type(doc["schema"]) is not int or doc["schema"] != VERSION or doc["product"] != PRODUCT
+            or doc["generation"] != name or not isinstance(doc["files"], list)
+            or not 1 <= len(doc["files"]) <= MAX_FILES):
+        raise RecoveryError("wrong recovery identity, schema or inventory")
+    try:
+        created = datetime.fromisoformat(doc["created_at"])
+        if created.tzinfo is None:
+            raise ValueError("timezone")
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise RecoveryError("invalid generation timestamp") from exc
+    records = {}
+    seen = set()
+    total = 0
+    for row in doc["files"]:
+        if (not isinstance(row, dict) or set(row) != {"path", "bytes", "sha256", "data"}
+                or not _safe_name(row["path"]) or row["path"].casefold() in seen
+                or type(row["bytes"]) is not int or not 0 <= row["bytes"] <= MAX_STATE_BYTES
+                or not isinstance(row["data"], str) or len(row["data"]) > 4 * ((MAX_STATE_BYTES + 2) // 3)):
+            raise RecoveryError("invalid recovery member")
+        try:
+            data = base64.b64decode(row["data"], validate=True)
+        except (ValueError, binascii.Error) as exc:
+            raise RecoveryError("invalid recovery member encoding") from exc
+        if len(data) != row["bytes"] or _hash(data) != row["sha256"]:
+            raise RecoveryError("recovery member digest or length mismatch")
+        total += len(data)
+        if total > MAX_PAYLOAD:
+            raise RecoveryError("recovery payload exceeds bound")
+        seen.add(row["path"].casefold())
+        records[row["path"]] = data
+    return _validate_files(records)
+
+
+def _generations(directory):
+    paths = sorted(directory.glob("generation-*.json"))
+    if len(paths) > MAX_GENERATIONS + 1:
+        raise RecoveryError("generation inventory exceeds bound; manual review")
+    if any(not NAME.fullmatch(path.name) for path in paths):
+        raise RecoveryError("unknown generation; preserve vault")
+    return paths
+
+
+def _latest(directory):
+    paths = _generations(directory)
+    return _decode(paths[-1]) if paths else {}
+
+
+def require_primary(root, config):
+    """Never interpret missing previously recorded files as a fresh empty profile."""
+    if not config.get("recovery_vault"):
+        return
+    directory = vault(root, config)
+    state = cfg.state_dir(root, config)
+    for name in _latest(directory):
+        path = state / name
+        if not path.is_file() or path.is_symlink() or ("/" in name and path.parent.is_symlink()):
+            raise RecoveryError("previously recorded primary state missing; use recovery preview")
+
+
+def _write_generation(directory, name, records):
+    payload = json.dumps(_encode(records, name), ensure_ascii=True, allow_nan=False,
+                         separators=(",", ":")).encode("utf-8") + b"\n"
+    if len(payload) > MAX_ARCHIVE:
+        raise RecoveryError("recovery archive exceeds bound")
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb", dir=directory, prefix=".generation-",
+                                         suffix=".tmp", delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        target = directory / name
+        os.link(temporary, target)  # atomic no-overwrite publication
+        if _decode(target) != records:
+            raise RecoveryError("published generation verification failed; preserve it")
+        return target
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def checkpoint(root, config):
+    """Snapshot under engine -> ledger -> queue -> control -> vault guards."""
+    directory = vault(root, config)
+    state = cfg.state_dir(root, config)
+    if not state.is_dir():
+        raise RecoveryError("initialized primary state required")
+    with try_file_lock(state / "engine.lock.guard"), ledger.writer(root, config), queue._writer(root, config), try_file_lock(state / "control.lock"), try_file_lock(directory / ".vault.lock"):
+        previous = _generations(directory)
+        # Verify all generations before rotation; corrupt history is never silently removed.
+        old = [_decode(path) for path in previous]
+        records = _collect(state)
+        if old and not set(old[-1]).issubset(records):
+            raise RecoveryError("primary inventory lost records; preserve previous generations")
+        if _collect(state) != records:
+            raise RecoveryError("primary changed during checkpoint")
+        if old and records == old[-1]:
+            return {"status": "unchanged", "generation": previous[-1].name,
+                    "files": len(records), "dispatch_allowed": False}
+        if len(previous) > MAX_GENERATIONS:
+            raise RecoveryError("interrupted retention requires manual review")
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        name = f"generation-{stamp}-{uuid.uuid4().hex}.json"
+        if previous and name <= previous[-1].name:
+            raise RecoveryError("generation clock rollback")
+        target = _write_generation(directory, name, records)
+        # Only after a complete verified generation may old known-good files rotate.
+        for path in previous[:max(0, len(previous) + 1 - MAX_GENERATIONS)]:
+            path.unlink()
+        return {"status": "checkpoint_verified", "generation": target.name,
+                "files": len(records), "dispatch_allowed": False}
+
+
+def _selected(root, config, generation):
+    directory = vault(root, config)
+    if not isinstance(generation, str) or not NAME.fullmatch(generation):
+        raise RecoveryError("invalid generation selector")
+    return directory, _decode(directory / generation)
+
+
+def preview(root, config, generation):
+    """Inspect without changing primary, vault or a claim. No private data returned."""
+    _, records = _selected(root, config, generation)
+    state = cfg.state_dir(root, config)
+    counts = {"matching": 0, "changed": 0, "missing": 0, "unreadable": 0}
+    for name, expected in records.items():
+        path = state / name
+        if not path.exists() and not path.is_symlink():
+            counts["missing"] += 1
+        else:
+            try:
+                if "/" in name and path.parent.is_symlink():
+                    raise RecoveryError("unsafe session directory")
+                actual = _raw(path, MAX_STATE_BYTES)
+                if name != "progress.jsonl":
+                    _json(actual)
+                counts["matching" if actual == expected else "changed"] += 1
+            except (OSError, ValueError, RecursionError):
+                counts["unreadable"] += 1
+    return {"status": "review_required", "generation": generation, "files": len(records),
+            "primary": counts, "overwrite_allowed": False, "dispatch_allowed": False}
+
+
+def restore_review(root, config, generation, destination):
+    """Restore byte-exact records to a NEW directory that can never auto-activate."""
+    directory, records = _selected(root, config, generation)
+    dest = _external(root, config, destination)
+    if _overlaps(dest, directory):
+        raise RecoveryError("restore destination overlaps recovery vault")
+    if not dest.parent.is_dir():
+        raise RecoveryError("restore parent must already exist")
+    dest.mkdir(mode=0o700)  # existing destinations always rejected
+    marker = dest / REVIEW_MARKER
+    report = {"schema": VERSION, "product": PRODUCT, "generation": generation,
+              "status": "incomplete", "files": len(records), "dispatch_allowed": False,
+              "overwrite_allowed": False, "claim_mutation_allowed": False}
+    save_json(marker, report)  # quarantine before any recovered operational bytes
+    for name, data in records.items():
+        target = dest / "data" / name
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with target.open("xb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if _raw(target, MAX_STATE_BYTES) != data:
+            raise RecoveryError("restore member verification failed; preserve quarantine")
+    report["status"] = "review_ready"
+    save_json(marker, report)
+    return report

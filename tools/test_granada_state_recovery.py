@@ -1,0 +1,191 @@
+"""Durable recovery generation tests; no provider, host or production runtime."""
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from granada_engine import cli, config, ledger, queue, state_recovery as recovery
+from granada_engine.store import save_json
+
+
+class RecoveryTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.root = self.base / "repo"
+        self.root.mkdir()
+        self.state = self.base / "private-state"
+        self.state.mkdir()
+        self.vault = self.base / "vault"
+        self.vault.mkdir(mode=0o700)
+        self.config = config.default_config()
+        self.config.update(state_dir=str(self.state), recovery_vault=str(self.vault),
+                           worktree_root=str(self.base / "worktrees"))
+        self.add_task("one")
+
+    def add_task(self, ident):
+        doc = ledger.load(self.root, self.config)
+        ledger.add_task(doc, task_id=ident, title="task " + ident,
+                        repository="fixture/app", brief="offline test")
+        ledger.save(self.root, self.config, doc)
+
+    def checkpoint(self):
+        return recovery.checkpoint(self.root, self.config)["generation"]
+
+    def test_cache_cleanup_roundtrip_and_nonactivating_restore(self):
+        cache = self.base / "cache"
+        cache.mkdir()
+        (cache / "throwaway").write_text("derived")
+        first = self.checkpoint()
+        self.add_task("two")
+        second = self.checkpoint()
+        self.assertNotEqual(first, second)
+        (cache / "throwaway").unlink()
+        cache.rmdir()
+        self.assertEqual(len(ledger.load(self.root, self.config)["tasks"]), 2)
+        dest = self.base / "restore"
+        out = recovery.restore_review(self.root, self.config, second, dest)
+        self.assertEqual(out["status"], "review_ready")
+        self.assertFalse(out["dispatch_allowed"])
+        self.assertEqual((dest / "data" / "ledger.json").read_bytes(),
+                         (self.state / "ledger.json").read_bytes())
+        with self.assertRaises(config.ConfigError):
+            ledger.load(self.root, {**self.config, "state_dir": str(dest / "data")})
+        self.assertEqual(len(ledger.load(self.root, self.config)["tasks"]), 2)
+
+    def test_missing_primary_is_not_empty_and_restore_preserves_newer(self):
+        first = self.checkpoint()
+        self.add_task("newer")
+        before = (self.state / "ledger.json").read_bytes()
+        out = recovery.preview(self.root, self.config, first)
+        self.assertEqual(out["primary"]["changed"], 1)
+        recovery.restore_review(self.root, self.config, first, self.base / "old-review")
+        self.assertEqual((self.state / "ledger.json").read_bytes(), before)
+        (self.state / "ledger.json").unlink()
+        with self.assertRaises(config.ConfigError):
+            ledger.load(self.root, self.config)
+        self.assertEqual(recovery.preview(self.root, self.config, first)["primary"]["missing"], 1)
+        self.assertTrue((self.vault / first).exists())
+
+    def test_corrupt_primary_or_interrupted_write_preserves_last_good(self):
+        first = self.checkpoint()
+        good = (self.vault / first).read_bytes()
+        target = self.state / "ledger.json"
+        target.write_bytes(b'{"broken":')
+        with self.assertRaises(ValueError):
+            recovery.checkpoint(self.root, self.config)
+        self.assertEqual(target.read_bytes(), b'{"broken":')
+        self.assertEqual((self.vault / first).read_bytes(), good)
+        self.assertEqual(recovery.preview(self.root, self.config, first)["primary"]["unreadable"], 1)
+
+    def test_retention_is_bounded_and_failed_publication_preserves_generations(self):
+        first = self.checkpoint()
+        self.add_task("two")
+        second = self.checkpoint()
+        self.add_task("three")
+        third = self.checkpoint()
+        self.add_task("four")
+        with patch.object(recovery.os, "link", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self.checkpoint()
+        self.assertEqual(set(p.name for p in self.vault.glob("generation-*.json")),
+                         {first, second, third})
+        fourth = self.checkpoint()
+        self.assertEqual(set(p.name for p in self.vault.glob("generation-*.json")),
+                         {second, third, fourth})
+
+    def test_wrong_product_traversal_duplicate_digest_or_schema_refused(self):
+        name = self.checkpoint()
+        path = self.vault / name
+        original = path.read_bytes()
+        for kind in ("product", "path", "duplicate", "digest", "schema"):
+            doc = json.loads(original)
+            if kind == "product":
+                doc["product"] = "other/product"
+            elif kind == "path":
+                doc["files"][0]["path"] = "../ledger.json"
+            elif kind == "duplicate":
+                doc["files"].append(doc["files"][0])
+            elif kind == "digest":
+                doc["files"][0]["sha256"] = "0" * 64
+            else:
+                doc["schema"] = 2
+            path.write_text(json.dumps(doc), encoding="utf-8")
+            dest = self.base / ("restore-" + kind)
+            with self.assertRaises(ValueError):
+                recovery.restore_review(self.root, self.config, name, dest)
+            self.assertFalse(dest.exists())
+        path.write_bytes(original)
+
+    def test_incomplete_restore_remains_quarantined_and_no_overwrite(self):
+        name = self.checkpoint()
+        dest = self.base / "restore"
+        real = recovery._raw
+        def broken(path, limit):
+            if path.is_relative_to(dest):
+                raise OSError("interruption")
+            return real(path, limit)
+        with patch.object(recovery, "_raw", side_effect=broken):
+            with self.assertRaises(OSError):
+                recovery.restore_review(self.root, self.config, name, dest)
+        marker = json.loads((dest / recovery.REVIEW_MARKER).read_text())
+        self.assertEqual(marker["status"], "incomplete")
+        with self.assertRaises(config.ConfigError):
+            config.state_dir(self.root, {**self.config, "state_dir": str(dest / "data")})
+        with self.assertRaises(FileExistsError):
+            recovery.restore_review(self.root, self.config, name, dest)
+
+    def test_pending_promotion_or_secret_never_replaces_good_generation(self):
+        name = self.checkpoint()
+        marker = self.state / "promotion-intent.json"
+        marker.write_text("{}", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        marker.unlink()
+        target = self.state / "state.json"
+        save_json(target, {"version": 1, "mode": "stopped", "pid": None, "token": "fixture-secret"})
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        self.assertEqual([p.name for p in self.vault.glob("generation-*.json")], [name])
+
+    def test_cli_automatic_generation_and_missing_primary_guard(self):
+        name = self.checkpoint()
+        cfg_path = self.base / "config.json"
+        save_json(cfg_path, self.config)
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = cli.main(["--root", str(self.root), "--config", str(cfg_path),
+                               "ledger", "add", "--id", "two", "--title", "task two",
+                               "--repository", "fixture/app", "--brief", "offline"])
+        self.assertEqual(result, 0)
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))), 2)
+        (self.state / "ledger.json").unlink()
+        with contextlib.redirect_stderr(io.StringIO()):
+            result = cli.main(["--root", str(self.root), "--config", str(cfg_path),
+                               "ledger", "summary"])
+        self.assertEqual(result, 1)
+        self.assertTrue((self.vault / name).exists())
+
+    def test_abrupt_process_exit_before_publish_preserves_last_good(self):
+        name = self.checkpoint()
+        self.add_task("two")
+        code = ("import json,os,sys; from pathlib import Path; "
+                "from granada_engine import state_recovery as r; "
+                "r.os.link=lambda *a,**k: os._exit(23); "
+                "r.checkpoint(Path(sys.argv[1]),json.loads(sys.argv[2]))")
+        env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parent))
+        child = subprocess.run([sys.executable, "-B", "-c", code, str(self.root),
+                                json.dumps(self.config)], env=env, timeout=25)
+        self.assertEqual(child.returncode, 23)
+        self.assertEqual([p.name for p in self.vault.glob("generation-*.json")], [name])
+        self.assertNotEqual(self.checkpoint(), name)
+
+
+if __name__ == "__main__":
+    unittest.main()

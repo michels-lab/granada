@@ -31,6 +31,7 @@ def default_config() -> dict:
     return {
         "version": 1,
         "state_dir": DEFAULT_STATE_DIR,
+        "recovery_vault": None,
         "worktree_root": DEFAULT_WORKTREE_ROOT,
         "engine": {
             "owner": "granada-engine",
@@ -120,6 +121,9 @@ def validate(config: dict) -> list[str]:
         errors.append("version must be 1")
     if not str(config.get("state_dir") or "").strip():
         errors.append("state_dir must be a non-empty path")
+    vault = config.get("recovery_vault")
+    if vault is not None and (not isinstance(vault, str) or not vault.strip() or not Path(vault).is_absolute()):
+        errors.append("recovery_vault must be an explicit absolute private directory")
     if not str(config.get("worktree_root") or "").strip():
         errors.append("worktree_root must be a non-empty path")
 
@@ -290,7 +294,12 @@ def load(root: Path | None = None, path: Path | None = None) -> dict:
 
 
 def state_dir(root: Path, config: dict) -> Path:
-    return (Path(root) / config["state_dir"]).resolve()
+    candidate = (Path(root) / config["state_dir"]).resolve()
+    for directory in (candidate, *candidate.parents):
+        marker = directory / ".granada-recovery-review.json"
+        if marker.exists() or marker.is_symlink():
+            raise ConfigError("recovery export is quarantined; never use as active state")
+    return candidate
 
 
 def resolve_path(root: Path, value: str) -> Path:

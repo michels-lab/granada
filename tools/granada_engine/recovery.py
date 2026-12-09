@@ -180,3 +180,8 @@ def validate_candidate(root, cfg, campaign, args):
 def run_once(args):
     """Retired incident entrypoint: even direct invocation must fail closed."""
     raise RuntimeError("GRANADA DEVELOPMENT HOLD: historical recovery is disabled")
+
+
+# Offline state recovery is independent of the retired live recovery campaign.
+from .state_recovery import (checkpoint as checkpoint_state, preview as preview_state,
+                             restore_review as restore_state_review)

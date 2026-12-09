@@ -45,9 +45,12 @@ class CliError(RuntimeError):
     """Operator-facing failure with a clear reason."""
 
 
-def _load(args) -> tuple[Path, dict]:
+def _load(args, *, recovery_review=False) -> tuple[Path, dict]:
     root = Path(args.root).resolve() if args.root else config_module.ROOT
     config = config_module.load(root, Path(args.config) if args.config else None)
+    if not recovery_review and config.get("recovery_vault"):
+        from . import state_recovery
+        state_recovery.require_primary(root, config)
     return root, config
 
 
@@ -559,7 +562,18 @@ def cmd_ledger(args) -> int:
     if args.ledger_action in ("list", "ready", "show", "summary"):
         return _cmd_ledger(args, root, config)
     with ledger_module.writer(root, config):
-        return _cmd_ledger(args, root, config)
+        if config.get("recovery_vault"):
+            from . import state_recovery
+            state_recovery.require_primary(root, config)
+        result = _cmd_ledger(args, root, config)
+    if result == 0 and config.get("recovery_vault") and args.ledger_action != "promotion-status":
+        from . import state_recovery
+        try:
+            state_recovery.checkpoint(root, config)
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f"granada: ledger action committed; recovery checkpoint held; do not replay: {exc}", file=sys.stderr)
+            return 2
+    return result
 
 
 def _cmd_ledger(args, root, config) -> int:
@@ -708,6 +722,22 @@ def _cmd_ledger(args, root, config) -> int:
         return 0
 
     raise CliError(f"unknown ledger action {action!r}")
+
+
+def cmd_state_recovery(args) -> int:
+    from . import recovery
+    root, config = _load(args, recovery_review=True)
+    try:
+        if args.recovery_action == "checkpoint":
+            result = recovery.checkpoint_state(root, config)
+        elif args.recovery_action == "preview":
+            result = recovery.preview_state(root, config, args.generation)
+        else:
+            result = recovery.restore_state_review(root, config, args.generation, Path(args.destination))
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise CliError("state recovery held: " + str(exc)) from exc
+    _emit(result, json.dumps(result, indent=2), args.json)
+    return 0
 
 
 # -- parser ------------------------------------------------------------------
@@ -1023,6 +1053,16 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--config", default=argparse.SUPPRESS)
     common.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest="command", required=True)
+
+    state_recovery = sub.add_parser("state-recovery", help="offline durable state generations; no activation")
+    recovery_sub = state_recovery.add_subparsers(dest="recovery_action", required=True)
+    for name in ("checkpoint", "preview", "restore-review"):
+        command = recovery_sub.add_parser(name, parents=[common])
+        command.set_defaults(func=cmd_state_recovery)
+        if name != "checkpoint":
+            command.add_argument("--generation", required=True)
+        if name == "restore-review":
+            command.add_argument("--destination", required=True)
 
     coordination = sub.add_parser("coordination-status", parents=[common],
                                   help="read safe local coordination journal summary")

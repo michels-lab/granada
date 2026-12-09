@@ -36,6 +36,29 @@ def file_lock(path: Path):
         yield
 
 
+@contextmanager
+def try_file_lock(path: Path):
+    """Nonblocking OS guard; never unlink another process lock or marker."""
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise ValueError("unsafe lock path")
+    with path.open("a+b") as handle:
+        handle.seek(0, 2)
+        if not handle.tell():
+            handle.write(b"0")
+            handle.flush()
+        handle.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise LockHeldError("state guard busy; preserve current generation") from exc
+        yield
+
+
 def load_json(path: Path, default):
     try:
         if path.is_symlink() or (path.exists() and not path.is_file()):
