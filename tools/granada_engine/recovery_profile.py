@@ -1,0 +1,210 @@
+"""Explicit private profile bootstrap and legacy migration review.
+
+No automatic migration, old-state deletion, worker activation or claim replay.
+A managed profile is recognized by matching, location-bound state/vault records
+and a durable generation anchor; empty/missing/reverted vaults fail closed.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import config as cfg, ledger, queue, state_recovery as r
+from .store import save_json, try_file_lock
+
+BINDING = ".granada-profile.json"
+ANCHOR = ".granada-generation-anchor.json"
+INITIALIZING = ".granada-profile-initializing.json"
+GUARDS = frozenset({"engine.lock.guard", "ledger.lock", "queue.lock", "control.lock"})
+
+
+def _private_directory(path):
+    if path.is_symlink() or not path.is_dir():
+        raise r.RecoveryError("missing or unsafe managed directory")
+    if os.name != "nt" and path.stat().st_mode & 0o077:
+        raise r.RecoveryError("managed directory must be owner-private (0700)")
+
+
+def _location(path):
+    return hashlib.sha256(os.fsencode(os.path.normcase(str(path.resolve())))).hexdigest()
+
+
+def _binding(profile, state, vault):
+    return {"schema": 1, "product": r.PRODUCT, "profile": profile,
+            "state_location_sha256": _location(state), "vault_location_sha256": _location(vault)}
+
+
+def _read(path):
+    return r._json(r._raw(path, 8192))
+
+
+def _generation_anchor(path, profile):
+    return {"schema": 1, "product": r.PRODUCT, "profile": profile,
+            "generation": path.name, "archive_sha256": r._hash(r._raw(path, r.MAX_ARCHIVE))}
+
+
+def write_anchor(directory, target, profile):
+    # Called only after successful publication and full archive verification,
+    # before any rotation. A missing anchor is never silently regenerated.
+    r._decode(target, profile)
+    anchor = _generation_anchor(target, profile)
+    save_json(directory / ANCHOR, anchor)
+
+
+def verify(root, config, directory):
+    """Verify the durable identity and the anchored generation; no writes."""
+    state = cfg.state_dir(root, config)
+    _private_directory(state)
+    _private_directory(directory)
+    profile = r._profile(config)
+    expected = _binding(profile, state, directory)
+    if _read(state / BINDING) != expected or _read(directory / BINDING) != expected:
+        raise r.RecoveryError("managed state/vault binding mismatch; preserve originals")
+    anchor = _read(directory / ANCHOR)
+    if (not isinstance(anchor, dict) or set(anchor) != {"schema", "product", "profile", "generation", "archive_sha256"}
+            or type(anchor["schema"]) is not int or anchor["schema"] != 1
+            or anchor["product"] != r.PRODUCT or anchor["profile"] != profile
+            or not isinstance(anchor["generation"], str) or not r.NAME.fullmatch(anchor["generation"])):
+        raise r.RecoveryError("invalid managed generation anchor")
+    paths = r._generations(directory)
+    anchored = directory / anchor["generation"]
+    if anchored not in paths or _generation_anchor(anchored, profile) != anchor:
+        raise r.RecoveryError("anchored generation missing or changed; do not initialize empty")
+    r._decode(anchored, profile)
+    # A newer, already published generation may exist after an interrupted
+    # checkpoint; the previous anchor must still exist until reconciliation.
+    return {"status": "anchored", "generation": anchor["generation"],
+            "generations": len(paths), "dispatch_allowed": False}
+
+
+def _new_external(root, config, target):
+    if not target.is_absolute() or target.exists() or target.is_symlink():
+        raise r.RecoveryError("new absolute destination required; no overwrite")
+    dest = r._external(root, config, target)
+    if not dest.parent.is_dir():
+        raise r.RecoveryError("destination parent must exist")
+    return dest
+
+
+def _inventory(state, records):
+    """Classify names without reading or copying credentials/unknown content."""
+    excluded = []
+    for path in state.iterdir():
+        if path.name in records:
+            continue
+        if path.name == "sessions" and path.is_dir() and not path.is_symlink():
+            excluded.extend("sessions/" + child.name for child in path.iterdir()
+                            if "sessions/" + child.name not in records)
+            continue
+        if path.name in GUARDS and path.is_file() and not path.is_symlink():
+            continue
+        if path.name == "config.json" and path.is_file() and not path.is_symlink():
+            continue  # config/credentials always stay at their original location
+        excluded.append(path.name)
+        if len(excluded) > r.MAX_FILES:
+            raise r.RecoveryError("unclassified inventory exceeds review bound")
+    if len(excluded) > r.MAX_FILES:
+        raise r.RecoveryError("unclassified inventory exceeds review bound")
+    return sorted(excluded)
+
+
+def _migration_snapshot(state):
+    records = r._collect(state)
+    excluded = _inventory(state, records)
+    digest = r._hash(json.dumps({"files": {name: r._hash(data) for name, data in sorted(records.items())},
+                                  "excluded": excluded}, sort_keys=True,
+                                 ensure_ascii=True, separators=(",", ":")).encode("utf-8"))
+    return records, excluded, digest
+
+
+def create(root, source_config, destination, vault_path):
+    """Create a new EMPTY offline profile; do not adopt or move legacy state."""
+    source = cfg.state_dir(root, source_config)
+    if source.exists():
+        if not source.is_dir() or source.is_symlink():
+            raise r.RecoveryError("legacy state location requires review")
+        # Even an unknown file could be a durable source record. Do not
+        # create a competing fresh profile over an existing state inventory.
+        if any(path.name not in GUARDS and path.name != "config.json" for path in source.iterdir()):
+            raise r.RecoveryError("existing state requires migration-preview; no fresh reset")
+    dest = _new_external(root, source_config, destination)
+    vault = _new_external(root, source_config, vault_path)
+    if r._overlaps(dest, vault):
+        raise r.RecoveryError("profile and vault must not overlap")
+    dest.mkdir(mode=0o700)
+    marker = dest / INITIALIZING
+    save_json(marker, {"schema": 1, "product": r.PRODUCT, "status": "incomplete",
+                       "dispatch_allowed": False})
+    state = dest / "state"
+    state.mkdir(mode=0o700)
+    vault.mkdir(mode=0o700)
+    _private_directory(state)
+    _private_directory(vault)
+    profile = uuid.uuid4().hex
+    config = cfg.default_config()
+    config.update(state_dir=str(state), recovery_vault=str(vault),
+                  recovery_profile_id=profile, managed_recovery=True,
+                  worktree_root=str(cfg.worktree_root(root, source_config).resolve()))
+    for provider in config["providers"]:
+        provider["enabled"] = False
+    if cfg.validate(config):
+        raise r.RecoveryError("new offline profile configuration is invalid")
+    save_json(state / "ledger.json", ledger._empty())
+    save_json(state / "queue.json", {"version": queue.VERSION, "items": []})
+    records = r._collect(state)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    generation = f"generation-{stamp}-{uuid.uuid4().hex}.json"
+    target = r._write_generation(vault, generation, records, profile)
+    binding = _binding(profile, state, vault)
+    save_json(state / BINDING, binding)
+    save_json(vault / BINDING, binding)
+    write_anchor(vault, target, profile)
+    # Publish the explicit config only after all required data is verified.
+    config_path = dest / "config.json"
+    save_json(config_path, config)
+    marker.unlink()
+    verify(root, config, vault)
+    return {"status": "profile_ready", "config": str(config_path),
+            "generation": generation, "dispatch_allowed": False,
+            "legacy_modified": False}
+
+
+def migration_preview(root, config):
+    """A read-only bounded snapshot of the legacy core; no profile mutation."""
+    if config.get("managed_recovery"):
+        raise r.RecoveryError("managed profile already exists; use recovery preview")
+    state = cfg.state_dir(root, config)
+    records, excluded, digest = _migration_snapshot(state)
+    if _migration_snapshot(state) != (records, excluded, digest):
+        raise r.RecoveryError("legacy state changed during preview")
+    return {"status": "partial_inventory_review" if excluded else "migration_review_available",
+            "files": len(records), "excluded_count": len(excluded), "source_digest": digest,
+            "dispatch_allowed": False, "activation_allowed": False}
+
+
+def stage_migration(root, config, expected_digest, destination):
+    """Lock and recheck the exact preview before byte-exact quarantine staging."""
+    if config.get("managed_recovery"):
+        raise r.RecoveryError("managed profile already exists; use recovery preview")
+    state = cfg.state_dir(root, config)
+    dest = _new_external(root, config, destination)
+    if not state.is_dir():
+        raise r.RecoveryError("legacy state missing")
+    # Lock all existing writer domains in the same order as checkpoint.
+    with try_file_lock(state / "engine.lock.guard"), ledger.writer(root, config), queue._writer(root, config), try_file_lock(state / "control.lock"):
+        records, excluded, digest = _migration_snapshot(state)
+        if digest != expected_digest or _migration_snapshot(state) != (records, excluded, digest):
+            raise r.RecoveryError("legacy preview is stale; no migration written")
+        if excluded:
+            raise r.RecoveryError("unclassified legacy records require independent review before staging")
+        result = r._restore_records(root, config, "legacy-preview-" + digest, records, dest, ())
+        result["status"] = "migration_review_ready"
+        result["source_digest"] = digest
+        result["activation_allowed"] = False
+        result["legacy_modified"] = False
+        save_json(dest / r.REVIEW_MARKER, result)
+        return result

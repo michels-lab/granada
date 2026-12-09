@@ -725,10 +725,16 @@ def _cmd_ledger(args, root, config) -> int:
 
 
 def cmd_state_recovery(args) -> int:
-    from . import recovery
+    from . import recovery, recovery_profile
     root, config = _load(args, recovery_review=True)
     try:
-        if args.recovery_action == "checkpoint":
+        if args.recovery_action == "profile-create":
+            result = recovery_profile.create(root, config, Path(args.destination), Path(args.vault))
+        elif args.recovery_action == "migration-preview":
+            result = recovery_profile.migration_preview(root, config)
+        elif args.recovery_action == "migration-stage":
+            result = recovery_profile.stage_migration(root, config, args.expected_digest, Path(args.destination))
+        elif args.recovery_action == "checkpoint":
             result = recovery.checkpoint_state(root, config)
         elif args.recovery_action == "list":
             result = recovery.list_state_generations(root, config)
@@ -1062,13 +1068,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     state_recovery = sub.add_parser("state-recovery", help="offline durable state generations; no activation")
     recovery_sub = state_recovery.add_subparsers(dest="recovery_action", required=True)
-    for name in ("checkpoint", "list", "preview", "export", "restore-review", "import-review"):
+    for name in ("checkpoint", "list", "preview", "export", "restore-review", "import-review",
+                 "profile-create", "migration-preview", "migration-stage"):
         command = recovery_sub.add_parser(name, parents=[common])
         command.set_defaults(func=cmd_state_recovery)
         if name in ("preview", "export", "restore-review"):
             command.add_argument("--generation", required=True)
-        if name in ("export", "restore-review", "import-review"):
+        if name in ("export", "restore-review", "import-review", "profile-create", "migration-stage"):
             command.add_argument("--destination", required=True)
+        if name == "profile-create":
+            command.add_argument("--vault", required=True)
+        if name == "migration-stage":
+            command.add_argument("--expected-digest", required=True)
         if name == "import-review":
             command.add_argument("--archive", required=True)
 

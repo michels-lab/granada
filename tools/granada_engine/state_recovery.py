@@ -305,6 +305,9 @@ def require_primary(root, config):
     try:
         directory = vault(root, config)
         state = cfg.state_dir(root, config)
+        if config.get("managed_recovery"):
+            from . import recovery_profile
+            recovery_profile.verify(root, config, directory)
         previous = _latest(directory, _profile(config))
         for name in previous:
             path = state / name
@@ -358,6 +361,9 @@ def checkpoint(root, config):
         previous = _generations(directory)
         # Verify all generations before rotation; corrupt history is never silently removed.
         profile = _profile(config)
+        if config.get("managed_recovery"):
+            from . import recovery_profile
+            recovery_profile.verify(root, config, directory)
         old = [_decode(path, profile) for path in previous]
         records = _collect(state)
         if old:
@@ -367,6 +373,8 @@ def checkpoint(root, config):
         if _collect(state) != records:
             raise RecoveryError("primary changed during checkpoint")
         if old and records == old[-1]:
+            if config.get("managed_recovery"):
+                recovery_profile.write_anchor(directory, previous[-1], profile)
             status = "unchanged"
             if len(previous) > MAX_GENERATIONS:
                 # Process died after verifying publication but before pruning.
@@ -383,6 +391,8 @@ def checkpoint(root, config):
         if previous and name <= previous[-1].name:
             raise RecoveryError("generation clock rollback")
         target = _write_generation(directory, name, records, profile)
+        if config.get("managed_recovery"):
+            recovery_profile.write_anchor(directory, target, profile)
         # Only after a complete verified generation may old known-good files rotate.
         for path in previous[:max(0, len(previous) + 1 - MAX_GENERATIONS)]:
             path.unlink()

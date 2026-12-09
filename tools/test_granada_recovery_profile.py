@@ -1,0 +1,148 @@
+"""Managed profile and legacy migration fixtures: no real application data."""
+import contextlib
+import io
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from granada_engine import cli, config, ledger, queue, recovery_profile as profile, state_recovery as recovery
+from granada_engine.store import save_json
+
+
+class RecoveryProfileTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.root = self.base / "repo"
+        self.root.mkdir()
+        self.legacy = config.default_config()
+        self.legacy["worktree_root"] = str(self.base / "jobs")
+        self.dest = self.base / "profile"
+        self.vault = self.base / "vault"
+
+    def create(self):
+        result = profile.create(self.root, self.legacy, self.dest, self.vault)
+        self.assertEqual(result["status"], "profile_ready")
+        return config.load(self.root, Path(result["config"]))
+
+    def add(self, cfg, ident):
+        doc = ledger.load(self.root, cfg)
+        ledger.add_task(doc, task_id=ident, title="fixture " + ident, repository="fixture/app")
+        ledger.save(self.root, cfg, doc)
+
+    def test_private_profile_relaunch_and_checkout_replacement_preserve_state(self):
+        cfg = self.create()
+        self.assertTrue(cfg["managed_recovery"])
+        self.assertTrue(all(not row["enabled"] for row in cfg["providers"]))
+        self.add(cfg, "one")
+        recovery.checkpoint(self.root, cfg)
+        shutil.rmtree(self.root)
+        self.root.mkdir()
+        with patch.dict(os.environ, {"GRANADA_OLLAMA_URL": "http://127.0.0.1:11434"}):
+            reopened = config.load(self.root, self.dest / "config.json")
+        self.assertEqual(len(ledger.load(self.root, reopened)["tasks"]), 1)
+        self.assertTrue(all(not row["enabled"] for row in reopened["providers"]))
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))), 2)
+
+    def test_all_generations_deleted_never_means_fresh_profile(self):
+        cfg = self.create()
+        for path in self.vault.glob("generation-*.json"):
+            path.unlink()
+        before = (self.dest / "state" / "ledger.json").read_bytes()
+        with self.assertRaises(ValueError):
+            ledger.load(self.root, cfg)
+        with self.assertRaises(ValueError):
+            recovery.checkpoint(self.root, cfg)
+        self.assertEqual((self.dest / "state" / "ledger.json").read_bytes(), before)
+        self.assertEqual(list(self.vault.glob("generation-*.json")), [])
+
+    def test_latest_generation_deletion_or_binding_loss_fails_closed(self):
+        cfg = self.create()
+        self.add(cfg, "one")
+        name = recovery.checkpoint(self.root, cfg)["generation"]
+        (self.vault / name).unlink()
+        with self.assertRaises(ValueError):
+            ledger.load(self.root, cfg)
+        with self.assertRaises(ValueError):
+            recovery.checkpoint(self.root, cfg)
+
+    def test_managed_cannot_be_opened_as_legacy_or_relocated_silently(self):
+        cfg = self.create()
+        with self.assertRaises(ValueError):
+            ledger.load(self.root, {**cfg, "managed_recovery": False, "recovery_vault": None})
+        other = self.base / "copy"
+        shutil.copytree(self.dest / "state", other)
+        with self.assertRaises(ValueError):
+            ledger.load(self.root, {**cfg, "state_dir": str(other)})
+
+    def test_interrupted_bootstrap_stays_quarantined_and_cannot_overwrite(self):
+        with patch.object(recovery, "_write_generation", side_effect=OSError("fixture disk full")):
+            with self.assertRaises(OSError):
+                profile.create(self.root, self.legacy, self.dest, self.vault)
+        self.assertTrue((self.dest / profile.INITIALIZING).exists())
+        self.assertFalse((self.dest / "config.json").exists())
+        with self.assertRaises(ValueError):
+            config.state_dir(self.root, {**self.legacy, "state_dir": str(self.dest / "state")})
+        with self.assertRaises(ValueError):
+            profile.create(self.root, self.legacy, self.dest, self.vault)
+
+    def test_legacy_preview_and_stage_are_exact_and_nonactivating(self):
+        self.add(self.legacy, "old")
+        source = ledger.path(self.root, self.legacy)
+        before = source.read_bytes()
+        with self.assertRaises(ValueError):
+            profile.create(self.root, self.legacy, self.dest, self.vault)
+        preview = profile.migration_preview(self.root, self.legacy)
+        self.assertEqual(preview["status"], "migration_review_available")
+        stage = profile.stage_migration(self.root, self.legacy, preview["source_digest"], self.dest)
+        self.assertEqual(stage["status"], "migration_review_ready")
+        self.assertFalse(stage["activation_allowed"])
+        self.assertEqual(source.read_bytes(), before)
+        self.assertEqual((self.dest / "data" / "ledger.json").read_bytes(), before)
+        with self.assertRaises(ValueError):
+            ledger.load(self.root, {**self.legacy, "state_dir": str(self.dest / "data")})
+
+    def test_stale_preview_and_unknown_inventory_refuse_staging(self):
+        self.add(self.legacy, "one")
+        preview = profile.migration_preview(self.root, self.legacy)
+        self.add(self.legacy, "two")
+        with self.assertRaises(ValueError):
+            profile.stage_migration(self.root, self.legacy, preview["source_digest"], self.dest)
+        self.assertFalse(self.dest.exists())
+        unknown = ledger.path(self.root, self.legacy).parent / "request-watch.json"
+        unknown.write_text("private state", encoding="utf-8")
+        preview = profile.migration_preview(self.root, self.legacy)
+        self.assertEqual(preview["excluded_count"], 1)
+        self.assertNotIn("private state", json.dumps(preview))
+        with self.assertRaises(ValueError):
+            profile.stage_migration(self.root, self.legacy, preview["source_digest"], self.dest)
+        self.assertFalse(self.dest.exists())
+
+    def test_anchor_write_failure_after_publication_is_reconciled(self):
+        cfg = self.create()
+        self.add(cfg, "one")
+        with patch.object(profile, "write_anchor", side_effect=OSError("fixture failure")):
+            with self.assertRaises(OSError):
+                recovery.checkpoint(self.root, cfg)
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))), 2)
+        self.assertEqual(len(ledger.load(self.root, cfg)["tasks"]), 1)
+        recovered = recovery.checkpoint(self.root, cfg)
+        self.assertEqual(recovered["status"], "unchanged")
+        self.assertEqual(profile.verify(self.root, cfg, self.vault)["generation"], recovered["generation"])
+
+    def test_duplicate_config_keys_are_not_silently_accepted(self):
+        cfg = self.create()
+        path = self.dest / "config.json"
+        raw = path.read_text(encoding="utf-8")
+        path.write_text(raw.replace('"managed_recovery": true', '"managed_recovery": true, "managed_recovery": false'), encoding="utf-8")
+        with self.assertRaises(config.ConfigError):
+            config.load(self.root, path)
+
+
+if __name__ == "__main__":
+    unittest.main()
