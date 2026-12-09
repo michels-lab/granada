@@ -4,7 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
-from granada_engine import orca_request_watch as watch
+from granada_engine import orca_request_watch as watch, orca_request_receipt as native
+from granada_engine.util import iso
 from granada_engine.supervisor import LAB
 import test_granada_orca_request_receipt as fx
 
@@ -12,6 +13,13 @@ import test_granada_orca_request_receipt as fx
 def obs(state="completed",live="live",dispatch=fx.DISPATCH):
     bound = state in ("completed","pending_accepted")
     return ({"request_state":state,"direct_liveness":live if bound else "unverifiable",
+             "fleet_liveness":live if bound else "unverifiable",
+             "schema":1,"mode":"development_request_correlation","source_contract":native.orca.SOURCE_COMMIT,
+             "observed_at":iso(),"status":"correlated_observation" if bound else "review_required",
+             "findings":[] if bound else ["fixture_pending"],
+             "observations":["status","request","fleet","worker","native_task","request_end","status_end"],
+             "native_task_spec_observed":bound,"authenticity_verified":False,
+             "contract_binding_verified":False,"claim_mutation_allowed":False,"production_hold":True,
              "request_binding_observed":bound,"dispatch_allowed":False,
              "retry_allowed":False,"exit_confirmed":False},dispatch if bound else None)
 

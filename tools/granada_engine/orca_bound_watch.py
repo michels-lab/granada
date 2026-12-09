@@ -9,6 +9,7 @@ import hashlib
 import json
 import socket
 import subprocess
+from datetime import datetime, timezone
 
 from . import orca_task_binding as binding, orca_request_watch as journal
 from . import orca_request_receipt as native, master_bridge as bridge
@@ -36,15 +37,17 @@ def watch(authority, contract, claim, selector, path, *, ticks=6, interval=30,
     def observe(selected):
         try:
             before=binding._authority_check(authority,contract,claim)
+            opening=datetime.now(timezone.utc).replace(microsecond=0)
             report,dispatch=observer(selected,hostname=host,_private=True,
                                      expected_spec=expected)
+            closing=datetime.now(timezone.utc)
             after=binding._authority_check(authority,contract,claim)
         except (OSError,ValueError,TypeError,RuntimeError,RecursionError,subprocess.SubprocessError):
             return _hold()
         if before!=after or not isinstance(report,dict):
             return _hold()
-        if report.get("request_state") in ("completed","pending_accepted"):
-            if report.get("request_binding_observed") is not True or report.get("native_task_spec_observed") is not True:
+        if report.get("request_binding_observed") is True or report.get("request_state") in ("completed","pending_accepted"):
+            if not native.fresh_bound_projection(report,opening,closing):
                 return _hold()
         return report,dispatch
 

@@ -80,7 +80,8 @@ class PostExitTests(unittest.TestCase):
     def test_stale_or_partial_native_projection_cannot_authorize_candidate_review(self):
         for fields in ({"observed_at":"2026-01-01T00:00:00+00:00"},
                        {"source_contract":"a"*40},{"findings":["runtime_changed"]},
-                       {"observations":["status","worker"]},{"claim_mutation_allowed":True}):
+                       {"observations":["status","worker"]},{"claim_mutation_allowed":True},
+                       {"contract_binding_verified":True}):
             report,dispatch=self.observe(fx.SEL)
             with self.assertRaises(ValueError):
                 self.run_review(observer=Mock(return_value=({**report,**fields},dispatch)))

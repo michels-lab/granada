@@ -8,6 +8,7 @@ from granada_engine import source_contract as scope, cluster, master_bridge as b
 from granada_engine.supervisor import LAB
 import test_granada_authority_git_integration as gitfx
 import test_granada_orca_request_receipt as fx
+import test_granada_orca_request_watch as watchfx
 
 
 class NativeSpecTests(unittest.TestCase):
@@ -55,8 +56,7 @@ class BoundTests(unittest.TestCase):
 
     def observed(self, selector, *, hostname, expected_spec):
         self.assertEqual(expected_spec,binding.task_spec(self.contract,self.claim))
-        return {"request_binding_observed":True,"native_task_spec_observed":True,
-                "dispatch_allowed":False}
+        return watchfx.obs()[0]
 
     def test_real_claim_and_native_spec_correlate_no_mutations(self):
         before=self.authority.git("rev-parse","HEAD")
@@ -67,6 +67,18 @@ class BoundTests(unittest.TestCase):
         self.assertFalse(out["dispatch_allowed"])
         self.assertEqual(self.authority.git("rev-parse","HEAD"),before)
         self.assertNotIn("private review brief",json.dumps(out))
+
+    def test_partial_stale_or_contradictory_projection_is_not_binding(self):
+        for changes in ({"observed_at":"2026-01-01T00:00:00+00:00"},
+                        {"source_contract":"a"*40},{"findings":["runtime_changed"]},
+                        {"observations":["status","worker"]},{"fleet_liveness":"unverifiable"},
+                        {"contract_binding_verified":True},{"production_hold":False}):
+            def observe(*args,**kwargs):
+                return {**self.observed(*args,**kwargs),**changes}
+            out=binding.review(self.authority,self.contract,self.claim,fx.SEL,
+                               hostname=LAB,observer=observe)
+            self.assertFalse(out["request_binding_observed"])
+            self.assertIn("native_task_binding_unverified",out["findings"])
 
     def test_prepare_exact_spec_no_overwrite_or_launch(self):
         path=self.master.clone.parent/"private-spec.txt"

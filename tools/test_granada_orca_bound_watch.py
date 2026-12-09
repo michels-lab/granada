@@ -61,6 +61,19 @@ class BoundWatchTests(unittest.TestCase):
         self.assertTrue(out["identity_quarantined"])
         self.assertFalse(out["last"]["binding"])
 
+    def test_stale_partial_or_contradictory_projection_quarantines(self):
+        for i,change in enumerate(({"observed_at":"2026-01-01T00:00:00+00:00"},
+                                   {"source_contract":"a"*40},{"observations":["status"]},
+                                   {"fleet_liveness":"unverifiable"},{"claim_mutation_allowed":True})):
+            self.path=self.path.with_name(f"watch-{i}.json")
+            report,dispatch=self.sample()
+            out=self.run_bound(Mock(return_value=({**report,**change},dispatch)))
+            self.assertTrue(out["identity_quarantined"])
+            self.assertFalse(out["last"]["binding"])
+            observer=Mock()
+            self.assertEqual(self.run_bound(observer)["ticks_this_run"],0)
+            observer.assert_not_called()
+
     def test_generic_watch_cannot_reuse_bound_journal(self):
         self.run_bound(Mock(return_value=self.sample()),ticks=1)
         before=self.path.read_bytes()

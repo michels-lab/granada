@@ -12,6 +12,7 @@ import socket
 import subprocess
 import time
 from pathlib import Path
+from datetime import datetime, timezone
 
 from . import orca_observe as orca, orca_worker_receipt as worker, quiet_process, strict_json
 from .config import resolve_command
@@ -197,6 +198,40 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
     # Private in-process correlation for the watcher's monotonic identity check.
     # Never include raw selectors or dispatch IDs in exported reports.
     return (report, dispatch if binding else None) if _private else report
+
+
+def fresh_bound_projection(report, opening, closing):
+    """Validate a positive bound read, never authenticate native exit or dispatch.
+
+    All consumers use the same pinned source, exact ordered bookends, explicit
+    negative permissions and observation window. A boolean alone is not proof.
+    """
+    if (not isinstance(report, dict) or type(report.get("schema")) is not int
+            or report["schema"] != 1
+            or report.get("mode") != "development_request_correlation"
+            or report.get("source_contract") != orca.SOURCE_COMMIT
+            or report.get("status") != "correlated_observation"
+            or report.get("findings") != []
+            or report.get("observations") != ["status", "request", "fleet", "worker",
+                                              "native_task", "request_end", "status_end"]
+            or report.get("request_state") not in ("completed", "pending_accepted")
+            or report.get("request_binding_observed") is not True
+            or report.get("native_task_spec_observed") is not True
+            or report.get("direct_liveness") not in ("live", "exit_reported_not_authorized")
+            or report.get("fleet_liveness") != report.get("direct_liveness")
+            or report.get("production_hold") is not True
+            or any(report.get(key) is not False for key in
+                   ("authenticity_verified", "contract_binding_verified", "claim_mutation_allowed",
+                    "exit_confirmed", "retry_allowed", "dispatch_allowed"))):
+        return False
+    stamp = report.get("observed_at")
+    if not isinstance(stamp, str):
+        return False
+    try:
+        observed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        return observed.tzinfo is not None and opening <= observed <= closing
+    except (ValueError, TypeError, OverflowError):
+        return False
 
 
 def native_task_matches(payload, expected, dispatch, spec):

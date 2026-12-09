@@ -151,23 +151,9 @@ def review(authority, contract, claim, selector, journal, source, destination,
         report,dispatch=observer(selector,hostname=host,_private=True,
                                  expected_spec=binding.task_spec(contract,claim))
         closing=datetime.now(timezone.utc)
-        if (not isinstance(report,dict) or type(report.get("schema")) is not int or report["schema"]!=1
-                or report.get("mode")!="development_request_correlation"
-                or report.get("source_contract")!=native.orca.SOURCE_COMMIT
-                or report.get("status")!="correlated_observation" or report.get("findings")!=[]
-                or report.get("observations")!=["status","request","fleet","worker","native_task","request_end","status_end"]
-                or not max(opening,_stamp(initial["history"][-1]["at"]))<=_stamp(report.get("observed_at"))<=closing
-                or report.get("authenticity_verified") is not False
-                or report.get("claim_mutation_allowed") is not False
-                or report.get("production_hold") is not True
+        if (not native.fresh_bound_projection(report,max(opening,_stamp(initial["history"][-1]["at"])),closing)
                 or report.get("request_state")!="completed"
-                or report.get("request_binding_observed") is not True
-                or report.get("native_task_spec_observed") is not True
                 or report.get("direct_liveness")!="exit_reported_not_authorized"
-                or report.get("fleet_liveness")!="exit_reported_not_authorized"
-                or report.get("dispatch_allowed") is not False
-                or report.get("retry_allowed") is not False
-                or report.get("exit_confirmed") is not False
                 or not isinstance(dispatch,str) or not native.orca.DISPATCH_ID.fullmatch(dispatch)
                 or watch.digest(initial["salt"],dispatch)!=initial["dispatch_digest"]):
             raise SupervisorError("fresh completed native exit projection does not match journal")

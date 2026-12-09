@@ -11,6 +11,7 @@ import tempfile
 import socket
 import subprocess
 from pathlib import Path
+from datetime import datetime, timezone
 from . import orca_request_receipt as native, candidate_review, source_contract
 from . import master_bridge as bridge, lab_preflight, authority_review, strict_json
 from .supervisor import LAB, SupervisorError
@@ -100,10 +101,10 @@ def review(authority,contract,claim,selector,*,hostname=None,observer=None):
     if before:
         observer = observer or native.observe
         try:
+            opening = datetime.now(timezone.utc).replace(microsecond=0)
             observed = observer(selector,hostname=host,expected_spec=task_spec(contract,claim))
-            if (not isinstance(observed,dict) or observed.get("request_binding_observed") is not True
-                    or observed.get("native_task_spec_observed") is not True
-                    or observed.get("dispatch_allowed") is not False):
+            closing = datetime.now(timezone.utc)
+            if not native.fresh_bound_projection(observed, opening, closing):
                 findings.append("native_task_binding_unverified")
         except (OSError,ValueError,TypeError,RuntimeError,subprocess.SubprocessError):
             findings.append("native_task_observation_failed")
