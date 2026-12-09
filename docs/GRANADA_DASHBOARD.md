@@ -47,3 +47,7 @@ The optional absolute `--recovery-config` startup argument selects a single read
 ## Registered external source counts (2026-12-09 candidate)
 
 The explicit startup-selected managed profile projection also reports counts of registered external sources, known journal records and excluded names. A matching checkpoint can coexist with a runtime or external inventory review hold. The timestamped historical observation never exposes source paths/identities, content or authority; no control, restore or scheduler action is added. See [state recovery](STATE_RECOVERY.md).
+
+## Checkpoint schedule observation (2026-12-09 candidate)
+
+The startup-selected managed profile card exposes schedule due/ready, interrupted/invalid/clock-review state, fixed interval, next eligibility and receipt kind. No schedule ID, raw digest, private paths, SID or control is exposed. A current snapshot can coexist with unresolved schedule intent. A due window or receipt is not proof of an installed/running Windows task or authority. The existing historical timestamp/cache and loopback-only read boundary remain. See [state recovery](STATE_RECOVERY.md).

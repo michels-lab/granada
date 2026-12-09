@@ -148,3 +148,7 @@ The core generation can include fixed cluster/supervisor/request-watch/campaign 
 ### External runtime backup and authority boundary (2026-12-09)
 
 The managed profile checkpoint includes explicitly reviewed external journal groups and immutable source identity metadata. Existing ledger mutation/checkpoint fencing is retained. New bounded checkpoint series uses the profile operation guard per sample and stops on changed configuration or ambiguous evidence. Source removal/rebinding, journal loss and cross-generation sample nonce regression block rotation. Historical master Git comparison of an archived intent is read-only and never settles local ledger or remote claims. Independent quarantine verification confirms archive bytes, not activation. See [state recovery](STATE_RECOVERY.md).
+
+### Scheduled checkpoint debt (2026-12-09)
+
+Managed ledger CLI mutation remains held when schedule metadata is invalid, a due checkpoint intent is pending or the schedule clock has regressed, even if core checkpoint bytes match. The archived schedule binding is immutable; ordinary generation retention cannot prune a pending baseline. The reviewed existing archive receipt is a backup acknowledgement only, not ledger task completion, authority release, worker exit or replay. See [state recovery](STATE_RECOVERY.md).

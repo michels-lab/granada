@@ -209,3 +209,60 @@ This reads only local immutable Git objects (restricted local Git commands, boun
 ### Remaining gates
 
 No actual source registration, foreground backup series, physical disk loss, owner configuration edit, runtime execution, remote claim, migration cutover or active restore was performed on owner equipment. CI fixtures include disposable Git histories and process interruption before anchor publication. No automatic OS scheduler installed. Managed profile remains offline and providers disabled. Coverage stays fixed to supported journal names and approved scope; arbitrary runtime/provider/worktree records, source retirement/relocation with live authority, actual host/process-tree exit, physical ACL/power loss and installed update/reinstall remain independent acceptance gates. The issue remains open.
+
+## Durable single-shot checkpoint schedule (2026-12-09 candidate)
+
+This is offline data protection, not an engine/worker scheduler. No background process, Task Scheduler registration, activation, provider, remote claim, real app campaign or automatic retry is initiated. A future OS installation requires independent owner authorization, actual Windows validation and the applicable product hold review.
+
+### Inventory and transaction boundary
+
+| Record | Writer / reader and location | Recovery handling |
+|---|---|---|
+| Schedule intent and latest receipt | checkpoint_schedule.py, private vault/.checkpoint-schedule.json | strict bounded schema, private immutable config digest, last observed UTC time, next eligible slot, pending baseline generation/digest and receipt; atomically replaced; one schedule per managed vault |
+| Immutable schedule binding | checkpoint_schedule.py, state_dir/.checkpoint-schedule-binding.json | exact plan ID, product/profile, config hash, interval and creation time; included in verified archive inventory, immutable across generations |
+| Schedule OS synchronization guard | vault/.checkpoint-schedule.lock | nonblocking exclusive OS guard, not durable execution evidence; never delete as recovery |
+| Windows candidate definition | windows_checkpoint_task.py, explicitly chosen new private XML file outside checkout/state/worktrees/vault/registered sources | no overwrite; exact bytes/SHA-256 comparison, no OS import/registration; local path and user SID are private and must never be published |
+
+The state-side binding is written before the vault plan record, then included in an initial verified checkpoint. Both copies of immutable identity must match; loss or incomplete creation holds. If both copies disappear, an archived binding prevents a new schedule from being initialized over it. No reset, source relocation or reconfiguration command is provided. Config changes require separate independent migration review. The mutable intent/receipt record is deliberately not recursively included in each generation (a checkpoint cannot contain its own final receipt). Independent export contains the immutable binding, not a reconstructed mutable schedule/receipt. If vault metadata is lost, preserve recovered binding and do not initialize or activate; actual schedule metadata recovery remains an independent acceptance limit.
+
+Lock order: schedule guard → profile operation guard → existing engine/ledger/queue/control/runtime/external writer guards → vault. The ordinary checkpoint uses the existing shared guard path and does not acquire a nested schedule lock; under vault guard it checks the schedule binding and protects the exact pending baseline against rotation. An unresolved baseline cannot be pruned even by a manual checkpoint; bounded retention holds before publication instead of dropping evidence. An operator may perform an ordinary checkpoint to establish the missing first binding or repair an existing interrupted anchor when the existing rules permit; never interpret this as proof of scheduled execution. Managed ledger CLI mutation holds on invalid schedule, pending intent or clock regression.
+
+### Explicit private local candidate workflow
+
+All commands below are development/offline commands, not authorization to run them on owner equipment now. Use a fixture or later independently approved managed profile with providers disabled.
+
+```text
+python -B tools/granada.py --config ABSOLUTE_PRIVATE_CONFIG state-recovery schedule-create --interval-minutes 30
+python -B tools/granada.py --config ABSOLUTE_PRIVATE_CONFIG state-recovery schedule-status
+python -B tools/granada.py --config ABSOLUTE_PRIVATE_CONFIG state-recovery schedule-tick --schedule-id SCHEDULE_ID
+```
+
+Creation validates the existing managed profile, records one immutable plan, and checkpoints its identity; returns the local schedule ID. Interval is 15..1440 minutes, fixed UTC cadence from creation. A tick before the next due slot makes no checkpoint or receipt change; a late tick handles at most one current checkpoint and advances to the next original cadence slot after completion. No replay/catch-up loop. A backwards clock holds; missed intervals are not silently counted as backups. An explicit absolute config is required, reread before intent and receipt. The current verified generation must include the binding, and a retained receipt archive must match its recorded hash. Legitimate rotation can remove a previously successful receipt archive, so the receipt is historical, not a guarantee that that generation remains available.
+
+At due time the intent (time and exact previously anchored generation/hash) is atomically published and verified before a checkpoint. On normal return, the resulting anchored generation is independently decoded and receipt published with kind checkpoint_returned. If a process exits or storage/config changes before receipt, preserve pending evidence; the next tick refuses replay. No unbounded wait or automatic catch-up. Failure after a receipt write can leave a completed record despite an error response; inspect status, never repeat a call blindly.
+
+### Pending review and reconciliation
+
+```text
+python -B tools/granada.py --config ABSOLUTE_PRIVATE_CONFIG state-recovery schedule-review --schedule-id SCHEDULE_ID
+python -B tools/granada.py --config ABSOLUTE_PRIVATE_CONFIG state-recovery schedule-reconcile --schedule-id SCHEDULE_ID --generation EXACT_GENERATION --archive-sha256 REVIEWED_DIGEST
+```
+
+Review holds all existing writer domains while checking the preserved baseline digest, latest anchor, all retained generation schemas, inter-generation continuity, full known current inventory and exact repeated primary/external bytes. It returns the local generation and hash for explicit review; no record or archive write (guard files can be created). Reconcile repeats those checks and requires exact selected generation/hash. Receipt kind reconciled_existing acknowledges that an existing snapshot is current; scheduled_run_proven remains false. Even when the existing snapshot is the original baseline, no scheduled execution is invented. No checkpoint/worker/provider/claim is replayed. Missing or changed baseline, partial binding, lost metadata, invalid config, unanchored newest or changed primary holds. No automated repair of ambiguous state.
+
+### Disabled Windows definition (review only)
+
+```text
+python -B tools/granada.py --config ABSOLUTE_PRIVATE_CONFIG state-recovery schedule-windows-plan --schedule-id SCHEDULE_ID --pythonw ABSOLUTE_PYTHONW_EXE --user-sid REVIEWED_USER_SID --destination NEW_PRIVATE_TASK_XML
+python -B tools/granada.py --config ABSOLUTE_PRIVATE_CONFIG state-recovery schedule-windows-verify --schedule-id SCHEDULE_ID --pythonw ABSOLUTE_PYTHONW_EXE --user-sid REVIEWED_USER_SID --destination EXISTING_PRIVATE_TASK_XML
+```
+
+Windows-only file export; pure renderer has cross-platform fixtures. The [Microsoft Task Scheduler schema](https://learn.microsoft.com/en-us/windows/win32/taskschd/task-scheduler-schema) is the basis for a single disabled TimeTrigger and disabled task setting, IgnoreNew instance policy, no catch-up, no on-demand start, no restart-on-failure, bounded 10-minute execution, no wake, battery stop, InteractiveToken/LeastPrivilege principal and one absolute pythonw.exe Exec action. The script arguments are isolated Python (-I -B), exact local Granada entrypoint/root/config and schedule-tick ID, no shell. Local path restrictions exclude UNC, environment expansion, traversal, device names, symlink/junction paths and built-in/system SID forms. User SID syntax is checked, not OS account identity. Output is UTF-16 XML, new private file only, read-back byte equality; verification recomputes expected disabled bytes and rejects changes. No schtasks, PowerShell, COM registration, OS task activation, or task execution is performed. Do not register/enable this candidate under the current hold. No operating-system import compatibility, ACL, installed interpreter authenticity or physical console behavior has been accepted. The candidate points to the reviewed local checkout, not an immutable signed executable; re-review after any code/config/host change.
+
+### Status and remaining limitations
+
+Profile-status and dashboard project a historical schedule state, interval, next eligibility and receipt kind without source paths, ID, digest or task SID. A byte-current checkpoint may still have an unresolved scheduled intent. No dashboard action is added. scheduler_installed:false and os_registration_verified:false describe this tool's non-installing/no-OS-verification contract, not a census of existing operating-system tasks. No actual scheduler run is inferred from due time.
+
+CI includes actual disposable process exit after checkpoint and before receipt, independent explicit reconciliation, missed interval and fixed-cadence tests, a real isolated Python CLI process, pending baseline retention, identity loss/tamper, disabled XML structure and Windows-only private file export fixture. No actual Task Scheduler registration, owner machine, physical ACL/power-loss/update/reinstall, user SID authentication, live authority, Orca execution or active state restoration. An arbitrary rollback of all mutable schedule metadata to an earlier internally valid copy is not proved detectable by this candidate; independent physical durability/metadata recovery remains open. Issue #4 and the production hold remain open.
+
+CI recurrence note: the first complete 667-case matrix passed three environments but the Windows 3.12 bound-watch positive fixture reused an old observation timestamp. The fixture now generates fresh observations inside each callback; an explicit cross-second negative regression preserves the strict existing freshness window. This is test harness prevention, not proof of live Orca freshness or runtime acceptance.

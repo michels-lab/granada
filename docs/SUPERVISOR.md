@@ -203,3 +203,7 @@ Fixed cluster, supervisor and Orca request/campaign journals are supported by th
 ## Registered runtime evidence and historical authority review (2026-12-09 candidate)
 
 Explicitly reviewed external coordination folders may participate in the existing managed private generations. A bounded foreground checkpoint series preserves exact records without starting a supervisor or worker. The prior campaign sample nonce is checked across generations; higher counters cannot silently erase an unresolved sample. An archived cluster intent can be classified against explicitly pinned local master Git history, including original claim ancestry and unique correlated closure/handoff, but this is historical structural review only. No live worker/claim, fresh fetch, authority authenticity, dispatch or retry permission is inferred. Supervisor fixture and watch records still require independent proof. See [state recovery](STATE_RECOVERY.md).
+
+## Offline checkpoint schedule boundary (2026-12-09 candidate)
+
+The separate managed data-protection schedule has a single-shot due window, durable intent and receipt, fixed UTC cadence, exact immutable archived binding and non-replay reconciliation. It never schedules or launches the supervisor, Orca or a worker. A disabled Windows XML candidate can be generated/compared privately for independent review; no OS registration/activation. Pending schedule intent cannot be interpreted as worker exit or claim retirement. See [state recovery](STATE_RECOVERY.md).
