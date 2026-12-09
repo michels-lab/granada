@@ -81,7 +81,12 @@ def _published(authority, contract, claim, candidate_sha):
             raise SupervisorError("independent completed handoff does not match candidate")
         # Apply the same paired, append-only archive contract as cluster
         # recovery; no alternate weaker native settlement path.
-        cluster_review.paired_claim_archive(original,contract.task_id,prior,snapshot,ident,"completed")
+        try:
+            cluster_review.paired_claim_archive(original,contract.task_id,prior,snapshot,ident,"completed")
+        except bridge.BridgeError as exc:
+            # The public supervisor review boundary has a stable held-input
+            # exception contract. Do not reinterpret failed authority proof.
+            raise SupervisorError("paired published authority closure requires review") from exc
         if lab_preflight._remote_head(authority)!=snapshot["sha"]:
             raise SupervisorError("master moved during handoff review")
         return snapshot["sha"],hashlib.sha256(ident.encode("utf-8")).hexdigest()
