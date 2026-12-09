@@ -256,6 +256,8 @@ def read_projection(root, config):
         result["external_journal_count"] = summary["journal_count"]
         result["external_unclassified_count"] = summary["excluded_count"]
         result["external_process_cohort_count"] = summary["process_cohort_count"]
+        result["external_process_cohort_states"] = summary["process_cohort_states"]
+        result["external_process_cohort_members"] = summary["process_cohort_members"]
         result["journal_count"] += summary["journal_count"]
         if summary["review_required"] or summary["excluded_count"] or conflicts["review_required"]:
             result["status"] = "runtime_review_required"

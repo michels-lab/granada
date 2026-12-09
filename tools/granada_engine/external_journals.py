@@ -213,7 +213,11 @@ def projection(records, decode):
     inventory = groups(records)
     results = [j.projection({name: decode(data) for name, data in values.items() if name in j.NAMES})
                for values in inventory.values()]
+    from collections import Counter
+    cohorts=[row["process_cohort"] for row in results if row["process_cohort"] is not None]
     return {"source_count": len(results),
+            "process_cohort_states":dict(sorted(Counter(row["status"] for row in cohorts).items())),
+            "process_cohort_members":sum(row.get("known_members",0) for row in cohorts),
             "journal_count": sum(row["journal_count"] for row in results),
             "process_cohort_count": sum(row["process_cohort"] is not None for row in results),
             "excluded_count": sum(decode(values[INVENTORY])["excluded_count"] for values in inventory.values()),

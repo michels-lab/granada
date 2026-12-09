@@ -147,3 +147,20 @@ class BoundTests(unittest.TestCase):
         result=binding.review(self.authority,self.contract,claim,fx.SEL,hostname=LAB,observer=spy)
         self.assertFalse(result["request_binding_observed"])
         spy.assert_not_called()
+
+    def test_fresh_but_regressed_claim_heartbeat_blocks_native_observation(self):
+        from datetime import datetime,timedelta
+        m=self.master
+        m.git("-C",str(m.seed),"pull","--ff-only","origin","main")
+        path=m.seed/bridge.CLAIMS
+        doc=json.loads(path.read_text(encoding="utf-8"))
+        original=doc["claims"]["photo"]["heartbeat_at"]
+        doc["claims"]["photo"]["heartbeat_at"]=(datetime.fromisoformat(
+            original.replace("Z","+00:00"))-timedelta(seconds=1)).isoformat()
+        path.write_text(json.dumps(doc),encoding="utf-8")
+        m.commit(m.seed)
+        m.git("-C",str(m.seed),"push","origin","main")
+        spy=Mock()
+        result=binding.review(self.authority,self.contract,self.claim,fx.SEL,hostname=LAB,observer=spy)
+        self.assertIn("authority_before_unverified",result["findings"])
+        spy.assert_not_called()

@@ -161,32 +161,55 @@ def paired_handoff(row, prior, snapshot, *, require_fresh=False):
             raise master_bridge.BridgeError("historical package claim mismatch")
     elif "granada_contract" in original or row.get("contract_schema") is not None:
         raise master_bridge.BridgeError("package claim cannot use legacy reconciliation")
-    ident = proof["handoff_id"]
-    for key in ("claims", "handoffs"):
-        old, new = prior[key].get("history"), snapshot[key].get("history")
-        if (not isinstance(old, list) or not isinstance(new, list) or new[:len(old)] != old
-                or any(isinstance(item, dict) and item.get("handoff_id") == ident for item in old)):
+    closed, handoff = paired_claim_archive(original, row["task_id"], prior, snapshot,
+                                          proof["handoff_id"], proof["status"])
+    if require_fresh:
+        from .supervisor_intent import stamp
+        if stamp(handoff["created_at"]) > stamp(snapshot.get("observed_at")):
+            raise master_bridge.BridgeError("closure timestamp exceeds current authority observation")
+    return proof, closed, handoff
+
+
+def paired_claim_archive(original, task_id, prior, snapshot, ident, status):
+    """Shared archive predicate for cluster and native candidate review.
+
+    Callers separately establish reservation identity, package scope, ancestry
+    and outcome. This proves retained structure only, not worker exit.
+    """
+    from .supervisor_intent import stamp
+    if not isinstance(ident,str) or not ident or status not in ("completed","released"):
+        raise master_bridge.BridgeError("invalid closure identity")
+    for key in ("claims","handoffs"):
+        old_doc,new_doc=prior.get(key),snapshot.get(key)
+        if (not all(isinstance(d,dict) and type(d.get("version")) is int and d["version"]==1
+                    for d in (old_doc,new_doc))):
+            raise master_bridge.BridgeError("invalid historical authority document")
+        old,new=old_doc.get("history"),new_doc.get("history")
+        if (not isinstance(old,list) or not isinstance(new,list) or new[:len(old)]!=old
+                or any(isinstance(item,dict) and item.get("handoff_id")==ident for item in old)):
             raise master_bridge.BridgeError("authority history changed or closure predates claim")
-    archived = [item for item in snapshot["claims"]["history"]
-                if isinstance(item, dict) and item.get("handoff_id") == ident]
-    if len(archived) != 1:
-        raise master_bridge.BridgeError("claim closure not uniquely archived")
-    closed = archived[0]
-    handoff = snapshot["handoffs"]["latest"][row["task_id"]]
-    if (any(closed.get(key) != value for key, value in original.items() if key != "heartbeat_at")
-            or closed.get("status") != proof["status"]
-            or handoff.get("from_role") != original.get("role")
-            or not isinstance(original.get("role"), str) or not original["role"]):
+    archived=[item for item in snapshot["claims"]["history"]
+              if isinstance(item,dict) and item.get("handoff_id")==ident]
+    handoff=snapshot["handoffs"].get("latest",{}).get(task_id)
+    history=[item for item in snapshot["handoffs"]["history"]
+             if isinstance(item,dict) and item.get("handoff_id")==ident]
+    if len(archived)!=1 or not isinstance(handoff,dict) or history!=[handoff]:
+        raise master_bridge.BridgeError("closure not uniquely paired in histories")
+    closed=archived[0]
+    if (any(closed.get(key)!=value for key,value in original.items() if key!="heartbeat_at")
+            or closed.get("status")!=status or handoff.get("status")!=status
+            or handoff.get("from_role")!=original.get("role")
+            or not isinstance(original.get("role"),str) or not original["role"]):
         raise master_bridge.BridgeError("archived claim or reviewer role mismatch")
     try:
-        chronology = (stamp(original["claimed_at"]) <= stamp(original["heartbeat_at"])
-                      <= stamp(closed["heartbeat_at"]) <= stamp(closed["closed_at"])
-                      == stamp(handoff["created_at"]))
-    except (ValueError, RuntimeError, KeyError, TypeError) as exc:
+        chronology=(stamp(original["claimed_at"])<=stamp(original["heartbeat_at"])
+                    <=stamp(closed["heartbeat_at"])<=stamp(closed["closed_at"])
+                    ==stamp(handoff["created_at"]))
+    except (ValueError,RuntimeError,KeyError,TypeError) as exc:
         raise master_bridge.BridgeError("invalid closure chronology") from exc
     if not chronology:
         raise master_bridge.BridgeError("invalid closure chronology")
-    return proof, closed, handoff
+    return closed,handoff
 
 
 def reconcile(path, authority):

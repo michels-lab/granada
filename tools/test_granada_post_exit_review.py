@@ -124,7 +124,7 @@ class PostExitTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_review(sha=sha)
 
-    def snapshot(self):
+    def snapshot(self, *, prior_claim_history=(), prior_handoff_history=()):
         prior={**self.claim,"claimed_at":"2026-12-08T10:00:00+00:00",
                "heartbeat_at":"2026-12-08T10:00:00+00:00","role":"app-maintainer","source":"automation"}
         del prior["claim_commit"]
@@ -134,13 +134,15 @@ class PostExitTests(unittest.TestCase):
                  "created_at":"2026-12-08T10:01:00+00:00","commits":[self.sha],
                  "validations":["independent test"],"blockers":[],"remaining_work":[]}
         closed={**prior,"status":"completed","closed_at":handoff["created_at"],"handoff_id":handoff["handoff_id"]}
-        claims={"version":1,"claims":{},"history":[closed]}
-        past={**claims,"history":[],"claims":{self.contract.task_id:prior}}
+        claims={"version":1,"claims":{},"history":[*copy.deepcopy(prior_claim_history),closed]}
+        past={**claims,"history":list(copy.deepcopy(prior_claim_history)),"claims":{self.contract.task_id:prior}}
+        previous_handoffs={"version":1,"latest":{},"history":list(copy.deepcopy(prior_handoff_history))}
         snapshot={"sha":"b"*40,"observed_at":"2026-12-08T10:02:00+00:00",
-                  "claims":claims,"handoffs":{"latest":{self.contract.task_id:handoff},"history":[handoff]}}
+                  "claims":claims,"handoffs":{"version":1,"latest":{self.contract.task_id:handoff},
+                                             "history":[*copy.deepcopy(prior_handoff_history),handoff]}}
         def git(*args):
             if args[0]=="show":
-                return json.dumps(past if args[1].endswith(bridge.CLAIMS) else {"history":[]})
+                return json.dumps(past if args[1].endswith(bridge.CLAIMS) else previous_handoffs)
             return ""
         self.authority.git.side_effect=git
         return snapshot
@@ -299,3 +301,18 @@ class PostExitTests(unittest.TestCase):
             self.run_review(process_selector=selector,process_journal=path,process_reader=Drift({}, {101:1000}))
         self.assertEqual(path.read_bytes(),before)
         self.assertEqual(review.git._text(self.dest,"rev-parse","HEAD"),self.sha)
+
+    def test_published_native_review_requires_unchanged_prior_claim_and_handoff_prefix(self):
+        earlier={"task_id":"earlier","handoff_id":"old-closure"}
+        for key in ("claims","handoffs"):
+            snapshot=self.snapshot(prior_claim_history=[earlier],prior_handoff_history=[earlier])
+            self.assertTrue(self.published(snapshot)["published_handoff_observed"])
+            snapshot[key]["history"].pop(0)
+            with self.assertRaises(ValueError):
+                self.published(snapshot)
+
+    def test_published_native_review_rejects_history_reused_closure_identity(self):
+        earlier={"task_id":"earlier","handoff_id":"fixture-handoff"}
+        snapshot=self.snapshot(prior_claim_history=[earlier])
+        with self.assertRaises(ValueError):
+            self.published(snapshot)

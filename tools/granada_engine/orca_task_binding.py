@@ -78,6 +78,10 @@ def _authority_check(authority,contract,claim):
         if {k:v for k,v in original.items() if k!="heartbeat_at"} != {
                 k:v for k,v in active.items() if k!="heartbeat_at"}:
             raise SupervisorError("active_claim_scope_changed")
+        from .supervisor_intent import stamp
+        if not (stamp(original.get("claimed_at")) <= stamp(original.get("heartbeat_at"))
+                <= stamp(active.get("heartbeat_at")) <= stamp(snapshot.get("observed_at"))):
+            raise SupervisorError("claim heartbeat chronology regressed")
         if authority_review.review({**claim,"claim_commit":snapshot["sha"]},snapshot)["status"] != "structural_match":
             raise SupervisorError("fresh_authority_review_failed")
         if lab_preflight._remote_head(authority) != snapshot["sha"]:

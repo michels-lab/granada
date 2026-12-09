@@ -173,6 +173,45 @@ class DashboardTests(unittest.TestCase):
             self.assertNotIn(str(base),json.dumps(projection))
             self.assertEqual({p:p.read_bytes() for p in base.rglob("*") if p.is_file()},before)
 
+
+    def test_process_cohort_dashboard_projection_is_redacted_and_read_only(self):
+        from granada_engine import config,recovery_profile,state_recovery,process_cohort as c,runtime_journals as j
+        from granada_engine.supervisor import LAB
+        from test_granada_process_cohort import Reader,SELECTOR,STAMP
+        from granada_engine.store import save_json
+        with tempfile.TemporaryDirectory() as outside:
+            base=Path(outside).resolve()
+            source=base/"repo"
+            source.mkdir()
+            cfg=config.default_config()
+            cfg["worktree_root"]=str(base/"jobs")
+            made=recovery_profile.create(source,cfg,base/"profile",base/"vault")
+            config_path=Path(made["config"])
+            live=config.load(source,config_path)
+            runtime=base/"runtime"
+            runtime.mkdir(mode=0o700)
+            c.initialize(SELECTOR,runtime/c.NAME,hostname=LAB,
+                         reader=Reader({101:1,102:101},{101:1000,102:1001}),now=STAMP)
+            c.sample(SELECTOR,runtime/c.NAME,hostname=LAB,reader=Reader({},{}),now=STAMP)
+            preview=j.external_preview(source,live,runtime)
+            raw=json.loads(config_path.read_text(encoding="utf-8"))
+            raw["external_recovery_sources"]=[{"id":"a"*32,"path":str(runtime),
+                    "initial_digest":preview["source_digest"]}]
+            save_json(config_path,raw)
+            live=config.load(source,config_path)
+            state_recovery.checkpoint(source,live)
+            before={p:p.read_bytes() for p in base.rglob("*") if p.is_file()}
+            with patch.object(dashboard.config_module,"ROOT",source):
+                result=dashboard.recovery_projection(config_path)
+            self.assertEqual(result["status"],"runtime_review_required")
+            self.assertEqual(result["external_process_cohort_count"],1)
+            self.assertEqual(result["external_process_cohort_members"],2)
+            self.assertEqual(result["external_process_cohort_states"],{"known_members_not_observed":1})
+            self.assertNotIn(SELECTOR["dispatch_id"],json.dumps(result))
+            self.assertNotIn(str(base),json.dumps(result))
+            self.assertFalse(result["dispatch_allowed"])
+            self.assertEqual({p:p.read_bytes() for p in base.rglob("*") if p.is_file()},before)
+
     def test_unknown_campaign_cannot_select_arbitrary_path(self):
         with self.assertRaises(ValueError):
             dashboard.snapshot(self.root, "../../outside")

@@ -184,6 +184,8 @@ def status(root, config):
         result["external_source_count"] = ext["source_count"]
         result["external_journal_count"] = ext["journal_count"]
         result["external_process_cohort_count"] = ext["process_cohort_count"]
+        result["external_process_cohort_states"] = ext["process_cohort_states"]
+        result["external_process_cohort_members"] = ext["process_cohort_members"]
         result["external_unclassified_count"] = ext["excluded_count"]
         conflicts = runtime_journals.cross_inventory_conflicts(records, r._json)
         result["cross_inventory"] = conflicts

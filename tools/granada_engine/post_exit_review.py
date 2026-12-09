@@ -16,7 +16,8 @@ from pathlib import Path
 from . import (candidate_review as git, workspace_preparation as workspace,
                orca_task_binding as binding, orca_request_receipt as native,
                orca_request_watch as watch, orca_campaign_watch as campaign,
-               master_bridge as bridge, lab_preflight, process_cohort as cohort)
+               master_bridge as bridge, lab_preflight, process_cohort as cohort,
+               cluster_review)
 from .store import EngineLock
 from . import strict_json
 from .supervisor import LAB, SupervisorError
@@ -49,8 +50,9 @@ def _published(authority, contract, claim, candidate_sha):
     with authority.transaction():
         snapshot=lab_preflight._authority_snapshot_locked(authority)
         authority.git("merge-base","--is-ancestor",claim["claim_commit"],snapshot["sha"])
-        original=bridge.validate_claims(strict_json.loads(authority.git("show",
-                    claim["claim_commit"]+":"+bridge.CLAIMS))).get(contract.task_id,{})
+        prior={"claims":lab_preflight._read_doc(authority,claim["claim_commit"],bridge.CLAIMS),
+               "handoffs":lab_preflight._read_doc(authority,claim["claim_commit"],bridge.HANDOFFS)}
+        original=bridge.validate_claims(prior["claims"]).get(contract.task_id,{})
         if any(original.get(k)!=claim[k] for k in
                ("task_id","repository","owner","branch","granada_contract")):
             raise SupervisorError("historical reviewed claim differs")
@@ -77,23 +79,9 @@ def _published(authority, contract, claim, candidate_sha):
                 or any(not isinstance(v,str) or not v.strip() for v in handoff["validations"])
                 or not _stamp(original.get("claimed_at"))<=_stamp(handoff.get("created_at"))<=_stamp(snapshot["observed_at"])):
             raise SupervisorError("independent completed handoff does not match candidate")
-        # A previously published handoff at the claim revision cannot settle
-        # a new transaction even if owner/branch happen to be reused.
-        old=strict_json.loads(authority.git("show",claim["claim_commit"]+":"+bridge.HANDOFFS))
-        if any(isinstance(r,dict) and r.get("handoff_id")==ident for r in old.get("history",[])):
-            raise SupervisorError("handoff predates reviewed claim")
-        # The matching handoff alone cannot settle a missing claim. Require
-        # its unique archived closure, with original identity and scope intact.
-        archived=[r for r in snapshot["claims"]["history"] if isinstance(r,dict)
-                  and r.get("handoff_id")==ident]
-        if len(archived)!=1:
-            raise SupervisorError("unique archived claim closure required")
-        closed=archived[0]
-        if (any(closed.get(k)!=v for k,v in original.items() if k!="heartbeat_at")
-                or closed.get("status")!="completed"
-                or not _stamp(original.get("heartbeat_at"))<=_stamp(closed.get("heartbeat_at"))<=_stamp(closed.get("closed_at"))
-                or _stamp(closed.get("closed_at"))!=_stamp(handoff.get("created_at"))):
-            raise SupervisorError("archived claim closure does not match handoff")
+        # Apply the same paired, append-only archive contract as cluster
+        # recovery; no alternate weaker native settlement path.
+        cluster_review.paired_claim_archive(original,contract.task_id,prior,snapshot,ident,"completed")
         if lab_preflight._remote_head(authority)!=snapshot["sha"]:
             raise SupervisorError("master moved during handoff review")
         return snapshot["sha"],hashlib.sha256(ident.encode("utf-8")).hexdigest()
