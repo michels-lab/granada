@@ -156,7 +156,7 @@ class Engine:
 
     def _require_development_fixture(self):
         marker=self.root/".michelslab"/"standalone-granada.json"
-        if marker.exists() or marker.is_symlink():
+        if self.config.get("managed_recovery") or marker.exists() or marker.is_symlink():
             raise EngineError("GRANADA DEVELOPMENT HOLD: legacy engine execution and mutation disabled")
 
     # -- lifecycle commands --------------------------------------------------

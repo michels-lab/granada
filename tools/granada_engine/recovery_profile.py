@@ -93,12 +93,24 @@ def _new_external(root, config, target):
 def _inventory(state, records, *, managed=False):
     """Classify names without reading or copying credentials/unknown content."""
     excluded = []
+    scanned = 0
+    def observe():
+        nonlocal scanned
+        scanned += 1
+        if scanned > r.MAX_FILES * 2 + len(GUARDS) + 8:
+            raise r.RecoveryError("state inventory exceeds review scan bound")
     for path in state.iterdir():
+        observe()
         if path.name in records:
             continue
         if path.name == "sessions" and path.is_dir() and not path.is_symlink():
-            excluded.extend("sessions/" + child.name for child in path.iterdir()
-                            if "sessions/" + child.name not in records)
+            for child in path.iterdir():
+                observe()
+                member = "sessions/" + child.name
+                if member not in records:
+                    excluded.append(member)
+                    if len(excluded) > r.MAX_FILES:
+                        raise r.RecoveryError("unclassified inventory exceeds review bound")
             continue
         if path.name == BINDING and managed and path.is_file() and not path.is_symlink():
             continue

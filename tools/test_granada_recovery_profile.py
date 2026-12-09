@@ -268,6 +268,48 @@ class RecoveryProfileTests(unittest.TestCase):
                                          "--repository", "fixture/app")[0], 1)
         self.assertEqual(ledger.load(self.root, cfg)["tasks"], [])
 
+    def test_actual_process_exit_after_ledger_commit_blocks_replay(self):
+        import subprocess
+        import sys
+        cfg = self.create()
+        code = ("import os,sys; from granada_engine import cli,state_recovery as r; "
+                "r.checkpoint=lambda *a,**k: os._exit(24); "
+                "cli.main(['--root',sys.argv[1],'--config',sys.argv[2],"
+                "'ledger','add','--id','one','--title','one','--repository','fixture/app'])")
+        child = subprocess.run([sys.executable, "-B", "-c", code, str(self.root),
+                                str(self.dest / "config.json")], timeout=30,
+                               capture_output=True,
+                               env=dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parent)))
+        self.assertEqual(child.returncode, 24, child.stderr)
+        self.assertEqual(profile.status(self.root, cfg)["status"], "checkpoint_pending")
+        self.assertEqual(len(ledger.load(self.root, cfg)["tasks"]), 1)
+        self.assertEqual(self.invoke("ledger", "add", "--id", "two", "--title", "two",
+                                     "--repository", "fixture/app")[0], 1)
+        self.assertEqual(self.invoke("state-recovery", "checkpoint")[0], 0)
+        self.assertEqual(self.invoke("ledger", "add", "--id", "two", "--title", "two",
+                                     "--repository", "fixture/app")[0], 0)
+        self.assertEqual(len(ledger.load(self.root, cfg)["tasks"]), 2)
+
+    def test_managed_profile_direct_engine_and_control_calls_are_held(self):
+        from granada_engine import engine, control
+        cfg = self.create()
+        before = {p: p.read_bytes() for p in self.dest.rglob("*") if p.is_file()}
+        instance = engine.Engine(self.root, cfg, adapters=[])
+        for operation in (lambda: instance.run(max_ticks=1), instance.tick,
+                          lambda: instance.request("running")):
+            with self.assertRaises(engine.EngineError):
+                operation()
+        with self.assertRaises(control.ControlError):
+            control.request_action(self.root, cfg, action="resume")
+        calls = []
+        with self.assertRaises(control.ControlError):
+            control.consume(self.root, cfg, calls.append)
+        with self.assertRaises(control.ControlError):
+            control.drain(self.root, cfg)
+        self.assertEqual(calls, [])
+        self.assertEqual(control.status(self.root, cfg)["actions"], [])
+        self.assertEqual({p: p.read_bytes() for p in self.dest.rglob("*") if p.is_file()}, before)
+
     def test_profile_status_exit_code_differentiates_held_from_verified(self):
         cfg = self.create()
         code, out, _ = self.invoke("state-recovery", "profile-status")

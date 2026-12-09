@@ -102,6 +102,8 @@ def request_action(
     campaign: str | None = None,
     note: str | None = None,
 ) -> dict:
+    if config.get("managed_recovery"):
+        raise ControlError("managed offline profile has no runtime control authority")
     if action not in ACTIONS:
         raise ControlError(f"action must be one of {list(ACTIONS)}")
     if not isinstance(actor, str) or not ACTOR_RE.fullmatch(actor):
@@ -138,6 +140,8 @@ def consume(root: Path, config: dict, apply, *, consumer: str = "engine") -> lis
     The callback must be idempotent using the request ID. Failed application
     leaves the head pending; later requests never overtake it.
     """
+    if config.get("managed_recovery"):
+        raise ControlError("managed offline profile cannot consume control requests")
     if not isinstance(consumer,str) or not ACTOR_RE.fullmatch(consumer):
         raise ControlError("consumer must be a short safe identifier")
     applied=[]
@@ -160,6 +164,8 @@ def consume(root: Path, config: dict, apply, *, consumer: str = "engine") -> lis
 
 def drain(root: Path, config: dict, *, consumer: str = "engine") -> list[dict]:
     """Legacy explicit receipt drain; not used to apply engine state."""
+    if config.get("managed_recovery"):
+        raise ControlError("managed offline profile cannot drain control requests")
     if not isinstance(consumer,str) or not ACTOR_RE.fullmatch(consumer):
         raise ControlError("consumer must be a short safe identifier")
     with file_lock(path(root, config).with_suffix(".lock")):
@@ -185,5 +191,5 @@ def status(root: Path, config: dict) -> dict:
     return {
         "pending": len(doc["pending"]),
         "recent": doc["history"][-10:],
-        "actions": list(ACTIONS),
+        "actions": [] if config.get("managed_recovery") else list(ACTIONS),
     }

@@ -263,7 +263,8 @@ def _decode_bytes(payload, name, profile):
 
 
 def _generations(directory):
-    paths = sorted(directory.glob("generation-*.json"))
+    from itertools import islice
+    paths = sorted(islice(directory.glob("generation-*.json"), MAX_GENERATIONS + 2))
     if len(paths) > MAX_GENERATIONS + 1:
         raise RecoveryError("generation inventory exceeds bound; manual review")
     if any(not NAME.fullmatch(path.name) for path in paths):
