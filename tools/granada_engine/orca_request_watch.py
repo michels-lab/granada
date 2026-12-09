@@ -271,5 +271,6 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
         return {"schema":1,"mode":"development_request_watch","ticks_this_run":count,
                 "total_ticks":doc["ticks"],"last":doc["history"][-1] if doc["history"] else None,
                 "identity_quarantined":doc["quarantined"],"exit_review_required":doc["exit_seen"],
+                "public_custody_anchor_present":doc.get("custody_digest") is not None,
                 "dispatch_allowed":False,"retry_allowed":False,"exit_confirmed":False,
                 "claim_mutation_allowed":False,"production_hold":True}

@@ -363,3 +363,36 @@ class PostExitTests(unittest.TestCase):
         path,selector=self.process_fixture()
         with self.assertRaises(ValueError):
             self.run_review(process_selector=selector,process_journal=path,process_reference="missing")
+
+
+    def test_anchored_public_custody_required_in_fresh_candidate_review(self):
+        from granada_engine import orca_request_watch as watch, orca_custody
+        from test_granada_orca_custody import complete
+        _, fleet, direct = complete()
+        ident=orca_custody.private_identity(fleet,direct,fx.DISPATCH)
+        self.assertIsNotNone(ident)
+        report,dispatch=self.observe(fx.SEL)
+        report["custody"]=orca_custody.compare(fleet,direct,dispatch)
+        report["_custody_identity"]=ident
+        # Generate a separate terminal journal using the actual recorder.
+        self.journal.unlink()
+        context=review.campaign._slot_identity(self.contract,self.claim,fx.SEL)
+        doc=watch._read(self.journal,context)
+        watch._record(doc,report,dispatch)
+        watch.validate(doc,selector=context)
+        watch.save_json(self.journal,doc)
+        previous=self.journal.read_bytes()
+        def fresh(identity):
+            out, dispatch=self.observe(fx.SEL)
+            out["custody"]=report["custody"]
+            if identity is not None:
+                out["_custody_identity"]=identity
+            return out,dispatch
+        for value in (None,"e"*64):
+            with self.assertRaisesRegex(ValueError,"custody"):
+                self.run_review(observer=lambda *a,**k:fresh(value))
+        result=self.run_review(observer=lambda *a,**k:fresh(ident))
+        self.assertTrue(result["public_custody_anchor_matched"])
+        self.assertFalse(result["os_identity_verified"])
+        self.assertFalse(result["provider_root_verified"])
+        self.assertEqual(previous,self.journal.read_bytes())

@@ -257,3 +257,26 @@ class RuntimeRecoveryTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+
+    def test_custody_anchor_cannot_disappear_or_change_across_backup(self):
+        first={**watch_doc(),"custody_digest":"d"*64}
+        self.put(j.WATCH,first)
+        name=self.checkpoint()
+        for changed in (watch_doc(2),{**watch_doc(2),"custody_digest":"e"*64}):
+            self.put(j.WATCH,changed)
+            with self.assertRaises(ValueError):
+                self.checkpoint()
+            self.assertTrue((self.vault/name).exists())
+        good={**watch_doc(2),"custody_digest":"d"*64}
+        self.put(j.WATCH,good)
+        self.checkpoint()
+
+    def test_custody_digest_does_not_appear_in_runtime_summary(self):
+        self.put(j.WATCH,{**watch_doc(),"custody_digest":"d"*64})
+        name=self.checkpoint()
+        dest=self.base/"review-custody"
+        report=r.restore_review(self.root,self.cfg,name,dest)
+        self.assertFalse(report["dispatch_allowed"])
+        self.assertNotIn("d"*64,json.dumps(report))
+        self.assertEqual(json.loads((dest/"data"/j.WATCH).read_text())["custody_digest"],"d"*64)

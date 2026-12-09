@@ -176,6 +176,12 @@ def review(authority, contract, claim, selector, journal, source, destination,
                 or not isinstance(dispatch,str) or not native.orca.DISPATCH_ID.fullmatch(dispatch)
                 or watch.digest(initial["salt"],dispatch)!=initial["dispatch_digest"]):
             raise SupervisorError("fresh completed native exit projection does not match journal")
+        custody_anchor=initial.get("custody_digest")
+        fresh_identity=report.get("_custody_identity")
+        if custody_anchor is not None and (not watch._hash(fresh_identity)
+                or not native.orca_custody.valid_report(report.get("custody"))
+                or watch.digest(initial["salt"],fresh_identity)!=custody_anchor):
+            raise SupervisorError("fresh native custody differs from durable watch anchor")
         if process_doc is not None:
             process_report=cohort.inspect_current(process_selector,process_doc,selector["runtime_id"],
                                                   dispatch,reader=process_reader)
@@ -199,6 +205,8 @@ def review(authority, contract, claim, selector, journal, source, destination,
             "file_count":len(contract.changes),"source_bytes":first["source_bytes"],
             "syntax_verified":True,"native_exit_projection_correlated":True,
             "published_handoff_observed":published,"handoff_digest":before[1],
+            "public_custody_anchor_matched":custody_anchor is not None,
+            "provider_root_verified":False,"os_identity_verified":False,
             "process_cohort_reviewed":process_report is not None,
             "independent_process_reference_checked":reference_path is not None,
             "process_cohort":process_report,"complete_process_tree_verified":False,

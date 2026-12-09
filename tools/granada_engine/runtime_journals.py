@@ -189,6 +189,7 @@ def projection(docs):
             "quota_hold_count": len(supervisor.get("quota_holds", [])),
             "watch_count": len(watches), "watch_ticks": sum(w["ticks"] for w in watches),
             "watch_held_count": sum(w["quarantined"] or w["exit_seen"] for w in watches),
+            "watch_custody_anchor_count": sum(w.get("custody_digest") is not None for w in watches),
             "campaign_inflight": campaign.get("inflight") is not None,
             "process_cohort": cohort,
             "historical_only": True, "dispatch_allowed": False, "retry_allowed": False,
