@@ -190,3 +190,7 @@ The schema-2 promotion now publishes a separate byte-exact `promotion-witness.js
 Ledger writes now require an exact loaded, source-bound logical snapshot, not just a matching revision number. The retained generation and normal save share continuity validation for immutable scope, monotonic attempts, terminal outcome, quarantined reservation, registered workers/heartbeat and bounded exact history overlap. A same-revision replacement or a higher revision with lost evidence holds without writing. No new runtime authority is introduced.
 
 Targeted CI recurrence prevention: an unpromoted legacy ledger task may omit `queued` entirely; that is equivalent to false. The two new fixture assertions use the same explicit default rather than indexing a missing field. The tests continue to require exact preservation and refuse both divergent copies and forged deterministic replay. No product fence changed.
+
+## Regression compatibility (2026-12-09)
+
+Run 48412928411 on 47c2054: both Windows full suites ran 881 cases, with one failure and two skips each. The exact stale-snapshot fence correctly rejected the write, but the diagnostic no longer matched the existing `stale ledger` error contract. Restore the diagnostic prefix without weakening the fence; add the complete ledger test module as an early Windows gate so this class of compatibility regression is caught before the full suite. Linux remained skipped; the successor requires its own CI.

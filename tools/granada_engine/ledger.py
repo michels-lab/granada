@@ -241,7 +241,7 @@ def save_locked(root: Path, config: dict, doc: dict) -> None:
     revision = doc["revision"]
     if (not isinstance(doc, LedgerSnapshot) or doc.source != path(root,config)
             or doc.baseline != current or revision != current["revision"]):
-        raise LedgerError("stale or foreign ledger snapshot; reload and repeat validation")
+        raise LedgerError("stale ledger snapshot or foreign source; reload and repeat validation")
     updated = {**doc, "revision": revision + 1, "updated_at": iso()}
     guard_continuity(current, updated)
     if config.get("managed_recovery"):
