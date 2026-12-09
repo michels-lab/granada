@@ -273,3 +273,80 @@ class CohortTests(unittest.TestCase):
         self.assertEqual(before,self.path.read_bytes())
         with self.assertRaises(ValueError):
             c.read(self.path)
+
+    def test_recovery_missing_primary_preserves_exact_witness_and_all_samples(self):
+        from granada_engine import cohort_recovery as r
+        self.sample(Reader({101:1},{101:1000}))
+        self.sample(Reader({101:1,102:101},{101:1000,102:1001}))
+        expected=c.read(self.path)
+        origin=(self.root/c.ORIGIN).read_bytes()
+        witness=(self.root/c.WITNESS).read_bytes()
+        self.path.unlink()
+        plan=r.review(self.path,SELECTOR)
+        self.assertTrue(plan["repair_primary_eligible"])
+        self.assertFalse(self.path.exists())
+        result=r.recover(self.path,SELECTOR,plan["review_digest"])
+        self.assertEqual(c.read(self.path),expected)
+        self.assertEqual((self.root/c.ORIGIN).read_bytes(),origin)
+        self.assertEqual((self.root/c.WITNESS).read_bytes(),witness)
+        self.assertFalse(result["retry_allowed"])
+        self.assertFalse(result["exit_confirmed"])
+        with self.assertRaises(ValueError):
+            r.recover(self.path,SELECTOR,plan["review_digest"])
+
+    def test_recovery_lagging_primary_requires_exact_review_digest_and_prefix(self):
+        from granada_engine import cohort_recovery as r
+        self.sample(Reader({101:1},{101:1000}))
+        old=self.path.read_bytes()
+        self.sample(Reader({101:1,102:101},{101:1000,102:1001}))
+        expected=c.read(self.path)
+        self.path.write_bytes(old)
+        plan=r.review(self.path,SELECTOR)
+        self.assertTrue(plan["repair_primary_eligible"])
+        with self.assertRaises(ValueError):
+            r.recover(self.path,SELECTOR,"0"*64)
+        self.assertEqual(self.path.read_bytes(),old)
+        result=r.recover(self.path,SELECTOR,plan["review_digest"])
+        self.assertTrue(result["prior_primary_present"])
+        self.assertEqual(c.read(self.path),expected)
+
+    def test_recovery_never_selects_between_divergent_histories(self):
+        from granada_engine import cohort_recovery as r
+        self.sample(Reader({101:1},{101:1000}))
+        self.sample(Reader({101:1},{101:1000}))
+        doc=c.read(self.path)
+        doc["history"][-1]["at"]=(STAMP+timedelta(seconds=1)).isoformat()
+        self.path.write_text(json.dumps(doc),encoding="utf-8")
+        before=self.path.read_bytes()
+        plan=r.review(self.path,SELECTOR)
+        self.assertEqual(plan["status"],"copies_divergent_review")
+        self.assertFalse(plan["repair_primary_eligible"])
+        with self.assertRaises(ValueError):
+            r.recover(self.path,SELECTOR,plan["review_digest"])
+        self.assertEqual(self.path.read_bytes(),before)
+
+    def test_recovery_stale_digest_and_wrong_selector_hold(self):
+        from granada_engine import cohort_recovery as r
+        self.sample(Reader({101:1},{101:1000}))
+        self.path.unlink()
+        plan=r.review(self.path,SELECTOR)
+        with self.assertRaises(ValueError):
+            r.recover(self.path,{**SELECTOR,"dispatch_id":"different"},plan["review_digest"])
+        witness=self.root/c.WITNESS
+        witness.write_bytes(witness.read_bytes()+b" ")
+        with self.assertRaises(ValueError):
+            r.recover(self.path,SELECTOR,plan["review_digest"])
+        self.assertFalse(self.path.exists())
+
+    def test_recovery_writer_guard_and_review_quarantine(self):
+        from granada_engine import cohort_recovery as r
+        self.sample(Reader({101:1},{101:1000}))
+        self.path.unlink()
+        plan=r.review(self.path,SELECTOR)
+        with try_file_lock(self.root/c.GUARD):
+            with self.assertRaises(RuntimeError):
+                r.recover(self.path,SELECTOR,plan["review_digest"])
+        (self.root/".granada-recovery-review.json").write_text("{}",encoding="utf-8")
+        with self.assertRaises(ValueError):
+            r.recover(self.path,SELECTOR,plan["review_digest"])
+        self.assertFalse(self.path.exists())

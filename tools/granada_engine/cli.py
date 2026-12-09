@@ -965,6 +965,11 @@ def cmd_supervisor_process_cohort(args) -> int:
         elif args.cohort_action in ("initialize", "sample"):
             operation = process_cohort.initialize if args.cohort_action == "initialize" else process_cohort.sample
             result = operation(process_cohort.read_selector(args.selector), args.journal)
+        elif args.cohort_action in ("review-recovery","recover-primary"):
+            from . import cohort_recovery
+            selector=process_cohort.read_selector(args.selector)
+            result=(cohort_recovery.review(args.journal,selector) if args.cohort_action=="review-recovery"
+                    else cohort_recovery.recover(args.journal,selector,args.expected_digest))
         else:
             result = process_cohort.status(args.journal)
         if getattr(args, "output", None):
@@ -1306,11 +1311,13 @@ def build_parser() -> argparse.ArgumentParser:
     cohort_prepare.add_argument("--pid", required=True, type=int)
     cohort_prepare.add_argument("--destination", required=True)
     cohort_prepare.set_defaults(func=cmd_supervisor_process_cohort)
-    for action in ("initialize", "sample", "status"):
+    for action in ("initialize", "sample", "status", "review-recovery", "recover-primary"):
         command = cohort_sub.add_parser(action, parents=[common])
         command.add_argument("--journal", required=True)
-        if action in ("initialize", "sample"):
+        if action in ("initialize", "sample", "review-recovery", "recover-primary"):
             command.add_argument("--selector", required=True)
+        if action=="recover-primary":
+            command.add_argument("--expected-digest",required=True)
         command.add_argument("--output")
         command.set_defaults(func=cmd_supervisor_process_cohort)
 
