@@ -132,6 +132,7 @@ def status(root, config, *, now=None):
         path = directory / RECORD
         if not path.exists() and not path.is_symlink():
             return _report("schedule_not_configured")
+        _bound(root, config)
         doc = _read(directory, config)
         if doc != _read(directory, config):
             return _report("schedule_invalid")
@@ -153,6 +154,8 @@ def create(root, config, interval_minutes, *, now=None):
         path = directory / RECORD
         if path.exists() or path.is_symlink():
             _fail("schedule already exists; never reset pending evidence")
+        if _bound(root, config) != directory:
+            _fail("profile changed before schedule publication")
         _archive(directory, config)
         doc = validate({"schema": 1, "product": r.PRODUCT, "profile": r._profile(config),
                         "schedule_id": uuid.uuid4().hex, "config_sha256": _digest(config),
@@ -196,6 +199,8 @@ def tick(root, config, schedule_id, *, now=None):
             return _report("schedule_clock_review", doc)
         if started < doc["next_due"]:
             return _report("schedule_not_due", doc)
+        if _bound(root, config) != locked:
+            _fail("profile changed before checkpoint intent")
         baseline = _archive(locked, config)
         doc["pending"] = {"started_at": started, **baseline}
         validate(doc)
@@ -213,6 +218,45 @@ def tick(root, config, schedule_id, *, now=None):
         return _report("schedule_checkpoint_verified", finished)
 
 
+def _review_locked(root, config, directory, state, doc):
+    """Compare the preserved baseline, anchored archive and current primary."""
+    intent = doc["pending"]
+    if intent is None:
+        _fail("no pending checkpoint intent")
+    evidence = _archive(directory, config)
+    if evidence["generation"] < intent["generation"]:
+        _fail("generation regressed after pending intent")
+    baseline = directory / intent["generation"]
+    baseline_records = r._decode(baseline, r._profile(config))
+    if r._hash(r._raw(baseline, r.MAX_ARCHIVE)) != intent["archive_sha256"]:
+        _fail("pending baseline generation changed")
+    records = r._decode(directory / evidence["generation"], r._profile(config))
+    if not set(baseline_records).issubset(records):
+        _fail("existing generation lost pending baseline members")
+    r._guard_continuity(baseline_records, records)
+    observed = r._collect_profile(root, config, state, records)
+    if (observed != records or profile._inventory(state, records, managed=True)
+            or r._collect_profile(root, config, state, records) != records
+            or _archive(directory, config) != evidence or _bound(root, config) != directory):
+        _fail("existing generation is not an exact current checkpoint")
+    return evidence
+
+
+def review(root, config, schedule_id):
+    """Explicit local evidence selector; no state or receipt mutation.
+
+    Existing OS guard files may be created; no archive/record is written.
+    A pending baseline must still be present and hash-identical.
+    """
+    directory = _bound(root, config)
+    with try_file_lock(directory / LOCK), profile.operation(root, config), r.checkpoint_guards(root, config) as (locked, state):
+        doc = _select(directory, config, schedule_id)
+        evidence = _review_locked(root, config, locked, state, doc)
+        return {**_report("schedule_existing_review_ready", doc), **evidence,
+                "same_as_pending_baseline": evidence["generation"] == doc["pending"]["generation"],
+                "scheduled_run_proven": False}
+
+
 def reconcile(root, config, schedule_id, generation, archive_sha256, *, now=None):
     """Acknowledge an independently verified existing snapshot, not a rerun."""
     directory = _bound(root, config)
@@ -220,20 +264,8 @@ def reconcile(root, config, schedule_id, generation, archive_sha256, *, now=None
         _fail("explicit generation and archive digest required")
     with try_file_lock(directory / LOCK), profile.operation(root, config), r.checkpoint_guards(root, config) as (locked, state):
         doc = _select(directory, config, schedule_id)
-        if doc["pending"] is None:
-            _fail("no pending checkpoint intent")
-        evidence = _archive(locked, config)
+        evidence = _review_locked(root, config, locked, state, doc)
         if evidence != {"generation": generation, "archive_sha256": archive_sha256}:
             _fail("reviewed generation changed")
-        if generation < doc["pending"]["generation"]:
-            _fail("generation regressed after pending intent")
-        if generation == doc["pending"]["generation"] and archive_sha256 != doc["pending"]["archive_sha256"]:
-            _fail("pending baseline generation changed")
-        records = r._decode(locked / generation, r._profile(config))
-        observed = r._collect_profile(root, config, state, records)
-        if (observed != records or profile._inventory(state, records, managed=True)
-                or r._collect_profile(root, config, state, records) != records
-                or _archive(locked, config) != evidence or _bound(root, config) != locked):
-            _fail("existing generation is not an exact current checkpoint")
         finished = _finish(directory, config, doc, evidence, "reconciled_existing", _clock(now))
-        return _report("schedule_reconciled_existing", finished)
+        return {**_report("schedule_reconciled_existing", finished), "scheduled_run_proven": False}

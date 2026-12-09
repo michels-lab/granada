@@ -117,6 +117,60 @@ class CheckpointScheduleTests(unittest.TestCase):
         self.assertEqual(s.status(self.root,changed)["status"],"schedule_invalid")
         self.assertEqual(self.record.read_bytes(),before)
 
+    def test_real_process_exit_after_checkpoint_before_receipt(self):
+        import os
+        import subprocess
+        import sys
+        ident=self.create()
+        self.add()
+        code=("import os,sys,json; from pathlib import Path; "
+              "from granada_engine import checkpoint_schedule as s; "
+              "s._finish=lambda *a,**k: os._exit(29); "
+              "s.tick(Path(sys.argv[1]),json.loads(sys.argv[2]),sys.argv[3],now=int(sys.argv[4]))")
+        child=subprocess.run([sys.executable,"-B","-c",code,str(self.root),json.dumps(self.cfg),ident,str(DUE)],
+                             timeout=30,capture_output=True,
+                             env=dict(os.environ,PYTHONPATH=str(Path(__file__).resolve().parent)))
+        self.assertEqual(child.returncode,29,child.stderr)
+        self.assertEqual(s.status(self.root,self.cfg,now=DUE)["status"],"schedule_pending_review")
+        before=self.record.read_bytes()
+        with patch.object(r,"_checkpoint_locked") as run:
+            self.assertEqual(s.tick(self.root,self.cfg,ident,now=DUE+900)["status"],"schedule_pending_review")
+            evidence=s.review(self.root,self.cfg,ident)
+            self.assertFalse(evidence["same_as_pending_baseline"])
+            self.assertFalse(evidence["scheduled_run_proven"])
+            self.assertEqual(self.record.read_bytes(),before)
+            report=s.reconcile(self.root,self.cfg,ident,evidence["generation"],evidence["archive_sha256"],now=DUE+60)
+            run.assert_not_called()
+        self.assertEqual(report["receipt_kind"],"reconciled_existing")
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),2)
+
+    def test_review_rejects_lost_baseline_after_manual_generation_rotation(self):
+        ident=self.create()
+        with patch.object(r,"_checkpoint_locked",side_effect=OSError("fixture")):
+            s.tick(self.root,self.cfg,ident,now=DUE)
+        before=self.record.read_bytes()
+        for i in range(3):
+            doc=ledger.load(self.root,self.cfg)
+            ledger.add_task(doc,task_id="fixture-"+str(i),title="fixture "+str(i),repository="fixture/app")
+            ledger.save(self.root,self.cfg,doc)
+            r.checkpoint(self.root,self.cfg)
+        with self.assertRaises(ValueError):
+            s.review(self.root,self.cfg,ident)
+        self.assertEqual(self.record.read_bytes(),before)
+
+    def test_review_requires_exact_current_archive_and_no_receipt_write(self):
+        ident=self.create()
+        with patch.object(r,"_checkpoint_locked",side_effect=OSError("fixture")):
+            s.tick(self.root,self.cfg,ident,now=DUE)
+        before=self.record.read_bytes()
+        evidence=s.review(self.root,self.cfg,ident)
+        self.assertTrue(evidence["same_as_pending_baseline"])
+        self.assertEqual(self.record.read_bytes(),before)
+        self.add()
+        with self.assertRaises(ValueError):
+            s.reconcile(self.root,self.cfg,ident,evidence["generation"],evidence["archive_sha256"],now=DUE+10)
+        self.assertEqual(self.record.read_bytes(),before)
+
     def test_invalid_schedule_and_absent_do_not_initialize(self):
         self.assertEqual(s.status(self.root,self.cfg)["status"],"schedule_not_configured")
         with self.assertRaises(ValueError):
