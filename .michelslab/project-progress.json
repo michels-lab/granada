@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Six related development fences: hold before direct dispatch mutation; FIFO across campaign labels; consumer and acknowledgement chronology before control application; reject JSON key collisions before state replacement; regular private claim selector; shared fresh bound Orca projection in task review, persistent watch and post-exit review. Exact prior 27749cc CI 4/4 PASS (555 tests); current 51db36d 2/4 PASS at checkpoint (562 tests observed Ubuntu 3.12). No live runtime or descendant exit acceptance.",
+  "current_phase": "Owner issue #4: opt-in private recovery generations, automatic checkpoints after successful local ledger mutations, full-manifest/profile integrity, independent export and quarantined restore, missing/rolled-back task identity fences and interrupted retention/promotion recovery. Prior exact e9727cd CI 4/4 PASS (562 tests); 681e47f Linux 571, a551846 Linux 574, a353db3 both Linux 577 PASS. Functional 15573e0 CI 2/4 PASS at checkpoint (580 tests observed Linux). No active-state restoration, physical cleanup, actual Orca or production acceptance.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "27749cc7713ccfe9eb434683d61cd5c085f891d3",
+  "source_sha": "e9727cd270ad2257e4c0d8a533d685577f3dd8e5",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,7 +25,7 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48286078856",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48289753661",
     "successful_jobs": 4,
     "total_jobs": 4
   },
@@ -52,13 +52,13 @@
       "id": 4,
       "name": "Local ledger atomic transactions and stale-lease fencing",
       "verified": true,
-      "evidence": "Prior exact offline CI; duplicate-key write protection added. No independent power-loss or backup restore proof."
+      "evidence": "Prior exact 562-test matrix, local recovery generations and missing/rollback/task identity guards; active restore, power-loss and installed migration acceptance pending."
     },
     {
       "id": 5,
       "name": "Ledger/queue crash consistency and dispatch fencing in runtime",
       "verified": false,
-      "evidence": "Durable promotion recovery and exact child-only exit receipt before verification; owned handle/queue identity fencing in disposable process tests. Actual runtime dispatch, descendant exit and power-loss durability pending."
+      "evidence": "Disposable promotion transaction recovery and quarantined state export/restore; actual runtime dispatch and descendant exit plus complete installed recovery remain pending."
     },
     {
       "id": 6,
@@ -105,11 +105,11 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Prior exact 27749cc CI 4/4 PASS 555 tests. Intermediate fixture error corrected; Six related development fences: hold before direct dispatch mutation; FIFO across campaign labels; consumer and acknowledgement chronology before control application; reject JSON key collisions before state replacement; regular private claim selector; shared fresh bound Orca projection in task review, persistent watch and post-exit review. Exact prior 27749cc CI 4/4 PASS (555 tests); current 51db36d 2/4 PASS at checkpoint (562 tests observed Ubuntu 3.12). No live runtime or descendant exit acceptance.",
+    "result": "Owner issue #4: opt-in private recovery generations, automatic checkpoints after successful local ledger mutations, full-manifest/profile integrity, independent export and quarantined restore, missing/rolled-back task identity fences and interrupted retention/promotion recovery. Prior exact e9727cd CI 4/4 PASS (562 tests); 681e47f Linux 571, a551846 Linux 574, a353db3 both Linux 577 PASS. Functional 15573e0 CI 2/4 PASS at checkpoint (580 tests observed Linux). No active-state restoration, physical cleanup, actual Orca or production acceptance.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "Previous exact matrix and current successful Linux jobs",
+    "compile_result": "Prior exact matrix and observed current successful jobs; no physical acceptance",
     "kind": "offline real disposable Git repositories/worktrees and local fixture subprocesses plus deterministic tests; no actual Orca/provider/lab",
-    "total": 555
+    "total": 562
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
@@ -243,24 +243,25 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "51db36d5c3a7a8a4c02a18518ccea20d5c0bf509",
-    "previous_verified_sha": "27749cc7713ccfe9eb434683d61cd5c085f891d3",
+    "code_sha": "15573e0f0d9950675c4465169ba4bf12c7515961",
+    "previous_verified_sha": "e9727cd270ad2257e4c0d8a533d685577f3dd8e5",
     "commits": [
-      "dcb0b41a8c2137bfeacbeab802b3a091089210ab",
-      "82c0e916f14fa1cc9b3a42ac9927fb79b1e2785f",
-      "51db36d5c3a7a8a4c02a18518ccea20d5c0bf509"
+      "681e47f691cc370d8a169d31870e6a6d6efcb0e0",
+      "a5518468af44d93660002b1ad2f1282be43400fc",
+      "a353db395eed81cbdd557a9e97643664db526a58",
+      "15573e0f0d9950675c4465169ba4bf12c7515961"
     ],
-    "ci": "https://github.com/michels-lab/granada/actions/runs/48289239530",
-    "ci_status": "linux_both_pass_windows_pending",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/48293010990",
+    "ci_status": "checkpoint_2_of_4_pass",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Six related development fences: hold before direct dispatch mutation; FIFO across campaign labels; consumer and acknowledgement chronology before control application; reject JSON key collisions before state replacement; regular private claim selector; shared fresh bound Orca projection in task review, persistent watch and post-exit review. Exact prior 27749cc CI 4/4 PASS (555 tests); current 51db36d 2/4 PASS at checkpoint (562 tests observed Ubuntu 3.12). No live runtime or descendant exit acceptance."
+    "qualification": "Owner issue #4: opt-in private recovery generations, automatic checkpoints after successful local ledger mutations, full-manifest/profile integrity, independent export and quarantined restore, missing/rolled-back task identity fences and interrupted retention/promotion recovery. Prior exact e9727cd CI 4/4 PASS (562 tests); 681e47f Linux 571, a551846 Linux 574, a353db3 both Linux 577 PASS. Functional 15573e0 CI 2/4 PASS at checkpoint (580 tests observed Linux). No active-state restoration, physical cleanup, actual Orca or production acceptance."
   },
   "master_sync": {
     "status": "MASTER_SYNC_BLOCKED",
     "previous_verified_merge": "7cdab292b7bf449a38871e0b5271ede9fc9248b4",
     "pending_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/149",
-    "reason": "Reconcile existing #149 against current master, preserve other rows and claims, verify governance and main."
+    "reason": "Existing PR #149 must be reconciled to live master and exact governance/main verified; preserve other project rows and claims."
   }
 }

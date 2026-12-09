@@ -132,3 +132,7 @@ The standalone checkout now rejects direct Engine run/tick/poll/dispatch/control
 ### Pre-effect holds and durable control/state fencing (2026-12-09)
 
 The standalone engine hold precedes every direct dispatch mutation, including a disallowed repository. The legacy mode consumer treats campaign labels as metadata: only adjacent identical pending actions for the same label collapse, and an invalid consumer or acknowledgement earlier than the previous acknowledgement blocks before application. Atomic state writes reject duplicate serialized keys before replacing the old snapshot. These protections do not certify backup/restore, cache cleanup or power-loss durability; issue #4 remains open.
+
+### Verified recovery generations (2026-12-09)
+
+For configured private profiles, successful offline ledger CLI mutations attempt a coherent recovery checkpoint. The vault retains up to three verified generations; missing recorded files, regressed revisions, lost task identities, unresolved promotion or unsafe live state hold rather than reset. Restores are new quarantined review directories, never an active queue or claim replay. See [storage inventory and commands](STATE_RECOVERY.md). Issue #4 remains open for complete runtime/migration/physical acceptance.

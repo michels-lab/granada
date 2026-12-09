@@ -1,5 +1,7 @@
 # Granada
 
+> **Development status (2026-12-09):** verified private recovery generations and non-activating export/restore implemented in candidate. Opt-in, offline only; no active-state restore, physical acceptance, or production. See [state recovery](docs/STATE_RECOVERY.md) and [progress](docs/PROJECT_PROGRESS.md).
+
 > **Development status (2026-12-09):** direct pre-effect hold, durable FIFO acknowledgement and JSON write protection, private selector and shared bound Orca evidence checks implemented in candidate. No production, backup/restore acceptance or independent native exit. See [progress](docs/PROJECT_PROGRESS.md).
 
 > **Development status (2026-12-09):** campaign sample ownership, pinned targeted receipts, direct legacy engine hold, child-only completion evidence and fresh post-exit review implemented in candidate. No production, independent descendant exit or live authority acceptance. See [progress](docs/PROJECT_PROGRESS.md), [supervisor](docs/SUPERVISOR.md) and [ledger](docs/LEDGER.md).
