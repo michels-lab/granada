@@ -866,7 +866,7 @@ def validate_bridge(doc,queue_doc):
 
 
 def enqueue_ready(root: Path, config: dict, doc: dict, queue_doc: dict,
-                  *, limit: int = 10, branch_prefix: str = "granada") -> list[str]:
+                  *, limit: int = 10, branch_prefix: str = "granada", stamp: str | None = None) -> list[str]:
     """Stage both inventories; commit in memory only after all checks pass."""
     from . import queue as queue_module
     validate_bridge(doc,queue_doc)
@@ -874,7 +874,10 @@ def enqueue_ready(root: Path, config: dict, doc: dict, queue_doc: dict,
         raise LedgerError("unsupported queue branch prefix; use explicit task branch")
     staged=copy.deepcopy(doc)
     proposed=copy.deepcopy(dict(queue_doc))
-    created=_enqueue_ready(root,config,staged,proposed,limit=limit,branch_prefix=branch_prefix)
+    stamp = iso() if stamp is None else stamp
+    if _moment(stamp) is None:
+        raise LedgerError("invalid promotion timestamp")
+    created=_enqueue_ready(root,config,staged,proposed,limit=limit,branch_prefix=branch_prefix,stamp=stamp)
     validate_bridge(staged,proposed)
     doc.update(staged)
     # The caller's queue baseline is retained for disk comparison.
@@ -883,7 +886,7 @@ def enqueue_ready(root: Path, config: dict, doc: dict, queue_doc: dict,
 
 
 def _enqueue_ready(root: Path, config: dict, doc: dict, queue_doc: dict,
-                   *, limit: int, branch_prefix: str) -> list[str]:
+                   *, limit: int, branch_prefix: str, stamp: str) -> list[str]:
     """Mirror ready ledger tasks without dispatching; staged inputs only."""
     from . import queue as queue_module
 
@@ -906,8 +909,8 @@ def _enqueue_ready(root: Path, config: dict, doc: dict, queue_doc: dict,
             if queue_repository_reserved(queue_doc,row,exclude_self=True):
                 raise LedgerError("existing queue mirror overlaps another repository reservation")
             row["queued"] = True
-            row["queued_at"] = iso()
-            row["updated_at"] = iso()
+            row["queued_at"] = stamp
+            row["updated_at"] = stamp
             adopted += 1
             continue
         if queue_repository_reserved(queue_doc,row):
@@ -926,15 +929,16 @@ def _enqueue_ready(root: Path, config: dict, doc: dict, queue_doc: dict,
                             if queue_module.get(queue_doc, dep) is not None],
             )
             item["ledger_origin"] = row["id"]
+            item["created_at"] = item["updated_at"] = stamp
             queue_module.add(queue_doc, item)
         except queue_module.QueueError:
             continue
         row["queued"] = True
-        row["queued_at"] = iso()
-        row["updated_at"] = iso()
+        row["queued_at"] = stamp
+        row["updated_at"] = stamp
         created.append(row["id"])
     if created or adopted:
-        _record(doc, "queue.promoted", tasks=created, adopted=adopted)
+        _record(doc, "queue.promoted", tasks=created, adopted=adopted, at=stamp)
     return created
 
 

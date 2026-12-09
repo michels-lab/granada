@@ -180,3 +180,7 @@ Modern or tracked ambiguous interrupted sessions retain `capacity_hold` independ
 ## Independent generation chain and retained operational history (2026-12-09)
 
 Checkpoint continuity preserves terminal queue states and attempt counters, retained FIFO control requests/receipts and the entire progress byte prefix. Full vault history and an explicitly supplied independent archive digest are checked before anchor advancement or pruning. See [state recovery](STATE_RECOVERY.md). No automatic replay or active state restoration; no physical acceptance or authority release.
+
+## Deterministic promotion intent schema 2 (2026-12-09)
+
+Promotion preserves the exact logical preimages of ledger and queue, a single fixed timestamp and limit, and binds the full deterministic replay (including complete history and queue fields). Recovery checks every crash classification against replay, not merely editable target digests. Legacy schema-1 intents lack preimages and remain held for independent review. A no-clobber flushed intent precedes either state write; exact marker bytes and current records are bookended before/after each effect. Adoption of a pre-existing valid pending mirror requires no queue write. A bounded intent too large to store fails before either state file changes. Structural validation does not authenticate coordinated rewriting of every local copy or authorize a worker.

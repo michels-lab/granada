@@ -3,6 +3,7 @@ import tempfile
 import unittest
 import multiprocessing
 import os
+import copy
 from pathlib import Path
 from unittest.mock import patch
 
@@ -134,3 +135,69 @@ class PromotionTests(unittest.TestCase):
         self.assertEqual(cli.main(["ledger","lease","--root",str(self.root),
                                   "--id","two","--worker","w1"]),1)
         self.assertEqual(ledger.task(ledger.load(self.root,self.cfg),"two")["state"],"pending")
+
+    def test_replay_binds_history_and_complete_target(self):
+        self.interrupt(ledger.path(self.root,self.cfg))
+        marker=store.load_json(tx.path(self.root,self.cfg),None)
+        for field in ("history","updated_at"):
+            forged=copy.deepcopy(marker)
+            if field=="history":
+                forged["after_ledger"]["history"][0]["event"]="rewritten"
+            else:
+                forged["after_ledger"]["updated_at"]="2026-12-09T00:00:00+00:00"
+            forged["after_ledger_sha"]=tx.digest(forged["after_ledger"])
+            store.save_json(tx.path(self.root,self.cfg),forged)
+            with self.assertRaises(ledger.LedgerError):
+                self.recover()
+            self.assertFalse(ledger.task(ledger.read_file(ledger.path(self.root,self.cfg)),"one")["queued"])
+        store.save_json(tx.path(self.root,self.cfg),marker)
+        self.assertEqual(self.recover()["status"],"ledger_recovered")
+
+    def test_forged_queue_append_cannot_be_adopted_by_intent(self):
+        self.interrupt(ledger.path(self.root,self.cfg))
+        marker=store.load_json(tx.path(self.root,self.cfg),None)
+        q=queue.load(self.root,self.cfg,allow_promotion=True)
+        q["items"][0]["attempts"]=1
+        marker["after_queue"]=tx.digest(q)
+        store.save_json(queue.path(self.root,self.cfg),q)
+        store.save_json(tx.path(self.root,self.cfg),marker)
+        with self.assertRaises(ledger.LedgerError):
+            self.recover()
+        self.assertTrue(tx.path(self.root,self.cfg).exists())
+
+    def test_legacy_intent_held_without_rewriting_evidence(self):
+        self.interrupt(ledger.path(self.root,self.cfg))
+        path=tx.path(self.root,self.cfg)
+        marker=store.load_json(path,None)
+        for field in ("before_ledger_doc","before_queue_doc","limit","stamp"):
+            marker.pop(field)
+        marker["version"]=1
+        store.save_json(path,marker)
+        before=path.read_bytes()
+        with self.assertRaises(ledger.LedgerError):
+            self.recover()
+        self.assertEqual(path.read_bytes(),before)
+
+    def test_marker_replacement_after_queue_write_preserves_both_records(self):
+        real=store.save_json
+        marker_path=tx.path(self.root,self.cfg)
+        def write(path,payload):
+            real(path,payload)
+            if path==queue.path(self.root,self.cfg):
+                marker_path.write_bytes(marker_path.read_bytes()+b" ")
+        with patch.object(tx,"save_json",side_effect=write):
+            with self.assertRaises(ledger.LedgerError):
+                self.promote()
+        self.assertTrue(marker_path.exists())
+        self.assertFalse(ledger.task(ledger.read_file(ledger.path(self.root,self.cfg)),"one")["queued"])
+        self.assertEqual(self.recover()["status"],"ledger_recovered")
+
+    def test_matching_legacy_mirror_adoption_is_replayed_without_queue_write(self):
+        q=queue.load(self.root,self.cfg)
+        doc=ledger.load(self.root,self.cfg)
+        ledger.enqueue_ready(self.root,self.cfg,doc,q,limit=1)
+        store.save_json(queue.path(self.root,self.cfg),q)
+        before=queue.path(self.root,self.cfg).read_bytes()
+        self.assertEqual(self.promote(),[])
+        self.assertEqual(queue.path(self.root,self.cfg).read_bytes(),before)
+        self.assertTrue(ledger.task(ledger.load(self.root,self.cfg),"one")["queued"])
