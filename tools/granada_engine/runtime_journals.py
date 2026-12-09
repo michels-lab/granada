@@ -174,6 +174,37 @@ def projection(docs):
             "claim_mutation_allowed": False, "activation_allowed": False}
 
 
+def cross_inventory_conflicts(records, decode):
+    """Compare cluster identities across independent stored source groups.
+
+    Preserve duplicate or ambiguous evidence in backups; it is NOT independent
+    proof of multiple workers or permission to pick a winning journal. Return
+    only counts, never task/repo IDs, source paths or a release instruction.
+    """
+    from . import external_journals as ext
+    inventories = [records, *ext.groups(records).values()]
+    task_sources, active_repos = {}, {}
+    active_tasks, terminal_tasks = set(), set()
+    for index, inventory in enumerate(inventories):
+        if CLUSTER not in inventory:
+            continue
+        doc = decode(inventory[CLUSTER])
+        validate(CLUSTER, doc)
+        for row in doc["history"]:
+            task_sources.setdefault(row["task_id"], set()).add(index)
+            terminal_tasks.add(row["task_id"])
+        row = doc["active"]
+        if row is not None:
+            task_sources.setdefault(row["task_id"], set()).add(index)
+            active_tasks.add(row["task_id"])
+            active_repos.setdefault(row["repository"].casefold(), set()).add(index)
+    conflicts = {"duplicate_task_identities": sum(len(groups) > 1 for groups in task_sources.values()),
+                 "overlapping_active_repositories": sum(len(groups) > 1 for groups in active_repos.values()),
+                 "active_terminal_overlaps": len(active_tasks & terminal_tasks)}
+    return {**conflicts, "review_required": any(conflicts.values()),
+            "duplicate_workers_proven": False, "dispatch_allowed": False}
+
+
 def read_projection(root, config):
     """Read only fixed bounded files twice; unknown or changing state is held."""
     from . import config as cfg, state_recovery as r, external_journals as ext
@@ -196,11 +227,13 @@ def read_projection(root, config):
         if external != ext.collect(root, config, previous):
             _fail("external coordination inventory changed")
         summary = ext.projection(external, r._json)
+        conflicts = cross_inventory_conflicts({**records, **external}, r._json)
+        result["cross_inventory"] = conflicts
         result["external_source_count"] = summary["source_count"]
         result["external_journal_count"] = summary["journal_count"]
         result["external_unclassified_count"] = summary["excluded_count"]
         result["journal_count"] += summary["journal_count"]
-        if summary["review_required"] or summary["excluded_count"]:
+        if summary["review_required"] or summary["excluded_count"] or conflicts["review_required"]:
             result["status"] = "runtime_review_required"
         elif summary["journal_count"] and result["status"] == "not_observed":
             result["status"] = "historical_records"

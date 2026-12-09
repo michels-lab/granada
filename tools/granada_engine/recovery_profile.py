@@ -184,6 +184,8 @@ def status(root, config):
         result["external_source_count"] = ext["source_count"]
         result["external_journal_count"] = ext["journal_count"]
         result["external_unclassified_count"] = ext["excluded_count"]
+        conflicts = runtime_journals.cross_inventory_conflicts(records, r._json)
+        result["cross_inventory"] = conflicts
         if len(paths) > r.MAX_GENERATIONS:
             result["status"] = "retention_review_required"
         elif anchor["generation"] != paths[-1].name or records != snapshots[-1]:
@@ -192,7 +194,7 @@ def status(root, config):
             result["checkpoint_current"] = True
             runtime = runtime_journals.projection({name: r._json(records[name]) for name in runtime_journals.NAMES if name in records})
             result["runtime_journal_count"] = runtime["journal_count"] + ext["journal_count"]
-            result["status"] = ("runtime_review_required" if runtime["status"] == "runtime_review_required" or ext["review_required"] else
+            result["status"] = ("runtime_review_required" if runtime["status"] == "runtime_review_required" or ext["review_required"] or conflicts["review_required"] else
                                 "external_inventory_review_required" if ext["excluded_count"] else
                                 "protected" if result["redundancy_ready"] else "baseline_only")
             if result["schedule"]["status"] in ("schedule_pending_review", "schedule_invalid", "schedule_clock_review"):

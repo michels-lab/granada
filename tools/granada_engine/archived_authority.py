@@ -222,6 +222,7 @@ def _review_records(records, reader, master_sha, *, history_offset=0, history_li
     next_offset = history_offset + reviewed
     return {"status": "historical_authority_review", "master_sha": master_sha,
             "cluster_categories": dict(sorted(counts.items())),
+            "cross_inventory": j.cross_inventory_conflicts(records, r._json),
             "terminal_categories": dict(sorted(terminal_counts.items())),
             "terminal_total": total, "terminal_reviewed": reviewed,
             "history_offset": history_offset, "history_limit": history_limit,

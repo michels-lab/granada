@@ -316,5 +316,50 @@ class ExternalRecoveryTests(unittest.TestCase):
         self.assertTrue(config.validate(self.cfg))
 
 
+    def test_duplicate_terminal_across_sources_preserved_and_managed_writes_held(self):
+        row={"task_id":"private-task","repository":"fixture/app","owner":"fixture-owner",
+             "branch":"granada/fixture","node_id":"lab","phase":"released","handoff_sha":"a"*40}
+        journal={"version":1,"active":None,"attempted":["private-task"],"history":[row]}
+        state=config.state_dir(self.root,self.cfg)
+        save_json(state/j.CLUSTER,journal)
+        (self.source/j.WATCH).unlink()
+        save_json(self.source/j.CLUSTER,journal)
+        self.register()
+        name=self.checkpoint()
+        snapshot=r._decode(self.vault/name,self.cfg["recovery_profile_id"])
+        self.assertEqual(snapshot[j.CLUSTER],snapshot["external/"+self.ident+"/"+j.CLUSTER])
+        for report in (profile.status(self.root,self.cfg),j.read_projection(self.root,self.cfg)):
+            self.assertEqual(report["status"],"runtime_review_required")
+            collision=report["cross_inventory"]
+            self.assertEqual(collision["duplicate_task_identities"],1)
+            self.assertFalse(collision["duplicate_workers_proven"])
+            self.assertNotIn("private-task",json.dumps(report))
+        self.assertTrue(profile.status(self.root,self.cfg)["checkpoint_current"])
+        with self.assertRaises(ValueError):
+            profile.require_checkpoint(self.root,self.cfg)
+
+    def test_active_repo_overlap_casefold_and_active_terminal_collision(self):
+        base={"repository":"fixture/App","owner":"fixture-owner","branch":"granada/fixture","node_id":"lab"}
+        def journal(task,terminal=False,repo=None):
+            row={**base,"task_id":task,"phase":"released" if terminal else "claimed"}
+            if repo is not None:
+                row["repository"]=repo
+            if terminal:
+                row["handoff_sha"]="a"*40
+            return json.dumps({"version":1,"active":None if terminal else row,
+                    "attempted":[task],"history":[row] if terminal else []}).encode()
+        records={j.CLUSTER:journal("task-one"),
+                 "external/"+self.ident+"/"+j.CLUSTER:journal("task-two",repo="FIXTURE/app"),
+                 "external/"+"b"*32+"/"+j.CLUSTER:journal("task-one",terminal=True)}
+        result=j.cross_inventory_conflicts(records,r._json)
+        self.assertEqual(result["duplicate_task_identities"],1)
+        self.assertEqual(result["overlapping_active_repositories"],1)
+        self.assertEqual(result["active_terminal_overlaps"],1)
+        self.assertTrue(result["review_required"])
+        self.assertFalse(result["dispatch_allowed"])
+        records.pop("external/"+"b"*32+"/"+j.CLUSTER)
+        records["external/"+self.ident+"/"+j.CLUSTER]=journal("task-two",repo="fixture/other")
+        self.assertFalse(j.cross_inventory_conflicts(records,r._json)["review_required"])
+
 if __name__=="__main__":
     unittest.main()
