@@ -155,3 +155,7 @@ The old incident PowerShell launcher, Python campaign preparer and direct recove
 ### Independent fixture journal recovery review
 
 `python -B tools/granada.py supervisor-cycle-review --journal PRIVATE.json` reads a bounded existing fixture journal without creating files or acquiring a write lock. It shares the structural validator with the transition engine and dashboard; accepted requests are distinguished from proposals without implying worker exit. Output omits request/dispatch/account IDs and returns 2 intentionally. Corrupt journals are preserved. The regression suite includes a real Python child process exiting immediately after a durable proposal; restart must hold the same intent rather than propose again. No actual Orca, provider, application task or production launch occurs.
+
+### Master admission reconciliation (2026-12-08)
+
+LouderMe source development and QA were reactivated by the owner in the master; its distribution remains standby. The bounded source contract universe now includes the canonical source repo, but current registry membership, application role, active admission, explicit approved task, ready queue and unclaimed scope are required for planning. Duplicate case-folded registry identities fail closed. Standalone syntax review does not grant admission. Legacy direct dispatch still holds LouderMe without registry context. The production CLI remains held for every real app; no provider, claim or release is authorized by these changes. Granada itself remains forbidden.

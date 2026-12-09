@@ -21,6 +21,24 @@ class AuthorityTests(unittest.TestCase):
     def plan(self, approved=("photo",), excluded=()):
         return bridge.plan(self.queue, self.claims, self.registry, approved, excluded)
 
+    def test_master_admission_reactivation_and_standby(self):
+        repo = "michels-lab/LouderMe"
+        self.item["repository"] = repo
+        self.registry["projects"] = [{"repository":repo,"role":"application"}]
+        self.assertTrue(self.plan()[0]["eligible"])
+        self.registry["projects"][0]["development_admission"] = "standby"
+        self.assertFalse(self.plan()[0]["eligible"])
+        self.registry["projects"][0]["development_admission"] = "unknown"
+        self.assertFalse(self.plan()[0]["eligible"])
+        self.registry["projects"][0].update(repository="michels-lab/LouderME-Releases",role="distribution")
+        self.item["repository"] = "michels-lab/LouderME-Releases"
+        self.assertEqual(self.plan(),[])
+
+    def test_duplicate_case_registry_fails_closed(self):
+        self.registry["projects"].append({"repository":self.repo.upper(),"role":"application"})
+        with self.assertRaises(bridge.BridgeError):
+            self.plan()
+
     def test_explicit_approved_contract_required(self):
         self.assertFalse(self.plan(approved=())[0]["eligible"])
         self.assertTrue(self.plan()[0]["eligible"])

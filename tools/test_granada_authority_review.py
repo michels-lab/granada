@@ -42,6 +42,17 @@ class AuthorityReviewTests(unittest.TestCase):
         for key in ("authenticity_verified", "dispatch_allowed", "claim_mutation_allowed"):
             self.assertIs(result[key], False)
 
+    def test_reactivated_source_requires_current_admission(self):
+        e,s=fixture()
+        repo="michels-lab/LouderMe"
+        e["repository"]=repo
+        s["queue"]["items"][0]["repository"]=repo
+        s["claims"]["claims"]["photo"]["repository"]=repo
+        s["registry"]["projects"][0]["repository"]=repo
+        self.assertEqual(review(e,s,now=NOW)["status"],"structural_match")
+        s["registry"]["projects"][0]["development_admission"]="standby"
+        self.hold(e,s,"repository_registry_mismatch")
+
     def test_master_head_changed(self):
         e, s = fixture()
         s["sha"] = "b"*40

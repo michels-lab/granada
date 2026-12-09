@@ -51,6 +51,17 @@ class SupervisorTests(unittest.TestCase):
         self.assertIs(result["dispatch_allowed"], False)
         return result
 
+    def test_reactivated_source_never_overrides_task_or_production_hold(self):
+        repo="michels-lab/LouderMe"
+        self.s["master"]["queue"]["items"][0]["repository"]=repo
+        self.s["master"]["registry"]["projects"][0]["repository"]=repo
+        self.assertEqual(self.evaluate()["decision"],"propose_coordinator")
+        self.s["master"]["queue"]["items"][0]["execution"]="waiting"
+        self.assertEqual(self.evaluate()["decision"],"idle")
+        self.s["master"]["queue"]["items"][0]["execution"]="ready"
+        self.s["master"]["registry"]["projects"][0]["development_admission"]="standby"
+        self.assertEqual(self.evaluate()["decision"],"idle")
+
     def test_preferred_and_no_mutation(self):
         before = copy.deepcopy(self.s)
         self.assertEqual(self.evaluate()["coordinator"], "grok")

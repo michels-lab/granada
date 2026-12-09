@@ -107,7 +107,7 @@ def _syntax(source, syntax):
 
 def review(checkout, contract, *, branch, candidate_sha, syntax="commonjs"):
     """Check immutable committed content; report no raw code, brief or output."""
-    if not isinstance(contract, (Contract, source_contract.PackageContract)) or product_policy.blocked_reason(contract.repository):
+    if not isinstance(contract, (Contract, source_contract.PackageContract)) or contract.repository not in product_policy.SOURCE_APPS:
         raise CandidateError("invalid_contract_scope")
     if (not isinstance(branch, str) or not BRANCH.fullmatch(branch)
             or ".." in branch or branch.endswith((".", ".lock"))

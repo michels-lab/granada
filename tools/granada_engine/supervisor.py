@@ -155,7 +155,7 @@ def evaluate(snapshot: dict, *, now: datetime | None = None) -> dict:
     # independent scope must not starve all other apps after complete local
     # inventory confirms no workers are active.
     tasks = [r for r in master_bridge.plan(merged, claims, registry, approved, excluded)
-             if r["eligible"] and not product_policy.blocked_reason(r["repository"])]
+             if r["eligible"] and not product_policy.blocked_reason(r["repository"], registry)]
     if not tasks:
         if reservations:
             return _result("hold", "no eligible task; existing claims preserved",

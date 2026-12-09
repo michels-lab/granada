@@ -39,6 +39,19 @@ def proof(path, c):
 
 
 class CampaignTests(unittest.TestCase):
+    def test_reactivated_source_review_but_not_dispatch(self):
+        s=snapshot()
+        repo="michels-lab/LouderMe"
+        s["queue"]["items"][0]["repository"]=repo
+        s["registry"]["projects"].append({"repository":repo,"role":"application"})
+        with patch.object(campaign.lab_preflight,"authority_snapshot",return_value=s):
+            out=campaign.plan(Mock(),[("private-path",contract("one",repo))],source_check=proof)
+            self.assertEqual(out["reviewed_count"],1)
+            self.assertFalse(out["dispatch_allowed"])
+            s["registry"]["projects"][-1]["development_admission"]="standby"
+            out=campaign.plan(Mock(),[("private-path",contract("one",repo))],source_check=proof)
+            self.assertEqual(out["reviewed_count"],0)
+
     def test_priorities_same_repo_serial_and_no_private_brief(self):
         s = snapshot()
         with patch.object(campaign.lab_preflight, "authority_snapshot", return_value=s):

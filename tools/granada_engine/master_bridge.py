@@ -24,8 +24,8 @@ HANDOFFS = ".michelslab/task-handoffs.json"
 QUEUE = "reports/action-queue.json"
 APPS = ".michelslab/apps.json"
 PRIORITY = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
-SUPPORTED = frozenset(("michels-lab/FoamLens", "michels-lab/michel-s-life",
-                       "michels-lab/IG-Cleaner-Pro"))
+from . import product_policy
+SUPPORTED = product_policy.SOURCE_APPS
 
 
 class BridgeError(RuntimeError):
@@ -75,10 +75,11 @@ def plan(queue, claims, registry, approved=(), excluded=()):
     """
     items = index_items(queue)
     reservations = validate_claims(claims)
-    if registry.get("version") != 2 or registry.get("authority_repository") != MASTER or not isinstance(registry.get("projects"), list):
-        raise BridgeError("unexpected app registry authority")
-    apps = {p.get("repository") for p in registry["projects"]
-            if isinstance(p, dict) and p.get("role") == "application"} & SUPPORTED
+    try:
+        product_policy.registry_index(registry)
+    except ValueError as exc:
+        raise BridgeError("invalid master app registry") from exc
+    apps = SUPPORTED
     approved, excluded = set(approved), set(excluded)
     rows = []
     for task_id, item in items.items():
@@ -89,7 +90,9 @@ def plan(queue, claims, registry, approved=(), excluded=()):
         handoff = item.get("last_handoff") or {}
         if not isinstance(handoff, dict):
             raise BridgeError("invalid handoff summary")
-        if task_id in reservations:
+        if product_policy.blocked_reason(repo, registry):
+            reason = "product admission held by master"
+        elif task_id in reservations:
             reason = "claimed; no automatic takeover"
         elif any(c["repository"].casefold() == repo.casefold() for c in reservations.values()):
             reason = "repository reserved; avoid overlapping work"

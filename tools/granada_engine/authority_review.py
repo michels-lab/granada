@@ -47,7 +47,6 @@ def review(expected, snapshot, *, now=None):
     sha = expected.get("claim_commit")
     identity_ok = (isinstance(task, str) and bool(task) and
                    isinstance(repo, str) and repo in master_bridge.SUPPORTED and
-                   not product_policy.blocked_reason(repo) and
                    _matches(OWNER, owner) and _matches(BRANCH, branch) and
                    ".." not in branch and not branch.endswith(".lock") and
                    _matches(SHA, sha))
@@ -77,9 +76,11 @@ def review(expected, snapshot, *, now=None):
                 not isinstance(handoffs.get("latest"), dict)):
             raise master_bridge.BridgeError("invalid authority documents")
         if identity_ok:
-            registered = [p for p in registry["projects"] if isinstance(p, dict)
-                          and p.get("repository") == repo and p.get("role") == "application"]
-            if len(registered) != 1:
+            try:
+                admitted = product_policy.blocked_reason(repo, registry) is None
+            except ValueError:
+                admitted = False
+            if not admitted:
                 add("repository_registry_mismatch")
             item = items.get(task)
             if (not item or item.get("repository") != repo or

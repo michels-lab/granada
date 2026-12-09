@@ -100,7 +100,7 @@ def plan(authority, entries, *, source_check=None):
                  "file_count": len(contract.changes), "status": "blocked"}
         if row is None or row["repository"] != contract.repository:
             entry["reason"] = "task_or_repository_not_in_authority"
-        elif product_policy.blocked_reason(contract.repository):
+        elif product_policy.blocked_reason(contract.repository, snap["registry"]):
             entry["reason"] = "product_hold"
         elif row["eligible"] is not True:
             entry["reason"] = row["reason"]
