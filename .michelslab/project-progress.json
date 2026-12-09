@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Five related improvements: staged mirror reconciliation, exact durable promotion intent, queue exit quarantine and terminal evidence, operator recovery inspection and abrupt child-process exit test, full origin/dependency bridge validation. Previous exact 782b831 CI 4/4 PASS (521 tests); functional 2056561 CI 2/4 PASS (538 tests observed Linux 3.14) at checkpoint. Production and physical runtime acceptance held.",
+  "current_phase": "Five related blocks: durable campaign sample intent and baseline fencing; pinned local targeted receipt budget/identity; direct standalone hold and durable owned-child exit before completion; synthetic supervisor settlement archive correlation; fresh post-exit candidate review and durable unbound-liveness semantics. Prior exact f23498d CI 4/4 PASS (538 tests); functional 968674d CI 2/4 PASS (555 tests observed Linux 3.12) at checkpoint. No independent descendant exit or actual Orca acceptance.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "782b831f42508f53ead6a438e9bca0c23f4a993e",
+  "source_sha": "f23498d5f1cb80e1a12c074329788501dff385a4",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,7 +25,7 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48201866421",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48282750780",
     "successful_jobs": 4,
     "total_jobs": 4
   },
@@ -58,13 +58,13 @@
       "id": 5,
       "name": "Ledger/queue crash consistency and dispatch fencing in runtime",
       "verified": false,
-      "evidence": "Exact promotion intent and local recovery under ledger→queue locks; abrupt spawned process exits between writes and restart restores one reservation; mirror quarantine and dependency integrity validated offline. Actual runtime dispatch, worker descendant exit and power-loss durability remain pending."
+      "evidence": "Durable promotion recovery and exact child-only exit receipt before verification; owned handle/queue identity fencing in disposable process tests. Actual runtime dispatch, descendant exit and power-loss durability pending."
     },
     {
       "id": 6,
       "name": "Authoritative master claim integration",
       "verified": false,
-      "evidence": "Disposable Git publication recovery and archived claim/handoff correlated by original identity, role, package and chronology; live authority pending."
+      "evidence": "Synthetic settlement requires later master and unique archive/handoff closure; disposable Git authority/claim tests. Live claim integration pending."
     },
     {
       "id": 7,
@@ -82,7 +82,7 @@
       "id": 9,
       "name": "Continuous deterministic supervision with non-overlapping restart",
       "verified": false,
-      "evidence": "Ordered campaign checkpoint recovery, terminal hold and independent slot continuity in offline fixtures; no live unattended schedule."
+      "evidence": "Durable campaign per-sample intent, baseline under slot lock, nonce/prefix recovery; targeted pinned receipt budget and fresh post-exit review. No real unattended supervisor."
     },
     {
       "id": 10,
@@ -105,11 +105,11 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Previous exact 782b831 4/4 PASS (521 tests); intermediate 5c14eb5 both Linux PASS 532 tests; 715c729 both Linux PASS 535 tests including actual abrupt child exit; 2056561 CI 2/4 PASS 538 tests observed in Linux 3.14.",
+    "result": "Previous exact f23498d CI 4/4 PASS (538 tests); d3f8436 Linux 541, 997c21b Linux 547, 785bf6a Linux 551, d901f09 Linux 552 PASS; current 968674d CI 2/4 PASS (555 tests observed).",
     "compile_command": "python -B -m compileall -q tools",
     "compile_result": "Previous exact matrix and current Linux checks success",
     "kind": "offline real disposable Git repositories/worktrees and local fixture subprocesses plus deterministic tests; no actual Orca/provider/lab",
-    "total": 521
+    "total": 538
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
@@ -125,7 +125,7 @@
     "progress": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/PROJECT_PROGRESS.md",
     "log": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/PROJECT_LOG.md",
     "ledger_doc": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/LEDGER.md",
-    "master_progress_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/135",
+    "master_progress_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/149",
     "evidence_review": "https://github.com/michels-lab/granada/pull/2",
     "lab_preflight": "https://github.com/michels-lab/granada/blob/bcdc8a644c0bc4f079bd8fbb79cc600668bae275/docs/LAB_PREFLIGHT.md",
     "lifecycle_campaign": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/GRANADA_LIFECYCLE_CAMPAIGN.md",
@@ -243,25 +243,25 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "20565614c99d6b3780258c251422232d6cdde962",
-    "previous_verified_sha": "782b831f42508f53ead6a438e9bca0c23f4a993e",
+    "code_sha": "968674d5bd9349dffa96167d623412a2a0764018",
+    "previous_verified_sha": "f23498d5f1cb80e1a12c074329788501dff385a4",
     "commits": [
-      "c136fa50821f667d8870d4d8df08f06322821c36",
-      "29632908f4104bc128ef6a96d2e0b97b38d5e5f2",
-      "5c14eb57fe879e0e6adfa06a3199c1967413866c",
-      "715c72914c88d7967e78f5b924fd6d50c73a13c4",
-      "20565614c99d6b3780258c251422232d6cdde962"
+      "d3f84367c7d8017f1da96f3d96bbd7c443736115",
+      "997c21bad79f3da1b5f66fdc72e874d5d429d3fa",
+      "785bf6aa53682e78e867b68b6719a20e132aa09d",
+      "d901f09c6efebe2d3c4e87222e1d07d0496a93b5",
+      "968674d5bd9349dffa96167d623412a2a0764018"
     ],
-    "ci": "https://github.com/michels-lab/granada/actions/runs/48282336173",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/48285725274",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Five related improvements: staged mirror reconciliation, exact durable promotion intent, queue exit quarantine and terminal evidence, operator recovery inspection and abrupt child-process exit test, full origin/dependency bridge validation. Previous exact 782b831 CI 4/4 PASS (521 tests); functional 2056561 CI 2/4 PASS (538 tests observed Linux 3.14) at checkpoint. Production and physical runtime acceptance held."
+    "qualification": "Five related blocks: durable campaign sample intent and baseline fencing; pinned local targeted receipt budget/identity; direct standalone hold and durable owned-child exit before completion; synthetic supervisor settlement archive correlation; fresh post-exit candidate review and durable unbound-liveness semantics. Prior exact f23498d CI 4/4 PASS (538 tests); functional 968674d CI 2/4 PASS (555 tests observed Linux 3.12) at checkpoint. No independent descendant exit or actual Orca acceptance."
   },
   "master_sync": {
-    "status": "pending_current_sync",
+    "status": "MASTER_SYNC_BLOCKED",
     "previous_verified_merge": "7cdab292b7bf449a38871e0b5271ede9fc9248b4",
-    "previous_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/135",
-    "reason": "Previous campaign integrated; publish current progress against live master after preserving all other rows."
+    "pending_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/149",
+    "reason": "Previous exact governance success but main advanced. Reconcile both Dec 9 campaigns into existing PR against live master, preserving other project rows and claims."
   }
 }
