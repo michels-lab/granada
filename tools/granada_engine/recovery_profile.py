@@ -198,6 +198,10 @@ def _migration_snapshot_managed(state):
 
 
 def require_checkpoint(root, config):
+    from . import checkpoint_schedule
+    schedule = checkpoint_schedule.status(root, config)
+    if schedule["status"] in ("schedule_pending_review", "schedule_invalid", "schedule_clock_review"):
+        raise r.RecoveryError("managed mutation held by checkpoint schedule; independent review required")
     report = status(root, config)
     if report["status"] not in ("protected", "baseline_only"):
         raise r.RecoveryError("managed mutation held: " + report["status"] +

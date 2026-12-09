@@ -738,11 +738,19 @@ def _cmd_ledger(args, root, config) -> int:
 
 
 def cmd_state_recovery(args) -> int:
-    from . import recovery, recovery_profile, runtime_journals, external_journals, state_recovery, archived_authority
+    from . import recovery, recovery_profile, runtime_journals, external_journals, state_recovery, archived_authority, checkpoint_schedule
     root, config = _load(args, recovery_review=True)
     try:
         if args.recovery_action == "runtime-status":
             result = runtime_journals.read_projection(root, config)
+        elif args.recovery_action == "schedule-create":
+            result = checkpoint_schedule.create(root, config, args.interval_minutes)
+        elif args.recovery_action == "schedule-status":
+            result = checkpoint_schedule.status(root, config)
+        elif args.recovery_action == "schedule-tick":
+            result = checkpoint_schedule.tick(root, config, args.schedule_id)
+        elif args.recovery_action == "schedule-reconcile":
+            result = checkpoint_schedule.reconcile(root, config, args.schedule_id, args.generation, args.archive_sha256)
         elif args.recovery_action == "review-verify":
             result = state_recovery.verify_review(root, config, Path(args.destination),
                                                   generation=args.generation,
@@ -787,6 +795,9 @@ def cmd_state_recovery(args) -> int:
     if args.recovery_action == "runtime-status" and result["status"] != "historical_records":
         return 2
     if args.recovery_action == "checkpoint-series" and result["status"] != "series_complete":
+        return 2
+    if args.recovery_action.startswith("schedule-") and result["status"] in (
+            "schedule_pending_review", "schedule_invalid", "schedule_clock_review", "schedule_held"):
         return 2
     if args.recovery_action == "review-verify" and result["status"] != "review_bytes_verified":
         return 2
@@ -1112,11 +1123,19 @@ def build_parser() -> argparse.ArgumentParser:
     for name in ("checkpoint", "list", "preview", "export", "restore-review", "import-review",
                  "profile-create", "profile-status", "runtime-status", "runtime-preview", "runtime-stage",
                  "runtime-source-plan", "checkpoint-series", "runtime-authority-review", "review-verify",
+                 "schedule-create", "schedule-status", "schedule-tick", "schedule-reconcile",
                  "migration-preview", "migration-stage"):
         command = recovery_sub.add_parser(name, parents=[common])
         command.set_defaults(func=cmd_state_recovery)
         if name in ("preview", "export", "restore-review", "runtime-authority-review"):
             command.add_argument("--generation", required=True)
+        if name == "schedule-create":
+            command.add_argument("--interval-minutes", type=int, default=30)
+        if name in ("schedule-tick", "schedule-reconcile"):
+            command.add_argument("--schedule-id", required=True)
+        if name == "schedule-reconcile":
+            command.add_argument("--generation", required=True)
+            command.add_argument("--archive-sha256", required=True)
         if name == "review-verify":
             selection = command.add_mutually_exclusive_group(required=True)
             selection.add_argument("--generation")

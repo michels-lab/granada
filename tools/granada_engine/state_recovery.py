@@ -6,6 +6,7 @@ review directory; no overwrite, replay, claim release, provider or worker.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import base64
 import binascii
 import hashlib
@@ -378,55 +379,66 @@ def _publish(directory, name, payload, records, profile):
             temporary.unlink(missing_ok=True)
 
 
-def checkpoint(root, config):
-    """Snapshot under engine -> ledger -> queue -> control -> vault guards."""
+@contextmanager
+def checkpoint_guards(root, config):
+    """Shared writer lock order for publication and independent receipt review."""
     directory = vault(root, config)
     state = cfg.state_dir(root, config)
     if not state.is_dir():
         raise RecoveryError("initialized primary state required")
     with try_file_lock(state / "engine.lock.guard"), ledger.writer(root, config), queue._writer(root, config), try_file_lock(state / "control.lock"), runtime_journals.guards(state), external_journals.guards(root, config), try_file_lock(directory / ".vault.lock"):
-        previous = _generations(directory)
-        # Verify all generations before rotation; corrupt history is never silently removed.
-        profile = _profile(config)
+        yield directory, state
+
+
+def checkpoint(root, config):
+    with checkpoint_guards(root, config) as (directory, state):
+        return _checkpoint_locked(root, config, directory, state)
+
+
+def _checkpoint_locked(root, config, directory, state):
+    """Caller owns every checkpoint guard; no nested locks."""
+    previous = _generations(directory)
+    # Verify all generations before rotation; corrupt history is never silently removed.
+    profile = _profile(config)
+    if config.get("managed_recovery"):
+        from . import recovery_profile
+        recovery_profile.verify(root, config, directory)
+    old = [_decode(path, profile) for path in previous]
+    records = _collect_profile(root, config, state, old[-1] if old else {})
+    if config.get("managed_recovery") and recovery_profile._inventory(state, records, managed=True):
+        raise RecoveryError("unclassified managed records require independent review")
+    if old:
+        if not set(old[-1]).issubset(records):
+            raise RecoveryError("primary inventory lost records; preserve previous generations")
+        _guard_continuity(old[-1], records)
+    if _collect_profile(root, config, state, old[-1] if old else {}) != records:
+        raise RecoveryError("primary changed during checkpoint")
+    if old and records == old[-1]:
         if config.get("managed_recovery"):
-            from . import recovery_profile
-            recovery_profile.verify(root, config, directory)
-        old = [_decode(path, profile) for path in previous]
-        records = _collect_profile(root, config, state, old[-1] if old else {})
-        if config.get("managed_recovery") and recovery_profile._inventory(state, records, managed=True):
-            raise RecoveryError("unclassified managed records require independent review")
-        if old:
-            if not set(old[-1]).issubset(records):
-                raise RecoveryError("primary inventory lost records; preserve previous generations")
-            _guard_continuity(old[-1], records)
-        if _collect_profile(root, config, state, old[-1] if old else {}) != records:
-            raise RecoveryError("primary changed during checkpoint")
-        if old and records == old[-1]:
-            if config.get("managed_recovery"):
-                recovery_profile.write_anchor(directory, previous[-1], profile)
-            status = "unchanged"
-            if len(previous) > MAX_GENERATIONS:
-                # Process died after verifying publication but before pruning.
-                # Exact current/last generation equality plus valid history is
-                # required; never prune when the newest primary is ambiguous.
-                previous[0].unlink()
-                status = "retention_reconciled"
-            return {"status": status, "generation": previous[-1].name,
-                    "files": len(records), "dispatch_allowed": False}
+            recovery_profile.write_anchor(directory, previous[-1], profile)
+        status = "unchanged"
         if len(previous) > MAX_GENERATIONS:
-            raise RecoveryError("interrupted retention requires manual review")
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-        name = f"generation-{stamp}-{uuid.uuid4().hex}.json"
-        if previous and name <= previous[-1].name:
-            raise RecoveryError("generation clock rollback")
-        target = _write_generation(directory, name, records, profile)
-        if config.get("managed_recovery"):
-            recovery_profile.write_anchor(directory, target, profile)
-        # Only after a complete verified generation may old known-good files rotate.
-        for path in previous[:max(0, len(previous) + 1 - MAX_GENERATIONS)]:
-            path.unlink()
-        return {"status": "checkpoint_verified", "generation": target.name,
+            # Process died after verifying publication but before pruning.
+            # Exact current/last generation equality plus valid history is
+            # required; never prune when the newest primary is ambiguous.
+            previous[0].unlink()
+            status = "retention_reconciled"
+        return {"status": status, "generation": previous[-1].name,
                 "files": len(records), "dispatch_allowed": False}
+    if len(previous) > MAX_GENERATIONS:
+        raise RecoveryError("interrupted retention requires manual review")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    name = f"generation-{stamp}-{uuid.uuid4().hex}.json"
+    if previous and name <= previous[-1].name:
+        raise RecoveryError("generation clock rollback")
+    target = _write_generation(directory, name, records, profile)
+    if config.get("managed_recovery"):
+        recovery_profile.write_anchor(directory, target, profile)
+    # Only after a complete verified generation may old known-good files rotate.
+    for path in previous[:max(0, len(previous) + 1 - MAX_GENERATIONS)]:
+        path.unlink()
+    return {"status": "checkpoint_verified", "generation": target.name,
+            "files": len(records), "dispatch_allowed": False}
 
 
 def checkpoint_series(root, config, *, samples=3, interval=30, sleep=None, config_guard=None):

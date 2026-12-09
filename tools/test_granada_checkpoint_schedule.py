@@ -1,0 +1,135 @@
+"""Checkpoint schedule single-shot fixtures; never launch a scheduler or worker."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from granada_engine import config, ledger, recovery_profile as profile, state_recovery as r
+from granada_engine import checkpoint_schedule as s
+from granada_engine.store import save_json, try_file_lock
+
+NOW = 1_800_000_000
+DUE = NOW + 900
+
+
+class CheckpointScheduleTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.root = self.base/"repo"
+        self.root.mkdir()
+        legacy = config.default_config()
+        legacy["worktree_root"] = str(self.base/"jobs")
+        self.vault = self.base/"vault"
+        made = profile.create(self.root, legacy, self.base/"profile", self.vault)
+        self.cfgpath = Path(made["config"])
+        self.cfg = config.load(self.root, self.cfgpath)
+        self.record = self.vault/s.RECORD
+
+    def create(self):
+        return s.create(self.root,self.cfg,15,now=NOW)["schedule_id"]
+
+    def add(self):
+        doc=ledger.load(self.root,self.cfg)
+        ledger.add_task(doc,task_id="one",title="fixture",repository="fixture/app")
+        ledger.save(self.root,self.cfg,doc)
+
+    def test_due_checkpoint_once_no_catchup_and_receipt(self):
+        ident=self.create()
+        self.add()
+        self.assertEqual(s.tick(self.root,self.cfg,ident,now=DUE-1)["status"],"schedule_not_due")
+        report=s.tick(self.root,self.cfg,ident,now=DUE+3600)
+        self.assertEqual(report["status"],"schedule_checkpoint_verified")
+        self.assertEqual(report["next_due"],DUE+4500)
+        self.assertFalse(report["scheduler_installed"])
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),2)
+        before=self.record.read_bytes()
+        self.assertEqual(s.tick(self.root,self.cfg,ident,now=DUE+3600)["status"],"schedule_not_due")
+        self.assertEqual(self.record.read_bytes(),before)
+        self.assertEqual(s.status(self.root,self.cfg,now=DUE+3600)["receipt_kind"],"checkpoint_returned")
+
+    def test_checkpoint_intent_survives_failure_and_no_replay(self):
+        ident=self.create()
+        self.add()
+        with patch.object(r,"_checkpoint_locked",side_effect=OSError("disk error")) as run:
+            result=s.tick(self.root,self.cfg,ident,now=DUE)
+            self.assertEqual(result["status"],"schedule_pending_review")
+            before=self.record.read_bytes()
+            result=s.tick(self.root,self.cfg,ident,now=DUE+3600)
+            self.assertEqual(result["status"],"schedule_pending_review")
+            run.assert_called_once()
+        self.assertEqual(self.record.read_bytes(),before)
+        with self.assertRaises(ValueError):
+            profile.require_checkpoint(self.root,self.cfg)
+        with self.assertRaises(ValueError):
+            s.create(self.root,self.cfg,15,now=DUE)
+
+    def test_reconcile_existing_current_copy_not_a_scheduled_run(self):
+        ident=self.create()
+        with patch.object(r,"_checkpoint_locked",side_effect=OSError("before effect")):
+            s.tick(self.root,self.cfg,ident,now=DUE)
+        name=profile.verify(self.root,self.cfg,self.vault)["generation"]
+        digest=r._hash((self.vault/name).read_bytes())
+        with patch.object(r,"_checkpoint_locked") as run:
+            result=s.reconcile(self.root,self.cfg,ident,name,digest,now=DUE+60)
+            run.assert_not_called()
+        self.assertEqual(result["status"],"schedule_reconciled_existing")
+        self.assertEqual(result["receipt_kind"],"reconciled_existing")
+        self.assertFalse(result["claim_mutation_allowed"])
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),1)
+
+    def test_reconcile_wrong_digest_or_changed_primary_preserves_intent(self):
+        ident=self.create()
+        self.add()
+        with patch.object(r,"_checkpoint_locked",side_effect=OSError("before effect")):
+            s.tick(self.root,self.cfg,ident,now=DUE)
+        before=self.record.read_bytes()
+        name=profile.verify(self.root,self.cfg,self.vault)["generation"]
+        for digest in ("0"*64,r._hash((self.vault/name).read_bytes())):
+            with self.assertRaises(ValueError):
+                s.reconcile(self.root,self.cfg,ident,name,digest,now=DUE+60)
+        self.assertEqual(self.record.read_bytes(),before)
+
+    def test_busy_schedule_guard_and_clock_rollback_do_not_write(self):
+        ident=self.create()
+        before=self.record.read_bytes()
+        with try_file_lock(self.vault/s.LOCK):
+            with self.assertRaises(RuntimeError):
+                s.tick(self.root,self.cfg,ident,now=DUE)
+        self.assertEqual(s.tick(self.root,self.cfg,ident,now=NOW-1)["status"],"schedule_clock_review")
+        self.assertEqual(self.record.read_bytes(),before)
+
+    def test_config_change_or_wrong_id_refused_before_checkpoint(self):
+        ident=self.create()
+        before=self.record.read_bytes()
+        with patch.object(r,"_checkpoint_locked") as run:
+            with self.assertRaises(ValueError):
+                s.tick(self.root,self.cfg,"a"*32,now=DUE)
+            raw=json.loads(self.cfgpath.read_text())
+            raw["engine"]["tick_seconds"]=7
+            save_json(self.cfgpath,raw)
+            changed=config.load(self.root,self.cfgpath)
+            with self.assertRaises(ValueError):
+                s.tick(self.root,changed,ident,now=DUE)
+            run.assert_not_called()
+        self.assertEqual(s.status(self.root,changed)["status"],"schedule_invalid")
+        self.assertEqual(self.record.read_bytes(),before)
+
+    def test_invalid_schedule_and_absent_do_not_initialize(self):
+        self.assertEqual(s.status(self.root,self.cfg)["status"],"schedule_not_configured")
+        with self.assertRaises(ValueError):
+            s.tick(self.root,self.cfg,"a"*32,now=DUE)
+        self.assertFalse(self.record.exists())
+        self.create()
+        self.record.write_bytes(b'{"schema":1,"schema":1}')
+        before=self.record.read_bytes()
+        self.assertEqual(s.status(self.root,self.cfg)["status"],"schedule_invalid")
+        with self.assertRaises(ValueError):
+            s.create(self.root,self.cfg,15,now=DUE)
+        self.assertEqual(self.record.read_bytes(),before)
+
+
+if __name__=="__main__":
+    unittest.main()
