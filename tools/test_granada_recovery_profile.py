@@ -268,6 +268,16 @@ class RecoveryProfileTests(unittest.TestCase):
                                          "--repository", "fixture/app")[0], 1)
         self.assertEqual(ledger.load(self.root, cfg)["tasks"], [])
 
+    def test_profile_status_exit_code_differentiates_held_from_verified(self):
+        cfg = self.create()
+        code, out, _ = self.invoke("state-recovery", "profile-status")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["status"], "baseline_only")
+        (self.vault / profile.ANCHOR).unlink()
+        code, out, _ = self.invoke("state-recovery", "profile-status")
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(out)["status"], "recovery_required")
+
     def test_managed_configuration_cannot_enable_provider_or_publication(self):
         cfg = self.create()
         cfg["providers"][0]["enabled"] = True

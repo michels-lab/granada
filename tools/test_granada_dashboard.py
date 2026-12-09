@@ -74,6 +74,45 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn("do not expose",json.dumps(snapshot))
         self.assertEqual(marker.read_bytes(),before)
 
+    def test_quarantine_or_managed_state_never_enters_legacy_campaign_selector(self):
+        marker = self.run / ".granada-recovery-review.json"
+        self.write(marker, {"status": "review_ready"})
+        self.assertEqual(dashboard.discover(self.root), {})
+        marker.unlink()
+        self.write(self.state / ".granada-profile.json", {"schema": 1})
+        self.assertEqual(dashboard.discover(self.root), {})
+
+    def test_recovery_projection_reads_only_explicit_external_profile(self):
+        from granada_engine import config, recovery_profile, ledger, state_recovery
+        import os
+        with tempfile.TemporaryDirectory() as outside:
+            base = Path(outside).resolve()
+            source = base / "repo"
+            source.mkdir()
+            cfg = config.default_config()
+            cfg["worktree_root"] = str(base / "jobs")
+            result = recovery_profile.create(source, cfg, base / "profile", base / "vault")
+            path = Path(result["config"])
+            live = config.load(source, path)
+            doc = ledger.load(source, live)
+            ledger.add_task(doc, task_id="private-task", title="private-title", repository="fixture/app")
+            ledger.save(source, live, doc)
+            state_recovery.checkpoint(source, live)
+            before = {p: p.read_bytes() for p in base.rglob("*") if p.is_file()}
+            projection = dashboard.recovery_projection(path)
+            self.assertEqual(projection["status"], "protected")
+            self.assertEqual(projection["verified_generations"], 2)
+            self.assertFalse(projection["dispatch_allowed"])
+            self.assertTrue(projection["historical_only"])
+            raw = json.dumps(projection)
+            self.assertNotIn("private-task", raw)
+            self.assertNotIn("private-title", raw)
+            self.assertNotIn(str(base), raw)
+            self.assertEqual({p: p.read_bytes() for p in base.rglob("*") if p.is_file()}, before)
+            (base / "vault" / recovery_profile.ANCHOR).unlink()
+            self.assertEqual(dashboard.recovery_projection(path)["status"], "recovery_required")
+            self.assertEqual(dashboard.recovery_projection(None)["status"], "not_configured")
+
     def test_unknown_campaign_cannot_select_arbitrary_path(self):
         with self.assertRaises(ValueError):
             dashboard.snapshot(self.root, "../../outside")
@@ -358,6 +397,18 @@ class ControlEndpointTests(unittest.TestCase):
         status, _ = self.post({"action": "pause", "campaign": "../../outside"})
         self.assertEqual(status, 400)
         self.assertEqual(control.peek(self.state, {"state_dir": str(self.state)}), [])
+
+    def test_http_query_cannot_select_recovery_config_or_control_external_profile(self):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        self.addCleanup(connection.close)
+        connection.request("GET", f"/{self.token}/api/snapshot?recovery_config=../../private/config.json")
+        response = connection.getresponse()
+        self.assertEqual(response.status, 200)
+        result = json.loads(response.read())["managed_recovery"]
+        self.assertEqual(result["status"], "not_configured")
+        self.assertFalse(result["dispatch_allowed"])
+        status, _ = self.post({"action": "pause", "campaign": "../../private/profile/state"})
+        self.assertEqual(status, 400)
 
     def test_snapshot_endpoint_stays_readable(self):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)

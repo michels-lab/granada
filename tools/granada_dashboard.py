@@ -25,11 +25,13 @@ from urllib.parse import urlsplit
 from granada_engine import control as control_module
 from granada_engine import ledger as ledger_module
 from granada_engine import resources, coordination_status, strict_json
+from granada_engine import config as config_module, recovery_profile
 from granada_engine.util import pid_alive, redact
 
 MAX_JSON = 4 * 1024 * 1024
 MAX_SESSIONS = 500
 MIN_REFRESH_SECONDS = 2.0
+RECOVERY_REFRESH_SECONDS = 15.0
 STATES = ("pending", "running", "done", "blocked", "failed", "cancelled")
 HTML = Path(__file__).with_name("granada_dashboard.html")
 
@@ -105,8 +107,11 @@ def discover(orca):
             else:
                 continue
             state = safe_inside(state, root)
-            if not state.is_dir():
+            if raw.get("managed_recovery") or not state.is_dir():
                 continue
+            # Never admit a quarantined restore or managed profile to the
+            # legacy campaign selector/control endpoint.
+            config_module.state_dir(root, {"state_dir": str(state)})
             key = str(state.relative_to(root)).replace("\\", "/")
             result[key] = (label, state, raw)
         except (OSError, ValueError, TypeError):
@@ -464,8 +469,36 @@ class BoundedHTTPServer(HTTPServer):
         return connection, address
 
 
-def handler_factory(orca, token, port):
+def recovery_projection(config_path):
+    """Explicit startup-only config; no HTTP-selected paths, raw data or mutation."""
+    empty = {"status": "not_configured", "verified_generations": 0,
+             "redundancy_ready": False, "checkpoint_current": False,
+             "dispatch_allowed": False, "activation_allowed": False}
+    if config_path is None:
+        result = empty
+    else:
+        try:
+            path = Path(config_path)
+            if not path.is_absolute():
+                raise ValueError("explicit absolute config required")
+            cfg = config_module.load(config_module.ROOT, path)
+            result = recovery_profile.status(config_module.ROOT, cfg)
+        except (OSError, ValueError, RuntimeError, TypeError, RecursionError):
+            result = {**empty, "status": "recovery_required"}
+    return {**result, "observed_at": datetime.now(timezone.utc).isoformat(),
+            "historical_only": True}
+
+
+def handler_factory(orca, token, port, *, recovery_config=None):
     last_request = {}
+    recovery_cache = {}
+    # Bound large archive reads. The UI always labels this a historical
+    # observation and never uses it as evidence of dispatch authority.
+    def observe_recovery(now):
+        if not recovery_cache or now - recovery_cache["monotonic"] >= RECOVERY_REFRESH_SECONDS:
+            recovery_cache.update(monotonic=now, report=recovery_projection(recovery_config))
+            return {**recovery_cache["report"], "cached": False}
+        return {**recovery_cache["report"], "cached": True}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -509,6 +542,7 @@ def handler_factory(orca, token, port):
                     data = lab_status()
                 else:
                     data = snapshot(orca, key)
+                    data["managed_recovery"] = observe_recovery(now)
                 return self.reply(200, "application/json; charset=utf-8",
                                   json.dumps(data, ensure_ascii=False).encode("utf-8"))
             except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
@@ -564,7 +598,10 @@ def main():
     parser.add_argument("--orca-root", type=Path, default=Path.home() / "Documents" / "MichelsLab" / "Orca")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--recovery-config", type=Path, help="explicit managed profile config, read-only recovery summary")
     args = parser.parse_args()
+    if args.recovery_config is not None and not args.recovery_config.is_absolute():
+        parser.error("--recovery-config must be an absolute path")
     if not 1024 <= args.port <= 65535:
         parser.error("port must be between 1024 and 65535")
     # The scheduled reviewer, not the dashboard, is the leading incident suspect.
@@ -573,7 +610,7 @@ def main():
     token = secrets.token_urlsafe(24)
     try:
         with dashboard_lock(root):
-            with BoundedHTTPServer(("127.0.0.1", args.port), handler_factory(root, token, args.port)) as server:
+            with BoundedHTTPServer(("127.0.0.1", args.port), handler_factory(root, token, args.port, recovery_config=args.recovery_config)) as server:
                 url = f"http://127.0.0.1:{args.port}/{token}/"
                 print(f"Granada Dashboard (SAFE MODE + control): {url}", flush=True)
                 print("Read-only journals; pause/resume requests only. No worker launch.", flush=True)

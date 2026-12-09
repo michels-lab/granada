@@ -764,6 +764,8 @@ def cmd_state_recovery(args) -> int:
     except (OSError, ValueError, RuntimeError) as exc:
         raise CliError("state recovery held: " + str(exc)) from exc
     _emit(result, json.dumps(result, indent=2), args.json)
+    if args.recovery_action == "profile-status" and result["status"] not in ("protected", "baseline_only"):
+        return 2
     return 0
 
 
