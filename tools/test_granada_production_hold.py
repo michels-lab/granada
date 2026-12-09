@@ -41,3 +41,34 @@ class ProductionHoldTests(unittest.TestCase):
             self.assertEqual(reason, blocked_reason(repo))
         self.assertIsNone(blocked_reason("michels-lab/FoamLens"))
         self.assertIsNone(blocked_reason("michels-lab/MichelsLife"))
+
+
+    def test_direct_legacy_recovery_never_loads_configuration(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        with patch.dict("os.environ", {"GRANADA_RECOVERY_AUTHORIZED":"1"}), \
+                patch.object(recovery.config,"load") as load, \
+                patch.object(recovery,"exclusive") as lock, \
+                patch.object(recovery,"IsolatedEngine") as engine:
+            with self.assertRaisesRegex(RuntimeError,"GRANADA DEVELOPMENT HOLD"):
+                recovery.run_once(SimpleNamespace(config="private-config",root="private-root"))
+            load.assert_not_called()
+            lock.assert_not_called()
+            engine.assert_not_called()
+
+    def test_legacy_preparation_rejects_before_any_files_or_provider(self):
+        import prepare_granada_recovery as prepare
+        with patch("pathlib.Path.open") as opened, patch("socket.socket") as socket, \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(prepare.main(),1)
+        opened.assert_not_called()
+        socket.assert_not_called()
+        self.assertIn("GRANADA DEVELOPMENT HOLD",err.getvalue())
+
+    def test_retired_powershell_launcher_has_no_effectful_commands(self):
+        from pathlib import Path
+        script=(Path(__file__).parent/"run_granada_recovery.ps1").read_text(encoding="utf-8")
+        self.assertIn('throw "GRANADA DEVELOPMENT HOLD:',script)
+        for token in ("Get-CimInstance","Get-Process","New-Item","Invoke-RestMethod",
+                      "git clone","Register-WmiEvent","python -B","SetEnvironmentVariable"):
+            self.assertNotIn(token,script)

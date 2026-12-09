@@ -147,3 +147,7 @@ Native pending acceptance: the pinned [atomic worker dispatch start](https://git
 ### Durable supervisor recovery and account alias quarantine
 
 The fixture supervisor now validates the pending/terminal request identities, settlement history and persistent quota holds before any transition. Duplicate JSON keys, invalid records or contradictory history are preserved for operator review, never replaced with an empty journal. An observation clock earlier than a durable intent or settlement cannot create a new proposal. Definite quota/billing rejection quarantines all known provider aliases of the affected group, even if a later inventory renames an alias. This is deterministic fixture behavior only; no authentication or real quota reset is implied.
+
+### Historical recovery entrypoints retired
+
+The old incident PowerShell launcher, Python campaign preparer and direct recovery.run_once entrypoint are disabled before configuration, process queries, provider access, clone creation, queue writes or execution. Prior incident implementation remains available in Git history; its offline validation helpers remain for regression coverage. This closes side effects that could occur before the CLI's existing production hold. Use only the read-only lab preflight and independent review during this development phase. This is not a sandbox against arbitrary Python imports or older installed copies.
