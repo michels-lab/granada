@@ -797,8 +797,12 @@ def cmd_state_recovery(args) -> int:
             result = recovery_profile.migration_preview(root, config)
         elif args.recovery_action == "migration-stage":
             result = recovery_profile.stage_migration(root, config, args.expected_digest, Path(args.destination))
+        elif args.recovery_action == "compare-reference":
+            result = state_recovery.compare_reference(root, config, Path(args.reference_archive), args.reference_sha256)
         elif args.recovery_action == "checkpoint":
-            result = recovery.checkpoint_state(root, config)
+            result = recovery.checkpoint_state(root, config,
+                reference_archive=Path(args.reference_archive) if args.reference_archive else None,
+                reference_sha256=args.reference_sha256)
         elif args.recovery_action == "list":
             result = recovery.list_state_generations(root, config)
         elif args.recovery_action == "preview":
@@ -823,6 +827,8 @@ def cmd_state_recovery(args) -> int:
             "schedule_pending_review", "schedule_invalid", "schedule_clock_review", "schedule_held"):
         return 2
     if args.recovery_action == "review-verify" and result["status"] != "review_bytes_verified":
+        return 2
+    if args.recovery_action == "compare-reference" and not result["history_retained"]:
         return 2
     return 0
 
@@ -1192,7 +1198,7 @@ def build_parser() -> argparse.ArgumentParser:
     recovery_sub = state_recovery.add_subparsers(dest="recovery_action", required=True)
     for name in ("checkpoint", "list", "preview", "export", "restore-review", "import-review",
                  "profile-create", "profile-status", "runtime-status", "runtime-preview", "runtime-stage",
-                 "runtime-source-plan", "checkpoint-series", "runtime-authority-review", "review-verify",
+                 "runtime-source-plan", "checkpoint-series", "runtime-authority-review", "review-verify", "compare-reference",
                  "schedule-create", "schedule-status", "schedule-tick", "schedule-review", "schedule-reconcile",
                  "schedule-windows-plan", "schedule-windows-verify",
                  "schedule-metadata-review", "schedule-metadata-recover", "schedule-metadata-export", "schedule-metadata-verify",
@@ -1201,6 +1207,9 @@ def build_parser() -> argparse.ArgumentParser:
         command.set_defaults(func=cmd_state_recovery)
         if name in ("preview", "export", "restore-review"):
             command.add_argument("--generation", required=True)
+        if name in ("checkpoint", "compare-reference"):
+            command.add_argument("--reference-archive", required=name=="compare-reference")
+            command.add_argument("--reference-sha256", required=name=="compare-reference")
         if name == "schedule-create":
             command.add_argument("--interval-minutes", type=int, default=30)
         if name in ("schedule-tick", "schedule-review", "schedule-reconcile", "schedule-windows-plan", "schedule-windows-verify",

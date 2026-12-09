@@ -333,7 +333,7 @@ class RecoveryTests(unittest.TestCase):
 
     def test_queue_terminal_and_attempt_counter_cannot_regress(self):
         doc=queue.load(self.root,self.config)
-        item=queue.make_item("fixture/app","independent task","fixture brief",item_id="q")
+        item=queue.make_item(repository="fixture/app",title="independent task",brief="fixture brief",item_id="q")
         item["state"]="done"
         item["attempts"]=2
         queue.add(doc,item)
@@ -349,6 +349,101 @@ class RecoveryTests(unittest.TestCase):
                 self.checkpoint()
             self.assertTrue((self.vault/name).exists())
         path.write_bytes(original)
+
+    def test_independent_reference_detects_complete_vault_and_primary_rollback(self):
+        first=self.checkpoint()
+        older=(self.state/"ledger.json").read_bytes()
+        self.add_task("two")
+        later=self.checkpoint()
+        dest=self.base/"independent"
+        dest.mkdir(mode=0o700)
+        out=recovery.export_generation(self.root,self.config,later,dest)
+        reference=dest/later
+        self.assertTrue(recovery.compare_reference(self.root,self.config,reference,out["archive_sha256"])["history_retained"])
+        (self.vault/later).unlink()
+        (self.state/"ledger.json").write_bytes(older)
+        self.assertFalse(recovery.compare_reference(self.root,self.config,reference,out["archive_sha256"])["history_retained"])
+        with self.assertRaises(ValueError):
+            recovery.checkpoint(self.root,self.config,reference_archive=reference,reference_sha256=out["archive_sha256"])
+        self.assertEqual([p.name for p in self.vault.glob("generation-*.json")],[first])
+
+    def test_reference_allows_monotonic_history_and_survives_retention(self):
+        first=self.checkpoint()
+        dest=self.base/"independent"
+        dest.mkdir(mode=0o700)
+        receipt=recovery.export_generation(self.root,self.config,first,dest)
+        reference=dest/first
+        for ident in ("two","three","four"):
+            self.add_task(ident)
+            out=recovery.checkpoint(self.root,self.config,reference_archive=reference,
+                                    reference_sha256=receipt["archive_sha256"])
+            self.assertTrue(out["independent_reference_checked"])
+        self.assertFalse((self.vault/first).exists())
+        self.assertTrue(recovery.compare_reference(self.root,self.config,reference,receipt["archive_sha256"])["history_retained"])
+
+    def test_same_generation_rewritten_manifest_refused_even_when_members_match(self):
+        name=self.checkpoint()
+        dest=self.base/"independent"
+        dest.mkdir(mode=0o700)
+        out=recovery.export_generation(self.root,self.config,name,dest)
+        target=self.vault/name
+        target.write_bytes(target.read_bytes()+b" ")
+        self.assertTrue(recovery._decode(target,self.config["recovery_profile_id"]))
+        self.assertFalse(recovery.compare_reference(self.root,self.config,dest/name,out["archive_sha256"])["history_retained"])
+
+    def test_valid_but_regressed_retained_chain_not_rotated(self):
+        first=self.checkpoint()
+        old=recovery._decode(self.vault/first,self.config["recovery_profile_id"])
+        self.add_task("two")
+        later=self.checkpoint()
+        path=self.vault/later
+        # A valid ledger with a lower revision and unchanged schema can be
+        # rewritten as a complete manifest. Reverse the chain explicitly.
+        newer=recovery._decode(path,self.config["recovery_profile_id"])
+        (self.vault/first).write_text(json.dumps(recovery._encode(newer,first,self.config["recovery_profile_id"])),encoding="utf-8")
+        path.write_text(json.dumps(recovery._encode(old,later,self.config["recovery_profile_id"])),encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),2)
+
+    def test_reference_changed_after_new_publication_preserves_all_generations(self):
+        first=self.checkpoint()
+        dest=self.base/"independent"
+        dest.mkdir(mode=0o700)
+        out=recovery.export_generation(self.root,self.config,first,dest)
+        ref=dest/first
+        for ident in ("two","three"):
+            self.add_task(ident)
+            self.checkpoint()
+        self.add_task("four")
+        real=recovery._write_generation
+        def interrupted(*args,**kwargs):
+            result=real(*args,**kwargs)
+            ref.write_bytes(ref.read_bytes()+b" ")
+            return result
+        with patch.object(recovery,"_write_generation",side_effect=interrupted):
+            with self.assertRaises(ValueError):
+                recovery.checkpoint(self.root,self.config,reference_archive=ref,reference_sha256=out["archive_sha256"])
+        self.assertTrue((self.vault/first).exists())
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),4)
+
+    def test_real_cli_reference_compare_and_digest_bound_import(self):
+        name=self.checkpoint()
+        dest=self.base/"independent"
+        dest.mkdir(mode=0o700)
+        out=recovery.export_generation(self.root,self.config,name,dest)
+        config_path=self.base/"config.json"
+        save_json(config_path,self.config)
+        script=Path(__file__).resolve().parent/"granada.py"
+        prefix=[sys.executable,"-B",str(script),"--root",str(self.root),"--config",str(config_path),"state-recovery"]
+        args=["--reference-archive",str(dest/name),"--reference-sha256",out["archive_sha256"]]
+        proc=subprocess.run(prefix+["compare-reference",*args],capture_output=True,text=True,timeout=30)
+        self.assertEqual(proc.returncode,0,proc.stderr)
+        self.assertTrue(json.loads(proc.stdout)["history_retained"])
+        proc=subprocess.run(prefix+["import-review","--archive",str(dest/name),"--archive-sha256",out["archive_sha256"],
+                                    "--destination",str(self.base/"quarantine")],capture_output=True,text=True,timeout=30)
+        self.assertEqual(proc.returncode,0,proc.stderr)
+        self.assertTrue(json.loads(proc.stdout)["independent_digest_checked"])
 
     def test_missing_state_control_and_session_fail_closed(self):
         from granada_engine import control, engine, sessions, progress

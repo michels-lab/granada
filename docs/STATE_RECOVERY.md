@@ -312,3 +312,12 @@ Recovery import and independent review verification now accept `--archive-sha256
 ## Retained control FIFO and progress continuity
 
 Recovery generation continuity now requires queue terminal states and attempt counters not to regress, prior control receipts to retain an exact overlapping suffix and pending requests to remain FIFO or have exact acknowledgements, and the progress JSONL to retain its complete byte prefix. An exhausted control history with no overlap is an explicit review hold, never inferred settlement. Protected control/progress readers and append paths check the retained generation before effects; a torn progress journal is not extended. The recovery-configured progress writer and checkpoint/migration share a nonblocking OS guard, and JSONL writes are size-bounded, flushed and fsynced. No automatic truncation, requeue, restoration or release. This is cooperative file-lock/prefix evidence; physical loss and arbitrary coordinated rewriting remain unaccepted.
+
+## Independently retained generation fence and complete vault chain
+
+```powershell
+python -B tools/granada.py --config PRIVATE_CONFIG state-recovery compare-reference --reference-archive PRIVATE_INDEPENDENT/generation-ID.json --reference-sha256 RETAINED_SHA256
+python -B tools/granada.py --config PRIVATE_CONFIG state-recovery checkpoint --reference-archive PRIVATE_INDEPENDENT/generation-ID.json --reference-sha256 RETAINED_SHA256
+```
+
+Compare is read-only; checkpoint remains an explicitly selected offline write. A supplied reference must be outside the vault and match the independently retained SHA. Every retained generation must preserve the previous inventory/history; a same-name changed archive is refused even if its members match. A reference newer than the vault or missing/regressed history blocks publication. The reference and complete chain are checked again before anchor advancement/rotation; a change after new publication preserves all generations for review. Managed status reports a hold on invalid retained chain rather than silently dropping old evidence. The optional reference is not silently persisted or automatically applied to future checkpoints; retain it and resupply it for protected operations. Complete rollback of all local copies cannot be detected without a genuinely independently retained reference; no physical storage/ACL, authenticity, production or live recovery acceptance is implied.

@@ -153,9 +153,9 @@ def status(root, config):
         state = cfg.state_dir(root, config)
         directory = r.vault(root, config)
         anchor = verify(root, config, directory)
-        paths = r._generations(directory)
         profile = r._profile(config)
-        snapshots = [r._decode(path, profile) for path in paths]
+        paths, chain = r._generation_chain(directory, profile)
+        snapshots = [snapshot[1] for snapshot in chain]
         result["verified_generations"] = len(snapshots)
         result["redundancy_ready"] = len(snapshots) >= 2
         from . import checkpoint_schedule
@@ -174,7 +174,7 @@ def status(root, config):
         if (r._collect_profile(root, config, state, snapshots[-1]) != records or
                 _inventory(state, records, managed=True) != excluded):
             return result
-        if verify(root, config, directory) != anchor or r._generations(directory) != paths:
+        if verify(root, config, directory) != anchor or r._generation_chain(directory, profile) != (paths, chain):
             return result
         if excluded:
             result["status"] = "inventory_review_required"

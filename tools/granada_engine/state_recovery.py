@@ -320,6 +320,66 @@ def _latest(directory, profile):
     return _decode(paths[-1], profile) if paths else {}
 
 
+def _generation_chain(directory, profile):
+    paths = _generations(directory)
+    snapshots = [_archive_snapshot(path, profile) for path in paths]
+    for older, newer in zip(snapshots, snapshots[1:]):
+        if not set(older[1]).issubset(newer[1]):
+            raise RecoveryError("retained generation chain lost records")
+        _guard_continuity(older[1], newer[1])
+    return paths, snapshots
+
+
+def _reference(root, config, directory, archive, expected):
+    if (archive is None) != (expected is None):
+        raise RecoveryError("paired reference archive and retained SHA256 required")
+    if archive is None:
+        return None
+    source = _external(root, config, archive)
+    if _overlaps(source.parent, directory):
+        raise RecoveryError("reference must be independent of the vault")
+    return source, _archive_snapshot(source, _profile(config), expected)
+
+
+def _reference_guard(reference, paths, snapshots, profile):
+    if reference is None:
+        return
+    source, exact = reference
+    if _archive_snapshot(source, profile, exact[2]) != exact:
+        raise RecoveryError("independent reference changed")
+    if not paths or paths[-1].name < source.name:
+        raise RecoveryError("vault is older than independent reference")
+    for path, sample in zip(paths, snapshots):
+        if path.name == source.name and sample != exact:
+            raise RecoveryError("same generation differs from independent reference")
+    if not set(exact[1]).issubset(snapshots[-1][1]):
+        raise RecoveryError("independent reference records lost")
+    _guard_continuity(exact[1], snapshots[-1][1])
+
+
+def compare_reference(root, config, archive, archive_sha256):
+    """Read-only comparison against an independently retained exact generation."""
+    directory = vault(root, config)
+    profile = _profile(config)
+    reference = _reference(root, config, directory, archive, archive_sha256)
+    if reference is None:
+        raise RecoveryError("independent reference required")
+    result = {"status":"reference_history_held","reference_sha256":reference[1][2],
+              "history_retained":False,"historical_only":True,
+              "dispatch_allowed":False,"activation_allowed":False,"overwrite_allowed":False,
+              "claim_mutation_allowed":False,"source_authenticity_verified":False}
+    try:
+        first = _generation_chain(directory, profile)
+        _reference_guard(reference, *first, profile)
+        if _generation_chain(directory, profile) != first:
+            return result
+        _reference_guard(reference, *first, profile)
+        result.update(status="reference_history_retained",history_retained=True)
+    except (OSError, ValueError, RuntimeError, RecursionError):
+        pass
+    return result
+
+
 def _guard_continuity(previous, current):
     def check_rows(old_rows, new_rows, immutable, terminal=()):
         live = {row["id"]: row for row in new_rows}
@@ -424,7 +484,8 @@ def _publish(directory, name, payload, records, profile):
             os.fsync(stream.fileno())
         target = directory / name
         os.link(temporary, target)  # atomic no-overwrite publication
-        if _decode(target, profile) != records:
+        actual = _archive_snapshot(target, profile)
+        if actual[0] != payload or actual[1] != records:
             raise RecoveryError("published generation verification failed; preserve it")
         return target
     finally:
@@ -443,20 +504,23 @@ def checkpoint_guards(root, config):
         yield directory, state
 
 
-def checkpoint(root, config):
+def checkpoint(root, config, *, reference_archive=None, reference_sha256=None):
     with checkpoint_guards(root, config) as (directory, state):
-        return _checkpoint_locked(root, config, directory, state)
+        reference = _reference(root, config, directory, reference_archive, reference_sha256)
+        return _checkpoint_locked(root, config, directory, state, reference=reference)
 
 
-def _checkpoint_locked(root, config, directory, state):
+def _checkpoint_locked(root, config, directory, state, *, reference=None):
     """Caller owns every checkpoint guard; no nested locks."""
-    previous = _generations(directory)
-    # Verify all generations before rotation; corrupt history is never silently removed.
+    # Verify the complete retained chain before rotation; structurally
+    # valid but regressed historical generations cannot be pruned silently.
     profile = _profile(config)
+    previous, snapshots = _generation_chain(directory, profile)
+    _reference_guard(reference, previous, snapshots, profile)
     if config.get("managed_recovery"):
         from . import recovery_profile
         recovery_profile.verify(root, config, directory)
-    old = [_decode(path, profile) for path in previous]
+    old = [snapshot[1] for snapshot in snapshots]
     from . import checkpoint_schedule
     pending_baseline = checkpoint_schedule.retention_baseline(root, config, directory, old[-1] if old else {})
     records = _collect_profile(root, config, state, old[-1] if old else {})
@@ -468,6 +532,9 @@ def _checkpoint_locked(root, config, directory, state):
         _guard_continuity(old[-1], records)
     if _collect_profile(root, config, state, old[-1] if old else {}) != records:
         raise RecoveryError("primary changed during checkpoint")
+    if _generation_chain(directory, profile) != (previous, snapshots):
+        raise RecoveryError("generation chain changed before checkpoint")
+    _reference_guard(reference, previous, snapshots, profile)
     if old and records == old[-1]:
         if len(previous) > MAX_GENERATIONS and previous[0].name == pending_baseline:
             raise RecoveryError("pending schedule baseline cannot be pruned")
@@ -481,7 +548,8 @@ def _checkpoint_locked(root, config, directory, state):
             previous[0].unlink()
             status = "retention_reconciled"
         return {"status": status, "generation": previous[-1].name,
-                "files": len(records), "dispatch_allowed": False}
+                "files": len(records), "dispatch_allowed": False,
+                "independent_reference_checked": reference is not None}
     if len(previous) > MAX_GENERATIONS:
         raise RecoveryError("interrupted retention requires manual review")
     rotation = previous[:max(0, len(previous) + 1 - MAX_GENERATIONS)]
@@ -492,13 +560,20 @@ def _checkpoint_locked(root, config, directory, state):
     if previous and name <= previous[-1].name:
         raise RecoveryError("generation clock rollback")
     target = _write_generation(directory, name, records, profile)
+    # Before moving the anchor or pruning anything, verify the exact
+    # retained reference and the old chain plus the new publication.
+    paths, current = _generation_chain(directory, profile)
+    if paths != previous + [target] or current[:-1] != snapshots or current[-1][1] != records:
+        raise RecoveryError("generation chain changed after publication; preserve all files")
+    _reference_guard(reference, paths, current, profile)
     if config.get("managed_recovery"):
         recovery_profile.write_anchor(directory, target, profile)
     # Only after a complete verified generation may old known-good files rotate.
     for path in rotation:
         path.unlink()
     return {"status": "checkpoint_verified", "generation": target.name,
-            "files": len(records), "dispatch_allowed": False}
+            "files": len(records), "dispatch_allowed": False,
+            "independent_reference_checked": reference is not None}
 
 
 def checkpoint_series(root, config, *, samples=3, interval=30, sleep=None, config_guard=None):
