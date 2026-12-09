@@ -415,6 +415,7 @@ class ExternalRecoveryTests(unittest.TestCase):
         path=self.source/c.NAME
         c.initialize(SELECTOR,path,hostname=LAB,reader=Reader({101:1},{101:1000}),now=STAMP)
         path.unlink()  # source first observed after an interruption or cleanup
+        (self.source/c.WITNESS).unlink()
         self.register()
         name=self.checkpoint()
         records=r._decode(self.vault/name,self.cfg["recovery_profile_id"])

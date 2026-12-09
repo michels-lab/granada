@@ -25,6 +25,7 @@ from .store import try_file_lock, save_json
 
 NAME = "process-cohort.json"
 ORIGIN = "process-cohort-origin.json"
+WITNESS = "process-cohort-witness.json"
 GUARD = NAME + ".lock"
 MAX_MEMBERS = 128
 MAX_SAMPLES = 60
@@ -119,7 +120,7 @@ def prepare_selector(worker_selector, pid, destination, *, hostname=None, reader
     path = _private_path(destination)
     from .runtime_journals import require_writable
     require_writable(path)
-    if path.name in (NAME, ORIGIN, GUARD):
+    if path.name in (NAME, ORIGIN, WITNESS, GUARD):
         _fail()
     reader = reader or win.WindowsProcesses()
     first = reader.identity(pid)
@@ -218,11 +219,50 @@ def _read_origin(path):
     return validate_origin(strict_json.loads(_raw(path.with_name(ORIGIN),4096).decode("utf-8")))
 
 
+def _read_copy(path, selector=None):
+    return validate(strict_json.loads(_raw(path,MAX_BYTES).decode("utf-8")),selector)
+
+
 def read(path, selector=None):
+    """Require both latest copies; a first-sample origin alone is insufficient."""
     path=_private_path(path,journal=True)
-    doc=validate(strict_json.loads(_raw(path,MAX_BYTES).decode("utf-8")),selector)
-    validate_pair(doc,_read_origin(path))
+    origin=_read_origin(path)
+    doc=_read_copy(path,selector)
+    witness=_read_copy(path.with_name(WITNESS),selector)
+    validate_pair(doc,origin)
+    validate_pair(witness,origin)
+    if doc!=witness:
+        _fail()
     return doc
+
+
+def inventory_projection(primary, origin, witness):
+    """Classify structurally valid copies without authorizing a repair."""
+    if primary is not None:
+        validate(primary)
+    if witness is not None:
+        validate(witness)
+    if origin is not None:
+        validate_origin(origin)
+    if primary is None and origin is None and witness is None:
+        return None
+    if origin is None:
+        return _missing_report("origin_missing_review")
+    for copy in (primary,witness):
+        if copy is not None:
+            validate_pair(copy,origin)
+    if witness is None:
+        return _missing_report("witness_missing_review" if primary is not None
+                               else "primary_missing_or_initialization_unresolved")
+    if primary is None:
+        return _missing_report("primary_missing_review")
+    if primary!=witness:
+        try:
+            guard_continuity(primary,witness)
+        except ValueError:
+            return _missing_report("copies_divergent_review")
+        return _missing_report("witness_ahead_review")
+    return projection(primary)
 
 
 def _missing_report(status):
@@ -231,22 +271,22 @@ def _missing_report(status):
             "complete_process_tree_verified":False,"production_hold":True}
 
 
+def _inventory(path, selector=None):
+    def optional(p, reader):
+        return reader(p) if p.exists() or p.is_symlink() else None
+    return (optional(path,lambda p:_read_copy(p,selector)),
+            optional(path.with_name(ORIGIN),lambda p:_read_origin(path)),
+            optional(path.with_name(WITNESS),lambda p:_read_copy(p,selector)))
+
+
 def status(journal):
-    """Read-only projection; a surviving origin never authorizes initialization."""
+    """Read-only classification, not a recovery authorization."""
     path=_private_path(journal,journal=True)
-    origin=path.with_name(ORIGIN)
-    if not path.exists() and not path.is_symlink():
-        if origin.exists() or origin.is_symlink():
-            _read_origin(path)
-            return _missing_report("primary_missing_or_initialization_unresolved")
-        return _missing_report("not_observed")
-    if not origin.exists() and not origin.is_symlink():
-        validate(strict_json.loads(_raw(path,MAX_BYTES).decode("utf-8")))
-        return _missing_report("origin_missing_review")
-    first=read(path)
-    if read(path)!=first:
+    first=_inventory(path)
+    result=inventory_projection(*first)
+    if _inventory(path)!=first:
         _fail()
-    return projection(first)
+    return result or _missing_report("not_observed")
 
 
 def _publish_new(path, doc):
@@ -413,13 +453,15 @@ def _write_sample(selector,journal,*,initializing,hostname=None,reader=None,now=
     selector=validate_selector(selector)
     path=_private_path(journal,journal=True)
     origin=path.with_name(ORIGIN)
+    witness=path.with_name(WITNESS)
     from .runtime_journals import require_writable
     require_writable(path)
     require_writable(origin)
+    require_writable(witness)
     reader=reader or win.WindowsProcesses()
     with try_file_lock(path.with_name(GUARD)):
         if initializing:
-            if any(p.exists() or p.is_symlink() for p in (path,origin)):
+            if any(p.exists() or p.is_symlink() for p in (path,origin,witness)):
                 _fail()
             doc=_new(selector)
         else:
@@ -437,11 +479,17 @@ def _write_sample(selector,journal,*,initializing,hostname=None,reader=None,now=
             _publish_new(origin,initial)
             if _read_origin(path)!=initial:
                 _fail()
+            _publish_new(witness,proposed)
             _publish_new(path,proposed)
         else:
             if read(path,selector)!=doc or _read_origin(path)!=original_origin:
                 _fail()
             validate_pair(proposed,original_origin)
+            # A crash after witness publication leaves a reviewable successor,
+            # never a silently accepted older primary.
+            save_json(witness,proposed)
+            if _read_copy(witness,selector)!=proposed or _read_copy(path,selector)!=doc:
+                _fail()
             save_json(path,proposed)
         if read(path,selector)!=proposed:
             _fail()

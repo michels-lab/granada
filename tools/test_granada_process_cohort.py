@@ -190,7 +190,7 @@ class CohortTests(unittest.TestCase):
         origin=self.root/c.ORIGIN
         retained=origin.read_bytes()
         self.path.unlink()
-        self.assertEqual(c.status(self.path)["status"],"primary_missing_or_initialization_unresolved")
+        self.assertEqual(c.status(self.path)["status"],"primary_missing_review")
         for operation in (c.sample,c.initialize):
             with self.assertRaises(ValueError):
                 operation(SELECTOR,self.path,reader=Reader({101:1},{101:1000}),hostname=LAB,now=STAMP)
@@ -226,7 +226,7 @@ class CohortTests(unittest.TestCase):
                 c.initialize(SELECTOR,self.path,reader=Reader({101:1},{101:1000}),hostname=LAB,now=STAMP)
         self.assertTrue((self.root/c.ORIGIN).exists())
         self.assertFalse(self.path.exists())
-        self.assertEqual(c.status(self.path)["status"],"primary_missing_or_initialization_unresolved")
+        self.assertEqual(c.status(self.path)["status"],"primary_missing_review")
         with self.assertRaises(ValueError):
             c.initialize(SELECTOR,self.path,reader=Reader({},{}),hostname=LAB,now=STAMP)
 
@@ -235,3 +235,41 @@ class CohortTests(unittest.TestCase):
             c.sample(SELECTOR,self.path,reader=Reader({},{}),hostname=LAB,now=STAMP)
         self.assertFalse(self.path.exists())
         self.assertFalse((self.root/c.ORIGIN).exists())
+
+    def test_latest_witness_detects_primary_rollback_before_any_checkpoint(self):
+        self.sample(Reader({101:1},{101:1000}))
+        first=self.path.read_bytes()
+        self.sample(Reader({101:1,102:101},{101:1000,102:1001}))
+        witness=self.root/c.WITNESS
+        newer=witness.read_bytes()
+        self.path.write_bytes(first)
+        self.assertEqual(c.status(self.path)["status"],"witness_ahead_review")
+        with self.assertRaises(ValueError):
+            self.sample(Reader({},{}))
+        self.assertEqual(witness.read_bytes(),newer)
+        self.assertEqual(self.path.read_bytes(),first)
+
+    def test_missing_witness_holds_legacy_primary_without_adoption(self):
+        self.sample(Reader({101:1},{101:1000}))
+        (self.root/c.WITNESS).unlink()
+        self.assertEqual(c.status(self.path)["status"],"witness_missing_review")
+        with self.assertRaises(ValueError):
+            self.sample(Reader({},{}))
+        self.assertFalse((self.root/c.WITNESS).exists())
+
+    def test_interrupted_append_preserves_newer_witness_and_blocks_sampling(self):
+        from unittest.mock import patch
+        self.sample(Reader({101:1},{101:1000}))
+        original=c.save_json
+        def stop(path,doc):
+            if path==self.path:
+                raise OSError("fixture interrupted after witness publication")
+            original(path,doc)
+        before=self.path.read_bytes()
+        with patch.object(c,"save_json",side_effect=stop):
+            with self.assertRaises(OSError):
+                self.sample(Reader({101:1,102:101},{101:1000,102:1001}))
+        self.assertEqual(c.status(self.path)["status"],"witness_ahead_review")
+        self.assertEqual(before,self.path.read_bytes())
+        with self.assertRaises(ValueError):
+            c.read(self.path)

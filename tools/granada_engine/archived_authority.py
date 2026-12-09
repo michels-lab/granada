@@ -216,7 +216,7 @@ def _review_records(records, reader, master_sha, *, history_offset=0, history_li
         if j.SUPERVISOR in inventory:
             supervisor_count += r._json(inventory[j.SUPERVISOR])["pending"] is not None
         watch_count += sum(name in inventory for name in (j.WATCH, *j.SLOTS))
-        cohort_count += j.COHORT in inventory or j.COHORT_ORIGIN in inventory
+        cohort_count += any(name in inventory for name in (j.COHORT,j.COHORT_ORIGIN,j.COHORT_WITNESS))
     if total > MAX_HISTORY_ROWS or history_offset > total:
         _fail()
     reviewed = sum(terminal_counts.values())

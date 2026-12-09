@@ -19,8 +19,9 @@ CAMPAIGN = "request-campaign.json"
 SLOTS = tuple(f"request-slot-{i}.json" for i in range(1, 4))
 COHORT = "process-cohort.json"
 COHORT_ORIGIN = "process-cohort-origin.json"
+COHORT_WITNESS = "process-cohort-witness.json"
 COHORT_GUARD = COHORT + ".lock"
-NAMES = (CLUSTER, SUPERVISOR, WATCH, CAMPAIGN, *SLOTS, COHORT, COHORT_ORIGIN)
+NAMES = (CLUSTER, SUPERVISOR, WATCH, CAMPAIGN, *SLOTS, COHORT, COHORT_ORIGIN, COHORT_WITNESS)
 GUARD_NAMES = frozenset({".granada-recovery.lock", "supervisor-cycle.lock",
                          "request-campaign.owner.guard", COHORT_GUARD,
                          *(name + ".owner.guard" for name in (WATCH, *SLOTS))})
@@ -51,7 +52,7 @@ def require_writable(path):
 def byte_limit(name):
     if name == COHORT_ORIGIN:
         return 4096
-    if name == COHORT:
+    if name in (COHORT, COHORT_WITNESS):
         return 1_000_000
     if name == CAMPAIGN:
         return 32_000
@@ -69,7 +70,7 @@ def validate(name, doc):
             supervisor_cycle.validate(doc)
         elif name == CAMPAIGN:
             orca_campaign_watch.validate(doc)
-        elif name == COHORT:
+        elif name in (COHORT, COHORT_WITNESS):
             process_cohort.validate(doc)
         elif name == COHORT_ORIGIN:
             process_cohort.validate_origin(doc)
@@ -126,12 +127,10 @@ def _slot_state(w):
 
 def validate_set(docs):
     from . import orca_campaign_watch as campaign, orca_request_watch as watch, process_cohort
-    if COHORT_ORIGIN in docs:
-        process_cohort.validate_origin(docs[COHORT_ORIGIN])
-    if COHORT in docs:
-        if COHORT_ORIGIN not in docs:
-            _fail("process cohort origin missing; preserve journal")
-        process_cohort.validate_pair(docs[COHORT],docs[COHORT_ORIGIN])
+    # Archive even interrupted/missing-copy evidence, but never allow it to
+    # become live evidence. Existing generation membership remains mandatory.
+    process_cohort.inventory_projection(docs.get(COHORT),docs.get(COHORT_ORIGIN),
+                                        docs.get(COHORT_WITNESS))
     c = docs.get(CAMPAIGN)
     if c is None:
         if any(name in docs for name in SLOTS):
@@ -176,9 +175,8 @@ def projection(docs):
     watches = [docs[name] for name in (WATCH, *SLOTS) if name in docs]
     campaign = docs.get(CAMPAIGN, {})
     from . import process_cohort
-    cohort = (process_cohort.projection(docs[COHORT]) if COHORT in docs else
-              process_cohort._missing_report("primary_missing_or_initialization_unresolved")
-              if COHORT_ORIGIN in docs else None)
+    cohort = process_cohort.inventory_projection(docs.get(COHORT),docs.get(COHORT_ORIGIN),
+                                                 docs.get(COHORT_WITNESS))
     unresolved = (cluster.get("active") is not None or supervisor.get("pending") is not None
                   or bool(watches) or campaign.get("inflight") is not None
                   or bool(campaign.get("steps")) or cohort is not None)
@@ -472,7 +470,7 @@ def guard_continuity(previous, current, decode):
                     or (old.get("inflight") is not None and old["inflight"] != new.get("inflight"))):
                 _fail("campaign changed without a committed step")
             _pending_sample_proven(previous, current, old, new, decode)
-        elif name == COHORT:
+        elif name in (COHORT, COHORT_WITNESS):
             from . import process_cohort
             process_cohort.guard_continuity(old, new)
         elif name == COHORT_ORIGIN:
