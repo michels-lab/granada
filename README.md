@@ -1,5 +1,7 @@
 # Granada
 
+> **Development status (2026-12-09, metadata recovery):** redundant schedule record and seal, explicit missing-copy recovery, independent export/verification and redacted dashboard diagnosis implemented offline. Production hold remains; no installed scheduler, live restore or Orca acceptance. See [recovery contract](docs/STATE_RECOVERY.md) and [progress](docs/PROJECT_PROGRESS.md).
+
 > **Development status (2026-12-09):** managed checkpoint schedule with durable intent/receipt, anchored immutable plan, fixed UTC cadence, protected unresolved generation and independent reconciliation. Windows Task Scheduler XML is generated disabled for independent review; no registration or activation, no actual worker or owner host change. See [state recovery](docs/STATE_RECOVERY.md), [dashboard](docs/GRANADA_DASHBOARD.md) and [progress](docs/PROJECT_PROGRESS.md).
 
 > **Development status (2026-12-09):** managed external coordination source registration, bounded automatic foreground checkpoints, historical authority review of archived cluster intents, and independent quarantine byte verification. Cross-generation campaign sample nonce continuity is enforced. No actual owner data migration, scheduler, live workers, active restore, production acceptance or release. See [recovery](docs/STATE_RECOVERY.md), [supervisor](docs/SUPERVISOR.md) and [progress](docs/PROJECT_PROGRESS.md).
@@ -24,7 +26,7 @@
 
 Autonomous AI software development platform by Michel’s Lab.
 
-[Engineering authority](https://github.com/michels-lab/Michel-Software-Standards) · Private independent project.
+[Engineering authority](https://github.com/michels-lab/Michel-Software-Standards) · Independent project.
 
 ## Getting started
 

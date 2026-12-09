@@ -1,5 +1,20 @@
 # Granada - Project Progress
 
+## 2026-12-09 — GRANADA GRANDE: schedule metadata durability, independent recovery and operator diagnosis
+
+**33% → 33% (4/12).** P0 [issue #4](https://github.com/michels-lab/granada/issues/4), existing draft PR #1; exclusive master claim `granada-engine-cleanup-recovery`, reserved at 86b4995, heartbeat c068ab8. Previous exact baseline [6160d40 CI](https://github.com/michels-lab/granada/actions/runs/48318808330) 4/4, 668 cases.
+
+- [6f13757](https://github.com/michels-lab/granada/commit/6f13757b8a97147c8b780bc495580654d5a87cad): state-side witness, exact missing-primary review/recovery; no overwrite, no replay; 7 regression methods.
+- [acf351a](https://github.com/michels-lab/granada/commit/acf351a84cdbeba2a6ed85266ddefe22d56464b2): independently checked seal, interrupted publication and rollback fences, isolated subprocess exit before seal; 5 methods.
+- [05c47e7](https://github.com/michels-lab/granada/commit/05c47e751838ea228fdba19e775ac4046768dc85): independent export of metadata and selected retained generations, verification without original state/vault, pending intent preservation; 5 methods. Corrected a test-only mock scope so ordinary checkpoint runs outside the mocked writer.
+- [a8d858e](https://github.com/michels-lab/granada/commit/a8d858ef18c6269375d410f166240f8705ad63c7): redacted dashboard diagnosis, export path indirection hold, bounded selection and archive continuity; 3 methods.
+
+**Evidence:** 20 new regression methods. Earlier runs 48334081743 and 48334323179 superseded/cancelled. Intermediate [48334748079](https://github.com/michels-lab/granada/actions/runs/48334748079) Ubuntu 3.12: 685 cases, 684 passed, 1 skip. [Exact functional matrix](https://github.com/michels-lab/granada/actions/runs/48335455476) at documentation checkpoint: 3/4 successful (offline-regression (ubuntu-latest, 3.14): success; offline-regression (windows-latest, 3.12): success; offline-regression (ubuntu-latest, 3.12): success; offline-regression (windows-latest, 3.14): in_progress); Linux 3.12/3.14 each 688 cases, 687 pass, 1 Windows-only skip. Documentation-only successor CI is separate; never transfer exact-SHA acceptance.
+
+**Root cause and scope:** former mutable schedule record had no independently retained witness/seal. Divergence, interrupted writes and single-copy loss now hold or recover through explicit evidence comparison. Legacy metadata without witness/seal is held, not silently adopted. Only missing primary may be reconstructed from verified witness/seal, matching identity/anchor/baseline; existing corrupt or divergent files are preserved. Complete rollback/loss of all copies, power-loss durability, Windows ACLs and install/update/uninstall remain unproved. Export uses an independent directory and expected digest, original profile identity required; receipts whose archives were pruned are not certified. No activation or live restore.
+
+**Reentry:** issue #4 remains open; independent review of durability and actual owner-authorized Windows/Orca acceptance remains necessary. No master authority from fixture, real worker, provider, owner machine mutation, scheduler registration, production or release. Child AGENTS and analyst bitácora paths checked were absent; master rules applied; no independent agent attributed. No local clone (DNS unavailable); exact GitHub Actions evidence used. Master progress/paired closure to be verified after this checkpoint.
+
 ## 2026-12-09 — GRANADA GRANDE: durable checkpoint scheduling, Windows review definition and recovery receipts
 
 **33% → 33% (4/12).** Canonical P0 claim `granada-engine-cleanup-recovery` reserved on master 934f854, existing draft PR #1, [issue #4](https://github.com/michels-lab/granada/issues/4). Prior exact [a87e757 CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48312991542), 645 tests; prior master governance [48313171004](https://github.com/michels-lab/Michel-Software-Standards/actions/runs/48313171004) success.

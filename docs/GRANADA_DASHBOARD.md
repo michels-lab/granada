@@ -51,3 +51,7 @@ The explicit startup-selected managed profile projection also reports counts of 
 ## Checkpoint schedule observation (2026-12-09 candidate)
 
 The startup-selected managed profile card exposes schedule due/ready, interrupted/invalid/clock-review state, fixed interval, next eligibility and receipt kind. No schedule ID, raw digest, private paths, SID or control is exposed. A current snapshot can coexist with unresolved schedule intent. A due window or receipt is not proof of an installed/running Windows task or authority. The existing historical timestamp/cache and loopback-only read boundary remain. See [state recovery](STATE_RECOVERY.md).
+
+## Schedule metadata diagnosis (2026-12-09)
+
+Read-only checkpoint status distinguishes missing primary, witness or seal, invalid/divergent evidence and consistent copies. Diagnostics are redacted and do not expose repair controls, paths or authority. See [recovery](STATE_RECOVERY.md).

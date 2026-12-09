@@ -11,13 +11,13 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Owner issue #4: durable single-shot offline backup schedule with intent/receipt, independent pending baseline review, immutable archived schedule binding and retention fence, disabled Windows task XML candidate with byte comparison, read-only dashboard hold, fixed UTC cadence and isolated CLI process. Prior exact a87e757 CI 4/4 PASS (645 tests); functional 40f4bc1 CI 3/4 (Windows 3.12 existing bound-watch fixture timestamp failed; all new scheduling cases passed); final 3c7fd5e exact CI 4/4 PASS: 668 Windows cases OK; Linux 668 cases, 667 passed and 1 Windows-only skip each. No actual Windows scheduler registration/activation, live authority, worker, active restore, installed/physical or production acceptance.",
+  "current_phase": "Owner P0 #4: mirrored schedule metadata with independently checked seal; explicit missing-primary recovery without replay; independent metadata/retained-generation bundle export and verification; redacted read-only diagnosis, bounded export and continuity checks. 20 additional regression methods, 688 cases per matrix environment; exact functional CI 3/4 successful at checkpoint (offline-regression (ubuntu-latest, 3.14): success; offline-regression (windows-latest, 3.12): success; offline-regression (ubuntu-latest, 3.12): success; offline-regression (windows-latest, 3.14): in_progress); Linux each 687 passed, 1 Windows-only skip. No live authority, active restore, installed scheduler, physical or Orca acceptance.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "3c7fd5ef9698b0653c1906061f6134631bae5c5b",
+  "source_sha": "a8d858ef18c6269375d410f166240f8705ad63c7",
   "exact_head_ci": {
-    "status": "success",
+    "status": "in_progress",
     "workflow": "granada-ci",
     "matrix": [
       "windows-latest/py3.12",
@@ -25,8 +25,8 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48317545153",
-    "successful_jobs": 4,
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48335455476",
+    "successful_jobs": 3,
     "total_jobs": 4
   },
   "milestones": [
@@ -52,13 +52,13 @@
       "id": 4,
       "name": "Local ledger atomic transactions and stale-lease fencing",
       "verified": true,
-      "evidence": "Managed core and external recovery groups plus immutable schedule binding and preservation of unresolved generation; physical/installed recovery pending."
+      "evidence": "Offline ledger recovery plus redundant schedule metadata, independently checked seal, explicit missing-copy recovery and independent bundle verification; physical durability pending."
     },
     {
       "id": 5,
       "name": "Ledger/queue crash consistency and dispatch fencing in runtime",
       "verified": false,
-      "evidence": "Offline durable checkpoint intent/receipt and disposable process exit/reconcile without replay, exact baseline and runtime continuity; live dispatch/process tree/authority pending."
+      "evidence": "Offline checkpoint intent/receipt, disposable subprocess exit and partial metadata publication hold, no replay; live dispatch/process tree/authority pending."
     },
     {
       "id": 6,
@@ -105,11 +105,11 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Owner issue #4: durable single-shot offline backup schedule with intent/receipt, independent pending baseline review, immutable archived schedule binding and retention fence, disabled Windows task XML candidate with byte comparison, read-only dashboard hold, fixed UTC cadence and isolated CLI process. Prior exact a87e757 CI 4/4 PASS (645 tests); functional 40f4bc1 CI 3/4 (Windows 3.12 existing bound-watch fixture timestamp failed; all new scheduling cases passed); final 3c7fd5e exact CI 4/4 PASS: 668 Windows cases OK; Linux 668 cases, 667 passed and 1 Windows-only skip each. No actual Windows scheduler registration/activation, live authority, worker, active restore, installed/physical or production acceptance.",
+    "result": "Owner P0 #4: mirrored schedule metadata with independently checked seal; explicit missing-primary recovery without replay; independent metadata/retained-generation bundle export and verification; redacted read-only diagnosis, bounded export and continuity checks. 20 additional regression methods, 688 cases per matrix environment; exact functional CI 3/4 successful at checkpoint (offline-regression (ubuntu-latest, 3.14): success; offline-regression (windows-latest, 3.12): success; offline-regression (ubuntu-latest, 3.12): success; offline-regression (windows-latest, 3.14): in_progress); Linux each 687 passed, 1 Windows-only skip. No live authority, active restore, installed scheduler, physical or Orca acceptance.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "Exact functional matrix 4/4 success; Linux Windows-only test skipped; no physical or live runtime acceptance",
+    "compile_result": "Exact functional CI 3/4 successful at documentation checkpoint; no installed or physical acceptance.",
     "kind": "offline real disposable Git repositories/worktrees and local fixture subprocesses plus deterministic tests; no actual Orca/provider/lab",
-    "total": 668
+    "total": 688
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
@@ -243,28 +243,24 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "3c7fd5ef9698b0653c1906061f6134631bae5c5b",
-    "previous_verified_sha": "a87e757508462f002f52d520a51ea4feaeb12dcc",
+    "code_sha": "a8d858ef18c6269375d410f166240f8705ad63c7",
+    "previous_verified_sha": "6160d40ef6a61bcd7b038834548b86ad16935bbd",
     "commits": [
-      "faaac85e4ea31da32411fdbcf48b86e15f9dbd89",
-      "6eb872776a1a13e8b90486804ac4e2c5e5e85c7b",
-      "a60990243a4352d8a86c6083cbaec6f9813ee0e1",
-      "9cfdf1ea6cc294e057d2a0b613d4657f5838ef82",
-      "8ec9c5c748c44ddf3e291f05ddd59a77adffb10d",
-      "f39660e38cab736a297f4a7798b52cab75469148",
-      "40f4bc1e6c97fbf7c10d3d647a7ca19132433707",
-      "3c7fd5ef9698b0653c1906061f6134631bae5c5b"
+      "6f13757b8a97147c8b780bc495580654d5a87cad",
+      "acf351a84cdbeba2a6ed85266ddefe22d56464b2",
+      "05c47e751838ea228fdba19e775ac4046768dc85",
+      "a8d858ef18c6269375d410f166240f8705ad63c7"
     ],
-    "ci": "https://github.com/michels-lab/granada/actions/runs/48317545153",
-    "ci_status": "success",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/48335455476",
+    "ci_status": "in_progress",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Owner issue #4: durable single-shot offline backup schedule with intent/receipt, independent pending baseline review, immutable archived schedule binding and retention fence, disabled Windows task XML candidate with byte comparison, read-only dashboard hold, fixed UTC cadence and isolated CLI process. Prior exact a87e757 CI 4/4 PASS (645 tests); functional 40f4bc1 CI 3/4 (Windows 3.12 existing bound-watch fixture timestamp failed; all new scheduling cases passed); final 3c7fd5e exact CI 4/4 PASS: 668 Windows cases OK; Linux 668 cases, 667 passed and 1 Windows-only skip each. No actual Windows scheduler registration/activation, live authority, worker, active restore, installed/physical or production acceptance."
+    "qualification": "Owner P0 #4: mirrored schedule metadata with independently checked seal; explicit missing-primary recovery without replay; independent metadata/retained-generation bundle export and verification; redacted read-only diagnosis, bounded export and continuity checks. 20 additional regression methods, 688 cases per matrix environment; exact functional CI 3/4 successful at checkpoint (offline-regression (ubuntu-latest, 3.14): success; offline-regression (windows-latest, 3.12): success; offline-regression (ubuntu-latest, 3.12): success; offline-regression (windows-latest, 3.14): in_progress); Linux each 687 passed, 1 Windows-only skip. No live authority, active restore, installed scheduler, physical or Orca acceptance."
   },
   "master_sync": {
     "status": "verify_current_main",
-    "previous_verified_main": "62031e5a2a54275c775b1d95931cd5138de4ae5f",
-    "note": "Current campaign synchronization receipt must be checked in master row and paired handoff after this source commit."
+    "previous_verified_main": "a7da32e3850fbab5360c5cbeb843f164786129ae",
+    "note": "Verify exact current master progress row and paired claim closure/handoff after publication."
   }
 }
