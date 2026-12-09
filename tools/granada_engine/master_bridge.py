@@ -84,6 +84,8 @@ def plan(queue, claims, registry, approved=(), excluded=()):
     rows = []
     for task_id, item in items.items():
         repo = item.get("repository")
+        if not isinstance(repo,str):
+            raise BridgeError("invalid task repository identity")
         if repo not in apps:
             continue
         priority = item.get("priority")

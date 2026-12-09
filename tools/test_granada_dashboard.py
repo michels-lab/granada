@@ -47,6 +47,18 @@ class DashboardTests(unittest.TestCase):
         after = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
         self.assertEqual(before, after)
 
+    def test_duplicate_ledger_keys_never_project_ready(self):
+        from granada_engine import ledger
+        doc=ledger._empty()
+        ledger.add_task(doc,task_id="one",repository="lab/app",title="one")
+        path=self.state/"ledger.json"
+        self.write(path,doc)
+        self.assertEqual(dashboard.ledger_summary(self.state,self.root)["ready"],1)
+        raw=json.dumps(doc).replace('"revision": 0','"revision": 0, "revision": 1')
+        path.write_text(raw,encoding="utf-8")
+        self.assertIsNone(dashboard.ledger_summary(self.state,self.root))
+        self.assertEqual(path.read_text(encoding="utf-8"),raw)
+
     def test_unknown_campaign_cannot_select_arbitrary_path(self):
         with self.assertRaises(ValueError):
             dashboard.snapshot(self.root, "../../outside")

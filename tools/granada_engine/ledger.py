@@ -768,7 +768,11 @@ def queue_matches(row: dict, item: dict) -> bool:
             and item.get("max_attempts") == row.get("max_attempts")
             and (not row.get("branch") or item.get("branch") == row["branch"])
             and not item.get("tracked_task_id") and not item.get("verify_command")
-            and not item.get("context"))
+            and not item.get("context")
+            and not any(item.get(k) for k in ("native_target","native_edit","native_extra_targets"))
+            and isinstance(item.get("depends_on"),list)
+            and all(isinstance(dep,str) and dep in row["depends_on"] for dep in item["depends_on"])
+            and len(set(item["depends_on"])) == len(item["depends_on"]))
 
 
 def _queue_index(queue_doc):
@@ -790,9 +794,14 @@ def enqueue_ready(root: Path, config: dict, doc: dict, queue_doc: dict,
     """Mirror ready ledger tasks into the engine queue without dispatching."""
     from . import queue as queue_module
 
+    if type(limit) is not int or limit < 1:
+        raise LedgerError("positive queue promotion limit required")
     _queue_index(queue_doc)
     created: list[str] = []
-    for row in ready_tasks(doc, limit=limit):
+    adopted = 0
+    for row in ready_tasks(doc):
+        if len(created)+adopted >= limit:
+            break
         if repository_reserved(doc, row):
             continue
         existing = queue_module.get(queue_doc, row["id"])
@@ -800,6 +809,7 @@ def enqueue_ready(root: Path, config: dict, doc: dict, queue_doc: dict,
             if not queue_matches(row, existing):
                 raise LedgerError(f"queue identity conflict for {row['id']}; manual reconciliation required")
             row["queued"] = True
+            adopted += 1
             continue
         if any(item.get("state") in ("pending","running")
                and item["repository"].casefold() == row["repository"].casefold()

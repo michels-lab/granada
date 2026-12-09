@@ -90,3 +90,5 @@ control endpoint.
 ### Durable ledger structural fence and queue scope
 
 Existing ledger snapshots are strict UTF-8 JSON with bounded size, version/revision, worker and task identity, dependency DAG, fingerprint and lease checks. Corruption or overlapping durable repository/host/token reservations fails closed before replacement; missing ledger alone starts empty. Lease operations reject rollback before acquisition/heartbeat, and worker identity/capacity cannot change with an outstanding lease. Queue promotion preserves unrelated existing work but skips its repository scope, and synchronization rejects altered task metadata or terminal regressions. The dashboard shares the same structural validator. This remains local coordination metadata, not authority to start a provider or release a claim.
+
+The promotion limit counts actual new/adopted tasks, not the first blocked rows, so a held high-priority repository does not starve independent work. Queue metadata cannot introduce native edit targets or unrelated dependency IDs into a ledger mirror. Dashboard JSON uses strict decoding before structural validation.

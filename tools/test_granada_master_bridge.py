@@ -34,6 +34,11 @@ class AuthorityTests(unittest.TestCase):
         self.item["repository"] = "michels-lab/LouderME-Releases"
         self.assertEqual(self.plan(),[])
 
+    def test_malformed_task_repository_fails_closed(self):
+        self.item["repository"]=["invalid"]
+        with self.assertRaises(bridge.BridgeError):
+            self.plan()
+
     def test_duplicate_case_registry_fails_closed(self):
         self.registry["projects"].append({"repository":self.repo.upper(),"role":"application"})
         with self.assertRaises(bridge.BridgeError):

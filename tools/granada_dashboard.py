@@ -142,7 +142,10 @@ def recent_events(state, root, limit=60):
 
 def ledger_summary(state, root):
     try:
-        doc = read_json(safe_inside(state / "ledger.json", root))
+        source = state / "ledger.json"
+        if source.is_symlink():
+            return None
+        doc = read_json(safe_inside(source, root), strict=True)
     except (OSError, ValueError, TypeError):
         return None
     if not isinstance(doc, dict):

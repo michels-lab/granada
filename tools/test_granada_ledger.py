@@ -99,7 +99,7 @@ class LedgerTests(unittest.TestCase):
         q=queue_module.load(self.root,self.config)
         queue_module.add(q,queue_module.make_item(item_id="external",title="external",
                          repository="LAB/APP",brief="external"))
-        self.assertEqual(ledger.enqueue_ready(self.root,self.config,self.doc,q),["other"])
+        self.assertEqual(ledger.enqueue_ready(self.root,self.config,self.doc,q,limit=1),["other"])
         self.assertIsNone(queue_module.get(q,"one"))
 
     def test_queue_contract_tamper_and_terminal_regression_hold(self):
@@ -111,6 +111,12 @@ class LedgerTests(unittest.TestCase):
         with self.assertRaises(ledger.LedgerError):
             ledger.sync_from_queue(self.doc,q)
         row["brief"]="one"
+        for key,value in (("native_target","src/a.js"),("depends_on",["unrelated"])):
+            row[key]=value
+            with self.assertRaises(ledger.LedgerError):
+                ledger.sync_from_queue(self.doc,q)
+            row.pop(key)
+        row["depends_on"]=[]
         queue_module.touch(row,state="done")
         ledger.sync_from_queue(self.doc,q)
         queue_module.touch(row,state="pending")
