@@ -177,6 +177,57 @@ class RuntimeRecoveryTests(unittest.TestCase):
         (self.state/j.WATCH).write_bytes(b"{corrupt")
         self.assertIsNone(j.read_projection(self.root,self.cfg)["journal_count"])
 
+    def test_external_runtime_preview_and_stage_keep_unknown_private_inputs_out(self):
+        source=self.base/"runtime"
+        source.mkdir(mode=0o700)
+        save_json(source/j.WATCH,watch_doc())
+        (source/"private-manifest.json").write_text("credential-like private input")
+        original=(source/j.WATCH).read_bytes()
+        preview=j.external_preview(self.root,self.cfg,source)
+        self.assertEqual(preview["status"],"partial_review_available")
+        self.assertEqual(preview["excluded_count"],1)
+        self.assertNotIn("private-manifest",json.dumps(preview))
+        dest=self.base/"review"
+        result=j.external_stage(self.root,self.cfg,source,preview["source_digest"],dest)
+        self.assertEqual(result["status"],"partial_review_ready")
+        self.assertFalse(result["activation_allowed"])
+        self.assertEqual((dest/"data"/j.WATCH).read_bytes(),original)
+        self.assertEqual((source/j.WATCH).read_bytes(),original)
+        self.assertFalse((dest/"data"/"private-manifest.json").exists())
+        self.assertEqual((source/"private-manifest.json").read_text(),"credential-like private input")
+
+    def test_external_stage_stale_digest_or_overlap_never_creates_destination(self):
+        source=self.base/"runtime"
+        source.mkdir(mode=0o700)
+        save_json(source/j.WATCH,watch_doc())
+        preview=j.external_preview(self.root,self.cfg,source)
+        save_json(source/j.WATCH,watch_doc(2))
+        dest=self.base/"review"
+        with self.assertRaises(ValueError):
+            j.external_stage(self.root,self.cfg,source,preview["source_digest"],dest)
+        self.assertFalse(dest.exists())
+        with self.assertRaises(ValueError):
+            j.external_stage(self.root,self.cfg,source,preview["source_digest"],source/"review")
+        self.assertFalse((source/"review").exists())
+
+    def test_runtime_status_detects_loss_against_previous_generation(self):
+        self.put(j.WATCH,watch_doc())
+        self.checkpoint()
+        (self.state/j.WATCH).unlink()
+        report=j.read_projection(self.root,self.cfg)
+        self.assertEqual(report["status"],"runtime_review_required")
+        self.assertIsNone(report["journal_count"])
+
+    def test_cluster_phase_rollback_without_identity_change_is_rejected(self):
+        row={"task_id":"task","repository":"fixture/app","owner":"fixture","branch":"fixture",
+             "node_id":"lab","phase":"executing"}
+        self.put(j.CLUSTER,{"version":1,"active":row,"attempted":["task"],"history":[]})
+        self.checkpoint()
+        row["phase"]="claim_intent"
+        self.put(j.CLUSTER,{"version":1,"active":row,"attempted":["task"],"history":[]})
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+
     def test_secret_or_corrupt_runtime_record_preserves_prior_generation(self):
         name=self.checkpoint()
         doc=supervisor_cycle._empty()

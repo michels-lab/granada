@@ -144,6 +144,8 @@ def _validate_files(records, *, legacy_queue=False):
         else:
             docs[name] = _json(data)
             if name in runtime_journals.NAMES:
+                if len(data) > runtime_journals.byte_limit(name):
+                    raise RecoveryError("coordination record exceeds schema bound")
                 runtime_journals.validate(name, docs[name])
                 _no_secrets(runtime_journals.secret_projection(name, docs[name]))
             else:
@@ -324,14 +326,7 @@ def require_primary(root, config):
         current = {name: _raw(state / name, MAX_STATE_BYTES)
                    for name in ("ledger.json", "queue.json", *runtime_journals.NAMES) if name in previous}
         _guard_continuity(previous, current)
-        docs = {}
-        for name in runtime_journals.NAMES:
-            path = state / name
-            if path.exists() or path.is_symlink():
-                docs[name] = _json(_raw(path, min(MAX_STATE_BYTES, 2_000_000)))
-                runtime_journals.validate(name, docs[name])
-                _no_secrets(runtime_journals.secret_projection(name, docs[name]))
-        runtime_journals.validate_set(docs)
+        runtime_journals.collect(state)
     except (OSError, RecursionError) as exc:
         raise RecoveryError("recovery inventory unavailable; preserve primary") from exc
 

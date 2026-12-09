@@ -743,6 +743,10 @@ def cmd_state_recovery(args) -> int:
     try:
         if args.recovery_action == "runtime-status":
             result = runtime_journals.read_projection(root, config)
+        elif args.recovery_action == "runtime-preview":
+            result = runtime_journals.external_preview(root, config, Path(args.source))
+        elif args.recovery_action == "runtime-stage":
+            result = runtime_journals.external_stage(root, config, Path(args.source), args.expected_digest, Path(args.destination))
         elif args.recovery_action == "profile-status":
             result = recovery_profile.status(root, config)
         elif args.recovery_action == "profile-create":
@@ -1090,16 +1094,19 @@ def build_parser() -> argparse.ArgumentParser:
     state_recovery = sub.add_parser("state-recovery", help="offline durable state generations; no activation")
     recovery_sub = state_recovery.add_subparsers(dest="recovery_action", required=True)
     for name in ("checkpoint", "list", "preview", "export", "restore-review", "import-review",
-                 "profile-create", "profile-status", "runtime-status", "migration-preview", "migration-stage"):
+                 "profile-create", "profile-status", "runtime-status", "runtime-preview", "runtime-stage",
+                 "migration-preview", "migration-stage"):
         command = recovery_sub.add_parser(name, parents=[common])
         command.set_defaults(func=cmd_state_recovery)
         if name in ("preview", "export", "restore-review"):
             command.add_argument("--generation", required=True)
-        if name in ("export", "restore-review", "import-review", "profile-create", "migration-stage"):
+        if name in ("export", "restore-review", "import-review", "profile-create", "migration-stage", "runtime-stage"):
             command.add_argument("--destination", required=True)
         if name == "profile-create":
             command.add_argument("--vault", required=True)
-        if name == "migration-stage":
+        if name in ("runtime-preview", "runtime-stage"):
+            command.add_argument("--source", required=True)
+        if name in ("migration-stage", "runtime-stage"):
             command.add_argument("--expected-digest", required=True)
         if name == "import-review":
             command.add_argument("--archive", required=True)

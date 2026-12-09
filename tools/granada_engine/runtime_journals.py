@@ -7,6 +7,8 @@ preserved, but never authorizes retry, activation or claim release.
 """
 from contextlib import contextmanager, ExitStack
 import copy
+import json
+from pathlib import Path
 
 from .store import try_file_lock
 
@@ -41,6 +43,14 @@ def require_writable(path):
             marker = parent / name
             if marker.exists() or marker.is_symlink():
                 _fail("quarantined or managed profile cannot run coordination writers")
+
+
+def byte_limit(name):
+    if name == CAMPAIGN:
+        return 32_000
+    if name == WATCH or name in SLOTS:
+        return 128_000
+    return 2_000_000
 
 
 def validate(name, doc):
@@ -164,20 +174,18 @@ def read_projection(root, config):
     """Read only fixed bounded files twice; unknown or changing state is held."""
     from . import config as cfg, state_recovery as r
     state = cfg.state_dir(root, config)
-    def read():
-        docs = {}
-        for name in NAMES:
-            path = state / name
-            if path.exists() or path.is_symlink():
-                doc = r._json(r._raw(path, min(r.MAX_STATE_BYTES, 2_000_000)))
-                validate(name, doc)
-                r._no_secrets(secret_projection(name, doc))
-                docs[name] = doc
-        return docs
     try:
-        first = read()
-        if first != read():
+        records = collect(state)
+        if records != collect(state):
             _fail("coordination inventory changed")
+        if config.get("recovery_vault"):
+            directory = r.vault(root, config)
+            if config.get("managed_recovery"):
+                from . import recovery_profile
+                recovery_profile.verify(root, config, directory)
+            previous = r._latest(directory, r._profile(config))
+            guard_continuity(previous, records, r._json)
+        first = {name: r._json(data) for name, data in records.items()}
         result = projection(first)
         if any((state / name).exists() or (state / name).is_symlink() for name in MARKERS):
             result["status"] = "runtime_review_required"
@@ -186,6 +194,91 @@ def read_projection(root, config):
         return {"status": "runtime_review_required", "journal_count": None,
                 "historical_only": True, "dispatch_allowed": False, "retry_allowed": False,
                 "claim_mutation_allowed": False, "activation_allowed": False}
+
+
+def collect(state):
+    from . import state_recovery as r
+    records, docs = {}, {}
+    if state.is_symlink() or (state.exists() and not state.is_dir()):
+        _fail("unsafe coordination source")
+    for name in NAMES:
+        path = state / name
+        if path.exists() or path.is_symlink():
+            data = r._raw(path, byte_limit(name))
+            doc = r._json(data)
+            validate(name, doc)
+            r._no_secrets(secret_projection(name, doc))
+            records[name], docs[name] = data, doc
+    validate_set(docs)
+    return records
+
+
+def _external_snapshot(source):
+    """Only fixed records; count unknown names, never read unknown bytes."""
+    from . import state_recovery as r
+    records = collect(source)
+    if not records:
+        _fail("no known coordination evidence to stage")
+    excluded = []
+    for index, path in enumerate(source.iterdir()):
+        if index >= 512:
+            _fail("external coordination inventory exceeds scan bound")
+        if path.name in records:
+            continue
+        if path.name in GUARD_NAMES and path.is_file() and not path.is_symlink():
+            continue
+        if path.name in MARKERS:
+            _fail("coordination ownership marker remains")
+        excluded.append(path.name)
+    digest = r._hash(json.dumps({"files": {name: r._hash(data) for name, data in sorted(records.items())},
+                                  "excluded": sorted(excluded)}, sort_keys=True,
+                                 separators=(",", ":"), ensure_ascii=True).encode("utf-8"))
+    return records, sorted(excluded), digest
+
+
+def _external_source(root, config, source):
+    from . import state_recovery as r, recovery_profile
+    source = r._external(root, config, source)
+    recovery_profile._private_directory(source)
+    # An evidence review directory is not itself a source of new authority.
+    require_writable(source / "source-review.json")
+    return source
+
+
+def external_preview(root, config, source):
+    """Explicit read-only preview of a standalone private coordination folder."""
+    from . import state_recovery as r
+    source = _external_source(root, config, source)
+    records, excluded, digest = _external_snapshot(source)
+    if _external_snapshot(source) != (records, excluded, digest):
+        _fail("external coordination evidence changed")
+    result = projection({name: r._json(data) for name, data in records.items()})
+    return {**result, "status": "partial_review_available" if excluded else "review_available",
+            "source_digest": digest, "excluded_count": len(excluded)}
+
+
+def external_stage(root, config, source, expected_digest, destination):
+    """Recheck exact source under its real writer locks, stage quarantined bytes."""
+    from . import state_recovery as r, recovery_profile
+    source = _external_source(root, config, source)
+    dest = recovery_profile._new_external(root, config, destination)
+    if r._overlaps(source, dest):
+        _fail("review destination overlaps source")
+    with guards(source):
+        records, excluded, digest = _external_snapshot(source)
+        if digest != expected_digest or _external_snapshot(source) != (records, excluded, digest):
+            _fail("external review digest changed")
+        report = r._restore_records(root, config, "runtime-review-" + digest,
+                                    records, dest, (source,), finalize=False)
+        if _external_snapshot(source) != (records, excluded, digest):
+            _fail("source changed during runtime staging; preserve incomplete review")
+        report.update(status="partial_review_ready" if excluded else "runtime_review_ready",
+                      source_digest=digest, excluded_count=len(excluded),
+                      activation_allowed=False, retry_allowed=False,
+                      historical_only=True, source_modified=False)
+        from .store import save_json
+        save_json(dest / r.REVIEW_MARKER, report)
+        return report
 
 
 def _prefix(old, new, label):
@@ -211,6 +304,10 @@ def _watch_progress(old, new):
         _fail("watch changed at same tick")
     if (old["exit_seen"] or old["quarantined"]) and old != new:
         _fail("terminal watch changed")
+    if old["history"] and new["history"]:
+        from .orca_request_watch import _timestamp
+        if _timestamp(new["history"][-1]["at"]) < _timestamp(old["history"][-1]["at"]):
+            _fail("watch clock regressed across generations")
     retained = {row["tick"]: row for row in new["history"]}
     if any(retained[row["tick"]] != row for row in old["history"] if row["tick"] in retained):
         _fail("watch overlapping history changed")
@@ -236,7 +333,14 @@ def guard_continuity(previous, current, decode):
                 if successor is None:
                     _fail("cluster intent disappeared")
                 _identity(active, successor, ("task_id", "repository", "owner", "branch", "node_id", "base_sha", "target"))
-                for key in ("claim_commit", "result", "candidate_review", "handoff_sha", "external_handoff"):
+                phases = {"claim_intent": 0, "claimed": 1, "executing": 2, "review_required": 3,
+                          "release_intent": 4, "released": 5}
+                if (active["phase"] in phases and successor["phase"] in phases and
+                        phases[successor["phase"]] < phases[active["phase"]]):
+                    _fail("cluster phase regressed")
+                if active["phase"] == "reconcile" and successor["phase"] not in ("reconcile", "released"):
+                    _fail("ambiguous cluster intent cannot return to execution")
+                for key in ("claim_commit", "result", "candidate_review", "handoff_sha", "external_handoff", "contract_schema", "contract_sha256", "targets"):
                     if key in active and active[key] != successor.get(key):
                         _fail("cluster intent evidence regressed")
         elif name == SUPERVISOR:
