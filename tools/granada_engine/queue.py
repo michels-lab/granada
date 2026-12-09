@@ -81,7 +81,10 @@ def validate(doc):
     return doc
 
 
-def load(root: Path, config: dict) -> dict:
+def load(root: Path, config: dict, *, allow_promotion=False) -> dict:
+    if not allow_promotion:
+        from .promotion_tx import require_clear
+        require_clear(root,config)
     doc=load_json(path(root,config),{"version":VERSION,"items":[]})
     if (not isinstance(doc,dict) or not isinstance(doc.get("items"),list)
             or type(doc.get("version",1)) is not int or doc.get("version",1) not in (1,VERSION)):

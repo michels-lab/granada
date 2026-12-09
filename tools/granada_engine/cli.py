@@ -563,8 +563,14 @@ def cmd_ledger(args) -> int:
 
 
 def _cmd_ledger(args, root, config) -> int:
-    doc = ledger_module.load(root, config)
     action = args.ledger_action
+    from . import promotion_tx
+    if action == "recover-promotion":
+        with queue_module._writer(root, config):
+            report=promotion_tx.recover_locked(root,config)
+        _emit(report,json.dumps(report,indent=2),args.json)
+        return 0
+    doc = ledger_module.load(root, config)
     queue_doc = None
 
     if action == "add":
@@ -634,6 +640,9 @@ def _cmd_ledger(args, root, config) -> int:
             queue_doc = queue_module.load(root, config)
             if queue_module.get(queue_doc, args.id) is not None:
                 raise CliError("task already exists in engine queue; reconcile before leasing")
+            target=ledger_module.task(doc,args.id)
+            if target is not None and ledger_module.queue_repository_reserved(queue_doc,target):
+                raise CliError("repository reserved by engine queue; reconcile before leasing")
             row = ledger_module.lease_task(
                 doc, task_id=args.id, worker_id=args.worker,
                 ttl_seconds=args.ttl)
@@ -683,12 +692,7 @@ def _cmd_ledger(args, root, config) -> int:
         # Lock order is ledger -> queue. Never write a stale queue snapshot.
         with queue_module._writer(root, config):
             queue_doc = queue_module.load(root, config)
-            created = ledger_module.enqueue_ready(
-                root, config, doc, queue_doc, limit=args.limit)
-            ledger_module.validate(doc)
-            queue_module.validate(queue_doc)
-            queue_module.save_json(queue_module.path(root, config), queue_doc)
-            ledger_module.save_locked(root, config, doc)
+            created = promotion_tx.promote_locked(root,config,doc,queue_doc,limit=args.limit)
         _emit({"promoted": created, "counts": queue_module.counts(queue_doc)},
               f"promoted {len(created)} ready task(s): {created}", args.json)
         return 0
@@ -1346,6 +1350,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sync = ledger_sub.add_parser("sync", parents=[common], help="sync terminal queue outcomes into the ledger")
     sync.set_defaults(func=cmd_ledger)
+
+    recover = ledger_sub.add_parser("recover-promotion", parents=[common], help="reconcile an interrupted local promotion without dispatch")
+    recover.set_defaults(func=cmd_ledger)
 
     return parser
 

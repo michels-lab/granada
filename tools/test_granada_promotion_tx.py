@@ -1,0 +1,91 @@
+"""Promotion crash windows using private disposable journals only."""
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from granada_engine import config, ledger, queue, promotion_tx as tx, store, cli
+
+
+class PromotionTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root=Path(tmp.name)
+        self.cfg=config.load(self.root)
+        doc=ledger.load(self.root,self.cfg)
+        ledger.add_task(doc,task_id="one",title="one",repository="lab/one")
+        ledger.add_task(doc,task_id="two",title="two",repository="lab/one")
+        ledger.register_worker(doc,worker_id="w1",host="lab")
+        ledger.save(self.root,self.cfg,doc)
+
+    def promote(self):
+        with ledger.writer(self.root,self.cfg),queue._writer(self.root,self.cfg):
+            return tx.promote_locked(self.root,self.cfg,ledger.load(self.root,self.cfg),
+                                     queue.load(self.root,self.cfg),limit=1)
+
+    def recover(self):
+        with ledger.writer(self.root,self.cfg),queue._writer(self.root,self.cfg):
+            return tx.recover_locked(self.root,self.cfg)
+
+    def interrupt(self, target):
+        real=store.save_json
+        def write(path, payload):
+            if path==target:
+                raise OSError("fixture interruption")
+            real(path,payload)
+        with patch.object(tx,"save_json",side_effect=write):
+            with self.assertRaises(ledger.LedgerError):
+                self.promote()
+
+    def test_intent_before_queue_commit_aborts_without_new_reservation(self):
+        self.interrupt(queue.path(self.root,self.cfg))
+        with self.assertRaises(ledger.LedgerError):
+            ledger.load(self.root,self.cfg)
+        self.assertEqual(self.recover()["status"],"no_queue_commit")
+        self.assertFalse(ledger.task(ledger.load(self.root,self.cfg),"one")["queued"])
+        self.assertEqual(self.promote(),["one"])
+
+    def test_queue_committed_ledger_recovered_exactly_once(self):
+        self.interrupt(ledger.path(self.root,self.cfg))
+        marker=store.load_json(tx.path(self.root,self.cfg),None)
+        with self.assertRaises(ledger.LedgerError):
+            queue.append_items(self.root,self.cfg,[])
+        self.assertEqual(self.recover()["status"],"ledger_recovered")
+        self.assertEqual(ledger.load(self.root,self.cfg),marker["after_ledger"])
+        self.assertEqual(self.recover()["status"],"no_pending_promotion")
+        self.assertEqual(self.promote(),[])
+
+    def test_both_committed_marker_reconciles_without_rewrite(self):
+        marker=tx.path(self.root,self.cfg)
+        real=Path.unlink
+        def unlink(path,*args,**kwargs):
+            if path==marker:
+                raise OSError("fixture interruption")
+            return real(path,*args,**kwargs)
+        with patch.object(Path,"unlink",unlink):
+            with self.assertRaises(ledger.LedgerError):
+                self.promote()
+        before=ledger.path(self.root,self.cfg).read_bytes()
+        self.assertEqual(self.recover()["status"],"already_committed")
+        self.assertEqual(ledger.path(self.root,self.cfg).read_bytes(),before)
+
+    def test_changed_queue_preserves_all_records(self):
+        self.interrupt(ledger.path(self.root,self.cfg))
+        q=queue.load(self.root,self.cfg,allow_promotion=True)
+        q["items"][0]["last_reason"]="external change"
+        store.save_json(queue.path(self.root,self.cfg),q)
+        files=[tx.path(self.root,self.cfg),queue.path(self.root,self.cfg),ledger.path(self.root,self.cfg)]
+        before=[p.read_bytes() for p in files]
+        with self.assertRaises(ledger.LedgerError):
+            self.recover()
+        self.assertEqual([p.read_bytes() for p in files],before)
+
+    def test_legacy_queue_first_gap_blocks_different_task_same_repository(self):
+        q=queue.load(self.root,self.cfg)
+        doc=ledger.load(self.root,self.cfg)
+        ledger.enqueue_ready(self.root,self.cfg,doc,q,limit=1)
+        store.save_json(queue.path(self.root,self.cfg),q)
+        self.assertEqual(cli.main(["ledger","lease","--root",str(self.root),
+                                  "--id","two","--worker","w1"]),1)
+        self.assertEqual(ledger.task(ledger.load(self.root,self.cfg),"two")["state"],"pending")

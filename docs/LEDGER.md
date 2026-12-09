@@ -108,3 +108,7 @@ Session paths no longer normalize ambiguous identities. Malformed or mismatched 
 ### Staged queue/ledger reconciliation
 
 Promotion and synchronization stage and validate both inventories before committing in-memory changes. A late identity conflict leaves all prior rows unchanged. Adoption requires an exact deterministic (or explicitly reviewed) branch and a pending queue item, rather than converting an already completed item back into pending work. Existing queue reservations and uncertain blocked outcomes hold the repository scope. No runtime launch or claim mutation is authorized by these local checks.
+
+### Recoverable promotion transaction
+
+`ledger promote` holds ledger then queue locks and writes a private `promotion-intent.json` binding logical snapshot digests and the exact next ledger revision, then queue, then ledger, then removes the intent. Ordinary ledger/queue reads and writes hold while the intent exists. `ledger recover-promotion` under both locks recognizes no queue commit, exact queue commit with missing ledger revision, or both already committed. Any other combination preserves all records for independent review. The recovery never overwrites a changed queue, releases claims or launches workers. Old queue-first gaps without an intent still fence manual leases by repository, not just task ID. This is process-interruption recovery, not a power-loss or remote transaction guarantee.

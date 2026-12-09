@@ -70,7 +70,10 @@ def read_file(source: Path) -> dict:
     return validate(doc)
 
 
-def load(root: Path, config: dict) -> dict:
+def load(root: Path, config: dict, *, allow_promotion=False) -> dict:
+    if not allow_promotion:
+        from .promotion_tx import require_clear
+        require_clear(root,config)
     return read_file(path(root, config))
 
 
