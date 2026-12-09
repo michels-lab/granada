@@ -129,5 +129,62 @@ class ArchivedAuthorityTests(unittest.TestCase):
         reader=a.HistoricalGit(self.master)
         self.assertEqual(a._active_cluster(row,reader.snapshot(closed),reader),"closure_review_required")
 
+    def terminal_generation(self, closed):
+        row={**self.row,"phase":"released","handoff_sha":closed}
+        save_json(self.path,{"version":1,"active":None,"attempted":["private-task"],"history":[row]})
+        self.generation=r.checkpoint(self.root,self.cfg)["generation"]
+        return row
+
+    def test_terminal_history_remains_reviewable_at_descendant_with_new_reservation(self):
+        closed=self.close()
+        self.terminal_generation(closed)
+        first=self.review(closed)
+        self.assertEqual(first["terminal_categories"],{"terminal_closure_retained":1})
+        self.assertTrue(first["complete_history_review"])
+        self.claims["claims"]["another"]={**self.claim,"task_id":"another","owner":"other"}
+        changed=self.commit()
+        report=self.review(changed)
+        self.assertEqual(report["terminal_categories"],{"terminal_retained_repository_reserved":1})
+        self.assertFalse(report["retry_allowed"])
+        self.assertFalse(report["exit_confirmed"])
+
+    def test_terminal_history_survives_superseding_latest_but_not_deleted_pair(self):
+        closed=self.close()
+        self.terminal_generation(closed)
+        newer={**self.handoffs["latest"]["private-task"],"handoff_id":"newer","from_owner":"later"}
+        self.handoffs["history"].append(newer)
+        self.handoffs["latest"]["private-task"]=newer
+        changed=self.commit()
+        self.assertEqual(self.review(changed)["terminal_categories"],{"terminal_closure_retained":1})
+        self.claims["history"]=[]
+        bad=self.commit()
+        self.assertEqual(self.review(bad)["terminal_categories"],{"terminal_history_changed":1})
+
+    def test_terminal_recorded_proof_mismatch_and_non_descendant_are_held(self):
+        closed=self.close()
+        row={**self.row,"phase":"released","handoff_sha":closed,"external_handoff":{"bad":"proof"}}
+        reader=a.HistoricalGit(self.master)
+        self.assertEqual(a._terminal_cluster(row,reader.snapshot(closed),reader),"terminal_recorded_proof_mismatch")
+        self.assertEqual(a._terminal_cluster(row,reader.snapshot(self.start),reader),"terminal_revision_unproven")
+
+    def test_terminal_pagination_bounds_and_no_fabricated_completion(self):
+        closed=self.close()
+        self.terminal_generation(closed)
+        result=a.review_generation(self.root,self.cfg,self.generation,self.master,closed,history_offset=1,history_limit=1)
+        self.assertEqual(result["terminal_total"],1)
+        self.assertEqual(result["terminal_reviewed"],0)
+        self.assertFalse(result["complete_history_review"])
+        for kwargs in ({"history_offset":2},{"history_limit":0},{"history_limit":17},{"history_offset":True}):
+            with self.assertRaises(ValueError):
+                a.review_generation(self.root,self.cfg,self.generation,self.master,closed,**kwargs)
+
+    def test_historical_git_cache_stays_bounded(self):
+        reader=a.HistoricalGit(self.master)
+        for i in range(a.MAX_SNAPSHOTS+2):
+            (self.master/"note").write_text(str(i))
+            sha=self.commit()
+            reader.snapshot(sha)
+        self.assertLessEqual(len(reader.cache),a.MAX_SNAPSHOTS)
+
 if __name__=="__main__":
     unittest.main()

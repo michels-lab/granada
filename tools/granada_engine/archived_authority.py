@@ -4,7 +4,7 @@ Local immutable Git objects are read at an explicit SHA. No fetch, checkout,
 push, claim change, live worker query, or active-state restoration. A local
 object/ancestry match is not proof that it is currently published or genuine.
 """
-from collections import Counter
+from collections import Counter, OrderedDict
 import os
 from pathlib import Path
 import re
@@ -15,6 +15,9 @@ from . import runtime_journals as j, external_journals as ext, state_recovery as
 
 SHA = re.compile(r"[0-9a-f]{40}")
 MAX_AUTHORITY = 8_000_000
+MAX_HISTORY_PAGE = 16
+MAX_SNAPSHOTS = 4
+MAX_HISTORY_ROWS = 80_000
 
 
 def _fail():
@@ -30,7 +33,7 @@ class HistoricalGit:
         self.root = path.resolve(strict=True)
         if not (self.root / ".git").is_dir() or (self.root / ".git").is_symlink():
             _fail()
-        self.cache = {}
+        self.cache = OrderedDict()
 
     def _git(self, *args):
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
@@ -84,6 +87,9 @@ class HistoricalGit:
                 _fail()
             self.cache[sha] = {"sha": sha, "claims": claims, "handoffs": handoffs,
                                "fresh_fetch": False}
+        self.cache.move_to_end(sha)
+        while len(self.cache) > MAX_SNAPSHOTS:
+            self.cache.popitem(last=False)
         return self.cache[sha]
 
     def ancestor(self, before, after):
@@ -140,15 +146,52 @@ def _active_cluster(row, snapshot, reader):
     return "closure_structure_matches"
 
 
-def review_generation(root, config, generation, checkout, master_sha):
-    """No writes or authority grants; aggregate only, not raw identities."""
-    _, records = r._selected(root, config, generation)
-    reader = HistoricalGit(checkout)
+def _terminal_cluster(row, snapshot, reader):
+    """Verify a released row at its own recorded revision, not today's latest.
+
+    Reacquisition is a separate observed condition, never authority to reuse
+    the historical task. A valid older closure must remain retained at the
+    selected descendant even when a newer handoff supersedes it.
+    """
+    base, released = row.get("claim_commit"), row.get("handoff_sha")
+    if not all(isinstance(v, str) and SHA.fullmatch(v) for v in (base, released)):
+        return "terminal_revision_unproven"
+    if not reader.ancestor(base, released) or not reader.ancestor(released, snapshot["sha"]):
+        return "terminal_revision_unproven"
+    prior, closure = reader.snapshot(base), reader.snapshot(released)
+    try:
+        proof, archived, handoff = cluster_review.paired_handoff(row, prior, closure)
+    except (bridge.BridgeError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        return "terminal_closure_review_required"
+    recorded = row.get("external_handoff")
+    if recorded is not None and recorded != proof:
+        return "terminal_recorded_proof_mismatch"
+    for key, exact in (("claims", archived), ("handoffs", handoff)):
+        old = closure[key]["history"]
+        new = snapshot[key]["history"]
+        if new[:len(old)] != old:
+            return "terminal_history_changed"
+        matches = [item for item in new if isinstance(item, dict)
+                   and item.get("handoff_id") == proof["handoff_id"]]
+        if matches != [exact]:
+            return "terminal_history_changed"
+    live = bridge.validate_claims(snapshot["claims"])
+    if any(c["task_id"] == row["task_id"] or c["repository"].casefold() == row["repository"].casefold()
+           for c in live.values()):
+        return "terminal_retained_repository_reserved"
+    return "terminal_closure_retained"
+
+
+def _review_records(records, reader, master_sha, *, history_offset=0, history_limit=MAX_HISTORY_PAGE):
+    if (type(history_offset) is not int or not 0 <= history_offset <= MAX_HISTORY_ROWS
+            or type(history_limit) is not int or not 1 <= history_limit <= MAX_HISTORY_PAGE):
+        _fail()
     snapshot = reader.snapshot(master_sha)
+    groups = ext.groups(records)
     inventories = [{name: data for name, data in records.items() if name in j.NAMES},
-                   *ext.groups(records).values()]
-    counts = Counter()
-    watch_count = supervisor_count = 0
+                   *(groups[key] for key in sorted(groups))]
+    counts, terminal_counts = Counter(), Counter()
+    watch_count = supervisor_count = total = 0
     for inventory in inventories:
         if j.CLUSTER in inventory:
             doc = r._json(inventory[j.CLUSTER])
@@ -161,12 +204,29 @@ def review_generation(root, config, generation, checkout, master_sha):
                 except (ValueError, RuntimeError, KeyError, TypeError, AttributeError, RecursionError):
                     category = "historical_evidence_unavailable"
                 counts[category] += 1
+            history = doc["history"]
+            for index in range(max(0, history_offset-total),
+                               min(len(history), max(0, history_offset+history_limit-total))):
+                try:
+                    category = _terminal_cluster(history[index], snapshot, reader)
+                except (ValueError, RuntimeError, KeyError, TypeError, AttributeError, RecursionError):
+                    category = "terminal_evidence_unavailable"
+                terminal_counts[category] += 1
+            total += len(history)
         if j.SUPERVISOR in inventory:
-            # A fixture pending row is not bound to an authoritative owner.
             supervisor_count += r._json(inventory[j.SUPERVISOR])["pending"] is not None
         watch_count += sum(name in inventory for name in (j.WATCH, *j.SLOTS))
+    if total > MAX_HISTORY_ROWS or history_offset > total:
+        _fail()
+    reviewed = sum(terminal_counts.values())
+    next_offset = history_offset + reviewed
     return {"status": "historical_authority_review", "master_sha": master_sha,
             "cluster_categories": dict(sorted(counts.items())),
+            "terminal_categories": dict(sorted(terminal_counts.items())),
+            "terminal_total": total, "terminal_reviewed": reviewed,
+            "history_offset": history_offset, "history_limit": history_limit,
+            "next_history_offset": next_offset if next_offset < total else None,
+            "complete_history_review": history_offset == 0 and reviewed == total,
             "supervisor_intents_require_review": supervisor_count,
             "watch_records_require_review": watch_count,
             "historical_only": True, "fresh_fetch": False,
@@ -174,3 +234,11 @@ def review_generation(root, config, generation, checkout, master_sha):
             "exit_confirmed": False, "dispatch_allowed": False,
             "retry_allowed": False, "claim_mutation_allowed": False,
             "activation_allowed": False, "production_hold": True}
+
+
+def review_generation(root, config, generation, checkout, master_sha, *,
+                      history_offset=0, history_limit=MAX_HISTORY_PAGE):
+    """No writes or authority grants; aggregate only, not raw identities."""
+    _, records = r._selected(root, config, generation)
+    return _review_records(records, HistoricalGit(checkout), master_sha,
+                           history_offset=history_offset, history_limit=history_limit)

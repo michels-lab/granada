@@ -775,7 +775,8 @@ def cmd_state_recovery(args) -> int:
                                                   archive=Path(args.archive) if args.archive else None)
         elif args.recovery_action == "runtime-authority-review":
             result = archived_authority.review_generation(root, config, args.generation,
-                                                         Path(args.master_checkout), args.master_sha)
+                                                         Path(args.master_checkout), args.master_sha,
+                                                         history_offset=args.history_offset, history_limit=args.history_limit)
         elif args.recovery_action == "runtime-source-plan":
             result = external_journals.plan(root, config, Path(args.source))
         elif args.recovery_action == "checkpoint-series":
@@ -1175,6 +1176,8 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "runtime-authority-review":
             command.add_argument("--master-checkout", required=True)
             command.add_argument("--master-sha", required=True)
+            command.add_argument("--history-offset", type=int, default=0)
+            command.add_argument("--history-limit", type=int, default=16)
         if name in ("export", "restore-review", "import-review", "profile-create", "migration-stage", "runtime-stage"):
             command.add_argument("--destination", required=True)
         if name == "profile-create":
