@@ -6,7 +6,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from granada_engine import cluster, master_bridge as bridge, source_contract
 from granada_engine.cluster_cycle import Contract, Result, Journal, Cycle, run_bounded
@@ -24,6 +24,9 @@ def item(task_id, repo=REPO):
 
 class CycleTests(unittest.TestCase):
     def setUp(self):
+        fixture=patch.object(bridge,"_legacy_fixture_enabled",return_value=True)
+        fixture.start()
+        self.addCleanup(fixture.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name) / "journal.json"
@@ -43,6 +46,16 @@ class CycleTests(unittest.TestCase):
     def cycle(self):
         return Cycle(self.authority, self.node, Journal(self.path),
                      [self.contract], self.probe, self.executor)
+
+    def test_migration_holds_before_probe_or_new_journal(self):
+        with patch.object(bridge,"_legacy_fixture_enabled",return_value=False):
+            result=self.cycle().tick()
+        self.assertEqual(result["state"],"migration_hold")
+        self.assertFalse(result["dispatch_allowed"])
+        self.probe.assert_not_called()
+        self.executor.assert_not_called()
+        self.authority.claim.assert_not_called()
+        self.assertFalse(self.path.exists())
 
     def test_success_stays_reserved_for_review(self):
         self.assertEqual(self.cycle().tick()["state"], "review_required")
@@ -210,6 +223,9 @@ class CycleTests(unittest.TestCase):
 class GitRaceTests(unittest.TestCase):
     """Competing non-force pushes to a real disposable bare repo."""
     def test_only_one_claim_wins(self):
+        fixture=patch.object(bridge,"_legacy_fixture_enabled",return_value=True)
+        fixture.start()
+        self.addCleanup(fixture.stop)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             remote, seed = root / "remote.git", root / "seed"

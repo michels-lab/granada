@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect master backlog only; never claim, dispatch, publish or execute tasks."""
+"""Inspect human/chat development backlog; legacy reservation records are advisory only. Never claim, dispatch, publish or execute tasks."""
 import argparse
 import json
 import subprocess

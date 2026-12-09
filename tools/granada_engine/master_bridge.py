@@ -32,6 +32,18 @@ class BridgeError(RuntimeError):
     pass
 
 
+def _legacy_fixture_enabled():
+    # No configuration, environment variable or CLI can enable legacy
+    # mutation. Offline regression tests replace this predicate in-process
+    # only against mocked calls or disposable local Git remotes.
+    return False
+
+
+def require_legacy_fixture():
+    if not _legacy_fixture_enabled():
+        raise BridgeError("legacy claim-based mutation and new launches disabled by owner; use Git and structured handoff")
+
+
 def now_iso():
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
@@ -343,48 +355,20 @@ class MasterCheckout:
 
     @serialized
     def read_plan(self, approved=(), excluded=(), *, fetch=False):
-        # Never check out or mutate the worktree to display the backlog.
-        # Fetch is explicit and updates only Git's object/ref metadata.
-        if fetch:
-            from .lab_preflight import _authority_snapshot_locked, PreflightError
-            try:
-                snapshot = _authority_snapshot_locked(self)
-            except (PreflightError, ValueError) as exc:
-                raise BridgeError("fresh master planning snapshot unavailable") from exc
-            base = snapshot["sha"]
-            queue, claims, apps, handoffs = (snapshot[k] for k in ("queue", "claims", "registry", "handoffs"))
-        else:
-            if self.pending_transaction() is not None:
-                raise BridgeError("master transaction unresolved")
-            base = self.git("rev-parse", "--verify", "refs/remotes/origin/main")
-            if not re.fullmatch(r"[0-9a-f]{40}", base):
-                raise BridgeError("invalid master snapshot")
-            try:
-                queue, claims, apps, handoffs = (strict_json.loads(self.git("show", base + ":" + p))
-                                                   for p in (QUEUE, CLAIMS, APPS, HANDOFFS))
-            except (ValueError, RecursionError) as exc:
-                raise BridgeError("invalid cached master document") from exc
-        if not isinstance(handoffs.get("latest"), dict):
-            raise BridgeError("invalid master handoffs")
-        for item in index_items(queue).values():
-            if item["id"] in handoffs["latest"]:
-                item["last_handoff"] = handoffs["latest"][item["id"]]
-        active = validate_claims(claims)
-        return {"master_sha": base, "fetched": fetch,
-                "tasks": plan(queue, claims, apps, approved, excluded),
-                "reservations": [{"task_id": task_id, "repository": c["repository"],
-                                  "owner": c["owner"], "heartbeat_at": c.get("heartbeat_at"),
-                                  "cluster": c.get("granada_cluster")}
-                                 for task_id, c in sorted(active.items())]}
+        from .development_plan import observe_locked
+        return observe_locked(self, fetch=fetch, excluded=excluded)
 
     @serialized
     def claim(self, task_id, owner, branch, *, approved, node=None, contract=None):
+        require_legacy_fixture()
         if not re.fullmatch(r"granada-[A-Za-z0-9_.-]{1,100}", owner):
             raise BridgeError("unique Granada owner required")
         if not re.fullmatch(r"granada/[A-Za-z0-9_.-]{1,120}", branch) or branch.endswith(".lock") or ".." in branch:
             raise BridgeError("invalid candidate branch")
         base = self.refresh()
         queue, doc, apps = self.current_queue(), self.document(CLAIMS), self.document(APPS)
+        if doc.get("reservation_mode") is not None:
+            raise BridgeError("legacy fixture cannot mutate an explicitly governed reservation policy")
         eligible = {r["id"]: r for r in plan(queue, doc, apps, approved) if r["eligible"]}
         if task_id not in eligible:
             raise BridgeError("task not eligible; no claim published")
@@ -422,6 +406,7 @@ class MasterCheckout:
         Does not grant production authorization; a later remote change still
         requires runtime fencing. Used by the development scheduler contract.
         """
+        require_legacy_fixture()
         from .lab_preflight import _authority_snapshot_locked
         from .authority_review import review
         snapshot = _authority_snapshot_locked(self)
@@ -459,8 +444,11 @@ class MasterCheckout:
 
     @serialized
     def heartbeat(self, task_id, owner):
+        require_legacy_fixture()
         base = self.refresh()
         doc = self.document(CLAIMS)
+        if doc.get("reservation_mode") is not None:
+            raise BridgeError("legacy fixture cannot mutate an explicitly governed reservation policy")
         claim = validate_claims(doc).get(task_id)
         if not claim or claim["owner"] != owner or not owner.startswith("granada-"):
             raise BridgeError("cannot renew a claim owned by another worker")
@@ -502,6 +490,9 @@ class MasterCheckout:
         return self.commit_paths(base, (CLAIMS, HANDOFFS), "release " + task_id)
 
     def publish_claims(self, document, base, message):
+        require_legacy_fixture()
+        if document.get("reservation_mode") is not None:
+            raise BridgeError("legacy fixture cannot mutate an explicitly governed reservation policy")
         validate_claims(document)
         if self.git("rev-parse", "HEAD") != base or self.git("status", "--porcelain", "--untracked-files=all"):
             raise BridgeError("master changed during reservation")
@@ -512,6 +503,10 @@ class MasterCheckout:
         return self.commit_paths(base, (CLAIMS,), message)
 
     def commit_paths(self, base, paths, message):
+        if not message.startswith("release "):
+            require_legacy_fixture()
+        elif set(paths) != {CLAIMS, HANDOFFS}:
+            raise BridgeError("historical release requires paired claim and handoff")
         if self.git("rev-parse", "HEAD") != base:
             raise BridgeError("master changed during transaction")
         if self.git("ls-files", "--others", "--exclude-standard"):

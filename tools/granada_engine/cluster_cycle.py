@@ -197,6 +197,10 @@ class Cycle:
             # rather than blindly clearing the journal and selecting another task.
             row = self.journal.doc["active"]
             return {"state": "reconcile", "active": row}
+        from .master_bridge import _legacy_fixture_enabled
+        if not _legacy_fixture_enabled():
+            return {"state": "migration_hold", "reason": "legacy claim-based worker launches disabled",
+                    "dispatch_allowed": False}
         ready, reason = self.probe(self.node)
         if not ready:
             return {"state": "unavailable", "reason": reason}

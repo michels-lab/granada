@@ -9,6 +9,9 @@ class AuthorityTests(unittest.TestCase):
         lock = patch.object(bridge.MasterCheckout, "transaction", lambda self: nullcontext())
         lock.start()
         self.addCleanup(lock.stop)
+        fixture = patch.object(bridge, "_legacy_fixture_enabled", return_value=True)
+        fixture.start()
+        self.addCleanup(fixture.stop)
         self.repo = "michels-lab/FoamLens"
         self.item = {"id": "photo", "repository": self.repo, "priority": "P1",
                      "execution": "ready", "claim_status": "unclaimed",
@@ -147,3 +150,19 @@ class AuthorityTests(unittest.TestCase):
         with self.assertRaises(bridge.BridgeError):
             obj.commit_paths("a" * 40, (bridge.CLAIMS,), "claim photo")
         self.assertEqual(obj.git.call_count, 3)
+
+    def test_owner_migration_refuses_new_legacy_mutation_before_git(self):
+        obj=object.__new__(bridge.MasterCheckout)
+        obj.refresh=Mock()
+        obj.git=Mock()
+        obj.publish_claims=Mock()
+        with patch.object(bridge,"_legacy_fixture_enabled",return_value=False):
+            for action in (lambda: obj.claim("photo","granada-test","granada/photo",approved=("photo",)),
+                           lambda: obj.heartbeat("photo","granada-test"),
+                           lambda: obj.verify_claim({}),
+                           lambda: obj.commit_paths("a"*40,(bridge.CLAIMS,),"claim photo")):
+                with self.assertRaises(bridge.BridgeError):
+                    action()
+        obj.refresh.assert_not_called()
+        obj.git.assert_not_called()
+        obj.publish_claims.assert_not_called()

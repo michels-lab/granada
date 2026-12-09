@@ -52,6 +52,9 @@ class LocalGitAuthorityTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.checkout = bridge.MasterCheckout(self.clone)
+        fixture = patch.object(bridge, "_legacy_fixture_enabled", return_value=True)
+        fixture.start()
+        self.addCleanup(fixture.stop)
 
     def git(self, *args):
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
@@ -70,7 +73,9 @@ class LocalGitAuthorityTests(unittest.TestCase):
         local=self.clone / bridge.QUEUE
         local.write_text("operator changes",encoding="utf-8")
         report=self.checkout.read_plan(approved=("photo",),fetch=True)
-        self.assertTrue(report["tasks"][0]["eligible"])
+        self.assertFalse(report["tasks"][0]["eligible"])
+        self.assertTrue(report["tasks"][0]["human_candidate"])
+        self.assertEqual(report["policy"],"policy_not_verified")
         self.assertEqual(report["master_sha"],self.sha)
         self.assertEqual(local.read_text(encoding="utf-8"),"operator changes")
 
