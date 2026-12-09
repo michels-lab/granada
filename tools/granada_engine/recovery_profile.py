@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config as cfg, ledger, queue, state_recovery as r, runtime_journals
+from . import config as cfg, ledger, queue, state_recovery as r, runtime_journals, external_journals
 from .store import save_json, try_file_lock
 
 BINDING = ".granada-profile.json"
@@ -158,12 +158,13 @@ def status(root, config):
             if marker.exists() or marker.is_symlink():
                 result["status"] = held
                 return result
-        records = r._collect(state)
+        records = r._collect_profile(root, config, state, snapshots[-1])
         if not set(snapshots[-1]).issubset(records):
             return result
         r._guard_continuity(snapshots[-1], records)
         excluded = _inventory(state, records, managed=True)
-        if _migration_snapshot_managed(state) != (records, excluded):
+        if (r._collect_profile(root, config, state, snapshots[-1]) != records or
+                _inventory(state, records, managed=True) != excluded):
             return result
         if verify(root, config, directory) != anchor or r._generations(directory) != paths:
             return result
@@ -178,8 +179,10 @@ def status(root, config):
         else:
             result["checkpoint_current"] = True
             runtime = runtime_journals.projection({name: r._json(records[name]) for name in runtime_journals.NAMES if name in records})
-            result["runtime_journal_count"] = runtime["journal_count"]
-            result["status"] = ("runtime_review_required" if runtime["status"] == "runtime_review_required" else
+            ext = external_journals.projection(records, r._json)
+            result["runtime_journal_count"] = runtime["journal_count"] + ext["journal_count"]
+            result["external_source_count"] = ext["source_count"]
+            result["status"] = ("runtime_review_required" if runtime["status"] == "runtime_review_required" or ext["review_required"] else
                                 "protected" if result["redundancy_ready"] else "baseline_only")
     except (OSError, ValueError, RuntimeError, TypeError, RecursionError):
         result.update(status="recovery_required", checkpoint_current=False)

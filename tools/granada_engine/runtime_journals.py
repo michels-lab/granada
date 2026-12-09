@@ -238,7 +238,9 @@ def _external_snapshot(source):
 
 def _external_source(root, config, source):
     from . import state_recovery as r, recovery_profile
-    source = r._external(root, config, source)
+    source = r._external(root, config, source, protect_sources=False)
+    if config.get("recovery_vault") and r._overlaps(source, Path(config["recovery_vault"]).resolve()):
+        _fail("runtime source overlaps recovery vault")
     recovery_profile._private_directory(source)
     # An evidence review directory is not itself a source of new authority.
     require_writable(source / "source-review.json")

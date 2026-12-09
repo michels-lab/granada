@@ -17,7 +17,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config as cfg, control, ledger, queue, sessions, strict_json, runtime_journals
+from . import config as cfg, control, ledger, queue, sessions, strict_json, runtime_journals, external_journals
 from .store import MAX_STATE_BYTES, save_json, try_file_lock
 from .util import iso, redact
 
@@ -44,13 +44,15 @@ def _overlaps(a, b):
     return a == b or a.is_relative_to(b) or b.is_relative_to(a)
 
 
-def _external(root, config, value):
+def _external(root, config, value, *, protect_sources=True):
     path = Path(value)
     if not path.is_absolute() or path.is_symlink():
         raise RecoveryError("absolute non-symlink private recovery path required")
     resolved = path.resolve()
     protected = (Path(root).resolve(), cfg.state_dir(root, config),
                  cfg.worktree_root(root, config).resolve())
+    if protect_sources:
+        protected += tuple(Path(row["path"]).resolve() for row in external_journals.specs(config))
     if any(_overlaps(resolved, p) for p in protected):
         raise RecoveryError("recovery location overlaps checkout, state or worktrees")
     return resolved
@@ -100,7 +102,7 @@ def _json(data):
 def _safe_name(name):
     if not isinstance(name, str):
         return False
-    if name in CORE or name in runtime_journals.NAMES:
+    if name in CORE or name in runtime_journals.NAMES or external_journals.member(name):
         return True
     if not SESSION.fullmatch(name) or ".." in name:
         return False
@@ -143,7 +145,9 @@ def _validate_files(records, *, legacy_queue=False):
                 _no_secrets(row)
         else:
             docs[name] = _json(data)
-            if name in runtime_journals.NAMES:
+            if external_journals.member(name):
+                external_journals.validate_member(name, data, docs[name])
+            elif name in runtime_journals.NAMES:
                 if len(data) > runtime_journals.byte_limit(name):
                     raise RecoveryError("coordination record exceeds schema bound")
                 runtime_journals.validate(name, docs[name])
@@ -170,6 +174,7 @@ def _validate_files(records, *, legacy_queue=False):
             if row["state"] == "running" or row.get("recovery_pending"):
                 raise RecoveryError("unresolved session; preserve live journals")
     runtime_journals.validate_set(docs)
+    external_journals.validate_groups(records, _json)
     return records
 
 
@@ -201,6 +206,12 @@ def _collect(state, *, legacy_queue=False):
         for path in directory.glob("*.json"):
             add("sessions/" + path.name, path)
     return _validate_files(records, legacy_queue=legacy_queue)
+
+
+def _collect_profile(root, config, state, previous=None):
+    records = _collect(state)
+    records.update(external_journals.collect(root, config, previous or {}))
+    return _validate_files(records)
 
 
 def _manifest_digest(doc):
@@ -306,6 +317,7 @@ def _guard_continuity(previous, current):
         new = queue.validate(_json(current["queue.json"]))
         check_rows(old["items"], new["items"], ("repository", "fingerprint", "title", "depends_on"))
     runtime_journals.guard_continuity(previous, current, _json)
+    external_journals.guard_continuity(previous, current, _json)
 
 
 def require_primary(root, config):
@@ -320,11 +332,14 @@ def require_primary(root, config):
             recovery_profile.verify(root, config, directory)
         previous = _latest(directory, _profile(config))
         for name in previous:
+            if external_journals.member(name):
+                continue  # resolved separately against explicit registered sources
             path = state / name
             if not path.is_file() or path.is_symlink() or ("/" in name and path.parent.is_symlink()):
                 raise RecoveryError("previously recorded primary state missing; use recovery preview")
         current = {name: _raw(state / name, MAX_STATE_BYTES)
                    for name in ("ledger.json", "queue.json", *runtime_journals.NAMES) if name in previous}
+        current.update(external_journals.collect(root, config, previous))
         _guard_continuity(previous, current)
         runtime_journals.collect(state)
     except (OSError, RecursionError) as exc:
@@ -368,7 +383,7 @@ def checkpoint(root, config):
     state = cfg.state_dir(root, config)
     if not state.is_dir():
         raise RecoveryError("initialized primary state required")
-    with try_file_lock(state / "engine.lock.guard"), ledger.writer(root, config), queue._writer(root, config), try_file_lock(state / "control.lock"), runtime_journals.guards(state), try_file_lock(directory / ".vault.lock"):
+    with try_file_lock(state / "engine.lock.guard"), ledger.writer(root, config), queue._writer(root, config), try_file_lock(state / "control.lock"), runtime_journals.guards(state), external_journals.guards(root, config), try_file_lock(directory / ".vault.lock"):
         previous = _generations(directory)
         # Verify all generations before rotation; corrupt history is never silently removed.
         profile = _profile(config)
@@ -376,14 +391,14 @@ def checkpoint(root, config):
             from . import recovery_profile
             recovery_profile.verify(root, config, directory)
         old = [_decode(path, profile) for path in previous]
-        records = _collect(state)
+        records = _collect_profile(root, config, state, old[-1] if old else {})
         if config.get("managed_recovery") and recovery_profile._inventory(state, records, managed=True):
             raise RecoveryError("unclassified managed records require independent review")
         if old:
             if not set(old[-1]).issubset(records):
                 raise RecoveryError("primary inventory lost records; preserve previous generations")
             _guard_continuity(old[-1], records)
-        if _collect(state) != records:
+        if _collect_profile(root, config, state, old[-1] if old else {}) != records:
             raise RecoveryError("primary changed during checkpoint")
         if old and records == old[-1]:
             if config.get("managed_recovery"):
@@ -473,7 +488,10 @@ def preview(root, config, generation):
     _, records = _selected(root, config, generation)
     state = cfg.state_dir(root, config)
     counts = {"matching": 0, "changed": 0, "missing": 0, "unreadable": 0}
+    external_counts = external_journals.compare(root, config, records)
     for name, expected in records.items():
+        if external_journals.member(name):
+            continue
         path = state / name
         if not path.exists() and not path.is_symlink():
             counts["missing"] += 1
@@ -488,7 +506,8 @@ def preview(root, config, generation):
             except (OSError, ValueError, RecursionError):
                 counts["unreadable"] += 1
     return {"status": "review_required", "generation": generation, "files": len(records),
-            "primary": counts, "overwrite_allowed": False, "dispatch_allowed": False}
+            "primary": counts, **({"external": external_counts} if external_counts is not None else {}),
+            "overwrite_allowed": False, "dispatch_allowed": False}
 
 
 def restore_review(root, config, generation, destination):

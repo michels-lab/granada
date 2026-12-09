@@ -34,6 +34,7 @@ def default_config() -> dict:
         "recovery_vault": None,
         "recovery_profile_id": None,
         "managed_recovery": False,
+        "external_recovery_sources": [],
         "worktree_root": DEFAULT_WORKTREE_ROOT,
         "engine": {
             "owner": "granada-engine",
@@ -135,6 +136,8 @@ def validate(config: dict) -> list[str]:
     profile = config.get("recovery_profile_id")
     if vault is not None and (not isinstance(profile, str) or not re.fullmatch(r"[0-9a-f]{32}", profile)):
         errors.append("recovery_profile_id must be a stable 32-digit lowercase hex identity")
+    from .external_journals import config_errors
+    errors.extend(config_errors(config))
     if not str(config.get("worktree_root") or "").strip():
         errors.append("worktree_root must be a non-empty path")
 

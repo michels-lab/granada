@@ -1,0 +1,199 @@
+"""Explicit private external coordination sources in the existing vault.
+
+Registration is opt-in via the managed profile configuration. Source paths
+stay in private configuration; archived bindings contain only their digest.
+No runtime observation, command, provider, claim, or source mutation occurs
+apart from the existing nonblocking writer guard files.
+"""
+from contextlib import contextmanager, ExitStack
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+
+MAX_SOURCES = 3
+ID = re.compile(r"[0-9a-f]{32}")
+HEX = re.compile(r"[0-9a-f]{64}")
+BINDING = "source.json"
+
+
+def _fail(message):
+    from .state_recovery import RecoveryError
+    raise RecoveryError(message)
+
+
+def config_errors(config):
+    rows = config.get("external_recovery_sources", [])
+    if not isinstance(rows, list) or len(rows) > MAX_SOURCES:
+        return ["external_recovery_sources must be a list of at most three sources"]
+    if rows and (config.get("managed_recovery") is not True or not config.get("recovery_vault")):
+        return ["external recovery sources require a managed offline profile"]
+    seen = set()
+    for row in rows:
+        if (not isinstance(row, dict) or set(row) != {"id", "path", "initial_digest"}
+                or not isinstance(row["id"], str) or not ID.fullmatch(row["id"])
+                or not isinstance(row["path"], str) or not Path(row["path"]).is_absolute()
+                or not isinstance(row["initial_digest"], str) or not HEX.fullmatch(row["initial_digest"])
+                or row["id"] in seen):
+            return ["invalid or duplicate explicit external source descriptor"]
+        seen.add(row["id"])
+    return []
+
+
+def specs(config):
+    if config_errors(config):
+        _fail("invalid explicit external source configuration")
+    return sorted(config.get("external_recovery_sources", []), key=lambda row: row["id"])
+
+
+def member(name):
+    if not isinstance(name, str):
+        return None
+    parts = name.split("/")
+    from . import runtime_journals as j
+    if len(parts) == 3 and parts[0] == "external" and ID.fullmatch(parts[1]) and parts[2] in (BINDING, *j.NAMES):
+        return parts[1], parts[2]
+    return None
+
+
+def _key(ident, name):
+    return "external/" + ident + "/" + name
+
+
+def groups(records):
+    result = {}
+    for name, value in records.items():
+        key = member(name)
+        if key:
+            ident, local = key
+            result.setdefault(ident, {})[local] = value
+    return result
+
+
+def _binding(row, source):
+    location = hashlib.sha256(os.fsencode(os.path.normcase(str(source)))).hexdigest()
+    return {"schema": 1, "id": row["id"], "location_sha256": location,
+            "initial_digest": row["initial_digest"]}
+
+
+def _bytes(doc):
+    return (json.dumps(doc, sort_keys=True, ensure_ascii=True, separators=(",", ":")) + "\n").encode("ascii")
+
+
+def validate_member(name, data, doc):
+    from . import state_recovery as r, runtime_journals as j
+    ident, local = member(name)
+    if local == BINDING:
+        if (len(data) > 1024 or not isinstance(doc, dict)
+                or set(doc) != {"schema", "id", "location_sha256", "initial_digest"}
+                or type(doc["schema"]) is not int or doc["schema"] != 1 or doc["id"] != ident
+                or any(not isinstance(doc[k], str) or not HEX.fullmatch(doc[k])
+                       for k in ("location_sha256", "initial_digest"))):
+            _fail("invalid external recovery binding")
+        return
+    if len(data) > j.byte_limit(local):
+        _fail("external journal exceeds schema bound")
+    j.validate(local, doc)
+    r._no_secrets(j.secret_projection(local, doc))
+
+
+def validate_groups(records, decode):
+    from . import runtime_journals as j
+    inventory = groups(records)
+    if len(inventory) > MAX_SOURCES:
+        _fail("external recovery inventory exceeds source limit")
+    for values in inventory.values():
+        if BINDING not in values or len(values) < 2:
+            _fail("external recovery group missing binding or journal")
+        j.validate_set({name: decode(data) for name, data in values.items() if name != BINDING})
+
+
+def resolve(root, config):
+    from . import state_recovery as r, recovery_profile, runtime_journals as j
+    output = []
+    for row in specs(config):
+        raw = Path(row["path"])
+        # Do not silently follow a directory alias or a Windows junction.
+        for candidate in (raw, *raw.parents):
+            if candidate.is_symlink() or getattr(candidate, "is_junction", lambda: False)():
+                _fail("unsafe external source path")
+        source = r._external(root, config, raw, protect_sources=False)
+        recovery_profile._private_directory(source)
+        j.require_writable(source / "source-review.json")
+        if r._overlaps(source, Path(config["recovery_vault"]).resolve()) or any(
+                r._overlaps(source, other) for _, other in output):
+            _fail("external recovery source overlaps vault or another source")
+        output.append((row, source))
+    return output
+
+
+@contextmanager
+def guards(root, config):
+    from . import runtime_journals as j
+    with ExitStack() as stack:
+        for _, source in resolve(root, config):
+            stack.enter_context(j.guards(source))
+        yield
+
+
+def collect(root, config, previous):
+    from . import runtime_journals as j, state_recovery as r
+    old = groups(previous)
+    result = {}
+    for row, source in resolve(root, config):
+        ident = row["id"]
+        binding = _binding(row, source)
+        existing = old.get(ident)
+        if existing is not None and r._json(existing[BINDING]) != binding:
+            _fail("registered external source identity changed")
+        records, excluded, digest = j._external_snapshot(source)
+        if existing is None and digest != row["initial_digest"]:
+            _fail("new external source does not match reviewed digest")
+        result[_key(ident, BINDING)] = _bytes(binding)
+        for name, data in records.items():
+            result[_key(ident, name)] = data
+    guard_continuity(previous, result, r._json)
+    return result
+
+
+def guard_continuity(previous, current, decode):
+    from . import runtime_journals as j
+    old, new = groups(previous), groups(current)
+    for ident, before in old.items():
+        after = new.get(ident)
+        if after is None or before[BINDING] != after.get(BINDING):
+            _fail("registered external source removed or rebound; preserve prior generations")
+        if not set(before).issubset(after):
+            _fail("registered external source lost journal members")
+        j.guard_continuity(before, after, decode)
+
+
+def projection(records, decode):
+    from . import runtime_journals as j
+    inventory = groups(records)
+    results = [j.projection({name: decode(data) for name, data in values.items() if name != BINDING})
+               for values in inventory.values()]
+    return {"source_count": len(results),
+            "journal_count": sum(row["journal_count"] for row in results),
+            "review_required": any(row["status"] == "runtime_review_required" for row in results),
+            "dispatch_allowed": False, "historical_only": True}
+
+
+def compare(root, config, records):
+    """Report group comparison without returning a path or source identity."""
+    from . import state_recovery as r
+    archived = groups(records)
+    if not archived:
+        return None
+    counts = {"matching": 0, "changed": 0, "missing": 0, "unreadable": 0}
+    try:
+        current = collect(root, config, records)
+    except (OSError, ValueError, RuntimeError, RecursionError):
+        counts["unreadable"] = sum(len(row) for row in archived.values())
+        return counts
+    for name, expected in records.items():
+        if member(name):
+            counts["matching" if current.get(name) == expected else
+                   "missing" if name not in current else "changed"] += 1
+    return counts
