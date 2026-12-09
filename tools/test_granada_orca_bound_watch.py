@@ -37,7 +37,9 @@ class BoundWatchTests(unittest.TestCase):
                          observer=observer,sleep=Mock())
 
     def test_exact_spec_every_tick_and_private_scope(self):
-        obs=Mock(return_value=self.sample())
+        # A fresh native projection is captured inside each observation window.
+        # Reusing a precomputed timestamp crosses a second boundary on slow CI.
+        obs=Mock(side_effect=lambda *args,**kwargs:self.sample())
         out=self.run_bound(obs)
         self.assertEqual(out["ticks_this_run"],2)
         self.assertTrue(out["contract_authority_required_each_tick"])
@@ -49,7 +51,7 @@ class BoundWatchTests(unittest.TestCase):
         self.assertNotIn(fx.DISPATCH,self.path.read_text())
 
     def test_authority_changed_during_observation_persists_hold(self):
-        out=self.run_bound(Mock(return_value=self.sample()),auth=["c"*40,"d"*40])
+        out=self.run_bound(Mock(side_effect=lambda *args,**kwargs:self.sample()),auth=["c"*40,"d"*40])
         self.assertTrue(out["identity_quarantined"])
         self.assertEqual(out["last"]["status"],"authority_review_required")
         obs=Mock()
@@ -57,7 +59,7 @@ class BoundWatchTests(unittest.TestCase):
         obs.assert_not_called()
 
     def test_missing_native_spec_never_counts_as_bound(self):
-        out=self.run_bound(Mock(return_value=self.sample(spec=False)))
+        out=self.run_bound(Mock(side_effect=lambda *args,**kwargs:self.sample(spec=False)))
         self.assertTrue(out["identity_quarantined"])
         self.assertFalse(out["last"]["binding"])
 
@@ -75,7 +77,7 @@ class BoundWatchTests(unittest.TestCase):
             observer.assert_not_called()
 
     def test_generic_watch_cannot_reuse_bound_journal(self):
-        self.run_bound(Mock(return_value=self.sample()),ticks=1)
+        self.run_bound(Mock(side_effect=lambda *args,**kwargs:self.sample()),ticks=1)
         before=self.path.read_bytes()
         obs=Mock()
         with self.assertRaises(ValueError):
@@ -84,14 +86,32 @@ class BoundWatchTests(unittest.TestCase):
         self.assertEqual(before,self.path.read_bytes())
 
     def test_changed_claim_cannot_reuse_journal(self):
-        self.run_bound(Mock(return_value=self.sample()),ticks=1)
+        self.run_bound(Mock(side_effect=lambda *args,**kwargs:self.sample()),ticks=1)
         obs=Mock()
         with self.assertRaises(ValueError):
             self.run_bound(obs,claim={**self.claim,"claim_commit":"e"*40})
         obs.assert_not_called()
 
     def test_pending_without_spec_then_correlated(self):
-        out=self.run_bound(Mock(side_effect=[self.sample("pending",False),self.sample()]))
+        states=iter((("pending",False),("completed",True)))
+        out=self.run_bound(Mock(side_effect=lambda *args,**kwargs:self.sample(*next(states))))
         self.assertFalse(out["identity_quarantined"])
         self.assertEqual(out["total_ticks"],2)
         self.assertTrue(out["last"]["binding"])
+
+
+    def test_previous_tick_projection_reuse_is_rejected_across_second_boundary(self):
+        from datetime import datetime, timedelta, timezone
+        base=datetime(2026,12,9,12,0,0,tzinfo=timezone.utc)
+        report,dispatch=self.sample()
+        report["observed_at"]=base.isoformat()
+        # The same report is inside the first bookend, but stale on the next.
+        with patch.object(bound,"datetime") as clock:
+            clock.now.side_effect=[base,base+timedelta(milliseconds=200),
+                                   base+timedelta(seconds=1),base+timedelta(seconds=1,milliseconds=200)]
+            obs=Mock(return_value=(report,dispatch))
+            result=self.run_bound(obs)
+        self.assertEqual(obs.call_count,2)
+        self.assertEqual(result["ticks_this_run"],2)
+        self.assertTrue(result["identity_quarantined"])
+        self.assertEqual(result["last"]["status"],"authority_review_required")
