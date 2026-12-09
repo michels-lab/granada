@@ -159,13 +159,25 @@ def run(*, master_checkout=None, expected=None, dispatch_ids=(), include_capture
         checkout = master_bridge.MasterCheckout(master_checkout)
         snapshot = authority_snapshot(checkout)
         claims = master_bridge.validate_claims(snapshot["claims"])
-        # No reviewed contract is implicitly approved by a remote queue row.
-        rows = master_bridge.plan(snapshot["queue"], snapshot["claims"],
-                                  snapshot["registry"], approved=())
-        master = dict(status="revision_observed", sha=snapshot["sha"],
-                      observed_at=snapshot["observed_at"],
-                      supported_tasks=len(rows), active_reservations=len(claims),
-                      approved_tasks=0)
+        # Preserve older evidence capture shape for historical snapshots;
+        # the current machine-readable disabled mode has a separate report.
+        if snapshot["claims"].get("reservation_mode") == "disabled":
+            from .development_plan import project
+            plan = project(snapshot["queue"], snapshot["claims"], snapshot["registry"], snapshot["handoffs"])
+            master = dict(status="revision_observed", sha=snapshot["sha"],
+                          observed_at=snapshot["observed_at"],
+                          supported_tasks=len(plan["tasks"]),
+                          human_candidates=sum(row["human_candidate"] for row in plan["tasks"]),
+                          historical_reservation_records=len(claims),
+                          reservation_mode="disabled", legacy_launches_disabled=True,
+                          approved_tasks=0)
+        else:
+            rows = master_bridge.plan(snapshot["queue"], snapshot["claims"],
+                                      snapshot["registry"], approved=())
+            master = dict(status="revision_observed", sha=snapshot["sha"],
+                          observed_at=snapshot["observed_at"],
+                          supported_tasks=len(rows), active_reservations=len(claims),
+                          approved_tasks=0)
         if expected is not None:
             master["claim_review"] = authority_review.review(expected, snapshot)
         else:

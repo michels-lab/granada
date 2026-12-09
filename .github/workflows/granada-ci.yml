@@ -43,6 +43,15 @@ jobs:
         run: python -B -m unittest discover -s tools -p "test_granada_windows*.py" -v
       - name: Historical native review gate (offline fixtures)
         run: python -B -m unittest discover -s tools -p "test_granada_owned_job_review.py" -v
+      - name: Reservation-free development gate (offline fixtures)
+        run: |
+          python -B -m unittest discover -s tools -p "test_granada_development_plan.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s tools -p "test_granada_master_bridge.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s tools -p "test_granada_authority_git_integration.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s tools -p "test_granada_cluster_cycle.py" -v
       - name: Ledger persistence and concurrency gate (offline fixtures)
         run: python -B -m unittest discover -s tools -p "test_granada_ledger.py" -v
       - name: Promotion transaction gate (offline fixtures)

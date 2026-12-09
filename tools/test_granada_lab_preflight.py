@@ -119,6 +119,23 @@ class LabPreflightTests(unittest.TestCase):
         self.assertFalse(out["dispatch_allowed"])
         self.assertFalse(out["claim_mutation_allowed"])
 
+    def test_disabled_reservation_mode_is_advisory_and_redacted(self):
+        d=docs()
+        d[bridge.CLAIMS]["reservation_mode"]="disabled"
+        d[bridge.CLAIMS]["claims"]["private-task"]={"task_id":"private-task",
+                 "repository":"michels-lab/FoamLens","owner":"private-owner"}
+        d[bridge.HANDOFFS]["history"]=[]
+        with patch.object(preflight.orca_observe,"inspect",return_value=capture_fixture()), \
+             patch.object(bridge,"MasterCheckout",return_value=checkout_fixture(documents=d)):
+            out=preflight.run(master_checkout="unused",hostname=LAB)
+        master=out["master"]
+        self.assertEqual(master["reservation_mode"],"disabled")
+        self.assertEqual(master["human_candidates"],1)
+        self.assertEqual(master["historical_reservation_records"],1)
+        self.assertNotIn("active_reservations",master)
+        self.assertNotIn("private-owner",json.dumps(out))
+        self.assertFalse(out["dispatch_allowed"])
+
     def test_expected_claim_review_does_not_create_claim(self):
         expected = dict(task_id="private-task", repository="michels-lab/FoamLens",
                         owner="granada-unique", branch="granada/test", claim_commit=SHA)

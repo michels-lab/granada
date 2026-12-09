@@ -79,6 +79,34 @@ class LocalGitAuthorityTests(unittest.TestCase):
         self.assertEqual(report["master_sha"],self.sha)
         self.assertEqual(local.read_text(encoding="utf-8"),"operator changes")
 
+    def test_disabled_policy_live_git_plan_keeps_dirty_files_and_pending_marker(self):
+        path=self.seed/bridge.CLAIMS
+        doc=json.loads(path.read_text(encoding="utf-8"))
+        doc["reservation_mode"]="disabled"
+        doc["claims"]["photo"]={"task_id":"photo","repository":"michels-lab/FoamLens",
+                                 "owner":"historical-owner"}
+        path.write_text(json.dumps(doc),encoding="utf-8")
+        self.commit(self.seed)
+        self.git("-C",str(self.seed),"push","origin","main")
+        latest=self.git("-C",str(self.seed),"rev-parse","HEAD")
+        dirty=self.clone/bridge.QUEUE
+        dirty.write_text("local edits",encoding="utf-8")
+        raw=b'{"invalid":"historical intent"}'
+        self.checkout.pending_path.write_bytes(raw)
+        with patch.object(bridge,"_legacy_fixture_enabled",return_value=False):
+            result=self.checkout.read_plan(fetch=True)
+            self.assertEqual(result["policy"],"reservations_disabled")
+            self.assertEqual(result["master_sha"],latest)
+            self.assertEqual(result["pending_legacy_transaction"],"review_required")
+            self.assertTrue(result["tasks"][0]["human_candidate"])
+            self.assertFalse(result["tasks"][0]["eligible"])
+            self.assertEqual(result["tasks"][0]["historical_repository_records"],1)
+            with self.assertRaises(bridge.BridgeError):
+                self.checkout.claim("photo","granada-test","granada/photo",approved=("photo",))
+        self.assertEqual(self.checkout.pending_path.read_bytes(),raw)
+        self.assertEqual(dirty.read_text(encoding="utf-8"),"local edits")
+        self.assertEqual(self.git("-C",str(self.seed),"ls-remote","origin","refs/heads/main").split()[0],latest)
+
     def test_corrupt_marker_blocks_recovery_without_git_or_writes(self):
         for raw in (b'{"base":"a","base":"b"}',b'null',b'{"base":NaN}',b'{}'):
             self.checkout.pending_path.write_bytes(raw)
