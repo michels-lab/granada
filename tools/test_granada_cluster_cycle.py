@@ -58,6 +58,43 @@ class CycleTests(unittest.TestCase):
         self.executor.assert_not_called()
         self.authority.claim.assert_called_once()
 
+    def test_failed_finish_keeps_released_record_and_never_repeats_release(self):
+        from granada_engine import cluster_cycle
+        self.executor.return_value = Result("blocked", "test failed", exit_confirmed=True)
+        original = cluster_cycle.save_json
+        def write(path, doc):
+            if doc["active"] is None and doc["history"]:
+                raise OSError("fixture disk full during finish")
+            return original(path, doc)
+        with unittest.mock.patch.object(cluster_cycle, "save_json", side_effect=write):
+            self.assertEqual(self.cycle().tick()["state"], "reconcile")
+        self.assertEqual(Journal(self.path).doc["active"]["phase"], "released")
+        self.assertEqual(Journal(self.path).doc["active"]["handoff_sha"], B)
+        self.assertEqual(self.cycle().tick()["state"], "reconcile")
+        self.authority.release.assert_called_once()
+        self.executor.assert_called_once()
+
+    def test_stale_journal_writer_preserves_newer_durable_intent(self):
+        stale = Journal(self.path)
+        current = Journal(self.path)
+        current.begin(item("photo"), "fixture-owner", "granada/fixture", self.node, self.contract)
+        before = self.path.read_bytes()
+        with self.assertRaises(cluster.ClusterError):
+            stale.begin(item("other"), "other-owner", "granada/other", self.node)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertIsNone(stale.doc["active"])
+
+    def test_failed_phase_write_does_not_advance_in_memory(self):
+        from granada_engine import cluster_cycle
+        journal = Journal(self.path)
+        journal.begin(item("photo"), "fixture-owner", "granada/fixture", self.node, self.contract)
+        before = self.path.read_bytes()
+        with unittest.mock.patch.object(cluster_cycle, "save_json", side_effect=OSError("fixture failure")):
+            with self.assertRaises(OSError):
+                journal.phase("claimed", claim_commit=B)
+        self.assertEqual(journal.doc["active"]["phase"], "claim_intent")
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_executor_error_preserves_reservation(self):
         self.executor.side_effect = OSError("worker lost")
         self.assertEqual(self.cycle().tick()["state"], "reconcile")

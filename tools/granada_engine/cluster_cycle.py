@@ -7,6 +7,7 @@ until a review/handoff path is implemented and authorized.
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -104,39 +105,55 @@ class Journal:
         except ValueError as exc:
             raise ClusterError("invalid journal; preserve for review") from exc
         self.doc = validate_journal(self.doc)
+        self._baseline = copy.deepcopy(self.doc)
+        self._present = self.path.exists()
 
-    def save(self):
+    def _commit(self, proposed):
+        """Caller owns node guard; never update memory before durable publication."""
         from .runtime_journals import require_writable
         require_writable(self.path)
-        validate_journal(self.doc)
-        save_json(self.path, self.doc)
+        proposed = validate_journal(copy.deepcopy(proposed))
+        current = load_json(self.path, None)
+        if self.path.exists() != self._present or (
+                self._present and current != self._baseline):
+            raise ClusterError("stale cluster journal; preserve current evidence")
+        save_json(self.path, proposed)
+        self.doc = proposed
+        self._baseline = copy.deepcopy(proposed)
+        self._present = True
+
+    def save(self):
+        self._commit(self.doc)
 
     def begin(self, row, owner, branch, node, contract=None):
         if self.doc["active"] or row["id"] in self.doc["attempted"]:
             raise ClusterError("work already active or attempted")
-        self.doc["active"] = {"task_id": row["id"], "repository": row["repository"],
+        proposed = copy.deepcopy(self.doc)
+        proposed["active"] = {"task_id": row["id"], "repository": row["repository"],
                               "owner": owner, "branch": branch,
                               "node_id": node.node_id, "phase": "claim_intent"}
         if contract is not None:
-            self.doc["active"].update(base_sha=contract.base_sha, target=contract.target)
+            proposed["active"].update(base_sha=contract.base_sha, target=contract.target)
             if isinstance(contract, PackageContract):
-                self.doc["active"].update(contract_schema=2, contract_sha256=contract.digest,
+                proposed["active"].update(contract_schema=2, contract_sha256=contract.digest,
                                           targets=[c.path for c in contract.changes])
-        self.doc["attempted"].append(row["id"])
-        self.save()
+        proposed["attempted"].append(row["id"])
+        self._commit(proposed)
 
     def phase(self, phase, **fields):
         if not self.doc["active"]:
             raise ClusterError("no active transaction")
-        self.doc["active"].update(phase=phase, **fields)
-        self.save()
+        proposed = copy.deepcopy(self.doc)
+        proposed["active"].update(phase=phase, **fields)
+        self._commit(proposed)
 
     def finish(self):
         if not self.doc["active"] or self.doc["active"].get("phase") != "released":
             raise ClusterError("cannot clear a reservation without remote release evidence")
-        self.doc["history"].append(self.doc["active"])
-        self.doc["active"] = None
-        self.save()
+        proposed = copy.deepcopy(self.doc)
+        proposed["history"].append(proposed["active"])
+        proposed["active"] = None
+        self._commit(proposed)
 
 
 class Cycle:
@@ -247,8 +264,21 @@ class Cycle:
         except Exception as exc:
             # Do not release or retry on ambiguous worker/transport failure.
             # The node might still be running or the remote push may have won.
-            previous_phase = self.journal.doc["active"].get("phase")
-            self.journal.phase("reconcile", error=type(exc).__name__, prior_phase=previous_phase)
+            # A write can fail before or after the atomic replacement. Reload
+            # the durable record before recording any diagnostic. Never use
+            # a mutated in-memory object to erase a released transaction.
+            try:
+                self.journal = Journal(self.journal.path)
+                active = self.journal.doc["active"]
+                if (active is not None and active["task_id"] == contract.task_id
+                        and active["owner"] == owner and active["branch"] == branch
+                        and active["phase"] != "released"):
+                    self.journal.phase("reconcile", error=type(exc).__name__,
+                                       prior_phase=active["phase"])
+            except (OSError, ValueError, RuntimeError, RecursionError):
+                # Storage itself may be unavailable. Preserve any durable
+                # intent; caller must inspect, never repeat the side effect.
+                pass
             return {"state": "reconcile", "task_id": contract.task_id}
 
 

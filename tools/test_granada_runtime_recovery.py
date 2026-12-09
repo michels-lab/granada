@@ -228,6 +228,24 @@ class RuntimeRecoveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.checkpoint()
 
+    def test_cluster_release_after_checkpoint_preserves_attempt_history(self):
+        from granada_engine import cluster_cycle, cluster
+        path=self.state/j.CLUSTER
+        journal=cluster_cycle.Journal(path)
+        journal.begin({"id":"task","repository":"fixture/app"},"fixture","granada/fixture",
+                      cluster.node_profile("lab"))
+        journal.phase("claimed", claim_commit="a"*40)
+        first=self.checkpoint()
+        journal.phase("released", handoff_sha="b"*40)
+        journal.finish()
+        second=self.checkpoint()
+        self.assertNotEqual(first,second)
+        restored=r._decode(self.vault/second,"a"*32)
+        doc=json.loads(restored[j.CLUSTER])
+        self.assertEqual(doc["attempted"],["task"])
+        self.assertEqual(doc["history"][0]["handoff_sha"],"b"*40)
+        self.assertIsNone(doc["active"])
+
     def test_secret_or_corrupt_runtime_record_preserves_prior_generation(self):
         name=self.checkpoint()
         doc=supervisor_cycle._empty()
