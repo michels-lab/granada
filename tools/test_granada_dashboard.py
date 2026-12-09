@@ -444,6 +444,43 @@ class DashboardTests(unittest.TestCase):
                                 text=True, capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+
+    def test_capacity_hold_is_visible_separately_from_running_workers(self):
+        path=self.state/"sessions"/"held.json"
+        self.write(path,{"id":"held","task_id":"other","state":"interrupted","local":True,
+                         "ram_mb":4096,"capacity_hold":True,"recovery_pending":False})
+        before=path.read_bytes()
+        doc=dashboard.snapshot(self.root)
+        self.assertEqual(doc["capacity"]["journal_reservations"],2)
+        self.assertEqual(doc["capacity"]["held_reservations"],1)
+        self.assertEqual(doc["capacity"]["declared_mb"],4352)
+        self.assertEqual([s["id"] for s in doc["capacity_holds"]],["held"])
+        self.assertEqual([s["id"] for s in doc["active"]],["worker"])
+        self.assertFalse(doc["capacity"]["host_idle_verified"])
+        self.assertFalse(doc["capacity"]["dispatch_allowed"])
+        self.assertEqual(path.read_bytes(),before)
+
+    def test_corrupt_or_truncated_session_inventory_never_reports_free_capacity(self):
+        path=self.state/"sessions"/"bad.json"
+        path.write_text('{"id":"bad","id":"duplicate"}',encoding="utf-8")
+        for limit in (500,1):
+            with patch.object(dashboard,"MAX_SESSIONS",limit):
+                doc=dashboard.snapshot(self.root)
+            self.assertFalse(doc["capacity"]["inventory_complete"])
+            self.assertIsNone(doc["capacity"]["journal_reservations"])
+            self.assertIsNone(doc["capacity"]["declared_mb"])
+        self.assertEqual(path.read_text(encoding="utf-8"),'{"id":"bad","id":"duplicate"}')
+
+    def test_legacy_missing_resource_fields_are_not_zero_ram(self):
+        self.write(self.state/"sessions"/"held.json",{"id":"held","task_id":"other",
+                     "state":"interrupted","capacity_hold":True})
+        doc=dashboard.snapshot(self.root)
+        self.assertTrue(doc["capacity"]["inventory_complete"])
+        self.assertFalse(doc["capacity"]["resource_fields_complete"])
+        self.assertEqual(doc["capacity"]["held_reservations"],1)
+        self.assertIsNone(doc["capacity"]["declared_mb"])
+
+
 class ControlEndpointTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

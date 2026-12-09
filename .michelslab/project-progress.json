@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "P0 #4: durable capacity reservations, native Windows RAM validation, free candidate rotation and fixture integration. Previous exact 0bcedd5 CI 4/4 success; new candidate pending.",
+  "current_phase": "P0 #4: Windows rotation regression correction; durable session capacity hold and identity continuity, independent task scheduling, managed session backup fence and dashboard reservation visibility. Exact dd3c83d CI failed, prior 0bcedd5 4/4 verified; final combined CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -244,8 +244,10 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
+    "code_sha": "fa51799a3dbbbf9301fccb750357e5e94c700d70",
     "previous_verified_sha": "0bcedd53cf95849e68496fff05dbebc0b5b30a0b",
-    "previous_ci": "https://github.com/michels-lab/granada/actions/runs/48369032414",
+    "previous_failed_sha": "dd3c83d0b3023fa7df23639d0016a5ad1796e10b",
+    "previous_failed_ci": "https://github.com/michels-lab/granada/actions/runs/48371760126",
     "ci_status": "pending",
     "merged": false,
     "release": false,
@@ -253,7 +255,7 @@
   },
   "master_sync": {
     "status": "verify_current_main",
-    "note": "Synchronize exact new candidate after commit."
+    "note": "Synchronize combined exact candidate and paired handoff."
   },
   "qa_policy": {
     "primary": "native Windows / PowerShell",

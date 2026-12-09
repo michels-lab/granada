@@ -63,3 +63,7 @@ The recovery card shows local process-cohort state and external cohort counts, a
 ## Cohort continuity diagnosis (2026-12-09)
 
 The redacted dashboard distinguishes missing primary, missing witness, witness ahead and divergent copies in the existing recovery card. It provides no repair button, process operation or authority mutation. See [process continuity](PROCESS_COHORT.md).
+
+## Capacity inventory (2026-12-09)
+
+The local historical campaign view separates running journals from interrupted/settlement-held capacity reservations. The `capacity` projection reports bounded inventory completeness, recorded reservations, held count, declared local reservations and MiB only when the corresponding fields are known. Invalid/duplicate/oversized inventories never show zero capacity as a free-host claim. The UI shows held cards separately and keeps unknown RAM unknown; no new mutation, worker launch, actual exit or idle-host proof. Managed/quarantined profiles remain excluded from legacy selection.

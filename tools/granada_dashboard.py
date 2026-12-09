@@ -17,6 +17,7 @@ import os
 import urllib.request
 import time
 from contextlib import contextmanager
+from itertools import islice
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -24,7 +25,7 @@ from urllib.parse import urlsplit
 
 from granada_engine import control as control_module
 from granada_engine import ledger as ledger_module
-from granada_engine import resources, coordination_status, strict_json
+from granada_engine import resources, coordination_status, strict_json, sessions as sessions_module
 from granada_engine import config as config_module, recovery_profile
 from granada_engine.util import pid_alive, redact
 
@@ -215,6 +216,13 @@ def recovery_hints(state, root, status, tasks, sessions):
             "action": "Revisa la sesión y usa el CLI para recuperar; el dashboard no relanza.",
         })
     for session in sessions:
+        if session.get("capacity_hold") is True or session.get("recovery_pending") is True:
+            hints.append({
+                "kind":"capacity_held",
+                "id":session.get("id"),
+                "detail":"Reserva conservada; no equivale a un proceso activo.",
+                "action":"Revisión independiente de identidad, salida y autoridad; no liberar ni repetir automáticamente.",
+            })
         if session.get("state") == "running" and not session.get("alive"):
             hints.append({
                 "kind": "orphan_session",
@@ -283,24 +291,54 @@ def snapshot(orca, key=None):
         row["targets"] = [clean(target, 220) for target in targets[:3]]
         queue_rows.append(row)
     session_rows = []
-    session_dir = safe_inside(state / "sessions", root)
-    # Bound journal work on every refresh. Do not spawn any commands here.
-    for path in sorted(session_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:MAX_SESSIONS]:
+    session_path = state / "sessions"
+    session_dir = safe_inside(session_path, root)
+    # Count reservations only if the whole bounded inventory was readable.
+    # A malformed, aliased or overflowing inventory is not a zero-slot proof.
+    complete = session_dir.is_dir() and not session_path.is_symlink()
+    seen, unresolved_tasks = set(), set()
+    paths = []
+    if complete:
         try:
-            doc = read_json(safe_inside(path, root))
-            if not isinstance(doc, dict) or not doc.get("id"):
-                continue
+            paths = list(islice(session_dir.glob("*.json"), MAX_SESSIONS+1))
+            if len(paths)>MAX_SESSIONS:
+                complete=False
+        except OSError:
+            complete=False
+    for path in paths[:MAX_SESSIONS]:
+        try:
+            if path.is_symlink() or not path.is_file():
+                raise ValueError("unsafe session")
+            doc = sessions_module.validate(read_json(safe_inside(path,root),strict=True),expected=path.stem)
+            ident=doc["id"].casefold()
+            if ident in seen or (sessions_module.capacity_reserved(doc) and doc["task_id"] in unresolved_tasks):
+                raise ValueError("ambiguous reservation")
+            seen.add(ident)
+            if sessions_module.capacity_reserved(doc):
+                unresolved_tasks.add(doc["task_id"])
             row = select_fields(doc, ("id", "task_id", "repository", "provider", "model", "local",
                                       "ram_mb", "dispatch_mode", "state", "started_at", "ended_at",
-                                      "outcome", "detail", "exit_code", "pid"))
+                                      "outcome", "detail", "exit_code", "pid", "capacity_hold", "recovery_pending"))
             pid = doc.get("pid")
-            row["alive"] = isinstance(pid, int) and pid_alive(pid) if doc.get("state") == "running" else False
+            row["alive"] = type(pid) is int and pid_alive(pid) if doc["state"]=="running" else False
+            row["capacity_reserved"]=sessions_module.capacity_reserved(doc)
             session_rows.append(row)
-        except (OSError, ValueError, TypeError):
-            continue
+        except (OSError, ValueError, TypeError, RecursionError):
+            complete=False
     session_rows.sort(key=lambda row: row.get("started_at") or "", reverse=True)
     active = [s for s in session_rows if s["state"] == "running"]
+    held = [s for s in session_rows if s["capacity_reserved"] and s["state"]!="running"]
     history = [s for s in session_rows if s["state"] != "running"][:30]
+    reserved = [s for s in session_rows if s["capacity_reserved"]]
+    fields_complete = complete and all(type(s["local"]) is bool and type(s["ram_mb"]) is int
+                                       and s["ram_mb"]>=0 for s in reserved)
+    capacity = {"inventory_complete":complete, "resource_fields_complete":fields_complete,
+                "observed_rows":len(session_rows),
+                "journal_reservations":len(reserved) if complete else None,
+                "held_reservations":len(held) if complete else None,
+                "local_reservations":sum(s["local"] for s in reserved) if fields_complete else None,
+                "declared_mb":sum(s["ram_mb"] for s in reserved) if fields_complete else None,
+                "host_idle_verified":False,"dispatch_allowed":False}
     status = select_fields(engine, ("mode", "pid", "started_at", "updated_at", "last_reason"))
     status["mode"] = status["mode"] or "not_started"
     pid = engine.get("pid")
@@ -333,7 +371,7 @@ def snapshot(orca, key=None):
     status["counters"] = select_fields(engine.get("counters") or {}, ("dispatched", "completed", "rotations", "recovered"))
     control = control_status(state, root)
     result.update(engine=status, counts=counts, recorded_counts=recorded_counts, tasks=queue_rows, active=active,
-                  history=history, events=recent_events(state, root),
+                  history=history, capacity=capacity, capacity_holds=held, events=recent_events(state, root),
                   max_developers=(raw.get("engine") or {}).get("max_developers"),
                   publication=(raw.get("github") or {}).get("publish", "off"),
                   control={"pending": control.get("pending", 0),
