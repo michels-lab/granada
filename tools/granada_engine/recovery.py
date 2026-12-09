@@ -72,7 +72,8 @@ class IsolatedEngine(engine.Engine):
 @contextmanager
 def exclusive(root):
     path = root / ".granada-recovery.lock"
-    with path.open("a+b") as handle:
+    from .store import _open_guard, _verify_guard
+    with _open_guard(path) as handle:
         handle.seek(0, 2)
         if not handle.tell():
             handle.write(b"0")
@@ -85,6 +86,7 @@ def exclusive(root):
             import fcntl
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
+            _verify_guard(path, handle)
             yield
         finally:
             handle.seek(0)

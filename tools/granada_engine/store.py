@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import time
 import tempfile
 from contextlib import contextmanager
@@ -15,6 +16,47 @@ from . import strict_json
 MAX_STATE_BYTES = 16_000_000
 
 
+def _guard_stat(path):
+    """Reject aliases and non-regular lock files before touching their bytes."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)):
+        raise ValueError("unsafe lock path")
+    return info
+
+
+def _verify_guard(path, handle):
+    current = _guard_stat(path)
+    opened = os.fstat(handle.fileno())
+    if (current is None or not stat.S_ISREG(opened.st_mode)
+            or opened.st_nlink != 1 or not os.path.samestat(current, opened)):
+        raise ValueError("lock identity changed; preserve current state")
+
+
+def _open_guard(path):
+    """Open without truncation and bind the pathname to the retained handle."""
+    before = _guard_stat(path)
+    flags = os.O_RDWR | os.O_CREAT | os.O_APPEND
+    flags |= getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, 0o600)
+    try:
+        handle = os.fdopen(fd, "a+b")
+    except BaseException:
+        os.close(fd)
+        raise
+    try:
+        _verify_guard(path, handle)
+        if before is not None and not os.path.samestat(before, os.fstat(handle.fileno())):
+            raise ValueError("lock identity changed during open")
+        return handle
+    except BaseException:
+        handle.close()
+        raise
+
+
 @contextmanager
 def file_lock(path: Path):
     """Cross-process exclusive lock held by the OS file handle.
@@ -23,7 +65,7 @@ def file_lock(path: Path):
     coordinator never leaves a permanent lock behind.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a+b") as handle:
+    with _open_guard(path) as handle:
         handle.seek(0)
         if os.name == "nt":
             import msvcrt
@@ -33,15 +75,14 @@ def file_lock(path: Path):
             import fcntl
 
             fcntl.flock(handle, fcntl.LOCK_EX)
+        _verify_guard(path, handle)
         yield
 
 
 @contextmanager
 def try_file_lock(path: Path):
     """Nonblocking OS guard; never unlink another process lock or marker."""
-    if path.is_symlink() or (path.exists() and not path.is_file()):
-        raise ValueError("unsafe lock path")
-    with path.open("a+b") as handle:
+    with _open_guard(path) as handle:
         handle.seek(0, 2)
         if not handle.tell():
             handle.write(b"0")
@@ -56,6 +97,7 @@ def try_file_lock(path: Path):
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             raise LockHeldError("state guard busy; preserve current generation") from exc
+        _verify_guard(path, handle)
         yield
 
 
@@ -136,7 +178,8 @@ class EngineLock:
         if self.held:
             raise LockHeldError("engine lock already held")
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        guard = self.path.with_name(self.path.name + ".guard").open("a+b")
+        guard_path = self.path.with_name(self.path.name + ".guard")
+        guard = _open_guard(guard_path)
         try:
             guard.seek(0, 2)
             if not guard.tell():
@@ -152,6 +195,7 @@ class EngineLock:
                     fcntl.flock(guard.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError as exc:
                 raise LockHeldError("engine already running or guard unavailable") from exc
+            _verify_guard(guard_path, guard)
             if self.path.exists():
                 try:
                     owner = load_json(self.path, {})
@@ -172,6 +216,7 @@ class EngineLock:
         if not self.held:
             return
         try:
+            _verify_guard(self.path.with_name(self.path.name + ".guard"), self._guard)
             owner = load_json(self.path, {})
             if isinstance(owner, dict) and owner.get("pid") == os.getpid():
                 self.path.unlink(missing_ok=True)
