@@ -1,5 +1,7 @@
 # Granada
 
+> **Development status (2026-12-09, authority continuity):** paired claim/handoff history, terminal archive review, exact independent recovery export selector and cross-source collision fence implemented in the candidate. No live claim/worker, active restore or production acceptance. See [state recovery](docs/STATE_RECOVERY.md) and [progress](docs/PROJECT_PROGRESS.md).
+
 > **Development status (2026-12-09, metadata recovery):** redundant schedule record and seal, explicit missing-copy recovery, independent export/verification and redacted dashboard diagnosis implemented offline. Production hold remains; no installed scheduler, live restore or Orca acceptance. See [recovery contract](docs/STATE_RECOVERY.md) and [progress](docs/PROJECT_PROGRESS.md).
 
 > **Development status (2026-12-09):** managed checkpoint schedule with durable intent/receipt, anchored immutable plan, fixed UTC cadence, protected unresolved generation and independent reconciliation. Windows Task Scheduler XML is generated disabled for independent review; no registration or activation, no actual worker or owner host change. See [state recovery](docs/STATE_RECOVERY.md), [dashboard](docs/GRANADA_DASHBOARD.md) and [progress](docs/PROJECT_PROGRESS.md).

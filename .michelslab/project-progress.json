@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Owner P0 #4: mirrored schedule metadata with independently checked seal; explicit missing-primary recovery without replay; independent metadata/retained-generation bundle export and verification; redacted read-only diagnosis, bounded export and continuity checks. 20 additional regression methods, 688 cases per matrix environment; exact functional CI 3/4 successful at checkpoint (offline-regression (ubuntu-latest, 3.14): success; offline-regression (windows-latest, 3.12): success; offline-regression (ubuntu-latest, 3.12): success; offline-regression (windows-latest, 3.14): in_progress); Linux each 687 passed, 1 Windows-only skip. No live authority, active restore, installed scheduler, physical or Orca acceptance.",
+  "current_phase": "P0 #4 authority/recovery continuity: paired claim and handoff histories with immutable identity and chronology, terminal history at recorded revision, exact independent archive review and bounded pages, cross-source collision detection and managed mutation hold. 16 new regression methods; previous exact 4c7b6b3 matrix 4/4 success (688 cases); exact functional a7650d9 matrix 2/4 successful at checkpoint (offline-regression (windows-latest, 3.14): in_progress; offline-regression (ubuntu-latest, 3.12): success; offline-regression (windows-latest, 3.12): in_progress; offline-regression (ubuntu-latest, 3.14): success), Linux 704 cases each (703 pass, 1 Windows-only skip). No actual Orca/worker, live claim effects, physical recovery or production acceptance.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "a8d858ef18c6269375d410f166240f8705ad63c7",
+  "source_sha": "a7650d94b94e8ce4db6a08b1d0848f245ab8a8d3",
   "exact_head_ci": {
     "status": "in_progress",
     "workflow": "granada-ci",
@@ -25,8 +25,8 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48335455476",
-    "successful_jobs": 3,
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48340358713",
+    "successful_jobs": 2,
     "total_jobs": 4
   },
   "milestones": [
@@ -58,13 +58,13 @@
       "id": 5,
       "name": "Ledger/queue crash consistency and dispatch fencing in runtime",
       "verified": false,
-      "evidence": "Offline checkpoint intent/receipt, disposable subprocess exit and partial metadata publication hold, no replay; live dispatch/process tree/authority pending."
+      "evidence": "Offline paired closure/restart, independent archive recovery and cross-inventory collision hold; actual dispatch/process-tree/physical recovery unaccepted."
     },
     {
       "id": 6,
       "name": "Authoritative master claim integration",
       "verified": false,
-      "evidence": "Historical exact local Git authority review, original claim ancestry and paired closure/handoff comparison without fresh authority; live integration not accepted."
+      "evidence": "Shared paired authority closure predicate, immutable claim identity/chronology and real disposable Git remote fixtures; actual current master authority and Orca acceptance pending."
     },
     {
       "id": 7,
@@ -105,11 +105,11 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Owner P0 #4: mirrored schedule metadata with independently checked seal; explicit missing-primary recovery without replay; independent metadata/retained-generation bundle export and verification; redacted read-only diagnosis, bounded export and continuity checks. 20 additional regression methods, 688 cases per matrix environment; exact functional CI 3/4 successful at checkpoint (offline-regression (ubuntu-latest, 3.14): success; offline-regression (windows-latest, 3.12): success; offline-regression (ubuntu-latest, 3.12): success; offline-regression (windows-latest, 3.14): in_progress); Linux each 687 passed, 1 Windows-only skip. No live authority, active restore, installed scheduler, physical or Orca acceptance.",
+    "result": "P0 #4 authority/recovery continuity: paired claim and handoff histories with immutable identity and chronology, terminal history at recorded revision, exact independent archive review and bounded pages, cross-source collision detection and managed mutation hold. 16 new regression methods; previous exact 4c7b6b3 matrix 4/4 success (688 cases); exact functional a7650d9 matrix 2/4 successful at checkpoint (offline-regression (windows-latest, 3.14): in_progress; offline-regression (ubuntu-latest, 3.12): success; offline-regression (windows-latest, 3.12): in_progress; offline-regression (ubuntu-latest, 3.14): success), Linux 704 cases each (703 pass, 1 Windows-only skip). No actual Orca/worker, live claim effects, physical recovery or production acceptance.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "Exact functional CI 3/4 successful at documentation checkpoint; no installed or physical acceptance.",
+    "compile_result": "Exact functional CI 2/4 successful at documentation checkpoint; no installed or physical acceptance.",
     "kind": "offline real disposable Git repositories/worktrees and local fixture subprocesses plus deterministic tests; no actual Orca/provider/lab",
-    "total": 688
+    "total": 704
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
@@ -243,24 +243,25 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "a8d858ef18c6269375d410f166240f8705ad63c7",
-    "previous_verified_sha": "6160d40ef6a61bcd7b038834548b86ad16935bbd",
+    "code_sha": "a7650d94b94e8ce4db6a08b1d0848f245ab8a8d3",
+    "previous_verified_sha": "4c7b6b3f0b38ec0a0795b33f6db92a9c9a7587ee",
     "commits": [
-      "6f13757b8a97147c8b780bc495580654d5a87cad",
-      "acf351a84cdbeba2a6ed85266ddefe22d56464b2",
-      "05c47e751838ea228fdba19e775ac4046768dc85",
-      "a8d858ef18c6269375d410f166240f8705ad63c7"
+      "3f33974e5f4ef922d866b49f6ab731192efe4db8",
+      "46e8a19bfd17e36d3de0ae55229a97bde5189b9f",
+      "4c0a14184ae7f7571a5c48f781266a12d5e18a53",
+      "924a4d7f4f798e22c0127fe5b11231be21377e79",
+      "a7650d94b94e8ce4db6a08b1d0848f245ab8a8d3"
     ],
-    "ci": "https://github.com/michels-lab/granada/actions/runs/48335455476",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/48340358713",
     "ci_status": "in_progress",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Owner P0 #4: mirrored schedule metadata with independently checked seal; explicit missing-primary recovery without replay; independent metadata/retained-generation bundle export and verification; redacted read-only diagnosis, bounded export and continuity checks. 20 additional regression methods, 688 cases per matrix environment; exact functional CI 3/4 successful at checkpoint (offline-regression (ubuntu-latest, 3.14): success; offline-regression (windows-latest, 3.12): success; offline-regression (ubuntu-latest, 3.12): success; offline-regression (windows-latest, 3.14): in_progress); Linux each 687 passed, 1 Windows-only skip. No live authority, active restore, installed scheduler, physical or Orca acceptance."
+    "qualification": "P0 #4 authority/recovery continuity: paired claim and handoff histories with immutable identity and chronology, terminal history at recorded revision, exact independent archive review and bounded pages, cross-source collision detection and managed mutation hold. 16 new regression methods; previous exact 4c7b6b3 matrix 4/4 success (688 cases); exact functional a7650d9 matrix 2/4 successful at checkpoint (offline-regression (windows-latest, 3.14): in_progress; offline-regression (ubuntu-latest, 3.12): success; offline-regression (windows-latest, 3.12): in_progress; offline-regression (ubuntu-latest, 3.14): success), Linux 704 cases each (703 pass, 1 Windows-only skip). No actual Orca/worker, live claim effects, physical recovery or production acceptance."
   },
   "master_sync": {
     "status": "verify_current_main",
-    "previous_verified_main": "a7da32e3850fbab5360c5cbeb843f164786129ae",
-    "note": "Verify exact current master progress row and paired claim closure/handoff after publication."
+    "previous_verified_main": "1096b4c184c9985be8e50a2f7f16caf186491b99",
+    "note": "Verify exact current master progress row and paired closure/handoff after publication."
   }
 }

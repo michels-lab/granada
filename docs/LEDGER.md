@@ -156,3 +156,7 @@ Managed ledger CLI mutation remains held when schedule metadata is invalid, a du
 ## Schedule metadata recovery boundary (2026-12-09)
 
 Redundant schedule records and independently checked seal fence the next backup effect. Explicit missing-primary recovery and independent bundle verification preserve unresolved intent; neither authorizes ledger dispatch or master claims. Existing corrupt/divergent files and legacy unsealed records hold. See [recovery](STATE_RECOVERY.md).
+
+## Paired authority history and cross-inventory hold (2026-12-09)
+
+A latest handoff alone cannot clear a cluster journal: exact original claim, matching archived closure and immutable history prefixes must corroborate it. Recovered local/external cluster task conflicts block managed mutation while preserving evidence. Historical terminal page and independent exported archive review are not claim release, process exit or active recovery. See [state recovery](STATE_RECOVERY.md).

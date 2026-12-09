@@ -211,3 +211,7 @@ The separate managed data-protection schedule has a single-shot due window, dura
 ## Metadata durability hold (2026-12-09)
 
 Any absent, divergent or unsealed schedule metadata holds scheduled effects; only explicit reviewed missing-primary reconstruction is supported. Independent historical export verification is not active restoration, host acceptance or dispatch authority. See [recovery](STATE_RECOVERY.md).
+
+## Authority continuity across recovery sources (2026-12-09)
+
+Paired historical claim/closure validation is shared with the bookended remote review. Archived terminal records retain original handoff revision, even if later evidence supersedes latest. Cross-source duplicates/overlaps hold managed writes; no inference of active worker, exit, replay or authority. No Orca invocation. See [state recovery](STATE_RECOVERY.md).
