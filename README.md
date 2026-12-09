@@ -1,5 +1,7 @@
 # Granada
 
+> **Owner migration (2026-12-09):** reservation-free human/chat backlog planning from committed master documents; historical claims advisory only; legacy new launches disabled; read-only expected-head comparison for one existing branch and one proposed commit. See [ledger and migration boundary](docs/LEDGER.md). No runtime or publication authority.
+
 > **Promotion continuity (2026-12-09):** deterministic preimage-based promotion, byte-exact witness-first transaction recovery and source-bound ledger compare-and-swap. Offline only; see [ledger](docs/LEDGER.md).
 
 > **Recovery continuity (2026-12-09):** archive-bound quarantine, retained queue/control/progress history and optional independently pinned generation checks before vault rotation. Offline only; see [state recovery](docs/STATE_RECOVERY.md).

@@ -47,6 +47,8 @@ jobs:
         run: |
           python -B -m unittest discover -s tools -p "test_granada_development_plan.py" -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s tools -p "test_granada_development_ref.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -m unittest discover -s tools -p "test_granada_master_bridge.py" -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -m unittest discover -s tools -p "test_granada_authority_git_integration.py" -v
