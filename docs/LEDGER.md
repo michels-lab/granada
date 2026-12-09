@@ -104,3 +104,7 @@ Loaded queue snapshots carry an in-memory baseline. Save accepts concurrent appe
 ### Session inventory and pause fencing
 
 Session paths no longer normalize ambiguous identities. Malformed or mismatched journals, duplicate unresolved task sessions and ambiguous case-folded IDs hold the inventory before recovery. Retention never prunes unresolved or tracked sessions. The inner tick rechecks control before dispatch so a pause received after the outer loop's mode read does not authorize a new worker. These are offline lifecycle guarantees, not live Orca acceptance or descendant exit proof.
+
+### Staged queue/ledger reconciliation
+
+Promotion and synchronization stage and validate both inventories before committing in-memory changes. A late identity conflict leaves all prior rows unchanged. Adoption requires an exact deterministic (or explicitly reviewed) branch and a pending queue item, rather than converting an already completed item back into pending work. Existing queue reservations and uncertain blocked outcomes hold the repository scope. No runtime launch or claim mutation is authorized by these local checks.

@@ -766,13 +766,24 @@ def queue_matches(row: dict, item: dict) -> bool:
             and item.get("source") == row.get("source")
             and item.get("priority") == row.get("priority")
             and item.get("max_attempts") == row.get("max_attempts")
-            and (not row.get("branch") or item.get("branch") == row["branch"])
+            and item.get("branch") == (row.get("branch") or f"granada/{_branch_fragment(row['id'])}")
             and not item.get("tracked_task_id") and not item.get("verify_command")
             and not item.get("context")
             and not any(item.get(k) for k in ("native_target","native_edit","native_extra_targets"))
             and isinstance(item.get("depends_on"),list)
             and all(isinstance(dep,str) and dep in row["depends_on"] for dep in item["depends_on"])
             and len(set(item["depends_on"])) == len(item["depends_on"]))
+
+
+def queue_repository_reserved(queue_doc, row, *, exclude_self=False):
+    """A queue hold with uncertain exit is still a repository reservation."""
+    repo=row["repository"].casefold()
+    return any(item["repository"].casefold()==repo
+               and (not exclude_self or item["id"]!=row["id"])
+               and (item["state"] in ("pending","running") or
+                    (item["state"]=="blocked" and item.get("last_outcome") in
+                     ("recovery_review","claim_review","review_required","unverified")))
+               for item in _queue_index(queue_doc).values())
 
 
 def _queue_index(queue_doc):
@@ -791,7 +802,26 @@ def _queue_index(queue_doc):
 
 def enqueue_ready(root: Path, config: dict, doc: dict, queue_doc: dict,
                   *, limit: int = 10, branch_prefix: str = "granada") -> list[str]:
-    """Mirror ready ledger tasks into the engine queue without dispatching."""
+    """Stage both inventories; commit in memory only after all checks pass."""
+    from . import queue as queue_module
+    validate(doc)
+    queue_module.validate(queue_doc)
+    if branch_prefix != "granada":
+        raise LedgerError("unsupported queue branch prefix; use explicit task branch")
+    staged=copy.deepcopy(doc)
+    proposed=copy.deepcopy(dict(queue_doc))
+    created=_enqueue_ready(root,config,staged,proposed,limit=limit,branch_prefix=branch_prefix)
+    validate(staged)
+    queue_module.validate(proposed)
+    doc.update(staged)
+    # The caller's queue baseline is retained for disk comparison.
+    queue_doc.update(proposed)
+    return created
+
+
+def _enqueue_ready(root: Path, config: dict, doc: dict, queue_doc: dict,
+                   *, limit: int, branch_prefix: str) -> list[str]:
+    """Mirror ready ledger tasks without dispatching; staged inputs only."""
     from . import queue as queue_module
 
     if type(limit) is not int or limit < 1:
@@ -808,12 +838,16 @@ def enqueue_ready(root: Path, config: dict, doc: dict, queue_doc: dict,
         if existing is not None:
             if not queue_matches(row, existing):
                 raise LedgerError(f"queue identity conflict for {row['id']}; manual reconciliation required")
+            if existing.get("state") != "pending":
+                raise LedgerError("existing queue outcome requires explicit sync before promotion")
+            if queue_repository_reserved(queue_doc,row,exclude_self=True):
+                raise LedgerError("existing queue mirror overlaps another repository reservation")
             row["queued"] = True
+            row["queued_at"] = iso()
+            row["updated_at"] = iso()
             adopted += 1
             continue
-        if any(item.get("state") in ("pending","running")
-               and item["repository"].casefold() == row["repository"].casefold()
-               for item in queue_doc["items"]):
+        if queue_repository_reserved(queue_doc,row):
             continue
         try:
             item = queue_module.make_item(
@@ -836,13 +870,25 @@ def enqueue_ready(root: Path, config: dict, doc: dict, queue_doc: dict,
         row["queued_at"] = iso()
         row["updated_at"] = iso()
         created.append(row["id"])
-    if created:
-        _record(doc, "queue.promoted", tasks=created)
+    if created or adopted:
+        _record(doc, "queue.promoted", tasks=created, adopted=adopted)
     return created
 
 
 def sync_from_queue(doc: dict, queue_doc: dict) -> list[str]:
-    """Reflect engine queue outcomes back into the ledger exactly once."""
+    """Reflect outcomes atomically in memory; a late conflict changes nothing."""
+    from . import queue as queue_module
+    validate(doc)
+    queue_module.validate(queue_doc)
+    staged=copy.deepcopy(doc)
+    changed=_sync_from_queue(staged,queue_doc)
+    validate(staged)
+    doc.update(staged)
+    return changed
+
+
+def _sync_from_queue(doc: dict, queue_doc: dict) -> list[str]:
+    """Reconcile on a private staged ledger."""
     from . import queue as queue_module
 
     index = _queue_index(queue_doc)

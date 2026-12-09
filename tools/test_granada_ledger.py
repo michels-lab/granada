@@ -375,6 +375,48 @@ class LedgerTests(unittest.TestCase):
         with self.assertRaises(ledger.LedgerError):
             ledger.sync_from_queue(self.doc, queue_doc)
 
+    def test_late_queue_conflict_preserves_both_in_memory_inventories(self):
+        self.add("first",repository="lab/first",priority="P0")
+        self.add("second",repository="lab/second")
+        q=queue_module.load(self.root,self.config)
+        queue_module.add(q,queue_module.make_item(item_id="second",title="different",
+                         repository="lab/second",brief="different"))
+        before=ledger.snapshot(self.doc)
+        prior=queue_module.snapshot(q)
+        with self.assertRaises(ledger.LedgerError):
+            ledger.enqueue_ready(self.root,self.config,self.doc,q)
+        self.assertEqual(self.doc,before)
+        self.assertEqual(q,prior)
+
+    def test_late_sync_conflict_does_not_adopt_earlier_outcome(self):
+        self.add("first",repository="lab/first")
+        self.add("second",repository="lab/second")
+        q=queue_module.load(self.root,self.config)
+        ledger.enqueue_ready(self.root,self.config,self.doc,q)
+        queue_module.touch(queue_module.get(q,"first"),state="done")
+        queue_module.get(q,"second")["brief"]="changed scope"
+        before=ledger.snapshot(self.doc)
+        with self.assertRaises(ledger.LedgerError):
+            ledger.sync_from_queue(self.doc,q)
+        self.assertEqual(self.doc,before)
+
+    def test_adoption_requires_pending_and_exact_default_branch(self):
+        self.add("one")
+        before=ledger.snapshot(self.doc)
+        q=queue_module.load(self.root,self.config)
+        ledger.enqueue_ready(self.root,self.config,self.doc,q)
+        item=queue_module.get(q,"one")
+        item["branch"]="other/branch"
+        with self.assertRaises(ledger.LedgerError):
+            ledger.enqueue_ready(self.root,self.config,before,q)
+        item["branch"]="granada/one"
+        queue_module.touch(item,state="done")
+        with self.assertRaises(ledger.LedgerError):
+            ledger.enqueue_ready(self.root,self.config,before,q)
+        self.assertFalse(ledger.task(before,"one")["queued"])
+        ledger.sync_from_queue(before,q)
+        self.assertEqual(ledger.task(before,"one")["state"],"done")
+
     def test_queue_crash_window_recovers_marker_without_manual_lease(self):
         self.add("one")
         ledger.register_worker(self.doc, worker_id="w1", host="lab")
