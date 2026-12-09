@@ -32,7 +32,7 @@ class LocalGitAuthorityTests(unittest.TestCase):
             bridge.CLAIMS: {"version": 1, "claims": {}, "history": []},
             bridge.APPS: {"version": 2, "authority_repository": bridge.MASTER,
                           "projects": [{"repository": repo, "role": "application"}]},
-            bridge.HANDOFFS: {"version": 1, "latest": {}},
+            bridge.HANDOFFS: {"version": 1, "latest": {}, "history": []},
         }
         for relative, doc in documents.items():
             path = self.seed / relative
