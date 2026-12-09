@@ -183,6 +183,60 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(len(list(self.vault.glob("generation-*.json"))), 2)
         self.assertTrue((self.vault / first).is_file())
 
+    def test_higher_revision_cannot_hide_deleted_task_and_queue_identity(self):
+        self.checkpoint()
+        doc = ledger.load(self.root, self.config)
+        doc["revision"] += 1
+        doc["tasks"] = []
+        save_json(self.state / "ledger.json", doc)
+        with self.assertRaises(ValueError):
+            ledger.load(self.root, self.config)
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+
+    def test_promotion_interruption_and_recovery_preserve_generation(self):
+        from granada_engine import promotion_tx as tx
+        first = self.checkpoint()
+        cfg_path = self.base / "config.json"
+        save_json(cfg_path, self.config)
+        def write(path, payload):
+            if path == ledger.path(self.root, self.config):
+                raise OSError("simulated power interruption")
+            save_json(path, payload)
+        command = ["--root", str(self.root), "--config", str(cfg_path), "ledger"]
+        with patch.object(tx, "save_json", side_effect=write), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(cli.main(command + ["promote", "--limit", "1"]), 1)
+        self.assertEqual([p.name for p in self.vault.glob("generation-*.json")], [first])
+        self.assertTrue(tx.path(self.root, self.config).is_file())
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(command + ["recover-promotion"]), 0)
+        self.assertFalse(tx.path(self.root, self.config).exists())
+        self.assertEqual(len(queue.load(self.root, self.config)["items"]), 1)
+        self.assertTrue(ledger.task(ledger.load(self.root, self.config), "one")["queued"])
+        generations = recovery.list_generations(self.root, self.config)["generations"]
+        self.assertEqual(len(generations), 2)
+        self.assertEqual(generations[-1]["files"], 2)
+        # An independently valid empty queue is not allowed to discard the mirror.
+        save_json(self.state / "queue.json", {"version": queue.VERSION, "items": []})
+        with self.assertRaises(ValueError):
+            queue.load(self.root, self.config)
+
+    def test_committed_ledger_reports_checkpoint_failure_without_replay(self):
+        name = self.checkpoint()
+        cfg_path = self.base / "config.json"
+        save_json(cfg_path, self.config)
+        stderr = io.StringIO()
+        with patch.object(recovery, "checkpoint", side_effect=OSError("fixture disk full")), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
+            result = cli.main(["--root", str(self.root), "--config", str(cfg_path),
+                               "ledger", "add", "--id", "two", "--title", "task two",
+                               "--repository", "fixture/app", "--brief", "offline"])
+        self.assertEqual(result, 2)
+        self.assertIn("committed", stderr.getvalue())
+        self.assertIn("do not replay", stderr.getvalue())
+        self.assertEqual(len(ledger.load(self.root, self.config)["tasks"]), 2)
+        self.assertEqual([p.name for p in self.vault.glob("generation-*.json")], [name])
+
     def test_independent_export_import_survives_lost_vault(self):
         name = self.checkpoint()
         dest = self.base / "export"

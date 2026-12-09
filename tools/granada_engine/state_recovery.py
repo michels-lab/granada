@@ -275,13 +275,27 @@ def _latest(directory, profile):
     return _decode(paths[-1], profile) if paths else {}
 
 
-def _guard_revision(previous, current):
-    if "ledger.json" not in previous:
-        return
-    old = ledger.validate(_json(previous["ledger.json"]))
-    new = ledger.validate(_json(current["ledger.json"]))
-    if new["revision"] < old["revision"] or (new["revision"] == old["revision"] and new != old):
-        raise RecoveryError("primary ledger revision rolled back or diverged; preserve evidence")
+def _guard_continuity(previous, current):
+    def check_rows(old_rows, new_rows, immutable, terminal=()):
+        live = {row["id"]: row for row in new_rows}
+        for row in old_rows:
+            new = live.get(row["id"])
+            if new is None or any(new.get(k) != row.get(k) for k in immutable):
+                raise RecoveryError("primary lost or changed durable task identity; preserve evidence")
+            if row["state"] in terminal and new["state"] != row["state"]:
+                raise RecoveryError("terminal task regressed; preserve evidence")
+
+    if "ledger.json" in previous:
+        old = ledger.validate(_json(previous["ledger.json"]))
+        new = ledger.validate(_json(current["ledger.json"]))
+        if new["revision"] < old["revision"] or (new["revision"] == old["revision"] and new != old):
+            raise RecoveryError("primary ledger revision rolled back or diverged; preserve evidence")
+        check_rows(old["tasks"], new["tasks"], ("repository", "fingerprint", "title", "depends_on"),
+                   ledger.TERMINAL)
+    if "queue.json" in previous:
+        old = queue.validate(_json(previous["queue.json"]))
+        new = queue.validate(_json(current["queue.json"]))
+        check_rows(old["items"], new["items"], ("repository", "fingerprint", "title", "depends_on"))
 
 
 def require_primary(root, config):
@@ -296,8 +310,9 @@ def require_primary(root, config):
             path = state / name
             if not path.is_file() or path.is_symlink() or ("/" in name and path.parent.is_symlink()):
                 raise RecoveryError("previously recorded primary state missing; use recovery preview")
-        if "ledger.json" in previous:
-            _guard_revision(previous, {"ledger.json": _raw(state / "ledger.json", MAX_STATE_BYTES)})
+        current = {name: _raw(state / name, MAX_STATE_BYTES)
+                   for name in ("ledger.json", "queue.json") if name in previous}
+        _guard_continuity(previous, current)
     except (OSError, RecursionError) as exc:
         raise RecoveryError("recovery inventory unavailable; preserve primary") from exc
 
@@ -348,7 +363,7 @@ def checkpoint(root, config):
         if old:
             if not set(old[-1]).issubset(records):
                 raise RecoveryError("primary inventory lost records; preserve previous generations")
-            _guard_revision(old[-1], records)
+            _guard_continuity(old[-1], records)
         if _collect(state) != records:
             raise RecoveryError("primary changed during checkpoint")
         if old and records == old[-1]:
