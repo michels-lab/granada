@@ -242,30 +242,65 @@ def _report(status, doc=None):
     return result
 
 
+def _metadata_projection(directory, config):
+    """A bounded, non-authoritative diagnosis of local metadata copies."""
+    paths = {"primary": directory / RECORD, "binding": _binding_path(config),
+             "witness": _witness_path(config), "seal": directory / SEAL}
+    missing = {key for key, path in paths.items() if not _exists(path)}
+    if len(missing) > 1:
+        return "metadata_incomplete"
+    if missing == {"primary"}:
+        raw, doc = _read_record(paths["witness"], config)
+        _verify_seal(directory, raw, doc)
+        if _exists(paths["primary"]):
+            return "metadata_changed"
+        return "metadata_primary_missing_review"
+    if missing:
+        return "metadata_" + next(iter(missing)) + "_missing"
+    _read(directory, config)
+    return "metadata_consistent"
+
+
 def status(root, config, *, now=None):
     """Read-only schedule projection; no archive identity or private path exposed."""
+    metadata = "metadata_unverified"
+    def report(state, doc=None):
+        return {**_report(state, doc), "metadata_status": metadata}
     if not config.get("managed_recovery"):
-        return _report("schedule_not_configured")
+        metadata = "metadata_not_configured"
+        return report("schedule_not_configured")
     try:
         directory = r.vault(root, config)
         path = directory / RECORD
         if not any(_exists(item) for item in (path, _binding_path(config), _witness_path(config), directory / SEAL)):
             previous = r._latest(directory, r._profile(config))
-            return _report("schedule_invalid" if r.SCHEDULE_BINDING in previous else "schedule_not_configured")
+            if r.SCHEDULE_BINDING in previous:
+                metadata = "metadata_incomplete"
+                return report("schedule_invalid")
+            metadata = "metadata_not_configured"
+            return report("schedule_not_configured")
         _bound(root, config)
+        metadata = "metadata_divergent_or_invalid"
+        metadata = _metadata_projection(directory, config)
+        if metadata != "metadata_consistent":
+            return report("schedule_invalid")
         doc = _read(directory, config)
         if doc != _read(directory, config):
-            return _report("schedule_invalid")
+            metadata = "metadata_changed"
+            return report("schedule_invalid")
         if doc["pending"] is not None:
-            return _report("schedule_pending_review", doc)
+            return report("schedule_pending_review", doc)
         if _clock(now) < doc["last_observed"]:
-            return _report("schedule_clock_review", doc)
+            return report("schedule_clock_review", doc)
         _archive(directory, config, schedule_doc=doc)
         if doc != _read(directory, config):
-            return _report("schedule_invalid")
-        return _report("schedule_due" if _clock(now) >= doc["next_due"] else "schedule_ready", doc)
+            metadata = "metadata_changed"
+            return report("schedule_invalid")
+        return report("schedule_due" if _clock(now) >= doc["next_due"] else "schedule_ready", doc)
     except (OSError, ValueError, RuntimeError, TypeError, RecursionError):
-        return _report("schedule_invalid")
+        if metadata == "metadata_consistent":
+            metadata = "metadata_or_archive_unverified"
+        return report("schedule_invalid")
 
 
 def create(root, config, interval_minutes, *, now=None):
@@ -469,7 +504,12 @@ def metadata_recover(root, config, schedule_id, generation, archive_sha256, reco
 
 
 def _independent_destination(root, config, destination):
-    dest = r._external(root, config, destination)
+    # Reject indirection before resolve, including Windows reparse junctions.
+    path = Path(destination)
+    for component in (path, *path.parents):
+        if component.is_symlink() or getattr(component, "is_junction", lambda: False)():
+            _fail("schedule export path contains indirection")
+    dest = r._external(root, config, path)
     location = config.get("recovery_vault")
     if not isinstance(location, str) or r._overlaps(dest, r._external(root, config, location)):
         _fail("independent private schedule export location required")
@@ -494,13 +534,26 @@ def _export_selection(root, config, directory, doc):
     receipt = doc["receipt"]
     if receipt is not None and receipt["generation"] in {path.name for path in r._generations(directory)}:
         names.add(receipt["generation"])
-    selected = {name: _archive_evidence(directory / name, doc) for name in sorted(names)}
-    if selected[anchor["generation"]][2] != anchor:
+    if any(name > anchor["generation"] for name in names):
+        _fail("schedule export references a future generation")
+    selected = {}
+    snapshots = {}
+    for name in sorted(names):
+        _, records, evidence = _archive_evidence(directory / name, doc)
+        selected[name] = evidence
+        if name in (baseline, anchor["generation"]):
+            snapshots[name] = records
+    if selected[anchor["generation"]] != anchor:
         _fail("schedule export anchor changed")
-    if baseline is not None and selected[baseline][2]["archive_sha256"] != doc["pending"]["archive_sha256"]:
-        _fail("schedule export pending baseline changed")
+    if baseline is not None:
+        if selected[baseline]["archive_sha256"] != doc["pending"]["archive_sha256"]:
+            _fail("schedule export pending baseline changed")
+        before, after = snapshots[baseline], snapshots[anchor["generation"]]
+        if not set(before).issubset(after):
+            _fail("schedule export lost pending baseline members")
+        r._guard_continuity(before, after)
     if receipt is not None and receipt["generation"] in selected:
-        if selected[receipt["generation"]][2]["archive_sha256"] != receipt["archive_sha256"]:
+        if selected[receipt["generation"]]["archive_sha256"] != receipt["archive_sha256"]:
             _fail("schedule export receipt archive changed")
     return anchor, selected
 
@@ -539,14 +592,17 @@ def metadata_export(root, config, schedule_id, destination):
             _fail("schedule export evidence changed")
         envelope = {"schema": 1, "product": r.PRODUCT, "record_text": raw.decode("utf-8"),
                     "seal": _seal(raw, doc), "anchor": anchor,
-                    "archives": [entry[2] for entry in selected.values()]}
+                    "archives": list(selected.values())}
         payload = json.dumps(envelope, sort_keys=True, ensure_ascii=True, allow_nan=False,
                              separators=(",", ":")).encode("ascii") + b"\n"
         if len(payload) > MAX_EXPORT_RECORD:
             _fail("schedule export metadata exceeds bound")
         # Reserve a new directory; incomplete exports lack the final envelope.
         dest.mkdir(mode=0o700)
-        for name, (archive, records, _) in selected.items():
+        for name, expected in selected.items():
+            archive, records, evidence = _archive_evidence(locked / name, doc)
+            if evidence != expected:
+                _fail("schedule export archive changed before copy")
             r._publish(dest, name, archive, records, doc["profile"])
         if (_read(locked, config) != doc or r._raw(locked / RECORD, 8192) != raw
                 or _bound(root, config) != locked
@@ -617,7 +673,8 @@ def metadata_verify(root, config, destination, expected_digest):
     def inventory():
         actual = set()
         for path in islice(dest.iterdir(), 5):
-            if path.is_symlink() or not path.is_file():
+            if (path.is_symlink() or getattr(path, "is_junction", lambda: False)()
+                    or not path.is_file()):
                 _fail("unsafe schedule export inventory")
             actual.add(path.name)
         if actual != expected | {EXPORT_RECORD}:
@@ -633,7 +690,9 @@ def metadata_verify(root, config, destination, expected_digest):
             if not set(before).issubset(after):
                 _fail("schedule export lost pending baseline members")
             r._guard_continuity(before, after)
-        return snapshots
+        # The exact archive digests were compared above; avoid retaining
+        # duplicate full decoded snapshots across both inventory passes.
+        return tuple(sorted(snapshots))
     first = inventory()
     if inventory() != first or r._raw(dest / EXPORT_RECORD, MAX_EXPORT_RECORD) != payload:
         _fail("schedule export changed during verification")

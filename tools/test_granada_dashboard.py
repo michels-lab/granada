@@ -143,6 +143,36 @@ class DashboardTests(unittest.TestCase):
             self.assertNotIn(str(base),json.dumps(projection))
             self.assertEqual({p:p.read_bytes() for p in base.rglob("*") if p.is_file()},before)
 
+    def test_schedule_metadata_projection_missing_primary_is_read_only_and_redacted(self):
+        from granada_engine import config, recovery_profile, checkpoint_schedule, state_recovery
+        from granada_engine.store import save_json
+        import time as clock
+        with tempfile.TemporaryDirectory() as outside:
+            base=Path(outside).resolve()
+            source=base/"repo"
+            source.mkdir()
+            cfg=config.default_config()
+            cfg["worktree_root"]=str(base/"jobs")
+            made=recovery_profile.create(source,cfg,base/"profile",base/"vault")
+            path=Path(made["config"])
+            live=config.load(source,path)
+            now=int(clock.time())-1800
+            ident=checkpoint_schedule.create(source,live,15,now=now)["schedule_id"]
+            (Path(live["recovery_vault"])/checkpoint_schedule.RECORD).unlink()
+            before={p:p.read_bytes() for p in base.rglob("*") if p.is_file()}
+            with patch.object(dashboard.config_module,"ROOT",source):
+                projection=dashboard.recovery_projection(path)
+            self.assertTrue(projection["checkpoint_current"])
+            self.assertEqual(projection["status"],"schedule_invalid")
+            schedule=projection["schedule"]
+            self.assertEqual(schedule["metadata_status"],"metadata_primary_missing_review")
+            self.assertFalse(schedule["os_registration_verified"])
+            self.assertFalse(schedule["dispatch_allowed"])
+            self.assertFalse(schedule["automatic_retry_allowed"])
+            self.assertNotIn(ident,json.dumps(projection))
+            self.assertNotIn(str(base),json.dumps(projection))
+            self.assertEqual({p:p.read_bytes() for p in base.rglob("*") if p.is_file()},before)
+
     def test_unknown_campaign_cannot_select_arbitrary_path(self):
         with self.assertRaises(ValueError):
             dashboard.snapshot(self.root, "../../outside")

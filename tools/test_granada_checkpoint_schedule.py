@@ -603,6 +603,43 @@ class CheckpointScheduleTests(unittest.TestCase):
         self.assertFalse(report["scheduled_run_proven"])
         self.assertEqual(report["verified_archives"],1)
 
+    def test_metadata_projection_distinguishes_loss_without_recovery_write(self):
+        self.assertEqual(s.status(self.root,self.cfg,now=NOW)["metadata_status"],"metadata_not_configured")
+        self.create()
+        witness=s._witness_path(self.cfg)
+        seal=self.vault/s.SEAL
+        binding=s._binding_path(self.cfg)
+        self.assertEqual(s.status(self.root,self.cfg,now=NOW)["metadata_status"],"metadata_consistent")
+        for path,expected in ((self.record,"metadata_primary_missing_review"),
+                              (witness,"metadata_witness_missing"),
+                              (seal,"metadata_seal_missing"),
+                              (binding,"metadata_binding_missing")):
+            raw=path.read_bytes()
+            path.unlink()
+            before={p:p.read_bytes() for p in self.base.rglob("*") if p.is_file()}
+            result=s.status(self.root,self.cfg,now=NOW)
+            self.assertEqual(result["metadata_status"],expected)
+            self.assertEqual(result["status"],"schedule_invalid")
+            self.assertEqual({p:p.read_bytes() for p in self.base.rglob("*") if p.is_file()},before)
+            path.write_bytes(raw)
+        self.record.write_bytes(b"invalid")
+        self.assertEqual(s.status(self.root,self.cfg,now=NOW)["metadata_status"],"metadata_divergent_or_invalid")
+
+    def test_metadata_export_refuses_indirect_destination(self):
+        ident=self.create()
+        target=self.base/"real-export-parent"
+        target.mkdir(mode=0o700)
+        link=self.base/"link-export-parent"
+        # A Windows runner may not grant symlink creation; the pure path gate
+        # is still exercised by the other private destination fixtures.
+        try:
+            link.symlink_to(target,target_is_directory=True)
+        except OSError:
+            self.skipTest("directory symlinks unavailable")
+        with self.assertRaises(ValueError):
+            s.metadata_export(self.root,self.cfg,ident,link/"bundle")
+        self.assertFalse((target/"bundle").exists())
+
 
 if __name__=="__main__":
     unittest.main()

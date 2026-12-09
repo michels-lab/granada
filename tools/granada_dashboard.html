@@ -77,6 +77,8 @@ function renderCoordination(d){
  const schedule=pr.schedule||{};
  const scheduleLabels={schedule_not_configured:'Sin plan de respaldo',schedule_ready:'Plan local · aún no vence',schedule_due:'Plan local · vencido',schedule_pending_review:'Intención pendiente · no repetir',schedule_invalid:'Plan inválido o evidencia perdida',schedule_clock_review:'Reloj no confiable'};
  if(schedule.status){add(rc,'div',scheduleLabels[schedule.status]||'Programación sin evidencia');
+ const metadataLabels={metadata_not_configured:'Sin metadatos de programación',metadata_consistent:'Copias y sello de metadatos coinciden',metadata_primary_missing_review:'Falta copia principal · requiere revisión explícita',metadata_witness_missing:'Falta copia independiente · no reconstruir',metadata_seal_missing:'Falta sello de integridad · no repetir',metadata_binding_missing:'Falta identidad archivada · no reiniciar',metadata_incomplete:'Inventario de metadatos incompleto',metadata_changed:'Metadatos cambiaron durante observación',metadata_divergent_or_invalid:'Metadatos divergentes o inválidos',metadata_or_archive_unverified:'Metadatos o generación sin verificar',metadata_unverified:'Metadatos sin evidencia'};
+ if(schedule.metadata_status)add(rc,'small',metadataLabels[schedule.metadata_status]||'Metadatos sin evidencia');
  if(Number.isInteger(schedule.interval_minutes))add(rc,'small','Intervalo: '+schedule.interval_minutes+' min');
  if(Number.isInteger(schedule.next_due))add(rc,'small','Siguiente elegibilidad: '+time(new Date(schedule.next_due*1000).toISOString()));
  if(schedule.receipt_kind)add(rc,'small',schedule.receipt_kind==='reconciled_existing'?'Recibo: copia existente reconciliada':'Recibo: checkpoint retornado');
