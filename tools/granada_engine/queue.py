@@ -11,7 +11,7 @@ import hashlib
 import re
 from pathlib import Path
 
-from .config import state_dir
+from .config import state_dir, REPO_RE
 from .store import file_lock, load_json, save_json
 from .util import iso
 
@@ -30,28 +30,94 @@ def path(root: Path, config: dict) -> Path:
     return state_dir(root, config) / "queue.json"
 
 
-def load(root: Path, config: dict) -> dict:
-    doc = load_json(path(root, config), {"version": VERSION, "items": []})
-    if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
-        raise QueueError(f"corrupt queue at {path(root, config)}")
-    doc["version"] = VERSION
-    for entry in doc["items"]:
-        if not isinstance(entry, dict):
-            continue
-        entry.setdefault("depends_on", [])
-        if not entry.get("fingerprint"):
-            entry["fingerprint"] = fingerprint(
-                entry.get("repository"), entry.get("title"), entry.get("source"))
+class QueueSnapshot(dict):
+    """In-memory read baseline, never serialized into queue.json."""
+    def __init__(self, doc):
+        super().__init__(doc)
+        self.baseline = copy.deepcopy(dict(doc))
+
+
+def validate(doc):
+    if (not isinstance(doc,dict) or type(doc.get("version")) is not int
+            or doc["version"] != VERSION or not isinstance(doc.get("items"),list)
+            or len(doc["items"])>20_000):
+        raise QueueError("invalid queue inventory")
+    rows={}
+    for row in doc["items"]:
+        if (not isinstance(row,dict) or not isinstance(row.get("id"),str)
+                or not row["id"].strip() or row["id"] in rows
+                or not isinstance(row.get("repository"),str) or not REPO_RE.fullmatch(row["repository"])
+                or not isinstance(row.get("title"),str) or not row["title"].strip()
+                or not isinstance(row.get("brief"),str) or not row["brief"].strip()
+                or row.get("state") not in STATES or not isinstance(row.get("priority"),str)
+                or row["priority"] not in PRIORITY_ORDER
+                or type(row.get("attempts")) is not int or row["attempts"]<0
+                or type(row.get("max_attempts")) is not int or row["max_attempts"]<1
+                or row.get("fingerprint")!=fingerprint(row["repository"],row["title"])
+                or not isinstance(row.get("depends_on"),list)
+                or any(not isinstance(dep,str) or not dep for dep in row["depends_on"])
+                or len(set(row["depends_on"]))!=len(row["depends_on"])):
+            raise QueueError("invalid or ambiguous queue row")
+        rows[row["id"]]=row
+    # Missing dependencies are retained for the blocking reconciliation path.
+    indegree={key:0 for key in rows}
+    children={key:[] for key in rows}
+    for key,row in rows.items():
+        for dep in row["depends_on"]:
+            if dep in rows:
+                indegree[key]+=1
+                children[dep].append(key)
+    ready=[key for key,n in indegree.items() if n==0]
+    count=0
+    while ready:
+        key=ready.pop()
+        count+=1
+        for child in children[key]:
+            indegree[child]-=1
+            if indegree[child]==0:
+                ready.append(child)
+    if count!=len(rows):
+        raise QueueError("cyclic queue dependency graph")
     return doc
 
 
+def load(root: Path, config: dict) -> dict:
+    doc=load_json(path(root,config),{"version":VERSION,"items":[]})
+    if (not isinstance(doc,dict) or not isinstance(doc.get("items"),list)
+            or type(doc.get("version",1)) is not int or doc.get("version",1) not in (1,VERSION)):
+        raise QueueError("invalid queue schema; preserve for review")
+    if doc.get("version",1)==1:
+        doc["version"]=VERSION
+        for row in doc["items"]:
+            if isinstance(row,dict):
+                row.setdefault("depends_on",[])
+                if isinstance(row.get("repository"),str) and isinstance(row.get("title"),str):
+                    row.setdefault("fingerprint",fingerprint(row["repository"],row["title"]))
+    return QueueSnapshot(validate(doc))
+
+
 def save(root: Path, config: dict, doc: dict) -> None:
-    # Only the coordinator updates existing items. CLI processes may append
-    # between its load and save, including while verification is running.
-    with _writer(root, config):
-        ids = {item["id"] for item in doc["items"]}
-        new = [i for i in load(root, config)["items"] if i["id"] not in ids]
-        save_json(path(root, config), {**doc, "items": doc["items"] + new})
+    """Compare existing rows against their read baseline; merge only appends."""
+    if not isinstance(doc,QueueSnapshot):
+        raise QueueError("queue save requires a loaded snapshot")
+    validate(doc)
+    with _writer(root,config):
+        current=load(root,config)
+        base={row["id"]:row for row in doc.baseline["items"]}
+        live={row["id"]:row for row in current["items"]}
+        proposed={row["id"]:row for row in doc["items"]}
+        if any(key not in live or live[key]!=row or key not in proposed
+               for key,row in base.items()):
+            raise QueueError("stale queue snapshot; reload and repeat decision")
+        if any(key in live and key not in base for key in proposed):
+            raise QueueError("concurrent queue identity collision")
+        new=[row for row in current["items"] if row["id"] not in base]
+        merged={**doc,"items":doc["items"]+new}
+        validate(merged)
+        save_json(path(root,config),merged)
+        # Keep references to caller-owned rows used by dispatch/finish.
+        doc["items"].extend(new)
+        doc.baseline=copy.deepcopy(dict(doc))
 
 
 def _writer(root: Path, config: dict):
@@ -63,7 +129,9 @@ def append_items(root: Path, config: dict, items: list[dict]) -> dict:
         doc = load(root, config)
         for item in items:
             add(doc, item)
+        validate(doc)
         save_json(path(root, config), doc)
+        doc.baseline=copy.deepcopy(dict(doc))
     return doc
 
 

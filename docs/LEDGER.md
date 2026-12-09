@@ -96,3 +96,7 @@ The promotion limit counts actual new/adopted tasks, not the first blocked rows,
 ### Strict durable storage and operator acknowledgement
 
 Shared JSON reads reject duplicate keys, non-finite constants/exponents, oversize and unsafe state paths; writes reject non-finite or oversize data before replacement. The engine applies FIFO pause/resume state before acknowledging each request, with a durable last-control ID/mode to reconcile an interrupted acknowledgement. A malformed inbox blocks the next dispatch instead of silently ignoring the operator. Alternating requests preserve the final intention. Progress log emission is not an exactly-once transaction; this does not certify power-loss durability or live worker control.
+
+### Queue snapshot fencing
+
+Loaded queue snapshots carry an in-memory baseline. Save accepts concurrent appended IDs but refuses changed, deleted or colliding existing rows rather than restoring old ownership. Repeated saves refresh the baseline without breaking row references. Queue reads/writes validate identity, state, fingerprint and dependency DAG; legacy version-1 migration is explicit and missing dependencies are retained for blocking reconciliation. Ledger promotion validates both documents before writing the queue.

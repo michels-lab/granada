@@ -292,6 +292,55 @@ class QueuePersistence(unittest.TestCase):
         self.assertEqual(reloaded["items"][0]["state"], "pending")
         self.assertEqual(queue_module.counts(reloaded)["pending"], 1)
 
+    def test_stale_snapshot_cannot_restore_old_running_identity(self):
+        doc=queue_module.load(self.root,self.config)
+        queue_module.add(doc,make_item("one"))
+        queue_module.save(self.root,self.config,doc)
+        stale=queue_module.load(self.root,self.config)
+        doc["items"][0].update(state="running",session_id="new-owner")
+        queue_module.save(self.root,self.config,doc)
+        stale["items"][0]["state"]="done"
+        with self.assertRaisesRegex(queue_module.QueueError,"stale queue"):
+            queue_module.save(self.root,self.config,stale)
+        self.assertEqual(queue_module.load(self.root,self.config)["items"][0]["session_id"],"new-owner")
+
+    def test_persisted_duplicate_cycle_and_fingerprint_hold(self):
+        doc=queue_module.load(self.root,self.config)
+        queue_module.add(doc,make_item("one"))
+        queue_module.add(doc,make_item("two"))
+        queue_module.save(self.root,self.config,doc)
+        path=queue_module.path(self.root,self.config)
+        good=json.loads(path.read_bytes())
+        import copy
+        for case in ("duplicate","cycle","fingerprint"):
+            invalid=copy.deepcopy(good)
+            if case=="duplicate":
+                invalid["items"].append(invalid["items"][0])
+            elif case=="cycle":
+                invalid["items"][0]["depends_on"]=["two"]
+                invalid["items"][1]["depends_on"]=["one"]
+            else:
+                invalid["items"][0]["fingerprint"]="forged"
+            raw=json.dumps(invalid).encode()
+            path.write_bytes(raw)
+            with self.assertRaises(queue_module.QueueError):
+                queue_module.load(self.root,self.config)
+            self.assertEqual(path.read_bytes(),raw)
+
+    def test_repeated_save_keeps_concurrent_append_and_baseline(self):
+        doc=queue_module.load(self.root,self.config)
+        one=make_item("one")
+        queue_module.add(doc,one)
+        queue_module.save(self.root,self.config,doc)
+        queue_module.append_items(self.root,self.config,[make_item("two")])
+        one["last_reason"]="first"
+        queue_module.save(self.root,self.config,doc)
+        one["last_reason"]="second"
+        queue_module.save(self.root,self.config,doc)
+        reloaded=queue_module.load(self.root,self.config)
+        self.assertEqual(len(reloaded["items"]),2)
+        self.assertEqual(reloaded["items"][0]["last_reason"],"second")
+
     def test_duplicate_ids_are_rejected(self):
         doc = queue_module.load(self.root, self.config)
         queue_module.add(doc, make_item("dup"))
