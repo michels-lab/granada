@@ -110,15 +110,17 @@ class PostExitTests(unittest.TestCase):
             self.run_review(sha=sha)
 
     def snapshot(self):
-        prior={**self.claim,"claimed_at":"2026-12-08T10:00:00+00:00"}
+        prior={**self.claim,"claimed_at":"2026-12-08T10:00:00+00:00",
+               "heartbeat_at":"2026-12-08T10:00:00+00:00","role":"app-maintainer","source":"automation"}
         del prior["claim_commit"]
         handoff={"handoff_id":"fixture-handoff","task_id":self.contract.task_id,
                  "repository":self.contract.repository,"from_owner":self.claim["owner"],
-                 "branch":self.claim["branch"],"status":"completed","evidence_status":"verified",
+                 "branch":self.claim["branch"],"from_role":"app-maintainer","status":"completed","evidence_status":"verified",
                  "created_at":"2026-12-08T10:01:00+00:00","commits":[self.sha],
                  "validations":["independent test"],"blockers":[],"remaining_work":[]}
-        claims={"version":1,"claims":{},"history":[]}
-        past={**claims,"claims":{self.contract.task_id:prior}}
+        closed={**prior,"status":"completed","closed_at":handoff["created_at"],"handoff_id":handoff["handoff_id"]}
+        claims={"version":1,"claims":{},"history":[closed]}
+        past={**claims,"history":[],"claims":{self.contract.task_id:prior}}
         snapshot={"sha":"b"*40,"observed_at":"2026-12-08T10:02:00+00:00",
                   "claims":claims,"handoffs":{"latest":{self.contract.task_id:handoff},"history":[handoff]}}
         def git(*args):
@@ -158,6 +160,23 @@ class PostExitTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.published(snapshot)
 
+    def test_missing_duplicate_or_tampered_claim_archive_held(self):
+        for case in ("missing","duplicate","role","package","time"):
+            snapshot=self.snapshot()
+            rows=snapshot["claims"]["history"]
+            if case=="missing":
+                rows.clear()
+            elif case=="duplicate":
+                rows.append(copy.deepcopy(rows[0]))
+            elif case=="role":
+                rows[0]["role"]="qa-regression"
+            elif case=="package":
+                rows[0]["granada_contract"]={}
+            else:
+                rows[0]["closed_at"]="2026-12-08T10:01:01+00:00"
+            with self.assertRaises(ValueError):
+                self.published(snapshot)
+
     def test_actual_local_remote_claim_and_published_handoff_roundtrip(self):
         from granada_engine.cluster import node_profile
         from granada_engine.util import iso
@@ -183,13 +202,15 @@ class PostExitTests(unittest.TestCase):
         master.git("-C",str(master.seed),"pull","--ff-only","origin","main")
         claims_path=master.seed/bridge.CLAIMS
         claims=json.loads(claims_path.read_text(encoding="utf-8"))
-        claims["claims"].pop(self.contract.task_id)
-        claims_path.write_text(json.dumps(claims),encoding="utf-8")
+        original=claims["claims"].pop(self.contract.task_id)
         handoff={"handoff_id":"local-fixture-handoff","task_id":self.contract.task_id,
                  "repository":self.contract.repository,"from_owner":claim["owner"],
-                 "branch":claim["branch"],"status":"completed","evidence_status":"verified",
+                 "branch":claim["branch"],"from_role":"app-maintainer","status":"completed","evidence_status":"verified",
                  "created_at":iso(),"commits":[self.sha],"validations":["local fixture syntax"],
                  "blockers":[],"remaining_work":[]}
+        claims["history"].append({**original,"status":"completed","closed_at":handoff["created_at"],
+                                  "handoff_id":handoff["handoff_id"]})
+        claims_path.write_text(json.dumps(claims),encoding="utf-8")
         handoffs_path=master.seed/bridge.HANDOFFS
         handoffs=json.loads(handoffs_path.read_text(encoding="utf-8"))
         handoffs["history"]=[handoff]

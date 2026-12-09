@@ -171,3 +171,7 @@ The existing request watcher now refuses ambiguous JSON, invalid timestamps, clo
 ### Campaign checkpoint accounting
 
 The campaign validates the aggregate step/slot counters and durable slot state before adopting a checkpoint. Only the next eligible slot can be one observation ahead after interruption; another independently advanced slot is preserved for review while independent slots continue. A corrupt summary or zero-progress watcher cannot be mistaken for an observation. Independent review explicitly reports review_required for inconsistent or unreconciled slots. No release or retry is authorized.
+
+### Closed claim and handoff correlation
+
+Native task binding requires the original automation/app-maintainer claim, strict historical JSON and unchanged current scope. Post-exit published review now requires one matching archived completed claim, the matching handoff role, original package scope and chronological closure, not merely a completed handoff and absent active claim. Real disposable Git roundtrip records the paired closure; negative fixtures cover missing, duplicated, modified and time-inconsistent archives. It still never certifies OS exit or functional acceptance, and does not publish or mutate any real claim.

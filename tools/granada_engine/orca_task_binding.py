@@ -12,7 +12,7 @@ import socket
 import subprocess
 from pathlib import Path
 from . import orca_request_receipt as native, candidate_review, source_contract
-from . import master_bridge as bridge, lab_preflight, authority_review
+from . import master_bridge as bridge, lab_preflight, authority_review, strict_json
 from .supervisor import LAB, SupervisorError
 
 MAX_EXPECTED = 16000
@@ -23,7 +23,7 @@ def read_claim(path):
         raw = stream.read(MAX_EXPECTED+1)
     if len(raw) > MAX_EXPECTED:
         raise ValueError("claim selector too large")
-    doc = json.loads(raw.decode("utf-8"),object_pairs_hook=native.worker._unique_pairs)
+    doc = strict_json.loads(raw.decode("utf-8"))
     if not isinstance(doc,dict) or set(doc) != {"task_id","repository","owner","branch","claim_commit","granada_contract"}:
         raise ValueError("invalid private package claim")
     return doc
@@ -63,12 +63,14 @@ def _authority_check(authority,contract,claim):
     with authority.transaction():
         snapshot = lab_preflight._authority_snapshot_locked(authority)
         authority.git("merge-base","--is-ancestor",claim["claim_commit"],snapshot["sha"])
-        past = bridge.validate_claims(json.loads(authority.git("show",claim["claim_commit"]+":"+bridge.CLAIMS)))
+        past = bridge.validate_claims(strict_json.loads(authority.git("show",claim["claim_commit"]+":"+bridge.CLAIMS)))
         original = past.get(contract.task_id,{})
         active = bridge.validate_claims(snapshot["claims"]).get(contract.task_id,{})
         fields = ("task_id","repository","owner","branch","granada_contract")
         if any(original.get(k) != claim[k] or active.get(k) != claim[k] for k in fields):
             raise SupervisorError("historical_or_active_claim_mismatch")
+        if original.get("role") != "app-maintainer" or original.get("source") != "automation":
+            raise SupervisorError("historical claim role or source mismatch")
         if {k:v for k,v in original.items() if k!="heartbeat_at"} != {
                 k:v for k,v in active.items() if k!="heartbeat_at"}:
             raise SupervisorError("active_claim_scope_changed")
@@ -90,7 +92,7 @@ def review(authority,contract,claim,selector,*,hostname=None,observer=None):
     observed = None
     try:
         before = _authority_check(authority,contract,claim)
-    except (bridge.BridgeError,OSError,ValueError,TypeError,RecursionError,subprocess.SubprocessError):
+    except (RuntimeError,OSError,ValueError,TypeError,RecursionError,subprocess.SubprocessError):
         findings.append("authority_before_unverified")
     if before:
         observer = observer or native.observe
@@ -106,7 +108,7 @@ def review(authority,contract,claim,selector,*,hostname=None,observer=None):
             after = _authority_check(authority,contract,claim)
             if after != before:
                 findings.append("master_changed_during_native_observation")
-        except (bridge.BridgeError,OSError,ValueError,TypeError,RecursionError,subprocess.SubprocessError):
+        except (RuntimeError,OSError,ValueError,TypeError,RecursionError,subprocess.SubprocessError):
             findings.append("authority_after_unverified")
     return {"schema":1,"mode":"development_bound_request_review",
             "status":"structurally_correlated" if not findings else "review_required",

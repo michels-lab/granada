@@ -105,3 +105,18 @@ class BoundTests(unittest.TestCase):
             binding.review(self.authority,self.contract,{**self.claim,"granada_contract":{}},
                            fx.SEL,hostname=LAB,observer=spy)
         spy.assert_not_called()
+
+    def test_historical_non_automation_claim_does_not_authorize_native_read(self):
+        m=self.master
+        m.git("-C",str(m.seed),"pull","--ff-only","origin","main")
+        path=m.seed/bridge.CLAIMS
+        doc=json.loads(path.read_text(encoding="utf-8"))
+        doc["claims"]["photo"]["source"]="manual"
+        path.write_text(json.dumps(doc),encoding="utf-8")
+        m.commit(m.seed)
+        m.git("-C",str(m.seed),"push","origin","main")
+        claim={**self.claim,"claim_commit":m.git("-C",str(m.seed),"rev-parse","HEAD")}
+        spy=Mock()
+        result=binding.review(self.authority,self.contract,claim,fx.SEL,hostname=LAB,observer=spy)
+        self.assertFalse(result["request_binding_observed"])
+        spy.assert_not_called()
