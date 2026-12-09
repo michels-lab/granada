@@ -772,7 +772,8 @@ def cmd_state_recovery(args) -> int:
         elif args.recovery_action == "review-verify":
             result = state_recovery.verify_review(root, config, Path(args.destination),
                                                   generation=args.generation,
-                                                  archive=Path(args.archive) if args.archive else None)
+                                                  archive=Path(args.archive) if args.archive else None,
+                                                  archive_sha256=args.archive_sha256)
         elif args.recovery_action == "runtime-authority-review":
             result = archived_authority.review_generation(root, config, args.generation,
                                                          Path(args.master_checkout), args.master_sha,
@@ -805,7 +806,8 @@ def cmd_state_recovery(args) -> int:
         elif args.recovery_action == "export":
             result = recovery.export_state_generation(root, config, args.generation, Path(args.destination))
         elif args.recovery_action == "import-review":
-            result = recovery.import_state_review(root, config, Path(args.archive), Path(args.destination))
+            result = recovery.import_state_review(root, config, Path(args.archive), Path(args.destination),
+                                                  archive_sha256=args.archive_sha256)
         else:
             result = recovery.restore_state_review(root, config, args.generation, Path(args.destination))
     except (OSError, ValueError, RuntimeError) as exc:
@@ -1221,6 +1223,7 @@ def build_parser() -> argparse.ArgumentParser:
             selection = command.add_mutually_exclusive_group(required=True)
             selection.add_argument("--generation")
             selection.add_argument("--archive")
+            command.add_argument("--archive-sha256")
             command.add_argument("--destination", required=True)
         if name == "runtime-authority-review":
             selection = command.add_mutually_exclusive_group(required=True)
@@ -1244,6 +1247,7 @@ def build_parser() -> argparse.ArgumentParser:
             command.add_argument("--expected-digest", required=True)
         if name == "import-review":
             command.add_argument("--archive", required=True)
+            command.add_argument("--archive-sha256")
 
     coordination = sub.add_parser("coordination-status", parents=[common],
                                   help="read safe local coordination journal summary")

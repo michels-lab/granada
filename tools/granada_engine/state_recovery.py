@@ -48,8 +48,10 @@ def _overlaps(a, b):
 
 def _external(root, config, value, *, protect_sources=True):
     path = Path(value)
-    if not path.is_absolute() or path.is_symlink():
-        raise RecoveryError("absolute non-symlink private recovery path required")
+    if not path.is_absolute() or ".." in path.parts or any(
+            part.is_symlink() or getattr(part, "is_junction", lambda: False)()
+            for part in (path, *path.parents)):
+        raise RecoveryError("absolute private recovery path without indirection required")
     resolved = path.resolve()
     protected = (Path(root).resolve(), cfg.state_dir(root, config),
                  cfg.worktree_root(root, config).resolve())
@@ -238,11 +240,22 @@ def _encode(records, name, profile):
     return doc
 
 
-def _decode(path, profile):
-    name = path.name
-    if not NAME.fullmatch(name):
+def _archive_snapshot(path, profile, expected_sha256=None):
+    """Read the exact archive once; a retained digest is external evidence."""
+    if not NAME.fullmatch(path.name):
         raise RecoveryError("invalid recovery generation name")
-    return _decode_bytes(_raw(path, MAX_ARCHIVE), name, profile)
+    if expected_sha256 is not None and (not isinstance(expected_sha256, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256)):
+        raise RecoveryError("invalid expected archive digest")
+    payload = _raw(path, MAX_ARCHIVE)
+    digest = _hash(payload)
+    if expected_sha256 is not None and digest != expected_sha256:
+        raise RecoveryError("independent archive digest mismatch; preserve source")
+    return payload, _decode_bytes(payload, path.name, profile), digest
+
+
+def _decode(path, profile):
+    return _archive_snapshot(path, profile)[1]
 
 
 def _decode_bytes(payload, name, profile):
@@ -546,7 +559,7 @@ def export_generation(root, config, generation, destination):
             "archive_sha256": _hash(payload), "dispatch_allowed": False, "overwrite_allowed": False}
 
 
-def import_review(root, config, archive, destination):
+def import_review(root, config, archive, destination, *, archive_sha256=None):
     """Import an explicitly selected generation; never trust archive member paths."""
     source = _external(root, config, archive)
     if not source.is_file():
@@ -557,8 +570,11 @@ def import_review(root, config, archive, destination):
     excluded = (source.parent,)
     if isinstance(location, str) and location:
         excluded += (_external(root, config, location),)
-    records = _decode(source, _profile(config))
-    return _restore_records(root, config, source.name, records, destination, excluded)
+    profile = _profile(config)
+    snapshot = _archive_snapshot(source, profile, archive_sha256)
+    return _restore_records(root, config, source.name, snapshot[1], destination, excluded,
+                            archive_sha256=snapshot[2], independent_digest_checked=archive_sha256 is not None,
+                            source_guard=lambda: _archive_snapshot(source, profile, archive_sha256) == snapshot)
 
 
 def preview(root, config, generation):
@@ -590,11 +606,19 @@ def preview(root, config, generation):
 
 def restore_review(root, config, generation, destination):
     """Restore byte-exact records to a NEW directory that can never auto-activate."""
-    directory, records = _selected(root, config, generation)
-    return _restore_records(root, config, generation, records, destination, (directory,))
+    directory = vault(root, config)
+    if not isinstance(generation, str) or not NAME.fullmatch(generation):
+        raise RecoveryError("invalid generation selector")
+    source = directory / generation
+    profile = _profile(config)
+    snapshot = _archive_snapshot(source, profile)
+    return _restore_records(root, config, generation, snapshot[1], destination, (directory,),
+                            archive_sha256=snapshot[2],
+                            source_guard=lambda: _archive_snapshot(source, profile) == snapshot)
 
 
-def _restore_records(root, config, generation, records, destination, excluded, *, finalize=True):
+def _restore_records(root, config, generation, records, destination, excluded, *, finalize=True,
+                     archive_sha256=None, independent_digest_checked=False, source_guard=None):
     if any(not _safe_name(name) for name in records):
         raise RecoveryError("unsafe recovery member path")
     dest = _external(root, config, destination)
@@ -606,7 +630,11 @@ def _restore_records(root, config, generation, records, destination, excluded, *
     marker = dest / REVIEW_MARKER
     report = {"schema": VERSION, "product": PRODUCT, "generation": generation,
               "status": "incomplete", "files": len(records), "dispatch_allowed": False,
-              "overwrite_allowed": False, "claim_mutation_allowed": False}
+              "overwrite_allowed": False, "claim_mutation_allowed": False,
+              "activation_allowed": False}
+    if archive_sha256 is not None:
+        report["archive_sha256"] = archive_sha256
+        report["independent_digest_checked"] = independent_digest_checked
     save_json(marker, report)  # quarantine before any recovered operational bytes
     for name, data in records.items():
         target = dest / "data" / name
@@ -618,12 +646,67 @@ def _restore_records(root, config, generation, records, destination, excluded, *
         if _raw(target, MAX_STATE_BYTES) != data:
             raise RecoveryError("restore member verification failed; preserve quarantine")
     if finalize:
+        # Per-member writes are not a commit point: an earlier member may
+        # change while a later member is being written. Recheck the entire
+        # bounded inventory and exact source before settling the marker.
+        if _json(_raw(marker, 8192)) != report:
+            raise RecoveryError("quarantine marker changed; preserve incomplete review")
+        actual = _review_inventory(dest, records)
+        if actual != ({name: _hash(data) for name, data in records.items()}, 0):
+            raise RecoveryError("restore inventory changed; preserve incomplete review")
+        if source_guard is not None and source_guard() is not True:
+            raise RecoveryError("archive changed; preserve incomplete review")
+        if _review_inventory(dest, records) != actual or _json(_raw(marker, 8192)) != report:
+            raise RecoveryError("review changed before commit; preserve incomplete review")
         report["status"] = "review_ready"
         save_json(marker, report)
     return report
 
 
-def verify_review(root, config, destination, *, generation=None, archive=None):
+def _review_inventory(dest, records):
+    def safe_dir(path):
+        return (path.is_dir() and not path.is_symlink()
+                and not getattr(path, "is_junction", lambda: False)())
+    data_root = dest / "data"
+    if not safe_dir(dest) or not safe_dir(data_root):
+        raise RecoveryError("unsafe review data directory")
+    allowed_dirs = {str(Path(name).parent).replace(os.sep, "/")
+                    for name in records if "/" in name}
+    allowed_dirs |= {str(Path(name).parent).replace(os.sep, "/")
+                     for name in tuple(allowed_dirs) if "/" in name}
+    actual, unexpected = {}, 0
+    for index, path in enumerate(dest.iterdir()):
+        if index > 4:
+            raise RecoveryError("review root inventory exceeds bound")
+        if path.name not in (REVIEW_MARKER, "data"):
+            unexpected += 1
+    stack = [data_root]
+    scanned = 0
+    while stack:
+        parent = stack.pop()
+        for path in parent.iterdir():
+            scanned += 1
+            if scanned > MAX_FILES * 2 + 16:
+                raise RecoveryError("review inventory exceeds bound")
+            name = path.relative_to(data_root).as_posix()
+            if name in allowed_dirs and safe_dir(path):
+                stack.append(path)
+            elif name in records:
+                try:
+                    # A quarantined file must not alias a mutable outside
+                    # inode. Generation staging uses hardlinks separately.
+                    if path.stat().st_nlink != 1 or getattr(path, "is_junction", lambda: False)():
+                        raise RecoveryError("aliased review member")
+                    data = _raw(path, min(MAX_STATE_BYTES, len(records[name])))
+                    actual[name] = _hash(data)
+                except (OSError, ValueError):
+                    actual[name] = None
+            else:
+                unexpected += 1
+    return actual, unexpected
+
+
+def verify_review(root, config, destination, *, generation=None, archive=None, archive_sha256=None):
     """Independently verify an existing quarantine against an exact archive.
 
     Works with an owner-exported archive when the original vault/source was
@@ -631,20 +714,26 @@ def verify_review(root, config, destination, *, generation=None, archive=None):
     """
     if (generation is None) == (archive is None):
         raise RecoveryError("select exactly one generation or independent archive")
+    profile = _profile(config)
     if archive is not None:
         source = _external(root, config, archive)
-        records = _decode(source, _profile(config))
         generation = source.name
         excluded = source.parent
     else:
-        excluded, records = _selected(root, config, generation)
+        excluded = vault(root, config)
+        if not isinstance(generation, str) or not NAME.fullmatch(generation):
+            raise RecoveryError("invalid generation selector")
+        source = excluded / generation
+    snapshot = _archive_snapshot(source, profile, archive_sha256)
+    records = snapshot[1]
     dest = _external(root, config, destination)
     if _overlaps(dest, excluded):
         raise RecoveryError("review path overlaps archive source")
     result = {"status": "review_held", "files": len(records), "matching": 0,
               "changed": 0, "missing": 0, "unexpected": 0, "unreadable": 0,
               "dispatch_allowed": False, "activation_allowed": False,
-              "overwrite_allowed": False, "claim_mutation_allowed": False}
+              "overwrite_allowed": False, "claim_mutation_allowed": False,
+              "archive_sha256": snapshot[2], "independent_digest_checked": archive_sha256 is not None}
     def inventory():
         if dest.is_symlink() or not dest.is_dir():
             raise RecoveryError("existing quarantine directory required")
@@ -656,45 +745,18 @@ def verify_review(root, config, destination, *, generation=None, archive=None):
                 or any(marker.get(k) is not False for k in
                        ("dispatch_allowed", "overwrite_allowed", "claim_mutation_allowed"))):
             raise RecoveryError("review marker not complete or mismatched")
-        data_root = dest / "data"
-        def safe_dir(path):
-            return (path.is_dir() and not path.is_symlink()
-                    and not getattr(path, "is_junction", lambda: False)())
-        if not safe_dir(data_root):
-            raise RecoveryError("unsafe review data directory")
-        allowed_dirs = {str(Path(name).parent).replace(os.sep, "/")
-                        for name in records if "/" in name}
-        allowed_dirs |= {str(Path(name).parent).replace(os.sep, "/")
-                         for name in tuple(allowed_dirs) if "/" in name}
-        actual, unexpected = {}, 0
-        for index, path in enumerate(dest.iterdir()):
-            if index > 4:
-                raise RecoveryError("review root inventory exceeds bound")
-            if path.name not in (REVIEW_MARKER, "data"):
-                unexpected += 1
-        stack = [data_root]
-        scanned = 0
-        while stack:
-            parent = stack.pop()
-            for path in parent.iterdir():
-                scanned += 1
-                if scanned > MAX_FILES * 2 + 16:
-                    raise RecoveryError("review inventory exceeds bound")
-                name = path.relative_to(data_root).as_posix()
-                if name in allowed_dirs and safe_dir(path):
-                    stack.append(path)
-                elif name in records:
-                    try:
-                        data = _raw(path, min(MAX_STATE_BYTES, len(records[name])))
-                        actual[name] = _hash(data)
-                    except (OSError, ValueError):
-                        actual[name] = None
-                else:
-                    unexpected += 1
+        if marker.get("archive_sha256") != snapshot[2]:
+            # Older review markers can be independently compared only
+            # when the operator supplies an external exact digest.
+            if "archive_sha256" in marker or archive_sha256 is None:
+                raise RecoveryError("review marker archive binding unavailable or changed")
+        if marker.get("activation_allowed", False) is not False:
+            raise RecoveryError("unsafe review marker")
+        actual, unexpected = _review_inventory(dest, records)
         return marker, actual, unexpected
     try:
         first = inventory()
-        if inventory() != first:
+        if inventory() != first or _archive_snapshot(source, profile, archive_sha256) != snapshot:
             return result
         _, actual, unexpected = first
         result["unexpected"] = unexpected

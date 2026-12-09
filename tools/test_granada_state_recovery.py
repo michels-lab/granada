@@ -150,6 +150,89 @@ class RecoveryTests(unittest.TestCase):
             recovery.import_review(self.root, self.config, path, self.base / "missing-member")
         self.assertFalse((self.base / "missing-member").exists())
 
+    def test_independent_digest_refuses_structurally_valid_substituted_archive(self):
+        name = self.checkpoint()
+        dest = self.base / "export"
+        dest.mkdir(mode=0o700)
+        receipt = recovery.export_generation(self.root, self.config, name, dest)
+        archive = dest / name
+        doc = json.loads(archive.read_bytes())
+        doc["created_at"] = "2026-12-09T00:00:00+00:00"
+        doc["manifest_sha256"] = recovery._manifest_digest(doc)
+        archive.write_text(json.dumps(doc), encoding="utf-8")
+        self.assertTrue(recovery._decode(archive, self.config["recovery_profile_id"]))
+        target = self.base / "held"
+        with self.assertRaises(ValueError):
+            recovery.import_review(self.root,self.config,archive,target,archive_sha256=receipt["archive_sha256"])
+        self.assertFalse(target.exists())
+
+    def test_review_binding_survives_original_vault_loss_and_detects_archive_rewrite(self):
+        import shutil
+        name = self.checkpoint()
+        dest = self.base / "export"
+        dest.mkdir(mode=0o700)
+        receipt = recovery.export_generation(self.root,self.config,name,dest)
+        archive = dest / name
+        target = self.base / "review"
+        shutil.rmtree(self.vault)
+        result = recovery.import_review(self.root,self.config,archive,target,archive_sha256=receipt["archive_sha256"])
+        self.assertTrue(result["independent_digest_checked"])
+        verified = recovery.verify_review(self.root,self.config,target,archive=archive,archive_sha256=receipt["archive_sha256"])
+        self.assertEqual(verified["status"], "review_bytes_verified")
+        self.assertFalse(verified["activation_allowed"])
+        archive.write_bytes(archive.read_bytes()+b" ")
+        with self.assertRaises(ValueError):
+            recovery.verify_review(self.root,self.config,target,archive=archive,archive_sha256=receipt["archive_sha256"])
+        self.assertEqual(recovery.verify_review(self.root,self.config,target,archive=archive)["status"],"review_held")
+
+    def test_restore_rechecks_earlier_member_before_ready_marker(self):
+        save_json(self.state/"state.json",{"version":1,"mode":"stopped","pid":None})
+        name = self.checkpoint()
+        dest = self.base / "review"
+        raw = recovery._raw
+        def corrupt(path, limit):
+            data = raw(path, limit)
+            if path == dest/"data"/"state.json":
+                (dest/"data"/"ledger.json").write_bytes(b"altered")
+            return data
+        with patch.object(recovery,"_raw",side_effect=corrupt):
+            with self.assertRaises(ValueError):
+                recovery.restore_review(self.root,self.config,name,dest)
+        self.assertEqual(json.loads((dest/recovery.REVIEW_MARKER).read_text())["status"],"incomplete")
+
+    def test_restore_source_change_after_copy_leaves_quarantine_incomplete(self):
+        name=self.checkpoint()
+        dest=self.base/"review"
+        raw=recovery._raw
+        source=self.vault/name
+        def rewrite(path,limit):
+            data=raw(path,limit)
+            if path==dest/"data"/"ledger.json":
+                source.write_bytes(source.read_bytes()+b" ")
+            return data
+        with patch.object(recovery,"_raw",side_effect=rewrite):
+            with self.assertRaises(ValueError):
+                recovery.restore_review(self.root,self.config,name,dest)
+        self.assertEqual(json.loads((dest/recovery.REVIEW_MARKER).read_text())["status"],"incomplete")
+
+    def test_legacy_review_requires_external_digest_and_hardlink_is_refused(self):
+        name=self.checkpoint()
+        target=self.base/"review"
+        result=recovery.restore_review(self.root,self.config,name,target)
+        marker=target/recovery.REVIEW_MARKER
+        doc=json.loads(marker.read_text())
+        doc.pop("archive_sha256")
+        doc.pop("independent_digest_checked")
+        save_json(marker,doc)
+        self.assertEqual(recovery.verify_review(self.root,self.config,target,generation=name)["status"],"review_held")
+        self.assertEqual(recovery.verify_review(self.root,self.config,target,generation=name,
+            archive_sha256=result["archive_sha256"])["status"],"review_bytes_verified")
+        member=target/"data"/"ledger.json"
+        alias=self.base/"alias"
+        os.link(member,alias)
+        self.assertEqual(recovery.verify_review(self.root,self.config,target,generation=name,
+            archive_sha256=result["archive_sha256"])["status"],"review_held")
+
     def test_missing_state_control_and_session_fail_closed(self):
         from granada_engine import control, engine, sessions, progress
         engine.save_state(self.root, self.config, engine._default_state())
