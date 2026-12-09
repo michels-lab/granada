@@ -148,8 +148,7 @@ def validate_set(docs):
             if slot["ticks"] or slot["state"] != "unobserved":
                 _fail("recorded campaign slot missing")
             if intent is not None and intent["slot"] == idx and (
-                    intent["baseline"] != watch.snapshot_digest(None) or
-                    intent["prefix"] != watch.snapshot_digest([])):
+                    not campaign._baseline_matches(intent,None)):
                 _fail("missing inflight slot baseline")
             continue
         if slot["state"] == "journal_review":
@@ -160,8 +159,7 @@ def validate_set(docs):
             if slot["state"] != _slot_state(w):
                 _fail("campaign slot summary contradicts journal")
             if intent is not None and intent["slot"] == idx and (
-                    intent["baseline"] != watch.snapshot_digest(w) or
-                    intent["prefix"] != watch.snapshot_digest(w["history"][-(watch.MAX_HISTORY-1):])):
+                    not campaign._baseline_matches(intent,w)):
                 _fail("campaign inflight baseline changed")
         elif (intent is None or intent["slot"] != idx
               or not campaign._matches_checkpoint(intent, w)):
@@ -411,10 +409,11 @@ def _pending_sample_proven(previous, current, old, new, decode):
     if (before is None and intent["ticks"] != 0 or
             before is not None and before["ticks"] != intent["ticks"]):
         _fail("previous inflight baseline is ambiguous")
-    if (watch.snapshot_digest(before) != intent["baseline"] or
-            watch.snapshot_digest((before or {}).get("history", [])[-(watch.MAX_HISTORY-1):]) != intent["prefix"]):
+    if not campaign._baseline_matches(intent,before):
         _fail("previous inflight baseline or prefix changed")
     row = next((row for row in after["history"] if row["tick"] == tick), None)
+    if not campaign._retains_prior(intent,after):
+        _fail("previous inflight identity anchors changed")
     if (row is None or row.get("sample_token") != intent["token"]
             or row.get("sample_baseline") != intent["baseline"] or not watch._hash(row.get("sample_commit"))):
         _fail("previous inflight sample proof missing or replaced; independent review required")

@@ -477,3 +477,23 @@ c.sample(SELECTOR,path,hostname=LAB,reader=Reader({101:1,102:101},{101:1000,102:
 
 if __name__=="__main__":
     unittest.main()
+
+
+    def test_backup_refuses_resealed_sample_with_wrong_prior_identity(self):
+        from granada_engine import orca_campaign_watch as campaign, orca_request_watch as watch
+        (self.source/j.WATCH).unlink()
+        first=watch_doc()
+        intent=campaign._intent(0,{"ticks":1},first)
+        save_json(self.source/j.SLOTS[0],first)
+        original={"schema":1,"fingerprint":"d"*64,"cursor":0,"steps":1,
+                  "slots":[{"state":"observed","ticks":1}],"inflight":intent}
+        save_json(self.source/j.CAMPAIGN,original)
+        self.register()
+        prior=self.checkpoint()
+        sample=watch_doc(2)
+        sample["dispatch_digest"]="f"*64
+        watch.seal_sample(sample,intent["token"],intent["baseline"])
+        save_json(self.source/j.SLOTS[0],sample)
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        self.assertTrue((self.vault/prior).exists())

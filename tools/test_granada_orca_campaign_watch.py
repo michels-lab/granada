@@ -325,3 +325,42 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(len(doc["history"]),campaign.journal_module.MAX_HISTORY)
         self.assertEqual(doc["history"][-1]["sample_commit"],campaign.journal_module.sample_commit(doc))
         self.assertEqual(campaign.review(campaign.decode(self.doc),self.state)["status"],"structural_review")
+
+
+    def test_resealed_advanced_sample_cannot_replace_previous_identity(self):
+        self.run_campaign(samples=2)
+        def interrupted(*args,**kwargs):
+            self.watcher(*args,**kwargs)
+            raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_campaign(watcher=interrupted)
+        slot=self.state/"request-slot-1.json"
+        good=json.loads(slot.read_bytes())
+        intent=json.loads((self.state/"request-campaign.json").read_bytes())["inflight"]
+        self.assertTrue(campaign._matches_checkpoint(intent,good))
+        for changed in ("dispatch_digest","salt"):
+            bad=copy.deepcopy(good)
+            bad[changed]="f"*64
+            if changed=="salt":
+                c,a,s=campaign.decode(self.doc)[0]
+                bad["selector_digest"]=campaign.journal_module._selector_digest(bad["salt"],campaign._slot_identity(c,a,s))
+            bad["history"][-1]["sample_commit"]=campaign.journal_module.sample_commit(bad)
+            self.assertFalse(campaign._matches_checkpoint(intent,bad),changed)
+            slot.write_text(json.dumps(bad),encoding="utf-8")
+            self.assertEqual(campaign.review(campaign.decode(self.doc),self.state)["slots"][0]["status"],"journal_review")
+        slot.write_text(json.dumps(good),encoding="utf-8")
+        self.assertEqual(self.run_campaign(samples=1)["slots"][0]["ticks"],2)
+        self.assertEqual(self.calls,["task-photo","task-history","task-photo"])
+
+    def test_intent_prior_corruption_blocks_before_observer(self):
+        self.run_campaign(samples=2)
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_campaign(watcher=Mock(side_effect=KeyboardInterrupt))
+        path=self.state/"request-campaign.json"
+        doc=json.loads(path.read_bytes())
+        doc["inflight"]["prior"]["dispatch_digest"]="f"*64
+        path.write_text(json.dumps(doc),encoding="utf-8")
+        observer=Mock()
+        result=self.run_campaign(watcher=observer)
+        observer.assert_not_called()
+        self.assertEqual(result["slots"][0]["state"],"journal_review")

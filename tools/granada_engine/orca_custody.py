@@ -5,6 +5,19 @@ import re
 import hashlib
 import json
 
+RELEASE_STATES = ("not_requested","retained","requested","releasing","released","unknown")
+OWNERSHIP_STATES = ("owned","transferred","user_owned","external","released")
+FINDINGS = frozenset({
+    "custody_dispatch_mismatch","custody_runId_mismatch","custody_taskId_mismatch",
+    "custody_task_alias_mismatch","custody_resource_mismatch","custody_owner_mismatch",
+    "custody_release_state_mismatch","custody_projection_state_mismatch",
+    "custody_host_kind_mismatch","custody_host_id_mismatch","custody_transferred_or_remote",
+    "custody_non_native_scope","custody_non_local_host","custody_handle_mismatch",
+    "custody_worktree_mismatch","custody_incarnation_invalid",
+    "custody_incarnation_mismatch_or_legacy","custody_terminal_not_exact",
+    "custody_release_state_invalid","custody_ownership_state_invalid","custody_terminal_observation_invalid",
+})
+
 MINTED = re.compile(r"^.+:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
 
@@ -35,14 +48,17 @@ def compare(fleet, direct, dispatch):
     def same(label, *values):
         observed = [v for v in values if v is not None]
         if any(not _identity(v) for v in observed) or any(v != observed[0] for v in observed[1:]):
-            findings.append(label)
+            if label not in findings:
+                findings.append(label)
         return len(observed) == len(values) and bool(observed) and label not in findings
 
-    same("custody_dispatch_mismatch", dispatch, fleet.get("dispatchId"), dp.get("id"),
+    dispatch_complete = same("custody_dispatch_mismatch", dispatch, fleet.get("dispatchId"), dp.get("id"),
          dw.get("dispatchId"), fp.get("dispatchId"), sp.get("dispatchId"))
+    scope_complete = True
     for key in ("runId", "taskId"):
-        same("custody_" + key + "_mismatch", fleet.get(key), fp.get(key), dp.get(key),
-             dw.get(key), sp.get(key), direct.get(key))
+        complete = same("custody_" + key + "_mismatch", fleet.get(key), fp.get(key), dp.get(key), sp.get(key))
+        scope_complete = scope_complete and complete
+        same("custody_" + key + "_mismatch", fleet.get(key), dp.get(key), dw.get(key), direct.get(key))
     same("custody_task_alias_mismatch", dp.get("taskId"), dp.get("task_id"))
     resource = same("custody_resource_mismatch", fr.get("id"), sr.get("id"), tr.get("id"))
     owner = same("custody_owner_mismatch", dispatch, fr.get("ownerDispatchId"),
@@ -50,6 +66,12 @@ def compare(fleet, direct, dispatch):
     same("custody_release_state_mismatch", fr.get("releaseState"), sr.get("releaseState"),
          tr.get("releaseState"))
     same("custody_projection_state_mismatch", fr.get("state"), sr.get("state"))
+    if any(v is not None and v not in RELEASE_STATES for v in
+           (fr.get("releaseState"),sr.get("releaseState"),tr.get("releaseState"))):
+        findings.append("custody_release_state_invalid")
+    if any(v is not None and v not in OWNERSHIP_STATES+("absent",) for v in
+           (fr.get("state"),sr.get("state"),tr.get("ownershipState"))):
+        findings.append("custody_ownership_state_invalid")
     same("custody_host_kind_mismatch", fh.get("kind"), sh.get("kind"))
     same("custody_host_id_mismatch", fh.get("id"), sh.get("id"))
     if any(r.get("handedOnTo") or r.get("coordinatedFrom") or r.get("server") is not None
@@ -67,7 +89,7 @@ def compare(fleet, direct, dispatch):
         findings.append("custody_non_local_host")
     handles = same("custody_handle_mismatch", dp.get("assigneeHandle"), dw.get("agentTerminalHandle"),
                    tr.get("terminalHandle"), terminal.get("handle"))
-    same("custody_worktree_mismatch", dw.get("worktreeId"), tr.get("worktreeId"), terminal.get("worktreeId"))
+    worktree = same("custody_worktree_mismatch", dw.get("worktreeId"), tr.get("worktreeId"), terminal.get("worktreeId"))
     incarnation = dp.get("processIncarnation")
     pty, generation = terminal.get("ptyId"), terminal.get("incarnationId")
     exact = (_identity(incarnation) and MINTED.fullmatch(incarnation) is not None
@@ -76,11 +98,13 @@ def compare(fleet, direct, dispatch):
         findings.append("custody_incarnation_invalid")
     if incarnation is not None and pty is not None and generation is not None and not exact:
         findings.append("custody_incarnation_mismatch_or_legacy")
+    if "exactWorker" in observation and type(observation["exactWorker"]) is not bool:
+        findings.append("custody_terminal_observation_invalid")
     if observation.get("exactWorker") is False and terminal:
         findings.append("custody_terminal_not_exact")
     owned = (fr.get("state") == sr.get("state") == tr.get("ownershipState") == "owned"
              and fr.get("releaseState") == sr.get("releaseState") == tr.get("releaseState") == "not_requested")
-    matched = (resource and owner and local and handles and exact and owned
+    matched = (dispatch_complete and scope_complete and worktree and resource and owner and local and handles and exact and owned
                and observation.get("exactWorker") is True)
     return {"status": "contradictory" if findings else "public_pty_matched" if matched else "incomplete",
             "findings": findings, "provider_root_verified": False,
@@ -120,7 +144,7 @@ def private_identity(fleet, direct, dispatch):
             or fh != {"kind":"local","id":"local"} or sh != fh
             or fr.get("state") != sr.get("state") or fr.get("state") not in ("owned","released")
             or tr.get("ownershipState") != fr.get("state")
-            or not _identity(tr.get("releaseState"))
+            or tr.get("releaseState") not in RELEASE_STATES
             or tr["releaseState"] != fr.get("releaseState") or tr["releaseState"] != sr.get("releaseState")):
         return None
     raw = json.dumps([group[0] for group in groups] + [inc],
@@ -135,7 +159,8 @@ def valid_report(value):
                                "exit_confirmed","dispatch_allowed","claim_mutation_allowed"}
             and value.get("status") in ("public_pty_matched","incomplete","contradictory")
             and isinstance(value.get("findings"), list)
-            and all(isinstance(v,str) and v.startswith("custody_") for v in value["findings"])
+            and all(isinstance(v,str) and v in FINDINGS for v in value["findings"])
+            and len(set(value["findings"]))==len(value["findings"])
             and bool(value["findings"]) == (value["status"] == "contradictory")
             and all(value[k] is False for k in ("provider_root_verified","os_identity_verified",
                                                 "exit_confirmed","dispatch_allowed","claim_mutation_allowed")))

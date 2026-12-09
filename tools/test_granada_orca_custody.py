@@ -119,3 +119,29 @@ class CustodyTests(unittest.TestCase):
         self.assertTrue(orca_custody.valid_report(report))
         report["exit_confirmed"] = True
         self.assertFalse(orca_custody.valid_report(report))
+
+
+    def test_missing_scope_or_worktree_cannot_be_positive_public_match(self):
+        for section,key in (("dispatch","runId"),("dispatch","id"),("worker","worktreeId"),("terminal","worktreeId")):
+            _,fleet,direct=complete()
+            del direct[section][key]
+            self.assertEqual(orca_custody.compare(fleet,direct,DISPATCH)["status"],"incomplete")
+
+    def test_unknown_release_state_and_malformed_observation_are_held(self):
+        _,fleet,direct=complete()
+        for p in (fleet["projection"],direct["projection"]):
+            p["resource"]["releaseState"]="future-unknown"
+        direct["terminalResource"]["releaseState"]="future-unknown"
+        self.assertEqual(orca_custody.compare(fleet,direct,DISPATCH)["status"],"contradictory")
+        self.assertIsNone(orca_custody.private_identity(fleet,direct,DISPATCH))
+        _,fleet,direct=complete()
+        direct["observation"]["exactWorker"]="true"
+        self.assertIn("custody_terminal_observation_invalid",orca_custody.compare(fleet,direct,DISPATCH)["findings"])
+
+    def test_unrecognized_finding_cannot_be_exported_as_valid_diagnostic(self):
+        _,fleet,direct=complete()
+        direct["terminalResource"]["id"]="other"
+        report=orca_custody.compare(fleet,direct,DISPATCH)
+        self.assertTrue(orca_custody.valid_report(report))
+        report["findings"].append("custody_private_payload")
+        self.assertFalse(orca_custody.valid_report(report))

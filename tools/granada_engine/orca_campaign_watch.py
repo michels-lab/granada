@@ -134,10 +134,12 @@ def validate(doc, *, fingerprint=None, count=None):
     if intent is not None:
         eligible=[(doc["cursor"]+i)%count for i in range(count)
                   if doc["slots"][(doc["cursor"]+i)%count]["state"] not in TERMINAL]
-        if (not isinstance(intent,dict) or set(intent)!={"slot","ticks","token","baseline","prefix"}
+        if (not isinstance(intent,dict) or set(intent) not in ({"slot","ticks","token","baseline","prefix"},
+                                    {"slot","ticks","token","baseline","prefix","prior"})
                 or type(intent["slot"]) is not int or not eligible or intent["slot"]!=eligible[0]
                 or type(intent["ticks"]) is not int or intent["ticks"]!=doc["slots"][intent["slot"]]["ticks"]
                 or any(not journal_module._hash(intent[k]) for k in ("token","baseline","prefix"))
+                or ("prior" in intent and not _valid_prior(intent["prior"],intent["ticks"],intent["baseline"]))
                 or ("journal_digest" in doc["slots"][intent["slot"]]
                     and intent["baseline"]!=doc["slots"][intent["slot"]]["journal_digest"])):
             raise SupervisorError("invalid durable campaign sample intent")
@@ -181,11 +183,54 @@ def _verify_slot(path,slot,contract,claim,selector):
     return doc
 
 
+def _prior(doc):
+    if doc is None:
+        return None
+    return {"identity":journal_module.snapshot_digest([doc["salt"],doc["selector_digest"]]),
+            "dispatch_digest":doc["dispatch_digest"],"custody_digest":doc.get("custody_digest"),
+            "completed_seen":doc["completed_seen"]}
+
+
+def _valid_prior(prior,ticks,baseline):
+    if prior is None:
+        return ticks==0 and baseline==journal_module.snapshot_digest(None)
+    return (isinstance(prior,dict)
+            and set(prior)=={"identity","dispatch_digest","custody_digest","completed_seen"}
+            and journal_module._hash(prior["identity"])
+            and all(prior[k] is None or journal_module._hash(prior[k])
+                    for k in ("dispatch_digest","custody_digest"))
+            and type(prior["completed_seen"]) is bool
+            and (prior["dispatch_digest"] is not None or
+                 (prior["custody_digest"] is None and not prior["completed_seen"]))
+            and baseline!=journal_module.snapshot_digest(None))
+
+
+def _retains_prior(intent,observed):
+    if "prior" not in intent:
+        return intent["ticks"]==0 and intent["baseline"]==journal_module.snapshot_digest(None)
+    prior=intent["prior"]
+    if not _valid_prior(prior,intent["ticks"],intent["baseline"]):
+        return False
+    if prior is None:
+        return True
+    current=_prior(observed)
+    return (current["identity"]==prior["identity"]
+            and all(prior[k] is None or prior[k]==current[k]
+                    for k in ("dispatch_digest","custody_digest"))
+            and (not prior["completed_seen"] or current["completed_seen"]))
+
+
+def _baseline_matches(intent,existing):
+    return (journal_module.snapshot_digest(existing)==intent["baseline"]
+            and journal_module.snapshot_digest((existing or {}).get("history",[])[-(journal_module.MAX_HISTORY-1):])==intent["prefix"]
+            and ("prior" not in intent or intent["prior"]==_prior(existing)))
+
+
 def _intent(idx,slot,existing):
     prefix=(existing or {}).get("history",[])[-(journal_module.MAX_HISTORY-1):]
     return {"slot":idx,"ticks":slot["ticks"],"token":secrets.token_hex(32),
             "baseline":journal_module.snapshot_digest(existing),
-            "prefix":journal_module.snapshot_digest(prefix)}
+            "prefix":journal_module.snapshot_digest(prefix),"prior":_prior(existing)}
 
 
 def _matches_checkpoint(intent,observed):
@@ -195,6 +240,7 @@ def _matches_checkpoint(intent,observed):
     return (row.get("sample_token")==intent["token"]
             and row.get("sample_baseline")==intent["baseline"]
             and row.get("sample_commit")==journal_module.sample_commit(observed)
+            and _retains_prior(intent,observed)
             and journal_module.snapshot_digest(observed["history"][:-1])==intent["prefix"])
 
 
@@ -257,7 +303,7 @@ def review(rows, directory):
             observed=_verify_slot(journal,slot,c,a,s)
             if observed is None:
                 status="no_sample" if slot["state"]=="unobserved" else "journal_review"
-                if i==recovery_slot and journal_module.snapshot_digest(None)!=intent["baseline"]:
+                if i==recovery_slot and not _baseline_matches(intent,None):
                     status="journal_review"
                 count=0
                 bookends.append((journal,None))
@@ -275,7 +321,7 @@ def review(rows, directory):
                     status="journal_review"
                 elif count>slot["ticks"]:
                     status="checkpoint_recovery_required" if i==recovery_slot and _matches_checkpoint(intent,observed) else "journal_review"
-                elif i==recovery_slot and journal_module.snapshot_digest(observed)!=intent["baseline"]:
+                elif i==recovery_slot and not _baseline_matches(intent,observed):
                     status="journal_review"
                 elif observed["quarantined"]:
                     status="quarantined"
@@ -402,8 +448,10 @@ def run(authority, rows, directory, *, samples=12, interval=30,
                         intent=_intent(idx,slot,existing)
                         doc["inflight"]=intent
                         save_json(path,doc)
-                    elif journal_module.snapshot_digest(existing)!=intent["baseline"]:
+                    elif not _baseline_matches(intent,existing):
                         raise SupervisorError("interrupted sample baseline changed")
+                    elif "prior" not in intent and existing is not None:
+                        raise SupervisorError("legacy interrupted sample requires independent review")
                     report=watcher(authority,c,a,s,journal,ticks=1,interval=interval,hostname=host,
                                    sample_token=intent["token"],expected_snapshot=intent["baseline"])
                     updated=_result(report,slot["ticks"])
