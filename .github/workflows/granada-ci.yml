@@ -13,11 +13,43 @@ env:
   PYTHONUTF8: '1'
   PYTHONDONTWRITEBYTECODE: '1'
 jobs:
+  # Owner decision 2026-12-09: native Windows is the primary QA target.
   offline-regression:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest]
+        python: ['3.12', '3.14']
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: pwsh
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compile Python
+        run: python -m compileall -q tools
+      - name: Ledger smoke (read-only)
+        run: python -B tools/granada.py ledger summary
+      - name: Progress metadata smoke (read-only)
+        run: python -B -c "import json,pathlib; json.loads(pathlib.Path('.michelslab/project-progress.json').read_text(encoding='utf-8'))"
+      - name: Offline regression suite
+        run: python -B -m unittest discover -s tools -p "test_granada*.py" -v
+      - name: Scientific photo contract self-test
+        run: python -B tools/granada_photo_validation.py
+  # Compatibility must never precede or substitute for the Windows gate.
+  linux-compatibility:
+    needs: offline-regression
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
         python: ['3.12', '3.14']
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -31,10 +63,10 @@ jobs:
           node-version: '22'
       - name: Compile Python
         run: python -m compileall -q tools
-      - name: Ledger and progress metadata smoke (read-only)
-        run: |
-          python -B tools/granada.py ledger summary
-          python -B -c "import json,pathlib; json.loads(pathlib.Path('.michelslab/project-progress.json').read_text(encoding='utf-8'))"
+      - name: Ledger smoke (read-only)
+        run: python -B tools/granada.py ledger summary
+      - name: Progress metadata smoke (read-only)
+        run: python -B -c "import json,pathlib; json.loads(pathlib.Path('.michelslab/project-progress.json').read_text(encoding='utf-8'))"
       - name: Offline regression suite
         run: python -B -m unittest discover -s tools -p "test_granada*.py" -v
       - name: Scientific photo contract self-test

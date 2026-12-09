@@ -21,7 +21,7 @@ Priority: the lifecycle and candidate handoff/recovery flow passed 308 offline t
 
 ## Final release gates
 
-- [ ] Exact-head offline CI on Windows and Linux (Python 3.12/3.14).
+- [ ] Exact-head native Windows offline CI (PowerShell, Python 3.12/3.14) first; Linux compatibility (Python 3.12/3.14) only after both Windows jobs pass. Neither replaces physical Windows lab acceptance.
 - [ ] Persistent prioritized multi-repository queue, dependency handling and verified claims bridge (ledger and queue implemented; master authority bridge pending).
 - [ ] Multi-host admission, leases, recovery and failover without duplicate work (leases and expiry implemented; live three-machine enrollment pending).
 - [ ] Safe agent isolation, verified code changes and negative regressions; no self-targets.

@@ -1,5 +1,7 @@
 # Granada
 
+**Windows-first QA (owner decision 2026-12-09):** Granada targets native Windows on the authorized lab host. GitHub Actions must run the full Windows regression matrix (Python 3.12/3.14, PowerShell) first. Linux compatibility runs only after both Windows jobs succeed; it is still checked and never substitutes for Windows. Report native Windows results first, with exact SHA and job status. Linux/WSL results, skipped or cancelled Windows jobs, or fixture success cannot establish native or physical acceptance. Prioritize Windows defects, Orca/Ollama integration and lab acceptance; do not launch live workers or bypass the development hold.
+
 
 > **Cohort recovery update:** latest-history witness, explicit digest-bound repair, independent exact review bundles and reference-aware native review. See [process continuity](docs/PROCESS_COHORT.md). No activation or exit proof.
 

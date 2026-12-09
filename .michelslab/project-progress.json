@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "P0 #4: latest-history witness, digest-bound missing/lagging primary repair, independent exact review bundle and comparison, reference-aware native candidate bookends and interrupted-child checkpoint/repair, exact reference-only recovery of missing origin/witness. Prior exact c94eac8 CI 4/4 SUCCESS (735 cases), correcting the previous native fixture cardinality failure. Intermediate a4b60c0 Ubuntu 3.12: 743 cases (740 pass, 3 skips). Exact functional 091fd68 CI 2/4 successful at documentation checkpoint (offline-regression (ubuntu-latest, 3.12): success; offline-regression (windows-latest, 3.12): in_progress; offline-regression (windows-latest, 3.14): in_progress; offline-regression (ubuntu-latest, 3.14): success); Linux both 758 cases (755 pass, 3 platform skips). 23 additional regression methods, including actual disposable child exit after witness publication; no owner/Orca runtime or physical acceptance.",
+  "current_phase": "Owner correction: Windows-native QA first (PowerShell, Python 3.12/3.14); Linux compatibility only after both Windows jobs pass. New workflow CI pending. P0 #4: latest-history witness, digest-bound missing/lagging primary repair, independent exact review bundle and comparison, reference-aware native candidate bookends and interrupted-child checkpoint/repair, exact reference-only recovery of missing origin/witness. Prior exact c94eac8 CI 4/4 SUCCESS (735 cases), correcting the previous native fixture cardinality failure. Intermediate a4b60c0 Ubuntu 3.12: 743 cases (740 pass, 3 skips). Exact functional 091fd68 CI 2/4 successful at documentation checkpoint (offline-regression (ubuntu-latest, 3.12): success; offline-regression (windows-latest, 3.12): in_progress; offline-regression (windows-latest, 3.14): in_progress; offline-regression (ubuntu-latest, 3.14): success); Linux both 758 cases (755 pass, 3 platform skips). 23 additional regression methods, including actual disposable child exit after witness publication; no owner/Orca runtime or physical acceptance.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -261,6 +261,17 @@
   },
   "master_sync": {
     "status": "verify_current_main",
-    "note": "Verify current master progress row and paired handoff after publication."
+    "note": "Windows-first QA policy; verify new workflow and paired handoff on master."
+  },
+  "qa_policy": {
+    "primary": "native Windows / PowerShell",
+    "primary_python": [
+      "3.12",
+      "3.14"
+    ],
+    "secondary": "Linux compatibility after both Windows jobs pass",
+    "physical_acceptance": "pending; authorized lab host, Orca and Ollama separately",
+    "status": "new workflow exact-head CI pending",
+    "owner_decision": "2026-12-09"
   }
 }

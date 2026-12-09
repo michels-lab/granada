@@ -1,5 +1,11 @@
 # Granada - Project Progress
 
+## 2026-12-09 — Owner correction: native Windows first
+
+**33% → 33% (4/12).** P0 [#4](https://github.com/michels-lab/granada/issues/4), existing draft PR #1. **Windows-first QA (owner decision 2026-12-09):** Granada targets native Windows on the authorized lab host. GitHub Actions must run the full Windows regression matrix (Python 3.12/3.14, PowerShell) first. Linux compatibility runs only after both Windows jobs succeed; it is still checked and never substitutes for Windows. Report native Windows results first, with exact SHA and job status. Linux/WSL results, skipped or cancelled Windows jobs, or fixture success cannot establish native or physical acceptance. Prioritize Windows defects, Orca/Ollama integration and lab acceptance; do not launch live workers or bypass the development hold.
+
+Root cause: previous OS matrix started both platforms simultaneously; the preceding handoff records cancellation of Windows jobs at 091fd68 while Ubuntu results were available. Split into a required Windows stage and dependent Linux compatibility stage, retained all four Python/OS combinations and test commands, and separated the two smoke commands to make individual failure explicit. No skipped Linux/Windows check can be reported as a pass. Exact new workflow CI pending; prior source evidence is historical, not this change. No lab machine, live Orca/Ollama, production, self-development, merge or release. Next: verify both Windows jobs on the exact new head, then secondary Linux; retain all physical acceptance gates.
+
 ## 2026-12-09 — GRANADA GRANDE: latest cohort continuity and explicit independent recovery
 
 **33% → 33% (4/12).** P0 [#4](https://github.com/michels-lab/granada/issues/4), existing draft PR #1; exclusive master claim 89d8b1e, heartbeat e763ef3. Backlog unchanged: one open issue, one open draft PR targeting main, zero stacked PRs, zero releases; no issue closed, no new PR, no merge.
