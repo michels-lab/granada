@@ -226,10 +226,15 @@ def worker_summary(payload, *, dispatch=None):
         # top-level projection. A handoff/remote marker on either row makes
         # an exit verdict insufficient even if the projection says local.
         for key in ("taskId","runId"):
-            values=[r[key] for r in (result,returned,worker) if key in r]
+            projection = result.get("projection")
+            projection = projection if isinstance(projection, dict) else {}
+            values=[r[key] for r in (result,returned,worker,projection) if key in r]
             if (any(not isinstance(v,str) or not v for v in values)
                     or any(v!=values[0] for v in values[1:])):
                 return {"status":"dispatch_identity_mismatch"}
+        projection = result.get("projection")
+        if isinstance(projection, dict) and "dispatchId" in projection and projection["dispatchId"] != dispatch:
+            return {"status":"dispatch_identity_mismatch"}
         state=worker_observation(result)
         if state=="exit_reported_not_authorized" and any(
                 r.get("server") is not None or r.get("coordinatedFrom") or r.get("handedOnTo")

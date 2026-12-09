@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from datetime import datetime, timezone
 
-from . import orca_observe as orca, orca_worker_receipt as worker, quiet_process, strict_json
+from . import orca_observe as orca, orca_worker_receipt as worker, quiet_process, strict_json, orca_custody
 from .config import resolve_command
 from .supervisor import LAB, SupervisorError
 from .util import iso
@@ -130,6 +130,8 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
     opening = orca.runtime_identity(call("status", "status"))
     state, dispatch = "unverifiable", None
     fleet_state = direct_state = "unverifiable"
+    fleet_row = direct_row = None
+    custody = None
     binding = False
     spec_observed = False
     if opening is None or opening[1] != orca.SOURCE_VERSION:
@@ -145,6 +147,7 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
                         and len(set(ids)) == len(ids) and ids.count(dispatch) == 1):
                     row = rows[ids.index(dispatch)]
                     if row.get("taskId") == expected["task_id"] and row.get("runId") == expected["run_id"]:
+                        fleet_row = row
                         fleet_state = orca.worker_observation(row)
                     else:
                         findings.append("fleet_task_run_mismatch")
@@ -158,9 +161,13 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
                 row = result.get("dispatch") if isinstance(result, dict) else None
                 if (isinstance(row, dict) and row.get("taskId") == expected["task_id"]
                         and row.get("runId") == expected["run_id"]):
+                    direct_row = result
                     direct_state = orca.worker_summary(direct, dispatch=dispatch)["status"]
                 else:
                     findings.append("direct_task_run_mismatch")
+            if fleet_row is not None and direct_row is not None:
+                custody = orca_custody.compare(fleet_row, direct_row, dispatch)
+                findings.extend(custody["findings"])
             if fleet_state != direct_state or direct_state not in ("live", "exit_reported_not_authorized"):
                 findings.append("worker_liveness_unverified")
             if expected_spec is not None:
@@ -190,7 +197,7 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
               "status": "correlated_observation" if binding else "review_required",
               "request_state": state, "fleet_liveness": fleet_state,
               "direct_liveness": direct_state, "observations": observations,
-              "findings": findings, "request_binding_observed": binding,
+              "findings": findings, "custody": custody, "request_binding_observed": binding,
               "native_task_spec_observed": spec_observed and binding,
               "contract_binding_verified": False, "authenticity_verified": False,
               "exit_confirmed": False, "retry_allowed": False,

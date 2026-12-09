@@ -1,0 +1,100 @@
+"""Public custody fixtures; do not launch or connect to Orca."""
+import copy
+import json
+import unittest
+from granada_engine import orca_custody, orca_request_receipt
+from granada_engine.supervisor import LAB
+from test_granada_orca_request_receipt import fixture, run_payloads, SEL, DISPATCH
+
+
+def complete():
+    data = fixture()
+    fleet = data[2]["result"]["workers"][0]
+    direct = data[3]["result"]
+    pty, generation = "pty:private", "01234567-1234-1234-1234-0123456789ab"
+    for p in (fleet["projection"], direct["projection"]):
+        p.update(dispatchId=DISPATCH, taskId=SEL["task_id"], runId=SEL["run_id"])
+        p["host"]["id"] = "local"
+        p["resource"].update(id="private-resource", ownerDispatchId=DISPATCH,
+                             releaseState="not_requested")
+    direct["dispatch"].update(assigneeHandle="private-handle", hostScope={"kind":"local","hostId":"local"},
+                              processIncarnation=pty+":"+generation, task_id=SEL["task_id"])
+    direct["worker"].update(agentTerminalHandle="private-handle", worktreeId="private-worktree")
+    direct["terminalResource"] = dict(id="private-resource", ownerDispatchId=DISPATCH,
+                                      ownershipState="owned", releaseState="not_requested",
+                                      terminalHandle="private-handle", worktreeId="private-worktree")
+    direct["terminal"] = dict(handle="private-handle", ptyId=pty, incarnationId=generation,
+                              executionHostId="local", worktreeId="private-worktree")
+    direct["observation"] = {"exactWorker":True,"status":"live"}
+    return data, fleet, direct
+
+
+class CustodyTests(unittest.TestCase):
+    def test_complete_public_match_is_not_os_identity(self):
+        data, fleet, direct = complete()
+        out = orca_custody.compare(fleet, direct, DISPATCH)
+        self.assertEqual(out["status"], "public_pty_matched")
+        self.assertEqual(out["findings"], [])
+        for k in ("provider_root_verified","os_identity_verified","exit_confirmed",
+                  "dispatch_allowed","claim_mutation_allowed"):
+            self.assertIs(out[k], False)
+        self.assertNotIn("private", json.dumps(out))
+        self.assertTrue(orca_request_receipt.observe(SEL, runner=run_payloads(data), hostname=LAB)
+                        ["request_binding_observed"])
+
+    def test_legacy_without_fields_never_claims_match(self):
+        data = fixture()
+        out = orca_custody.compare(data[2]["result"]["workers"][0], data[3]["result"], DISPATCH)
+        self.assertEqual(out["status"], "incomplete")
+
+    def test_wrong_resource_or_owner_blocks_receipt_even_if_live(self):
+        for field in ("id", "ownerDispatchId"):
+            data, fleet, direct = complete()
+            direct["terminalResource"][field] = "other"
+            out = orca_request_receipt.observe(SEL, runner=run_payloads(data), hostname=LAB)
+            self.assertFalse(out["request_binding_observed"])
+            self.assertEqual(out["custody"]["status"],"contradictory")
+            self.assertFalse(out["retry_allowed"])
+
+    def test_transferred_or_remote_never_local_match(self):
+        for field in ("handedOnTo", "server", "coordinatedFrom"):
+            _, fleet, direct = complete()
+            direct[field] = "other"
+            self.assertEqual(orca_custody.compare(fleet,direct,DISPATCH)["status"],"contradictory")
+
+    def test_wsl_and_unknown_host_do_not_count_as_native(self):
+        for scope in ({"kind":"wsl","hostId":"local","distro":"Ubuntu"},{"kind":"ssh","targetId":"other"},{}):
+            _, fleet, direct = complete()
+            direct["dispatch"]["hostScope"] = scope
+            self.assertIn("custody_non_native_scope",orca_custody.compare(fleet,direct,DISPATCH)["findings"])
+
+    def test_pty_reuse_handle_change_and_legacy_fence(self):
+        for section,key,value in (("terminal","incarnationId","ffffffff-ffff-ffff-ffff-ffffffffffff"),
+                                  ("terminal","handle","other"),
+                                  ("dispatch","processIncarnation","runtime:pty:old")):
+            _, fleet, direct = complete()
+            direct[section][key] = value
+            self.assertEqual(orca_custody.compare(fleet,direct,DISPATCH)["status"],"contradictory")
+
+    def test_absent_or_unproven_terminal_does_not_match(self):
+        for field in ("terminal","observation","terminalResource"):
+            _, fleet, direct = complete()
+            direct.pop(field)
+            self.assertEqual(orca_custody.compare(fleet,direct,DISPATCH)["status"],"incomplete")
+
+    def test_direct_projection_identity_and_release_state_conflict(self):
+        for key in ("dispatchId","taskId","runId"):
+            _, fleet, direct = complete()
+            direct["projection"][key] = "other"
+            self.assertEqual(orca_custody.compare(fleet,direct,DISPATCH)["status"],"contradictory")
+        _, fleet, direct = complete()
+        direct["terminalResource"]["releaseState"] = "released"
+        self.assertEqual(orca_custody.compare(fleet,direct,DISPATCH)["status"],"contradictory")
+
+    def test_wrong_task_alias_and_false_exact_worker(self):
+        _, fleet, direct = complete()
+        direct["dispatch"]["task_id"] = "other"
+        direct["observation"]["exactWorker"] = False
+        out = orca_custody.compare(fleet,direct,DISPATCH)
+        self.assertIn("custody_task_alias_mismatch",out["findings"])
+        self.assertIn("custody_terminal_not_exact",out["findings"])

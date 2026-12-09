@@ -13,7 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import orca_observe as contract, quiet_process, strict_json
+from . import orca_observe as contract, quiet_process, strict_json, orca_custody
 from .config import resolve_command
 from .supervisor import LAB, SupervisorError
 from .util import iso
@@ -91,6 +91,8 @@ def observe(selector, *, runner=None, hostname=None):
 
     opening = contract.runtime_identity(call("status", "status"))
     fleet_state = direct_state = "unverifiable"
+    fleet_row = direct_row = None
+    custody = None
     if opening is None or opening[1] != contract.SOURCE_VERSION:
         findings.append("opening_runtime_not_source_pinned")
     else:
@@ -110,10 +112,15 @@ def observe(selector, *, runner=None, hostname=None):
                     if len(set(ids)) != len(ids) or len(matches) != 1:
                         findings.append("fleet_dispatch_not_unique")
                     else:
-                        fleet_state = contract.worker_observation(matches[0])
+                        fleet_row = matches[0]
+                        fleet_state = contract.worker_observation(fleet_row)
         direct = call("worker", "orchestration", "worker-show", "--dispatch", dispatch, "--full")
         if direct is not None:
             direct_state = contract.worker_summary(direct, dispatch=dispatch)["status"]
+            direct_row = direct.get("result")
+        if fleet_row is not None and direct_row is not None:
+            custody = orca_custody.compare(fleet_row, direct_row, dispatch)
+            findings.extend(custody["findings"])
         closing = contract.runtime_identity(call("status_end", "status"))
         if closing != opening:
             findings.append("runtime_changed_during_observation")
@@ -129,6 +136,7 @@ def observe(selector, *, runner=None, hostname=None):
         "status": "review_required" if findings else "consistent_observation",
         "fleet_liveness": fleet_state, "direct_liveness": direct_state,
         "observations": observations, "findings": findings,
+        "custody": custody,
         "request_binding_verified": False, "authenticity_verified": False,
         "exit_confirmed": False, "dispatch_allowed": False,
         "claim_mutation_allowed": False, "production_hold": True,
