@@ -1,5 +1,15 @@
 # Granada - Project Audit Log
 
+## 2026-12-08 — GRANADA GRANDE: restart continuity, historical recovery retirement and supervisor review
+
+**33% → 33% (4/12).** Previous exact [13f7afc CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48190398847), 469 tests observed Ubuntu 3.12.
+- [a97aa96](https://github.com/michels-lab/granada/commit/a97aa96bdd6895fe2ac1b05840e22094d7e4adb5): strict bounded intent/cycle journal, identity and settlement history checks, monotonic settlement lower bound and persistent quarantine of known account aliases. Six regression methods; [intermediate CI](https://github.com/michels-lab/granada/actions/runs/48192216571) Linux 475 tests PASS.
+- [587acfc](https://github.com/michels-lab/granada/commit/587acfc3468fdf63e6baeb0cbfc1791574c159e4): retire historical PowerShell launcher, Python preparer and direct recovery entrypoint before provider/process/clone/config side effects; prior implementation in Git history. Three regression methods; [intermediate CI](https://github.com/michels-lab/granada/actions/runs/48192394019) Linux 478 tests PASS.
+- [171eb21](https://github.com/michels-lab/granada/commit/171eb21d4aeb0b3e6c18445ef520fc80a499bb24): shared cycle validator for transition engine, dashboard and new read-only supervisor-cycle-review CLI; accepted vs proposed distinguished, IDs redacted, real child-process abrupt exit/restart regression plus CLI and missing-file tests. Three regression methods. [Exact code CI](https://github.com/michels-lab/granada/actions/runs/48192584489) pending at checkpoint.
+- Root causes: permissive durable record parsing and inconsistent history could hide corruption; shared quota alias rename could defeat historical hold; old launch scripts did preparatory work before CLI gate; operator projection could accept journals that transition engine rejected. No real worker, actual provider or master claim mutation. Production, release and physical acceptance held. Master PR #131 remains blocked pending governance reconciliation.
+
+Reentry: verify final matrix; reconcile master progress with non-owning governance evidence kept separate; collect authorized fresh lab capture and independently review. Do not relaunch old incident scripts or infer live acceptance from fixture subprocess.
+
 ## 2026-12-08 — GRANADA GRANDE: transport fencing, strict evidence, operator acceptance projection
 
 **33% → 33% (4/12).** Latest full exact [8f2c62a CI 4/4](https://github.com/michels-lab/granada/actions/runs/48186027076), 439 tests observed. Previous master [PR #128](https://github.com/michels-lab/Michel-Software-Standards/pull/128) merged [44b11e2](https://github.com/michels-lab/Michel-Software-Standards/commit/44b11e21afa46d414406cc4d5e796429d086220b).

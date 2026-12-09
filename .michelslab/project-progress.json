@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Three functional blocks: bounded Ollama HTTP and native inventory fencing; strict shared JSON, native capture budget and complete sample/chronology checks; combined read-only dashboard acceptance projection. Intermediate 7898f12 Linux 463 tests PASS and 1d60c63 Linux 467 tests PASS, Windows not complete at checkpoint. Latest full verified matrix 8f2c62a 4/4 (439 tests); new exact CI pending. Production and physical acceptance held.",
+  "current_phase": "Durable supervisor journal validation, persistent account alias quarantine and rollback fence; retired historical launch/preparation paths; shared read-only journal review CLI/dashboard and child-process restart regression. Previous exact 13f7afc CI 4/4 PASS (469 tests observed). Intermediate Linux 475 and 478 tests PASS; final functional code CI pending. Live runtime, authority, entitlement/failover and production held.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "8f2c62af76540c212ca0fdc2065dc0b238675f7b",
+  "source_sha": "13f7afc6b10727ad79b0e85457df16b6d26279b2",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,7 +25,7 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48186027076",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48190398847",
     "successful_jobs": 4,
     "total_jobs": 4
   },
@@ -105,11 +105,11 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Latest full exact 8f2c62a 4/4 (439 tests); intermediate 7898f12 Ubuntu 3.12 463 tests OK, 1d60c63 Ubuntu 3.12 467 tests OK; new exact-head matrix pending",
+    "result": "Previous exact 13f7afc 4/4 PASS (469 tests observed Ubuntu 3.12); intermediate Linux 475 and 478 tests PASS; final code CI pending",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "success in 4/4 matrix jobs",
+    "compile_result": "Previous exact matrix 4/4 success",
     "kind": "offline real disposable Git repositories/worktrees and local fixture subprocesses plus deterministic tests; no actual Orca/provider/lab",
-    "total": 439
+    "total": 469
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
@@ -125,7 +125,7 @@
     "progress": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/PROJECT_PROGRESS.md",
     "log": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/PROJECT_LOG.md",
     "ledger_doc": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/LEDGER.md",
-    "master_progress_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/128",
+    "master_progress_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/131",
     "evidence_review": "https://github.com/michels-lab/granada/pull/2",
     "lab_preflight": "https://github.com/michels-lab/granada/blob/bcdc8a644c0bc4f079bd8fbb79cc600668bae275/docs/LAB_PREFLIGHT.md",
     "lifecycle_campaign": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/GRANADA_LIFECYCLE_CAMPAIGN.md",
@@ -243,21 +243,22 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "4c352a1333ef7954ee542708e75166df361f3634",
-    "previous_verified_sha": "8f2c62af76540c212ca0fdc2065dc0b238675f7b",
+    "code_sha": "171eb21d4aeb0b3e6c18445ef520fc80a499bb24",
+    "previous_verified_sha": "13f7afc6b10727ad79b0e85457df16b6d26279b2",
     "commits": [
-      "7898f12b0c09d6f0de4deb1116931b46cfa5302d",
-      "1d60c635be1be8e667f9ee7061379a2ba483014e",
-      "4c352a1333ef7954ee542708e75166df361f3634"
+      "a97aa96bdd6895fe2ac1b05840e22094d7e4adb5",
+      "587acfc3468fdf63e6baeb0cbfc1791574c159e4",
+      "171eb21d4aeb0b3e6c18445ef520fc80a499bb24"
     ],
+    "ci": "https://github.com/michels-lab/granada/actions/runs/48192584489",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Three functional blocks: bounded Ollama HTTP and native inventory fencing; strict shared JSON, native capture budget and complete sample/chronology checks; combined read-only dashboard acceptance projection. Intermediate 7898f12 Linux 463 tests PASS and 1d60c63 Linux 467 tests PASS, Windows not complete at checkpoint. Latest full verified matrix 8f2c62a 4/4 (439 tests); new exact CI pending. Production and physical acceptance held."
+    "qualification": "Durable supervisor journal validation, persistent account alias quarantine and rollback fence; retired historical launch/preparation paths; shared read-only journal review CLI/dashboard and child-process restart regression. Previous exact 13f7afc CI 4/4 PASS (469 tests observed). Intermediate Linux 475 and 478 tests PASS; final functional code CI pending. Live runtime, authority, entitlement/failover and production held."
   },
   "master_sync": {
     "status": "MASTER_SYNC_BLOCKED",
     "previous_verified_merge": "44b11e21afa46d414406cc4d5e796429d086220b",
-    "reason": "New transport/capture/dashboard progress requires separate governance sync."
+    "reason": "Existing PR #131 governance check rejected foreign master links in FoamLens primary evidence; reentry is safe reconciliation with latest main and separate supplemental governance evidence without changing product progress."
   }
 }
