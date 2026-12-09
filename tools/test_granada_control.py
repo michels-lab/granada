@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import tempfile
+import json
+from unittest.mock import patch, Mock
 import unittest
 from pathlib import Path
 
@@ -58,6 +60,52 @@ class ControlTests(unittest.TestCase):
         ]
         self.assertTrue(any("engine.paused" in line for line in events))
         self.assertTrue(any("engine.resumed" in line for line in events))
+
+    def test_alternating_requests_keep_last_operator_intent(self):
+        for action in ("pause","resume","pause"):
+            control.request_action(self.root,self.config,action=action)
+        self.assertEqual([x["action"] for x in control.peek(self.root,self.config)],
+                         ["pause","resume","pause"])
+        engine=engine_module.Engine(self.root,self.config,adapters=[])
+        engine.apply_control()
+        self.assertEqual(engine.state["mode"],"paused")
+
+    def test_state_write_failure_leaves_request_pending(self):
+        entry=control.request_action(self.root,self.config,action="pause")
+        engine=engine_module.Engine(self.root,self.config,adapters=[])
+        with patch.object(engine_module,"save_state",side_effect=OSError("interruption")):
+            with self.assertRaises(engine_module.EngineError):
+                engine.apply_control()
+        self.assertEqual(control.peek(self.root,self.config)[0]["id"],entry["id"])
+        self.assertEqual(engine.apply_control()[0]["id"],entry["id"])
+        self.assertEqual(engine.state["mode"],"paused")
+
+    def test_ack_failure_after_state_write_replays_without_duplicate_application(self):
+        entry=control.request_action(self.root,self.config,action="pause")
+        engine=engine_module.Engine(self.root,self.config,adapters=[])
+        with patch.object(control,"_save",side_effect=OSError("interruption")):
+            with self.assertRaises(engine_module.EngineError):
+                engine.apply_control()
+        self.assertEqual(engine.state["mode"],"paused")
+        self.assertEqual(control.peek(self.root,self.config)[0]["id"],entry["id"])
+        restarted=engine_module.Engine(self.root,self.config,adapters=[])
+        with patch.object(engine_module,"save_state") as save:
+            self.assertEqual(restarted.apply_control()[0]["id"],entry["id"])
+            save.assert_not_called()
+        self.assertEqual(control.peek(self.root,self.config),[])
+
+    def test_corrupt_inbox_blocks_tick_before_poll_or_dispatch(self):
+        path=control.path(self.root,self.config)
+        path.parent.mkdir(parents=True)
+        raw=b'{"version":1,"pending":[],"pending":[],"history":[]}'
+        path.write_bytes(raw)
+        engine=engine_module.Engine(self.root,self.config,adapters=[])
+        with patch.object(engine,"poll") as poll,patch.object(engine,"dispatch") as dispatch:
+            with self.assertRaises(engine_module.EngineError):
+                engine.tick()
+            poll.assert_not_called()
+            dispatch.assert_not_called()
+        self.assertEqual(path.read_bytes(),raw)
 
 
 if __name__ == "__main__":

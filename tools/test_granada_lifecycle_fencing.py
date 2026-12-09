@@ -152,6 +152,30 @@ class EngineFenceTests(unittest.TestCase):
                 store.EngineLock(path).acquire()
             self.assertEqual(path.read_text(encoding="utf-8"), "{broken")
 
+    def test_state_store_rejects_duplicate_keys_and_nonfinite_exponents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"state.json"
+            for raw in (b'{"mode":"paused","mode":"running"}',b'{"ram":1e999}',b'{"ram":NaN}'):
+                path.write_bytes(raw)
+                with self.assertRaises(ValueError):
+                    store.load_json(path,{})
+                self.assertEqual(path.read_bytes(),raw)
+            with self.assertRaises(ValueError):
+                store.save_json(path,{"ram":float("inf")})
+            self.assertEqual(path.read_bytes(),raw)
+
+    def test_state_store_rejects_oversize_without_replacement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"state.json"
+            path.write_bytes(b'{"value":"valid"}')
+            before=path.read_bytes()
+            with patch.object(store,"MAX_STATE_BYTES",4):
+                with self.assertRaises(ValueError):
+                    store.load_json(path,{})
+                with self.assertRaises(ValueError):
+                    store.save_json(path,{"new":"value"})
+            self.assertEqual(path.read_bytes(),before)
+
 
 if __name__ == "__main__":
     unittest.main()

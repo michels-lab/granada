@@ -10,6 +10,9 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .util import iso, pid_alive
+from . import strict_json
+
+MAX_STATE_BYTES = 16_000_000
 
 
 @contextmanager
@@ -35,20 +38,26 @@ def file_lock(path: Path):
 
 def load_json(path: Path, default):
     try:
-        text = path.read_text(encoding="utf-8")
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ValueError("unsafe state file")
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_STATE_BYTES + 1)
+        if len(raw) > MAX_STATE_BYTES:
+            raise ValueError("state file exceeds size bound")
+        return strict_json.loads(raw.decode("utf-8"))
     except FileNotFoundError:
         return default
-    except OSError as error:
-        raise ValueError(f"cannot read {path}: {error}") from error
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError as error:
-        raise ValueError(f"corrupt JSON in {path}: {error}") from error
+    except (OSError, ValueError, RecursionError) as error:
+        raise ValueError(f"cannot decode state {path}; preserve for review") from error
 
 
 def save_json(path: Path, payload) -> None:
+    text = json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+    if len(text.encode("utf-8")) > MAX_STATE_BYTES:
+        raise ValueError("state exceeds size bound")
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise ValueError("unsafe state file")
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
     tmp = None
     try:
         # Unique per write, including concurrent threads in one process.
@@ -70,7 +79,7 @@ def save_json(path: Path, payload) -> None:
 def append_jsonl(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        handle.write(json.dumps(payload, ensure_ascii=False, allow_nan=False) + "\n")
 
 
 class LockHeldError(RuntimeError):

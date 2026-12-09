@@ -359,38 +359,28 @@ class Engine:
 
     # -- operator control -----------------------------------------------------
     def apply_control(self) -> list[dict]:
-        """Consume validated pause/resume requests from the control inbox."""
+        """Persist mode before acknowledging each FIFO operator request."""
+        def apply(entry):
+            state=self.state
+            mode="paused" if entry["action"]=="pause" else "running"
+            if state.get("last_control_id")==entry["id"]:
+                if state.get("last_control_mode")!=mode or state.get("mode")!=mode:
+                    raise EngineError("control replay conflicts with durable mode")
+                return
+            previous=state.get("mode","stopped")
+            state.update(mode=mode,last_control_id=entry["id"],last_control_mode=mode,
+                         last_reason=f"control request {entry['action']} by {entry['actor']} ({entry['id']})")
+            save_state(self.root,self.config,state)
+            self._record("engine.paused" if mode=="paused" else "engine.resumed",
+                         source="operator-control",actor=entry["actor"],
+                         control_id=entry["id"],previous_mode=previous)
         try:
-            actions = control_module.drain(
-                self.root, self.config, consumer=f"engine:{os.getpid()}"
-            )
-        except (OSError, ValueError) as error:
-            self._record("control.error", detail=clip(redact(str(error), 400), 400))
-            return []
-        applied = []
-        for entry in actions:
-            action = entry.get("action")
-            if action not in control_module.ACTIONS:
-                continue
-            mode = "paused" if action == "pause" else "running"
-            state = self.state
-            previous = state.get("mode", "stopped")
-            state["mode"] = mode
-            state["last_reason"] = (
-                f"control request {action} by {entry.get('actor', 'unknown')} "
-                f"({entry.get('id')})"
-            )
-            save_state(self.root, self.config, state)
-            event = "engine.paused" if action == "pause" else "engine.resumed"
-            self._record(
-                event,
-                source="operator-control",
-                actor=entry.get("actor"),
-                control_id=entry.get("id"),
-                previous_mode=previous,
-            )
-            applied.append(entry)
-        return applied
+            return control_module.consume(self.root,self.config,apply,
+                                          consumer=f"engine:{os.getpid()}")
+        except (OSError,ValueError) as error:
+            # Never continue dispatch with an unreadable or unacknowledged
+            # inbox. Existing workers are not killed by this path.
+            raise EngineError("control inbox requires recovery; no new dispatch") from error
 
     # -- tick ----------------------------------------------------------------
     def tick(self) -> dict:

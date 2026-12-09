@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 import uuid
 from pathlib import Path
+from datetime import datetime
 
 from .config import state_dir
 from .store import file_lock, load_json, save_json
@@ -36,21 +37,55 @@ def _empty() -> dict:
     return {"version": VERSION, "pending": [], "history": [], "updated_at": None}
 
 
-def load(root: Path, config: dict) -> dict:
-    doc = load_json(path(root, config), _empty())
-    if not isinstance(doc, dict):
-        raise ControlError(f"corrupt control inbox at {path(root, config)}")
-    doc.setdefault("version", VERSION)
-    doc.setdefault("pending", [])
-    doc.setdefault("history", [])
-    if not isinstance(doc["pending"], list) or not isinstance(doc["history"], list):
-        raise ControlError(f"corrupt control inbox at {path(root, config)}")
+def _time(value):
+    if not isinstance(value,str):
+        raise ControlError("invalid control timestamp")
+    try:
+        result = datetime.fromisoformat(value.replace("Z","+00:00"))
+    except (ValueError,OverflowError) as exc:
+        raise ControlError("invalid control timestamp") from exc
+    if result.tzinfo is None:
+        raise ControlError("control timestamp requires timezone")
+    return result
+
+
+def validate(doc):
+    if (not isinstance(doc,dict) or type(doc.get("version")) is not int
+            or doc["version"] != VERSION or not isinstance(doc.get("pending"),list)
+            or not isinstance(doc.get("history"),list) or len(doc["pending"]) > MAX_PENDING
+            or len(doc["history"]) > MAX_HISTORY):
+        raise ControlError("invalid durable control inbox")
+    ids=set()
+    for consumed, rows in ((True,doc["history"]),(False,doc["pending"])):
+        for entry in rows:
+            if (not isinstance(entry,dict) or not isinstance(entry.get("id"),str)
+                    or not re.fullmatch(r"[0-9a-f]{16}",entry["id"]) or entry["id"] in ids
+                    or entry.get("action") not in ACTIONS
+                    or not isinstance(entry.get("actor"),str) or not ACTOR_RE.fullmatch(entry["actor"])
+                    or (entry.get("campaign") is not None and
+                        (not isinstance(entry["campaign"],str) or len(entry["campaign"])>300))
+                    or (entry.get("note") is not None and
+                        (not isinstance(entry["note"],str) or len(entry["note"])>300))):
+                raise ControlError("invalid or duplicate control request")
+            requested=_time(entry.get("requested_at"))
+            if consumed:
+                if (not isinstance(entry.get("consumed_by"),str) or not ACTOR_RE.fullmatch(entry["consumed_by"])
+                        or _time(entry.get("consumed_at"))<requested):
+                    raise ControlError("invalid control acknowledgement")
+            elif "consumed_at" in entry or "consumed_by" in entry:
+                raise ControlError("pending control already acknowledged")
+            ids.add(entry["id"])
     return doc
+
+
+def load(root: Path, config: dict) -> dict:
+    return validate(load_json(path(root, config), _empty()))
 
 
 def _save(root: Path, config: dict, doc: dict) -> None:
     doc["updated_at"] = iso()
     doc["history"] = doc["history"][-MAX_HISTORY:]
+    validate(doc)
     save_json(path(root, config), doc)
 
 
@@ -71,11 +106,11 @@ def request_action(
         raise ControlError("campaign selector is too long")
     with file_lock(path(root, config).with_suffix(".lock")):
         doc = load(root, config)
-        duplicate = next(
-            (entry for entry in doc["pending"]
-             if entry.get("action") == action and entry.get("campaign") == campaign),
-            None,
-        )
+        # Deduplicate only the last request for this scope: pause, resume,
+        # pause must not collapse into pause, resume.
+        last = next((entry for entry in reversed(doc["pending"])
+                     if entry.get("campaign") == campaign), None)
+        duplicate = last if last and last["action"] == action else None
         if duplicate is not None:
             return duplicate
         if len(doc["pending"]) >= MAX_PENDING:
@@ -93,8 +128,31 @@ def request_action(
         return entry
 
 
+def consume(root: Path, config: dict, apply, *, consumer: str = "engine") -> list[dict]:
+    """Apply each request before durable acknowledgement, under one inbox lock.
+
+    The callback must be idempotent using the request ID. Failed application
+    leaves the head pending; later requests never overtake it.
+    """
+    applied=[]
+    with file_lock(path(root, config).with_suffix(".lock")):
+        doc=load(root,config)
+        while doc["pending"]:
+            entry=dict(doc["pending"][0])
+            stamp=iso()
+            if _time(stamp)<_time(entry["requested_at"]):
+                raise ControlError("control clock rollback")
+            apply(entry)
+            taken=doc["pending"].pop(0)
+            taken.update(consumed_at=stamp,consumed_by=consumer)
+            doc["history"].append(taken)
+            _save(root,config,doc)
+            applied.append(taken)
+    return applied
+
+
 def drain(root: Path, config: dict, *, consumer: str = "engine") -> list[dict]:
-    """Take every pending action exactly once; safe on repeated calls."""
+    """Legacy explicit receipt drain; not used to apply engine state."""
     with file_lock(path(root, config).with_suffix(".lock")):
         doc = load(root, config)
         taken = list(doc["pending"])
