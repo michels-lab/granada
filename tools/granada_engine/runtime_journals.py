@@ -155,6 +155,8 @@ def validate_set(docs):
         if slot["state"] == "journal_review":
             _fail("campaign slot requires independent review")
         if w["ticks"] == slot["ticks"]:
+            if "journal_digest" in slot and watch.snapshot_digest(w)!=slot["journal_digest"]:
+                _fail("campaign slot identity digest changed")
             if slot["state"] != _slot_state(w):
                 _fail("campaign slot summary contradicts journal")
             if intent is not None and intent["slot"] == idx and (
@@ -413,8 +415,11 @@ def _pending_sample_proven(previous, current, old, new, decode):
             watch.snapshot_digest((before or {}).get("history", [])[-(watch.MAX_HISTORY-1):]) != intent["prefix"]):
         _fail("previous inflight baseline or prefix changed")
     row = next((row for row in after["history"] if row["tick"] == tick), None)
-    if row is None or row.get("sample_token") != intent["token"]:
-        _fail("previous inflight nonce is missing or replaced; independent review required")
+    if (row is None or row.get("sample_token") != intent["token"]
+            or row.get("sample_baseline") != intent["baseline"] or not watch._hash(row.get("sample_commit"))):
+        _fail("previous inflight sample proof missing or replaced; independent review required")
+    if after["ticks"]==tick and not campaign._matches_checkpoint(intent,after):
+        _fail("previous inflight exact checkpoint seal mismatch")
 
 
 def guard_continuity(previous, current, decode):
@@ -469,6 +474,9 @@ def guard_continuity(previous, current, decode):
             for before, after in zip(old["slots"], new["slots"]):
                 if after["ticks"] < before["ticks"] or (before["state"] in ("quarantined", "exit_review", "journal_review") and before != after):
                     _fail("campaign terminal or counter regressed")
+                if "journal_digest" in before and ("journal_digest" not in after
+                        or (before["ticks"]==after["ticks"] and before["journal_digest"]!=after["journal_digest"])):
+                    _fail("campaign slot identity digest regressed")
             if old["steps"] == new["steps"] and (old["slots"] != new["slots"] or old["cursor"] != new["cursor"]
                     or (old.get("inflight") is not None and old["inflight"] != new.get("inflight"))):
                 _fail("campaign changed without a committed step")

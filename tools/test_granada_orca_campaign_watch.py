@@ -260,3 +260,68 @@ class CampaignTests(unittest.TestCase):
         out=self.run_campaign(samples=2)
         self.assertEqual(out["slots"][0]["state"],"journal_review")
         self.assertEqual(out["slots"][1]["ticks"],2)
+
+
+    def test_interrupted_checkpoint_requires_complete_sample_seal(self):
+        def interrupted(*args,**kwargs):
+            self.watcher(*args,**kwargs)
+            raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_campaign(watcher=interrupted)
+        slot=self.state/"request-slot-1.json"
+        prior=json.loads(slot.read_bytes())
+        for changed in ("dispatch_digest","custody_digest","sample_baseline","sample_commit"):
+            bad=copy.deepcopy(prior)
+            if changed in ("sample_baseline","sample_commit"):
+                bad["history"][-1][changed]="f"*64
+            else:
+                bad[changed]="f"*64
+            slot.write_text(json.dumps(bad),encoding="utf-8")
+            result=campaign.review(campaign.decode(self.doc),self.state)
+            self.assertEqual(result["slots"][0]["status"],"journal_review",changed)
+        slot.write_text(json.dumps(prior),encoding="utf-8")
+        self.assertEqual(campaign.review(campaign.decode(self.doc),self.state)["slots"][0]["status"],
+                         "checkpoint_recovery_required")
+        result=self.run_campaign(samples=2)
+        self.assertEqual([s["ticks"] for s in result["slots"]],[1,1])
+        self.assertEqual(self.calls,["task-photo","task-history"])
+
+    def test_legacy_nonce_only_advanced_sample_is_not_adopted(self):
+        def interrupted(*args,**kwargs):
+            self.watcher(*args,**kwargs)
+            raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_campaign(watcher=interrupted)
+        slot=self.state/"request-slot-1.json"
+        doc=json.loads(slot.read_bytes())
+        del doc["history"][-1]["sample_baseline"]
+        del doc["history"][-1]["sample_commit"]
+        slot.write_text(json.dumps(doc),encoding="utf-8")
+        self.assertEqual(campaign.review(campaign.decode(self.doc),self.state)["slots"][0]["status"],"journal_review")
+        result=self.run_campaign(samples=2)
+        self.assertEqual(result["slots"][0]["state"],"journal_review")
+        self.assertEqual(self.calls,["task-photo","task-history"])
+
+    def test_committed_slot_digest_blocks_resealed_same_tick_replacement(self):
+        self.run_campaign()
+        state=json.loads((self.state/"request-campaign.json").read_bytes())
+        self.assertEqual(len(state["slots"][0]["journal_digest"]),64)
+        slot=self.state/"request-slot-1.json"
+        doc=json.loads(slot.read_bytes())
+        doc["dispatch_digest"]="f"*64
+        doc["history"][-1]["sample_commit"]=campaign.journal_module.sample_commit(doc)
+        slot.write_text(json.dumps(doc),encoding="utf-8")
+        result=campaign.review(campaign.decode(self.doc),self.state)
+        self.assertEqual(result["slots"][0]["status"],"journal_review")
+        out=self.run_campaign(samples=2)
+        self.assertEqual(out["slots"][0]["state"],"journal_review")
+        self.assertNotIn("journal_digest",json.dumps(out))
+
+    def test_sample_seal_survives_bounded_history_rotation(self):
+        self.run_campaign(samples=50)
+        self.run_campaign(samples=4)
+        doc=json.loads((self.state/"request-slot-1.json").read_bytes())
+        self.assertEqual(doc["ticks"],27)
+        self.assertEqual(len(doc["history"]),campaign.journal_module.MAX_HISTORY)
+        self.assertEqual(doc["history"][-1]["sample_commit"],campaign.journal_module.sample_commit(doc))
+        self.assertEqual(campaign.review(campaign.decode(self.doc),self.state)["status"],"structural_review")

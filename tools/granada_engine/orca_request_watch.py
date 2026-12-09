@@ -7,6 +7,7 @@ Run explicitly on the lab, not in the legacy production engine.
 from __future__ import annotations
 
 import hashlib
+import copy
 import hmac
 import json
 import secrets
@@ -38,6 +39,24 @@ def _selector_digest(salt, selector):
 def snapshot_digest(doc):
     return hashlib.sha256(json.dumps(doc,sort_keys=True,separators=(",",":"),
                                     ensure_ascii=False,allow_nan=False).encode("utf-8")).hexdigest()
+
+
+def sample_commit(doc):
+    """Structural commitment to the exact saved sample, not authentication."""
+    payload = copy.deepcopy(doc)
+    payload["history"][-1].pop("sample_commit", None)
+    return snapshot_digest(payload)
+
+
+def seal_sample(doc, token, baseline):
+    if not _hash(token) or not _hash(baseline) or not doc.get("history"):
+        raise SupervisorError("invalid campaign sample seal")
+    row = doc["history"][-1]
+    if any(k in row for k in ("sample_token","sample_baseline","sample_commit")):
+        raise SupervisorError("campaign sample already sealed")
+    row["sample_token"] = token
+    row["sample_baseline"] = baseline
+    row["sample_commit"] = sample_commit(doc)
 
 
 def _hash(value):
@@ -96,8 +115,9 @@ def validate(doc, *, selector=None):
     terminal = False
     for i,row in enumerate(doc["history"],doc["ticks"]-len(doc["history"])+1):
         if (terminal or not isinstance(row,dict) or set(row) not in ({"tick","at","state","liveness","binding","status"},
-                                  {"tick","at","state","liveness","binding","status","sample_token"})
-                or ("sample_token" in row and not _hash(row["sample_token"]))
+                                  {"tick","at","state","liveness","binding","status","sample_token"},
+                                  {"tick","at","state","liveness","binding","status","sample_token","sample_baseline","sample_commit"})
+                or any(k in row and not _hash(row[k]) for k in ("sample_token","sample_baseline","sample_commit"))
                 or type(row["tick"]) is not int or row["tick"] != i
                 or not isinstance(row["state"],str) or row["state"] not in STATES
                 or not isinstance(row["liveness"],str) or row["liveness"] not in LIVENESS
@@ -121,7 +141,10 @@ def validate(doc, *, selector=None):
             raise SupervisorError("contradictory observation history")
         terminal = status in ("identity_conflict","exit_review_required","authority_review_required")
     if doc["history"]:
-        last = doc["history"][-1]["status"]
+        last_row = doc["history"][-1]
+        if "sample_commit" in last_row and not hmac.compare_digest(last_row["sample_commit"], sample_commit(doc)):
+            raise SupervisorError("latest campaign sample seal mismatch")
+        last = last_row["status"]
         if (doc["quarantined"] != (last in ("identity_conflict","authority_review_required"))
                 or doc["exit_seen"] != (last == "exit_review_required")):
             raise SupervisorError("terminal watch marker disagrees with history")
@@ -260,7 +283,7 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
                     dispatch = None
                 row = _record(doc,report,dispatch)
                 if sample_token is not None:
-                    row["sample_token"]=sample_token
+                    seal_sample(doc,sample_token,expected_snapshot)
                 validate(doc,selector=identity)
                 save_json(path,doc)
                 count += 1

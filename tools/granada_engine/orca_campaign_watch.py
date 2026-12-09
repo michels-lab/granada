@@ -116,9 +116,10 @@ def validate(doc, *, fingerprint=None, count=None):
             or not isinstance(doc["slots"],list) or len(doc["slots"])!=count):
         raise SupervisorError("campaign identity or state changed; preserve journal")
     for slot in doc["slots"]:
-        if (not isinstance(slot,dict) or set(slot)!={"state","ticks"}
+        if (not isinstance(slot,dict) or set(slot) not in ({"state","ticks"},{"state","ticks","journal_digest"})
                 or not isinstance(slot["state"],str) or slot["state"] not in STATES or type(slot["ticks"]) is not int
                 or not 0<=slot["ticks"]<=10**9
+                or ("journal_digest" in slot and (not journal_module._hash(slot["journal_digest"]) or not slot["ticks"]))
                 or (slot["state"]=="unobserved" and slot["ticks"]!=0)
                 or (slot["state"] not in ("unobserved","journal_review") and slot["ticks"]==0)):
             raise SupervisorError("invalid campaign slot; preserve journal")
@@ -136,7 +137,9 @@ def validate(doc, *, fingerprint=None, count=None):
         if (not isinstance(intent,dict) or set(intent)!={"slot","ticks","token","baseline","prefix"}
                 or type(intent["slot"]) is not int or not eligible or intent["slot"]!=eligible[0]
                 or type(intent["ticks"]) is not int or intent["ticks"]!=doc["slots"][intent["slot"]]["ticks"]
-                or any(not journal_module._hash(intent[k]) for k in ("token","baseline","prefix"))):
+                or any(not journal_module._hash(intent[k]) for k in ("token","baseline","prefix"))
+                or ("journal_digest" in doc["slots"][intent["slot"]]
+                    and intent["baseline"]!=doc["slots"][intent["slot"]]["journal_digest"])):
             raise SupervisorError("invalid durable campaign sample intent")
     return doc
 
@@ -168,6 +171,8 @@ def _verify_slot(path,slot,contract,claim,selector):
     if slot["state"]=="exit_review" and not doc["exit_seen"]:
         raise SupervisorError("slot exit marker lost")
     if doc["ticks"] == slot["ticks"] and slot["state"] != "journal_review":
+        if "journal_digest" in slot and journal_module.snapshot_digest(doc)!=slot["journal_digest"]:
+            raise SupervisorError("campaign slot identity digest changed")
         expected = ("quarantined" if doc["quarantined"] else "exit_review" if doc["exit_seen"]
                     else "unobserved" if not doc["ticks"] else
                     "observed" if doc["history"][-1]["status"]=="correlated" else "review_required")
@@ -186,7 +191,10 @@ def _intent(idx,slot,existing):
 def _matches_checkpoint(intent,observed):
     if intent is None or observed is None or observed["ticks"]!=intent["ticks"]+1:
         return False
-    return (observed["history"][-1].get("sample_token")==intent["token"]
+    row=observed["history"][-1]
+    return (row.get("sample_token")==intent["token"]
+            and row.get("sample_baseline")==intent["baseline"]
+            and row.get("sample_commit")==journal_module.sample_commit(observed)
             and journal_module.snapshot_digest(observed["history"][:-1])==intent["prefix"])
 
 
@@ -388,6 +396,7 @@ def run(authority, rows, directory, *, samples=12, interval=30,
                             "exit_review_required":existing["exit_seen"],
                             "last":existing["history"][-1]}
                     updated=_result(report,slot["ticks"])
+                    updated["journal_digest"]=journal_module.snapshot_digest(existing)
                 else:
                     if intent is None:
                         intent=_intent(idx,slot,existing)
@@ -404,8 +413,9 @@ def run(authority, rows, directory, *, samples=12, interval=30,
                             or saved["exit_seen"]!=report["exit_review_required"]
                             or (saved["history"][-1] if saved["history"] else None)!=report.get("last")):
                         raise SupervisorError("watch result does not match durable slot")
+                    updated["journal_digest"]=journal_module.snapshot_digest(saved)
             except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
-                updated={"state":"journal_review","ticks":slot["ticks"]}
+                updated={**slot,"state":"journal_review"}
             doc["slots"][idx]=updated
             doc["inflight"]=None
             doc["cursor"]=(idx+1)%len(rows)
@@ -416,7 +426,7 @@ def run(authority, rows, directory, *, samples=12, interval=30,
                 sleep(interval)
         return {"schema":1,"mode":"development_request_campaign_watch",
                 "attempts_this_run":attempted,"total_attempts":doc["steps"],
-                "slots":[{"slot":i+1,**s} for i,s in enumerate(doc["slots"])],
+                "slots":[{"slot":i+1,"state":s["state"],"ticks":s["ticks"]} for i,s in enumerate(doc["slots"])],
                 "all_slots_held":all(s["state"] in TERMINAL for s in doc["slots"]),
                 "dispatch_allowed":False,"retry_allowed":False,"exit_confirmed":False,
                 "claim_mutation_allowed":False,"production_hold":True}

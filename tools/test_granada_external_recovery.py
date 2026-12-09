@@ -249,13 +249,15 @@ class ExternalRecoveryTests(unittest.TestCase):
         after={"schema":1,"fingerprint":"d"*64,"cursor":0,"steps":1,
                "slots":[{"state":"observed","ticks":1}],"inflight":None}
         sample=watch_doc()
-        sample["history"][-1]["sample_token"]="0"*64
+        from granada_engine import orca_request_watch as watch
+        watch.seal_sample(sample,"0"*64,intent["baseline"])
         save_json(self.source/j.CAMPAIGN,after)
         save_json(self.source/j.SLOTS[0],sample)
         with self.assertRaises(ValueError):
             self.checkpoint()
         self.assertTrue((self.vault/prior).exists())
-        sample["history"][-1]["sample_token"]=intent["token"]
+        sample=watch_doc()
+        watch.seal_sample(sample,intent["token"],intent["baseline"])
         save_json(self.source/j.SLOTS[0],sample)
         self.assertNotEqual(self.checkpoint(),prior)
 

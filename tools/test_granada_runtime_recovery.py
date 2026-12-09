@@ -93,7 +93,7 @@ class RuntimeRecoveryTests(unittest.TestCase):
            "slots":[{"state":"observed","ticks":1}],"inflight":intent}
         self.put(j.CAMPAIGN,c)
         w2=watch_doc(2)
-        w2["history"][-1]["sample_token"]=intent["token"]
+        watch.seal_sample(w2,intent["token"],intent["baseline"])
         self.put(j.SLOTS[0],w2)
         name=self.checkpoint()
         report=r.restore_review(self.root,self.cfg,name,self.base/"review")
@@ -280,3 +280,29 @@ if __name__=="__main__":
         self.assertFalse(report["dispatch_allowed"])
         self.assertNotIn("d"*64,json.dumps(report))
         self.assertEqual(json.loads((dest/"data"/j.WATCH).read_text())["custody_digest"],"d"*64)
+
+
+    def test_backup_refuses_changed_committed_slot_digest(self):
+        self.put(j.SLOTS[0],watch_doc())
+        baseline=watch.snapshot_digest(watch_doc())
+        campaign_doc={"schema":1,"fingerprint":"d"*64,"cursor":0,"steps":1,
+                      "slots":[{"state":"observed","ticks":1,"journal_digest":baseline}],"inflight":None}
+        self.put(j.CAMPAIGN,campaign_doc)
+        name=self.checkpoint()
+        self.put(j.SLOTS[0],{**watch_doc(),"dispatch_digest":"f"*64})
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        self.assertTrue((self.vault/name).exists())
+
+    def test_backup_refuses_lost_slot_digest_even_with_same_sample(self):
+        doc=watch_doc()
+        self.put(j.SLOTS[0],doc)
+        summary={"schema":1,"fingerprint":"d"*64,"cursor":0,"steps":1,
+                 "slots":[{"state":"observed","ticks":1,"journal_digest":watch.snapshot_digest(doc)}],"inflight":None}
+        self.put(j.CAMPAIGN,summary)
+        name=self.checkpoint()
+        del summary["slots"][0]["journal_digest"]
+        self.put(j.CAMPAIGN,summary)
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        self.assertTrue((self.vault/name).exists())
