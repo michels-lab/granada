@@ -35,6 +35,11 @@ def _selector_digest(salt, selector):
     return digest(salt, json.dumps(selector,sort_keys=True,separators=(",",":")))
 
 
+def snapshot_digest(doc):
+    return hashlib.sha256(json.dumps(doc,sort_keys=True,separators=(",",":"),
+                                    ensure_ascii=False,allow_nan=False).encode("utf-8")).hexdigest()
+
+
 def _hash(value):
     return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
 
@@ -85,7 +90,9 @@ def validate(doc, *, selector=None):
     previous = None
     terminal = False
     for i,row in enumerate(doc["history"],doc["ticks"]-len(doc["history"])+1):
-        if (terminal or not isinstance(row,dict) or set(row) != {"tick","at","state","liveness","binding","status"}
+        if (terminal or not isinstance(row,dict) or set(row) not in ({"tick","at","state","liveness","binding","status"},
+                                  {"tick","at","state","liveness","binding","status","sample_token"})
+                or ("sample_token" in row and not _hash(row["sample_token"]))
                 or type(row["tick"]) is not int or row["tick"] != i
                 or not isinstance(row["state"],str) or row["state"] not in STATES
                 or not isinstance(row["liveness"],str) or row["liveness"] not in LIVENESS
@@ -180,7 +187,8 @@ def _record(doc, report, dispatch):
     return row
 
 
-def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None, hostname=None, binding_context=None):
+def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None, hostname=None, binding_context=None,
+          sample_token=None, expected_snapshot=None):
     selector = receipt.validate_selector(selector)
     host = (hostname or socket.gethostname()).casefold()
     if host != LAB:
@@ -189,6 +197,9 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
         raise SupervisorError("invalid watch budget")
     observer = observer or (lambda s: receipt.observe(s,hostname=host,_private=True))
     sleep = sleep or time.sleep
+    if (sample_token is not None and (not _hash(sample_token) or not _hash(expected_snapshot)
+                                      or ticks!=1 or binding_context is None)) or (sample_token is None and expected_snapshot is not None):
+        raise SupervisorError("invalid campaign sample intent")
     if binding_context is not None and not _hash(binding_context):
         raise SupervisorError("invalid watch binding context")
     identity = selector if binding_context is None else {"selector":selector,"binding":binding_context}
@@ -199,7 +210,10 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
     # Dedicated lock file separate from atomic state file, one observer at a
     # time. Do not delete state on interrupt or after a stopped observation.
     with EngineLock(path.with_name(path.name+".owner")):
+        existed=path.exists()
         doc = _read(path,identity)
+        if sample_token is not None and snapshot_digest(doc if existed else None)!=expected_snapshot:
+            raise SupervisorError("campaign sample baseline changed before observation")
         count = 0
         if not doc["quarantined"] and not doc["exit_seen"]:
             for i in range(ticks):
@@ -215,6 +229,9 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
                               "exit_confirmed":False,"retry_allowed":False}
                     dispatch = None
                 row = _record(doc,report,dispatch)
+                if sample_token is not None:
+                    row["sample_token"]=sample_token
+                validate(doc,selector=identity)
                 save_json(path,doc)
                 count += 1
                 if row["status"] in ("identity_conflict","exit_review_required","authority_review_required"):

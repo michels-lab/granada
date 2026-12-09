@@ -175,3 +175,7 @@ The campaign validates the aggregate step/slot counters and durable slot state b
 ### Closed claim and handoff correlation
 
 Native task binding requires the original automation/app-maintainer claim, strict historical JSON and unchanged current scope. Post-exit published review now requires one matching archived completed claim, the matching handoff role, original package scope and chronological closure, not merely a completed handoff and absent active claim. Real disposable Git roundtrip records the paired closure; negative fixtures cover missing, duplicated, modified and time-inconsistent archives. It still never certifies OS exit or functional acceptance, and does not publish or mutate any real claim.
+
+### Campaign sample ownership and interrupted checkpoints
+
+A campaign persists one sample intent with slot, prior tick count, random token, full baseline digest and retained history-prefix digest before the bound observation. The slot observer checks the baseline under its own lock before native reads and tags the durable sample. Recovery accepts only the matching token/prefix; independent standalone advances (including the next eligible slot) become journal review, never an inferred campaign checkpoint. Legacy summaries without an intent cannot adopt an advanced slot. Dashboard exposes only pending checkpoint presence. No worker dispatch, independent exit proof or claim release is implied.

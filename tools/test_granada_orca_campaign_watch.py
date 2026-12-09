@@ -216,6 +216,41 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(out["slots"][0]["ticks"],2)
         self.assertEqual(self.calls,["task-history","task-photo","task-photo"])
 
+    def test_independent_next_slot_advance_without_intent_is_not_adopted(self):
+        self.run_campaign()
+        c,a,s=campaign.decode(self.doc)[1]
+        with patch.object(bound.binding,"_authority_check",return_value="c"*40):
+            self.watcher(self.authority,c,a,s,self.state/"request-slot-2.json",
+                         ticks=1,interval=15,hostname=LAB)
+        raw=(self.state/"request-slot-2.json").read_bytes()
+        report=campaign.review(campaign.decode(self.doc),self.state)
+        self.assertEqual(report["slots"][1]["status"],"journal_review")
+        out=self.run_campaign(samples=2)
+        self.assertEqual(out["slots"][1]["state"],"journal_review")
+        self.assertEqual((self.state/"request-slot-2.json").read_bytes(),raw)
+        self.assertEqual(out["slots"][0]["ticks"],2)
+
+    def test_interrupted_intent_does_not_adopt_standalone_sample(self):
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_campaign(watcher=Mock(side_effect=KeyboardInterrupt))
+        c,a,s=campaign.decode(self.doc)[0]
+        with patch.object(bound.binding,"_authority_check",return_value="c"*40):
+            self.watcher(self.authority,c,a,s,self.state/"request-slot-1.json",
+                         ticks=1,interval=15,hostname=LAB)
+        out=self.run_campaign(samples=2)
+        self.assertEqual(out["slots"][0]["state"],"journal_review")
+        self.assertEqual(out["slots"][1]["ticks"],1)
+
+    def test_changed_baseline_prevents_observation_under_slot_lock(self):
+        original=self.watcher
+        def competing(*args,**kwargs):
+            plain={k:v for k,v in kwargs.items() if k not in ("sample_token","expected_snapshot")}
+            original(*args,**plain)
+            return original(*args,**kwargs)
+        out=self.run_campaign(watcher=competing)
+        self.assertEqual(self.calls,["task-photo"])
+        self.assertEqual(out["slots"][0]["state"],"journal_review")
+
     def test_summary_cannot_hide_terminal_slot(self):
         self.run_campaign()
         path=self.state/"request-campaign.json"

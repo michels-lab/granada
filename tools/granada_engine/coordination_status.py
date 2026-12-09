@@ -143,6 +143,7 @@ def request_campaign(doc):
     return {**_base("campaign_held" if all_held else "campaign_history",
                     "preserve_journal" if all_held else "verify_runtime_and_authority"),
             "slots":slots,"total_attempts":doc["steps"],"historical_only":True,
+            "sample_checkpoint_pending":doc.get("inflight") is not None,
             "exit_confirmed":False,"manifest_binding_verified":False,
             "slot_journals_verified":False}
 

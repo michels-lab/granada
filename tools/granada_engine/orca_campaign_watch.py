@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import socket
+import secrets
 import time
 from pathlib import Path
 
@@ -89,9 +90,12 @@ def _load(path, fingerprint, count):
     if path.is_symlink():
         raise SupervisorError("unsafe campaign state")
     if not path.exists():
-        return {"schema":1,"fingerprint":fingerprint,"cursor":0,"steps":0,
+        return {"schema":1,"fingerprint":fingerprint,"cursor":0,"steps":0,"inflight":None,
                 "slots":[{"state":"unobserved","ticks":0} for _ in range(count)]}
-    return validate(_read(path,MAX_STATE),fingerprint=fingerprint,count=count)
+    doc=validate(_read(path,MAX_STATE),fingerprint=fingerprint,count=count)
+    # Legacy summaries have no proof of an interrupted sample; no adoption.
+    doc.setdefault("inflight",None)
+    return doc
 
 
 def validate(doc, *, fingerprint=None, count=None):
@@ -102,7 +106,8 @@ def validate(doc, *, fingerprint=None, count=None):
         count=len(doc["slots"])
     if not 1<=count<=MAX_ENTRIES:
         raise SupervisorError("invalid campaign size")
-    if (not isinstance(doc,dict) or set(doc)!={"schema","fingerprint","cursor","steps","slots"}
+    if (not isinstance(doc,dict) or set(doc) not in ({"schema","fingerprint","cursor","steps","slots"},
+                                  {"schema","fingerprint","cursor","steps","slots","inflight"})
             or type(doc["schema"]) is not int or doc["schema"]!=1
             or not journal_module._hash(doc["fingerprint"])
             or (fingerprint is not None and doc["fingerprint"]!=fingerprint)
@@ -124,6 +129,15 @@ def validate(doc, *, fingerprint=None, count=None):
         raise SupervisorError("campaign step accounting mismatch")
     if not doc["steps"] and doc["cursor"] != 0:
         raise SupervisorError("empty campaign cursor mismatch")
+    intent=doc.get("inflight")
+    if intent is not None:
+        eligible=[(doc["cursor"]+i)%count for i in range(count)
+                  if doc["slots"][(doc["cursor"]+i)%count]["state"] not in TERMINAL]
+        if (not isinstance(intent,dict) or set(intent)!={"slot","ticks","token","baseline","prefix"}
+                or type(intent["slot"]) is not int or not eligible or intent["slot"]!=eligible[0]
+                or type(intent["ticks"]) is not int or intent["ticks"]!=doc["slots"][intent["slot"]]["ticks"]
+                or any(not journal_module._hash(intent[k]) for k in ("token","baseline","prefix"))):
+            raise SupervisorError("invalid durable campaign sample intent")
     return doc
 
 
@@ -160,6 +174,20 @@ def _verify_slot(path,slot,contract,claim,selector):
         if slot["state"] != expected:
             raise SupervisorError("campaign slot state contradicts durable journal")
     return doc
+
+
+def _intent(idx,slot,existing):
+    prefix=(existing or {}).get("history",[])[-(journal_module.MAX_HISTORY-1):]
+    return {"slot":idx,"ticks":slot["ticks"],"token":secrets.token_hex(32),
+            "baseline":journal_module.snapshot_digest(existing),
+            "prefix":journal_module.snapshot_digest(prefix)}
+
+
+def _matches_checkpoint(intent,observed):
+    if intent is None or observed is None or observed["ticks"]!=intent["ticks"]+1:
+        return False
+    return (observed["history"][-1].get("sample_token")==intent["token"]
+            and journal_module.snapshot_digest(observed["history"][:-1])==intent["prefix"])
 
 
 def _result(report, old_ticks):
@@ -212,7 +240,8 @@ def review(rows, directory):
     bookends=[]
     eligible=[(doc["cursor"]+i)%len(rows) for i in range(len(rows))
               if doc["slots"][(doc["cursor"]+i)%len(rows)]["state"] not in TERMINAL]
-    recovery_slot=eligible[0] if eligible else None
+    intent=doc.get("inflight")
+    recovery_slot=intent["slot"] if intent else None
     for i,(c,a,s) in enumerate(rows):
         slot=doc["slots"][i]
         journal=root/f"request-slot-{i+1}.json"
@@ -220,6 +249,8 @@ def review(rows, directory):
             observed=_verify_slot(journal,slot,c,a,s)
             if observed is None:
                 status="no_sample" if slot["state"]=="unobserved" else "journal_review"
+                if i==recovery_slot and journal_module.snapshot_digest(None)!=intent["baseline"]:
+                    status="journal_review"
                 count=0
                 bookends.append((journal,None))
             else:
@@ -235,7 +266,9 @@ def review(rows, directory):
                 if slot["state"]=="journal_review":
                     status="journal_review"
                 elif count>slot["ticks"]:
-                    status="checkpoint_recovery_required" if i==recovery_slot else "journal_review"
+                    status="checkpoint_recovery_required" if i==recovery_slot and _matches_checkpoint(intent,observed) else "journal_review"
+                elif i==recovery_slot and journal_module.snapshot_digest(observed)!=intent["baseline"]:
+                    status="journal_review"
                 elif observed["quarantined"]:
                     status="quarantined"
                 elif observed["exit_seen"]:
@@ -340,8 +373,12 @@ def run(authority, rows, directory, *, samples=12, interval=30,
             journal=root/f"request-slot-{idx+1}.json"
             try:
                 existing=_verify_slot(journal,slot,c,a,s)
-                # Recovery of an already durable read is not a new poll.
+                # Only a journal sample with the persisted nonce and history
+                # prefix belongs to this interrupted campaign.
+                intent=doc.get("inflight")
                 if existing is not None and existing["ticks"]>slot["ticks"]:
+                    if not _matches_checkpoint(intent,existing):
+                        raise SupervisorError("unowned advanced slot; preserve for review")
                     report={"dispatch_allowed":False,"exit_confirmed":False,"retry_allowed":False,
                             "total_ticks":existing["ticks"],"ticks_this_run":1,
                             "identity_quarantined":existing["quarantined"],
@@ -349,10 +386,17 @@ def run(authority, rows, directory, *, samples=12, interval=30,
                             "last":existing["history"][-1]}
                     updated=_result(report,slot["ticks"])
                 else:
-                    report=watcher(authority,c,a,s,journal,ticks=1,interval=interval,hostname=host)
+                    if intent is None:
+                        intent=_intent(idx,slot,existing)
+                        doc["inflight"]=intent
+                        save_json(path,doc)
+                    elif journal_module.snapshot_digest(existing)!=intent["baseline"]:
+                        raise SupervisorError("interrupted sample baseline changed")
+                    report=watcher(authority,c,a,s,journal,ticks=1,interval=interval,hostname=host,
+                                   sample_token=intent["token"],expected_snapshot=intent["baseline"])
                     updated=_result(report,slot["ticks"])
                     saved=_verify_slot(journal,slot,c,a,s)
-                    if (saved is None or saved["ticks"]!=updated["ticks"]
+                    if (not _matches_checkpoint(intent,saved) or saved["ticks"]!=updated["ticks"]
                             or saved["quarantined"]!=report["identity_quarantined"]
                             or saved["exit_seen"]!=report["exit_review_required"]
                             or (saved["history"][-1] if saved["history"] else None)!=report.get("last")):
@@ -360,6 +404,7 @@ def run(authority, rows, directory, *, samples=12, interval=30,
             except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
                 updated={"state":"journal_review","ticks":slot["ticks"]}
             doc["slots"][idx]=updated
+            doc["inflight"]=None
             doc["cursor"]=(idx+1)%len(rows)
             doc["steps"]+=1
             save_json(path,doc)

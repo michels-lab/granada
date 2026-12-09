@@ -22,7 +22,7 @@ def _hold():
 
 
 def watch(authority, contract, claim, selector, path, *, ticks=6, interval=30,
-          hostname=None, observer=None, sleep=None):
+          hostname=None, observer=None, sleep=None, sample_token=None, expected_snapshot=None):
     binding._validate(contract,claim)
     selector=native.validate_selector(selector)
     host=(hostname or socket.gethostname()).casefold()
@@ -49,7 +49,8 @@ def watch(authority, contract, claim, selector, path, *, ticks=6, interval=30,
         return report,dispatch
 
     result=journal.watch(selector,path,ticks=ticks,interval=interval,observer=observe,
-                         sleep=sleep,hostname=host,binding_context=context)
+                         sleep=sleep,hostname=host,binding_context=context,
+                         sample_token=sample_token,expected_snapshot=expected_snapshot)
     return {**result,"mode":"development_bound_request_watch",
             "contract_sha256":contract.digest,"authenticity_verified":False,
             "contract_authority_required_each_tick":True}
