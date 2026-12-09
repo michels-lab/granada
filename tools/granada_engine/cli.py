@@ -753,7 +753,8 @@ def cmd_state_recovery(args) -> int:
         elif args.recovery_action == "runtime-source-plan":
             result = external_journals.plan(root, config, Path(args.source))
         elif args.recovery_action == "checkpoint-series":
-            result = state_recovery.checkpoint_series(root, config, samples=args.samples, interval=args.interval)
+            result = state_recovery.checkpoint_series(root, config, samples=args.samples, interval=args.interval,
+                config_guard=lambda: config_module.load(root, Path(config["_config_path"])) == config)
         elif args.recovery_action == "runtime-preview":
             result = runtime_journals.external_preview(root, config, Path(args.source))
         elif args.recovery_action == "runtime-stage":

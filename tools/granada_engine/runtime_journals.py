@@ -130,7 +130,9 @@ def validate_set(docs):
         if w is None:
             if slot["ticks"] or slot["state"] != "unobserved":
                 _fail("recorded campaign slot missing")
-            if intent is not None and intent["slot"] == idx and intent["baseline"] != watch.snapshot_digest(None):
+            if intent is not None and intent["slot"] == idx and (
+                    intent["baseline"] != watch.snapshot_digest(None) or
+                    intent["prefix"] != watch.snapshot_digest([])):
                 _fail("missing inflight slot baseline")
             continue
         if slot["state"] == "journal_review":
@@ -138,7 +140,9 @@ def validate_set(docs):
         if w["ticks"] == slot["ticks"]:
             if slot["state"] != _slot_state(w):
                 _fail("campaign slot summary contradicts journal")
-            if intent is not None and intent["slot"] == idx and intent["baseline"] != watch.snapshot_digest(w):
+            if intent is not None and intent["slot"] == idx and (
+                    intent["baseline"] != watch.snapshot_digest(w) or
+                    intent["prefix"] != watch.snapshot_digest(w["history"][-(watch.MAX_HISTORY-1):])):
                 _fail("campaign inflight baseline changed")
         elif (intent is None or intent["slot"] != idx
               or not campaign._matches_checkpoint(intent, w)):
@@ -328,6 +332,31 @@ def _watch_progress(old, new):
         _fail("watch overlapping history changed")
 
 
+def _pending_sample_proven(previous, current, old, new, decode):
+    """A previously backed-up nonce cannot vanish behind a higher counter."""
+    from . import orca_campaign_watch as campaign, orca_request_watch as watch
+    intent = old.get("inflight")
+    if intent is None or new["steps"] == old["steps"]:
+        return
+    idx, tick = intent["slot"], intent["ticks"] + 1
+    name = SLOTS[idx]
+    if new["slots"][idx]["ticks"] < tick or name not in current:
+        _fail("previous inflight sample was not accounted for")
+    before = decode(previous[name]) if name in previous else None
+    after = decode(current[name])
+    if before is not None and campaign._matches_checkpoint(intent, before):
+        return  # exact proof already preserved in the previous generation
+    if (before is None and intent["ticks"] != 0 or
+            before is not None and before["ticks"] != intent["ticks"]):
+        _fail("previous inflight baseline is ambiguous")
+    if (watch.snapshot_digest(before) != intent["baseline"] or
+            watch.snapshot_digest((before or {}).get("history", [])[-(watch.MAX_HISTORY-1):]) != intent["prefix"]):
+        _fail("previous inflight baseline or prefix changed")
+    row = next((row for row in after["history"] if row["tick"] == tick), None)
+    if row is None or row.get("sample_token") != intent["token"]:
+        _fail("previous inflight nonce is missing or replaced; independent review required")
+
+
 def guard_continuity(previous, current, decode):
     for name in NAMES:
         if name not in previous:
@@ -383,5 +412,6 @@ def guard_continuity(previous, current, decode):
             if old["steps"] == new["steps"] and (old["slots"] != new["slots"] or old["cursor"] != new["cursor"]
                     or (old.get("inflight") is not None and old["inflight"] != new.get("inflight"))):
                 _fail("campaign changed without a committed step")
+            _pending_sample_proven(previous, current, old, new, decode)
         else:
             _watch_progress(old, new)

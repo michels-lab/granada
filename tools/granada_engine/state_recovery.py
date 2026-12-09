@@ -338,10 +338,10 @@ def require_primary(root, config):
             if not path.is_file() or path.is_symlink() or ("/" in name and path.parent.is_symlink()):
                 raise RecoveryError("previously recorded primary state missing; use recovery preview")
         current = {name: _raw(state / name, MAX_STATE_BYTES)
-                   for name in ("ledger.json", "queue.json", *runtime_journals.NAMES) if name in previous}
+                   for name in ("ledger.json", "queue.json") if name in previous}
+        current.update(runtime_journals.collect(state))
         current.update(external_journals.collect(root, config, previous))
         _guard_continuity(previous, current)
-        runtime_journals.collect(state)
     except (OSError, RecursionError) as exc:
         raise RecoveryError("recovery inventory unavailable; preserve primary") from exc
 
@@ -429,7 +429,7 @@ def checkpoint(root, config):
                 "files": len(records), "dispatch_allowed": False}
 
 
-def checkpoint_series(root, config, *, samples=3, interval=30, sleep=None):
+def checkpoint_series(root, config, *, samples=3, interval=30, sleep=None, config_guard=None):
     """Explicit bounded foreground backup loop; never observes/starts workers.
 
     One series per vault, one profile-operation guard per sample. The first
@@ -452,6 +452,8 @@ def checkpoint_series(root, config, *, samples=3, interval=30, sleep=None):
         for index in range(samples):
             try:
                 with recovery_profile.operation(root, config):
+                    if config_guard is not None and config_guard() is not True:
+                        raise RecoveryError("checkpoint series configuration changed; no automatic adoption")
                     report = checkpoint(root, config)
             except (OSError, ValueError, RuntimeError, RecursionError):
                 result["status"] = "series_held"

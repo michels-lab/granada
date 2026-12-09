@@ -237,6 +237,76 @@ class ExternalRecoveryTests(unittest.TestCase):
         self.assertTrue(report["checkpoint_current"])
         self.assertNotIn("private-manifest",json.dumps(report))
 
+    def test_inflight_nonce_cannot_disappear_behind_higher_campaign_counter(self):
+        from granada_engine import orca_campaign_watch as campaign
+        (self.source/j.WATCH).unlink()
+        intent=campaign._intent(0,{"ticks":0},None)
+        original={"schema":1,"fingerprint":"d"*64,"cursor":0,"steps":0,
+                  "slots":[{"state":"unobserved","ticks":0}],"inflight":intent}
+        save_json(self.source/j.CAMPAIGN,original)
+        self.register()
+        prior=self.checkpoint()
+        after={"schema":1,"fingerprint":"d"*64,"cursor":0,"steps":1,
+               "slots":[{"state":"observed","ticks":1}],"inflight":None}
+        sample=watch_doc()
+        sample["history"][-1]["sample_token"]="0"*64
+        save_json(self.source/j.CAMPAIGN,after)
+        save_json(self.source/j.SLOTS[0],sample)
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        self.assertTrue((self.vault/prior).exists())
+        sample["history"][-1]["sample_token"]=intent["token"]
+        save_json(self.source/j.SLOTS[0],sample)
+        self.assertNotEqual(self.checkpoint(),prior)
+
+    def test_external_sample_prefix_must_match_baseline(self):
+        from granada_engine import orca_campaign_watch as campaign
+        (self.source/j.WATCH).unlink()
+        intent=campaign._intent(0,{"ticks":0},None)
+        intent["prefix"]="0"*64
+        save_json(self.source/j.CAMPAIGN,{"schema":1,"fingerprint":"d"*64,
+                  "cursor":0,"steps":0,"slots":[{"state":"unobserved","ticks":0}],
+                  "inflight":intent})
+        with self.assertRaises(ValueError):
+            self.register()
+
+    def test_actual_checkpoint_process_exit_before_anchor_keeps_external_evidence(self):
+        import os
+        import subprocess
+        import sys
+        self.register()
+        first=self.checkpoint()
+        save_json(self.source/j.WATCH,watch_doc(2))
+        code=("import os,sys,json; from pathlib import Path; "
+              "from granada_engine import state_recovery as r; "
+              "original=r._write_generation; "
+              "r._write_generation=lambda *a,**k: (original(*a,**k),os._exit(24))[0]; "
+              "r.checkpoint(Path(sys.argv[1]),json.loads(sys.argv[2]))")
+        child=subprocess.run([sys.executable,"-B","-c",code,str(self.root),json.dumps(self.cfg)],
+                             timeout=30,capture_output=True,
+                             env=dict(os.environ,PYTHONPATH=str(Path(__file__).resolve().parent)))
+        self.assertEqual(child.returncode,24,child.stderr)
+        self.assertTrue((self.vault/first).exists())
+        self.assertEqual(profile.status(self.root,self.cfg)["status"],"checkpoint_pending")
+        reconciled=r.checkpoint(self.root,self.cfg)
+        self.assertEqual(reconciled["status"],"unchanged")
+        self.assertEqual(profile.verify(self.root,self.cfg,self.vault)["generation"],reconciled["generation"])
+        records=r._decode(self.vault/reconciled["generation"],self.cfg["recovery_profile_id"])
+        self.assertEqual(records["external/"+self.ident+"/"+j.WATCH],(self.source/j.WATCH).read_bytes())
+
+    def test_checkpoint_series_stops_on_configuration_change(self):
+        self.register()
+        samples=[]
+        enabled=[True]
+        def pause(seconds):
+            samples.append(seconds)
+            enabled[0]=False
+        report=r.checkpoint_series(self.root,self.cfg,samples=4,interval=15,
+                                   sleep=pause,config_guard=lambda:enabled[0])
+        self.assertEqual(report["status"],"series_held")
+        self.assertEqual(report["completed"],1)
+        self.assertEqual(samples,[15])
+
     def test_explicit_descriptors_only_managed_and_bounded(self):
         self.register()
         self.assertFalse(config.validate(self.cfg))
