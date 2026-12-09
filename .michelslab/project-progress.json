@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "P0 #4: exact campaign sample seals, committed slot identity anchors, monotonic prior custody/dispatch, strict public Orca identity and redacted review; disposable interruption fixture. Previous verified 894c2f3 Windows-first CI 4/4 success. New candidate CI pending.",
+  "current_phase": "P0 #4: durable capacity reservations, native Windows RAM validation, free candidate rotation and fixture integration. Previous exact 0bcedd5 CI 4/4 success; new candidate pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -244,22 +244,16 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "598d726b97c9038353d9b1de69446b06546e2263",
-    "previous_verified_sha": "894c2f33c9f74029ecf896eca8ac90c5140118fc",
-    "commits": [
-      "1354272221e355d3db921d64321189b22cbad8ec",
-      "598d726b97c9038353d9b1de69446b06546e2263"
-    ],
-    "ci": "https://github.com/michels-lab/granada/actions/runs/48368472830",
-    "ci_status": "in_progress",
+    "previous_verified_sha": "0bcedd53cf95849e68496fff05dbebc0b5b30a0b",
+    "previous_ci": "https://github.com/michels-lab/granada/actions/runs/48369032414",
+    "ci_status": "pending",
     "merged": false,
     "release": false,
-    "owner_acceptance": false,
-    "qualification": "Intermediate candidate; final integrated proof/read-only review and fixture exact CI pending. No actual owner host."
+    "owner_acceptance": false
   },
   "master_sync": {
     "status": "verify_current_main",
-    "note": "Publish exact final candidate and paired handoff on master."
+    "note": "Synchronize exact new candidate after commit."
   },
   "qa_policy": {
     "primary": "native Windows / PowerShell",

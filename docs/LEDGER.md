@@ -168,3 +168,7 @@ Durable Windows process identity evidence, backed by the immutable initializatio
 ## Cohort latest-history repair fence (2026-12-09)
 
 The immutable first-sample origin is no longer sufficient for live cohort review: matching current primary/witness required. Explicit digest-bound recovery may advance a strict-prefix primary to the complete witness, or restore one missing reference-bound file without clobber. This is historical evidence continuity, never a lease or claim settlement. See [process continuity](PROCESS_COHORT.md).
+
+## Capacity continuity (2026-12-09)
+
+A durable running or recovery-pending session retains its developer and declared model capacity even if its root PID is missing. Admission does not use PID liveness as exit proof. Invalid inventory or policy holds capacity; native Windows available RAM is floored to whole MiB and a failed Windows probe is not replaced by /proc. Unknown memory holds local models and any positive declared footprint. The fixture-only scheduler considers the next configured free, non-cooled candidate when a preferred model cannot fit; it does not execute or bill a model to test eligibility. Declared free configuration is not provider entitlement, and this code does not lift any production gate.

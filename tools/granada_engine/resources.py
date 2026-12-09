@@ -51,8 +51,8 @@ def _windows_memory() -> MemoryInfo | None:
     if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
         return None
     return MemoryInfo(
-        total_mb=round(status.ullTotalPhys / 1048576),
-        available_mb=round(status.ullAvailPhys / 1048576),
+        total_mb=status.ullTotalPhys // 1048576,
+        available_mb=status.ullAvailPhys // 1048576,
         source="GlobalMemoryStatusEx",
         measured_at=iso(),
     )
@@ -83,7 +83,8 @@ def _proc_memory() -> MemoryInfo | None:
 
 def memory() -> MemoryInfo:
     """Best-effort real memory probe; available_mb is None when unknown."""
-    info = _windows_memory() or _proc_memory()
+    # Never substitute guest or synthetic /proc memory for native Windows.
+    info = _windows_memory() if os.name == "nt" else _proc_memory()
     if info is not None:
         return info
     return MemoryInfo(total_mb=0, available_mb=None, source="unknown", measured_at=iso())
@@ -110,14 +111,8 @@ class Admission:
 
 
 def _live_sessions(sessions: list[dict]) -> list[dict]:
-    live = []
-    for session in sessions:
-        if session.get("state") != "running":
-            continue
-        if not pid_alive(session.get("pid")) and session.get("exit_code") is None:
-            continue
-        live.append(session)
-    return live
+    # Durable reservations own capacity. Missing PID is not proven exit.
+    return [s for s in sessions if s.get("state") == "running" or s.get("recovery_pending") is True]
 
 
 def admission(
@@ -132,12 +127,31 @@ def admission(
     info: MemoryInfo | None = None,
 ) -> Admission:
     """Decide whether a new provider session may start right now."""
-    probe = info or memory()
+    probe = info if info is not None else memory()
+    def valid_int(value, minimum=0):
+        return type(value) is int and value >= minimum
+    def held(reason):
+        return Admission(False, reason, 0, 0, 0, None)
+    if (not isinstance(sessions,list) or any(not isinstance(s,dict) for s in sessions)
+            or not valid_int(max_developers,1) or max_developers>2
+            or type(max_local_models) is not int or max_local_models!=1
+            or not all(valid_int(v) for v in (ram_mb,reserved_mb,max_committed_mb))
+            or type(local) is not bool):
+        return held("invalid capacity policy or inventory; fail closed")
+    if any(s.get("state") not in ("running","finished","failed","interrupted","terminated")
+           or ("recovery_pending" in s and type(s["recovery_pending"]) is not bool) for s in sessions):
+        return held("unverified session state; capacity held")
     live = _live_sessions(sessions)
+    if any(type(s.get("local")) is not bool or not valid_int(s.get("ram_mb")) for s in live):
+        return held("unverified session resource reservation; capacity held")
     slots_used = len(live)
     local_used = sum(1 for session in live if session.get("local"))
     committed = sum(int(session.get("ram_mb") or 0) for session in live)
-    available = probe.available_mb
+    available = getattr(probe,"available_mb",None)
+    total = getattr(probe,"total_mb",None)
+    if not valid_int(total) or (available is not None and
+            (not valid_int(available) or available>total or total==0)):
+        return held("invalid native memory observation; fail closed")
 
     base = dict(
         slots_used=slots_used,
@@ -157,14 +171,11 @@ def admission(
             f"committed {committed}+{ram_mb} MB exceeds ceiling {max_committed_mb} MB",
             **base,
         )
+    if local and available is None:
+        return Admission(False,"free RAM unknown; refusing to load a local model (fail closed)",**base)
     if ram_mb > 0:
         if available is None:
-            if local:
-                return Admission(
-                    False,
-                    "free RAM unknown; refusing to load a local model (fail closed)",
-                    **base,
-                )
+            return Admission(False,"free RAM unknown; cannot reserve declared footprint (fail closed)",**base)
         else:
             usable = available - reserved_mb
             if usable < ram_mb:

@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-09 — GRANADA: resource reservations, native RAM and free-model rotation
+
+**33% → 33% (4/12).** P0 #4, existing draft PR #1. Previous exact [0bcedd5 Windows-first CI](https://github.com/michels-lab/granada/actions/runs/48369032414) passed 4/4. Four related changes: keep durable running/recovery-pending reservations even if PID is absent; enforce typed capacity and memory policy; use conservative native Windows memory only, never /proc fallback; iterate free non-cooled provider/model candidates before blocking on RAM or local slot. Eight new offline test methods, including a disposable Git/worker fixture. No real worker launched, no owner host, no paid service or activation. New exact candidate CI pending. The legacy engine remains fixture-only; configured free flags are not live entitlement proof. Provider-root Windows identity/containment and physical acceptance remain pending.
+
 ## 2026-12-09 — GRANADA: exact campaign checkpoint and committed slot continuity
 
 **33% → 33% (4/12).** P0 [#4](https://github.com/michels-lab/granada/issues/4), draft PR #1. Windows-first. Previous exact verified [894c2f3](https://github.com/michels-lab/granada/actions/runs/48358085506) 4/4 success; subsequent 804ccd0 and 1354272 Windows runs cancelled by supersession, no pass claimed. Current combined exact-head CI pending.

@@ -460,38 +460,48 @@ class Engine:
         now = self.clock()
         state = self.state
         cooldowns = self._cooldowns(state)
-        running = self._running_sessions()
+        running = [s for s in sessions_module.load_all(self.root,self.config)
+                   if s.get("state")=="running" or s.get("recovery_pending") is True]
         ram_cooled = providers_module.is_cooled(cooldowns.get("ram"), now)
 
-        chosen = providers_module.choose(
+        # Search eligible free models before declaring a resource hold.
+        # One memory reading per decision; no provider invocation while selecting.
+        options = providers_module.candidates(
             self._eligible_adapters(running, item), cooldowns, now,
             skip_local=ram_cooled,
             avoid_model=item.get("native_previous_model") if item.get("native_target") else None,
         )
+        first_hold = None
+        probe = None
+        chosen = None
+        for candidate, model in options:
+            if probe is None:
+                probe = resources.memory()
+            decision = resources.admission(
+                running,
+                max_developers=int(self.engine_config["max_developers"]),
+                max_local_models=int(self.engine_config["max_local_models"]),
+                ram_mb=candidate.ram_mb(model["id"]), local=candidate.is_local(model["id"]),
+                reserved_mb=int(self.engine_config["ram"]["reserved_mb"]),
+                max_committed_mb=int(self.engine_config["ram"]["max_committed_mb"]),
+                info=probe,
+            )
+            if decision.allowed:
+                chosen = (candidate, model, decision)
+                break
+            if first_hold is None:
+                first_hold = decision.reason
         if chosen is None:
-            reason = "no provider/model available (all cooling down or disabled)"
-            if ram_cooled:
+            reason = first_hold or "no provider/model available (all cooling down or disabled)"
+            if first_hold is None and ram_cooled:
                 reason += "; local models held back by a RAM/resource cooldown"
             queue_module.touch(item, reason=reason)
             return "blocked", reason
 
-        adapter, model = chosen
+        adapter, model, admission = chosen
         model_id = model["id"]
         local = adapter.is_local(model_id)
         ram_mb = adapter.ram_mb(model_id)
-
-        admission = resources.admission(
-            running,
-            max_developers=int(self.engine_config["max_developers"]),
-            max_local_models=int(self.engine_config["max_local_models"]),
-            ram_mb=ram_mb,
-            local=local,
-            reserved_mb=int(self.engine_config["ram"]["reserved_mb"]),
-            max_committed_mb=int(self.engine_config["ram"]["max_committed_mb"]),
-        )
-        if not admission.allowed:
-            queue_module.touch(item, reason=admission.reason)
-            return "blocked", admission.reason
 
         try:
             prepared = self._prepare_worktree(item, adapter, model_id)
