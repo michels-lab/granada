@@ -426,6 +426,99 @@ class CheckpointScheduleTests(unittest.TestCase):
         self.assertEqual(recovered["status"],"schedule_metadata_recovered")
         self.assertEqual(self.record.read_bytes(),before)
 
+    def test_metadata_seal_detects_both_copies_rolled_back(self):
+        ident=self.create()
+        witness=s._witness_path(self.cfg)
+        old=self.record.read_bytes()
+        s.tick(self.root,self.cfg,ident,now=DUE)
+        sealed=(self.vault/s.SEAL).read_bytes()
+        self.record.write_bytes(old)
+        witness.write_bytes(old)
+        self.assertEqual(s.status(self.root,self.cfg,now=DUE)["status"],"schedule_invalid")
+        with patch.object(r,"_checkpoint_locked") as run:
+            with self.assertRaises(ValueError):
+                s.tick(self.root,self.cfg,ident,now=DUE)
+            self.record.unlink()
+            with self.assertRaises(ValueError):
+                s.metadata_review(self.root,self.cfg,ident)
+            run.assert_not_called()
+        self.assertEqual((self.vault/s.SEAL).read_bytes(),sealed)
+        self.assertFalse(self.record.exists())
+
+    def test_metadata_missing_or_malformed_seal_is_not_rebuilt(self):
+        ident=self.create()
+        seal=self.vault/s.SEAL
+        original=seal.read_bytes()
+        primary=self.record.read_bytes()
+        for remove in (False,True):
+            if remove:
+                seal.unlink()
+            else:
+                data=json.loads(original)
+                data["schema"]=True
+                save_json(seal,data)
+            self.assertEqual(s.status(self.root,self.cfg,now=DUE)["status"],"schedule_invalid")
+            with patch.object(r,"_checkpoint_locked") as run:
+                with self.assertRaises(ValueError):
+                    s.tick(self.root,self.cfg,ident,now=DUE)
+                run.assert_not_called()
+            self.assertEqual(self.record.read_bytes(),primary)
+        self.assertFalse(seal.exists())
+
+    def test_metadata_process_exit_between_copies_and_seal_never_replays(self):
+        import os
+        import subprocess
+        import sys
+        ident=self.create()
+        original=(self.vault/s.SEAL).read_bytes()
+        code=("import os,sys,json; from pathlib import Path; "
+              "from granada_engine import checkpoint_schedule as s; "
+              "original=s.save_json; "
+              "s.save_json=lambda path,doc: os._exit(37) if path.name==s.SEAL else original(path,doc); "
+              "s.tick(Path(sys.argv[1]),json.loads(sys.argv[2]),sys.argv[3],now=int(sys.argv[4]))")
+        child=subprocess.run([sys.executable,"-B","-c",code,str(self.root),json.dumps(self.cfg),ident,str(DUE)],
+                             timeout=30,capture_output=True,
+                             env=dict(os.environ,PYTHONPATH=str(Path(__file__).resolve().parent)))
+        self.assertEqual(child.returncode,37,child.stderr)
+        self.assertEqual(self.record.read_bytes(),s._witness_path(self.cfg).read_bytes())
+        self.assertIsNotNone(json.loads(self.record.read_text())["pending"])
+        self.assertEqual((self.vault/s.SEAL).read_bytes(),original)
+        self.assertEqual(s.status(self.root,self.cfg,now=DUE)["status"],"schedule_invalid")
+        with patch.object(r,"_checkpoint_locked") as run:
+            with self.assertRaises(ValueError):
+                s.tick(self.root,self.cfg,ident,now=DUE+900)
+            run.assert_not_called()
+
+    def test_metadata_receipt_seal_interruption_reports_invalid_not_success(self):
+        ident=self.create()
+        original=s.save_json
+        def fail_receipt_seal(path,doc):
+            if path.name==s.SEAL and json.loads(self.record.read_text())["receipt"]:
+                raise OSError("receipt seal interrupted")
+            return original(path,doc)
+        with patch.object(s,"save_json",side_effect=fail_receipt_seal):
+            report=s.tick(self.root,self.cfg,ident,now=DUE)
+        self.assertEqual(report["status"],"schedule_invalid")
+        self.assertEqual(s.status(self.root,self.cfg,now=DUE)["status"],"schedule_invalid")
+        self.assertEqual(json.loads(self.record.read_text())["receipt"]["kind"],"checkpoint_returned")
+        with patch.object(r,"_checkpoint_locked") as run:
+            with self.assertRaises(ValueError):
+                s.tick(self.root,self.cfg,ident,now=DUE+900)
+            run.assert_not_called()
+
+    def test_metadata_seal_change_after_review_refuses_recovery(self):
+        ident=self.create()
+        self.record.unlink()
+        evidence=s.metadata_review(self.root,self.cfg,ident)
+        seal=self.vault/s.SEAL
+        data=json.loads(seal.read_text())
+        data["record_sha256"]="0"*64
+        save_json(seal,data)
+        with self.assertRaises(ValueError):
+            s.metadata_recover(self.root,self.cfg,ident,evidence["generation"],
+                               evidence["archive_sha256"],evidence["record_sha256"])
+        self.assertFalse(self.record.exists())
+
 
 if __name__=="__main__":
     unittest.main()

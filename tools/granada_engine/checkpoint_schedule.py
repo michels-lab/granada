@@ -18,6 +18,7 @@ from .store import save_json, try_file_lock
 
 RECORD = ".checkpoint-schedule.json"
 WITNESS = ".checkpoint-schedule-witness.json"
+SEAL = ".checkpoint-schedule-seal.json"
 LOCK = ".checkpoint-schedule.lock"
 HEX = re.compile(r"[0-9a-f]{64}")
 ID = re.compile(r"[0-9a-f]{32}")
@@ -141,24 +142,44 @@ def _read_record(path, config):
     return raw, doc
 
 
+def _seal(raw, doc):
+    return {"schema": 1, "product": r.PRODUCT, "profile": doc["profile"],
+            "schedule_id": doc["schedule_id"], "record_sha256": r._hash(raw)}
+
+
+def _verify_seal(directory, raw, doc):
+    evidence = r._json(r._raw(directory / SEAL, 2048))
+    if (not isinstance(evidence, dict) or type(evidence.get("schema")) is not int
+            or evidence != _seal(raw, doc)):
+        _fail("checkpoint metadata seal missing or changed; independent review required")
+
+
 def _read(directory, config):
     witness = _witness_path(config)
     raw, doc = _read_record(witness, config)
     primary, _ = _read_record(directory / RECORD, config)
-    if primary != raw or r._raw(witness, 8192) != raw:
+    _verify_seal(directory, raw, doc)
+    if (primary != raw or r._raw(witness, 8192) != raw
+            or r._raw(directory / RECORD, 8192) != raw):
         _fail("checkpoint metadata copies diverged; independent review required")
+    _verify_seal(directory, raw, doc)
     return doc
 
 
 def _write(directory, config, doc):
-    """Publish witness FIRST; no checkpoint may start until both copies agree.
+    """Publish witness, primary, then seal; no effect until all three agree.
 
-    A failed second write leaves a detectable divergence. Never infer that a
-    surviving primary is newer than a missing witness.
+    Any interrupted publication or one-copy rollback holds the schedule.
+    The separate seal is not an authenticity claim or proof against a rollback
+    of every copy. Missing witnesses or seals are never silently rebuilt.
     """
     validate(doc)
     save_json(_witness_path(config), doc)
     save_json(directory / RECORD, doc)
+    raw, observed = _read_record(_witness_path(config), config)
+    if observed != doc or r._raw(directory / RECORD, 8192) != raw:
+        _fail("checkpoint metadata copies could not be verified")
+    save_json(directory / SEAL, _seal(raw, doc))
     if _read(directory, config) != doc:
         _fail("checkpoint metadata publication could not be verified")
 
@@ -167,7 +188,7 @@ def retention_baseline(root, config, directory, previous):
     """Called with vault guard already held; preserve unresolved baseline bytes."""
     if not config.get("managed_recovery"):
         return None
-    if not any(_exists(path) for path in (directory / RECORD, _binding_path(config), _witness_path(config))):
+    if not any(_exists(path) for path in (directory / RECORD, _binding_path(config), _witness_path(config), directory / SEAL)):
         if r.SCHEDULE_BINDING in previous:
             _fail("previously recorded schedule missing")
         return None
@@ -225,7 +246,7 @@ def status(root, config, *, now=None):
     try:
         directory = r.vault(root, config)
         path = directory / RECORD
-        if not any(_exists(item) for item in (path, _binding_path(config), _witness_path(config))):
+        if not any(_exists(item) for item in (path, _binding_path(config), _witness_path(config), directory / SEAL)):
             previous = r._latest(directory, r._profile(config))
             return _report("schedule_invalid" if r.SCHEDULE_BINDING in previous else "schedule_not_configured")
         _bound(root, config)
@@ -251,7 +272,7 @@ def create(root, config, interval_minutes, *, now=None):
         _fail("checkpoint interval must be 15..1440 minutes")
     with try_file_lock(directory / LOCK), profile.operation(root, config), r.checkpoint_guards(root, config) as (locked, state):
         path = directory / RECORD
-        if (any(_exists(item) for item in (path, _binding_path(config), _witness_path(config)))
+        if (any(_exists(item) for item in (path, _binding_path(config), _witness_path(config), directory / SEAL))
                 or r.SCHEDULE_BINDING in r._latest(directory, r._profile(config))):
             _fail("schedule already exists or was lost; never reset pending evidence")
         if _bound(root, config) != directory:
@@ -380,6 +401,7 @@ def _missing_primary_evidence(root, config, directory, schedule_id):
     if _exists(target):
         _fail("primary exists; preserve divergent or corrupt copies for independent review")
     raw, doc = _read_record(_witness_path(config), config)
+    _verify_seal(directory, raw, doc)
     if doc["schedule_id"] != schedule_id:
         _fail("schedule identity mismatch")
     evidence = _archive(directory, config, schedule_doc=doc)
@@ -394,6 +416,7 @@ def _missing_primary_evidence(root, config, directory, schedule_id):
             or _read_record(_witness_path(config), config) != (raw, doc)
             or _archive(directory, config, schedule_doc=doc) != evidence):
         _fail("metadata recovery evidence changed during review")
+    _verify_seal(directory, raw, doc)
     return raw, doc, {**evidence, "record_sha256": r._hash(raw)}
 
 
