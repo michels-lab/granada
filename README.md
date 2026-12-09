@@ -1,5 +1,7 @@
 # Granada
 
+> **Campaign checkpoint integrity (2026-12-09):** exact before/after sample seal, persistent slot digest, monotonic custody continuity and redacted independent review; legacy advanced nonce-only evidence requires review. No live dispatch or acceptance. See [supervisor](docs/SUPERVISOR.md) and [recovery](docs/STATE_RECOVERY.md).
+
 > **Native custody continuity (2026-12-09):** source-pinned public Orca terminal/dispatch/resource correlation, private durable custody anchor, recovery fence and candidate review match. No root PID, actual worker exit or production acceptance. See [process continuity](docs/PROCESS_COHORT.md).
 
 **Windows-first QA (owner decision 2026-12-09):** Granada targets native Windows on the authorized lab host. GitHub Actions must run the full Windows regression matrix (Python 3.12/3.14, PowerShell) first. Linux compatibility runs only after both Windows jobs succeed; it is still checked and never substitutes for Windows. Report native Windows results first, with exact SHA and job status. Linux/WSL results, skipped or cancelled Windows jobs, or fixture success cannot establish native or physical acceptance. Prioritize Windows defects, Orca/Ollama integration and lab acceptance; do not launch live workers or bypass the development hold.

@@ -191,6 +191,8 @@ def projection(docs):
             "watch_held_count": sum(w["quarantined"] or w["exit_seen"] for w in watches),
             "watch_custody_anchor_count": sum(w.get("custody_digest") is not None for w in watches),
             "campaign_inflight": campaign.get("inflight") is not None,
+            "campaign_anchored_slots": sum("journal_digest" in slot for slot in campaign.get("slots",[])),
+            "campaign_legacy_slots": sum(slot["ticks"]>0 and "journal_digest" not in slot for slot in campaign.get("slots",[])),
             "process_cohort": cohort,
             "historical_only": True, "dispatch_allowed": False, "retry_allowed": False,
             "claim_mutation_allowed": False, "activation_allowed": False}

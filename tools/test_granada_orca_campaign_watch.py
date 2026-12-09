@@ -364,3 +364,54 @@ class CampaignTests(unittest.TestCase):
         result=self.run_campaign(watcher=observer)
         observer.assert_not_called()
         self.assertEqual(result["slots"][0]["state"],"journal_review")
+
+
+    def test_review_distinguishes_legacy_and_anchored_checkpoint_without_disclosing_digest(self):
+        self.run_campaign()
+        path=self.state/"request-campaign.json"
+        current=json.loads(path.read_bytes())
+        report=campaign.review(campaign.decode(self.doc),self.state)
+        self.assertEqual(report["slots"][0]["checkpoint_proof"],"committed_anchor")
+        self.assertEqual(report["slots"][1]["checkpoint_proof"],"no_sample")
+        self.assertNotIn(current["slots"][0]["journal_digest"],json.dumps(report))
+        del current["slots"][0]["journal_digest"]
+        path.write_text(json.dumps(current),encoding="utf-8")
+        report=campaign.review(campaign.decode(self.doc),self.state)
+        self.assertEqual(report["slots"][0]["checkpoint_proof"],"legacy_unanchored")
+
+    def test_actual_child_exit_after_sealed_slot_preserves_exact_reentry(self):
+        import os
+        import subprocess
+        import sys
+        manifest=self.root/"manifest.json"
+        manifest.write_text(json.dumps(self.doc),encoding="utf-8")
+        code="""import os,sys
+from pathlib import Path
+from unittest.mock import Mock,patch
+from granada_engine import orca_campaign_watch as campaign, orca_bound_watch as bound
+from granada_engine.supervisor import LAB
+from test_granada_orca_request_watch import obs
+authority=Mock()
+authority.root=Path(sys.argv[2]).parent/"master"
+def observer(selector,**kw):
+    return obs()
+def interrupted(*args,**kwargs):
+    bound.watch(*args,**kwargs,observer=observer)
+    os._exit(23)
+with patch.object(bound.binding,"_authority_check",return_value="c"*40):
+    campaign.run(authority,campaign.read_manifest(sys.argv[1]),sys.argv[2],
+                 samples=1,interval=15,hostname=LAB,watcher=interrupted,sleep=Mock())
+"""
+        child=subprocess.run([sys.executable,"-B","-c",code,str(manifest),str(self.state)],
+                             capture_output=True,timeout=30,
+                             env=dict(os.environ,PYTHONPATH=str(Path(__file__).resolve().parent)))
+        self.assertEqual(child.returncode,23,child.stderr)
+        report=campaign.review(campaign.decode(self.doc),self.state)
+        self.assertEqual(report["slots"][0]["checkpoint_proof"],"sealed_pending")
+        slot=self.state/"request-slot-1.json"
+        saved=slot.read_bytes()
+        out=self.run_campaign(samples=2)
+        self.assertEqual([s["ticks"] for s in out["slots"]],[1,1])
+        self.assertEqual(self.calls,["task-history"])
+        self.assertEqual(slot.read_bytes(),saved)
+        self.assertFalse(out["dispatch_allowed"])

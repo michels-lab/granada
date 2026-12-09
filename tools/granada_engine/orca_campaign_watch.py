@@ -332,8 +332,12 @@ def review(rows, directory):
         except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
             status="journal_review"
             count=slot["ticks"]
+        proof=("unavailable" if status=="journal_review" else
+               "sealed_pending" if status=="checkpoint_recovery_required" else
+               "committed_anchor" if "journal_digest" in slot else
+               "legacy_unanchored" if count else "no_sample")
         slots.append({"slot":i+1,"status":status,"recorded_ticks":slot["ticks"],
-                      "observed_ticks":count})
+                      "observed_ticks":count,"checkpoint_proof":proof})
     with path.open("rb") as stream:
         stable=stream.read(MAX_STATE+1)==before
     for journal,expected in bookends:
@@ -351,6 +355,7 @@ def review(rows, directory):
     if not stable:
         for slot in slots:
             slot["status"]="concurrent_change_review"
+            slot["checkpoint_proof"]="unavailable"
     return {"schema":1,"mode":"development_request_campaign_review",
             "status":"structural_review" if stable and intent is None and not any(s["status"] in ("journal_review","checkpoint_recovery_required") for s in slots) else "review_required",
             "sample_checkpoint_pending":intent is not None,

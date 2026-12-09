@@ -255,8 +255,6 @@ class RuntimeRecoveryTests(unittest.TestCase):
             self.checkpoint()
         self.assertTrue((self.vault/name).exists())
 
-if __name__=="__main__":
-    unittest.main()
 
 
     def test_custody_anchor_cannot_disappear_or_change_across_backup(self):
@@ -306,3 +304,19 @@ if __name__=="__main__":
         with self.assertRaises(ValueError):
             self.checkpoint()
         self.assertTrue((self.vault/name).exists())
+
+    def test_runtime_projection_counts_anchored_and_legacy_campaign_slots(self):
+        one=watch_doc()
+        two=watch_doc()
+        docs={j.SLOTS[0]:one,j.SLOTS[1]:two,j.CAMPAIGN:{
+            "schema":1,"fingerprint":"d"*64,"cursor":0,"steps":2,
+            "slots":[{"state":"observed","ticks":1,"journal_digest":watch.snapshot_digest(one)},
+                     {"state":"observed","ticks":1}],"inflight":None}}
+        result=j.projection(docs)
+        self.assertEqual(result["campaign_anchored_slots"],1)
+        self.assertEqual(result["campaign_legacy_slots"],1)
+        self.assertNotIn(watch.snapshot_digest(one),json.dumps(result))
+
+
+if __name__=="__main__":
+    unittest.main()

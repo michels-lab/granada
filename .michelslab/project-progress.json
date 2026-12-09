@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "P0 #4: public Orca custody correlation, private durable request anchor, restart/backup quarantine and exact post-exit candidate custody review. Previous exact 894c2f3 Windows-first CI 4/4 success. New integrated candidate CI pending; no provider root, actual OS identity or lab acceptance.",
+  "current_phase": "P0 #4: exact campaign sample seals, committed slot identity anchors, monotonic prior custody/dispatch, strict public Orca identity and redacted review; disposable interruption fixture. Previous verified 894c2f3 Windows-first CI 4/4 success. New candidate CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -244,22 +244,22 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "3a3ae5b064e41ef93aeba85a9131a1d671fee025",
+    "code_sha": "598d726b97c9038353d9b1de69446b06546e2263",
     "previous_verified_sha": "894c2f33c9f74029ecf896eca8ac90c5140118fc",
     "commits": [
-      "403cab58a02eb3e067e71946fdb58ed04827d751",
-      "3a3ae5b064e41ef93aeba85a9131a1d671fee025"
+      "1354272221e355d3db921d64321189b22cbad8ec",
+      "598d726b97c9038353d9b1de69446b06546e2263"
     ],
-    "ci": "https://github.com/michels-lab/granada/actions/runs/48366177441",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/48368472830",
     "ci_status": "in_progress",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Intermediate code SHA; final combined candidate review and checkpoint regressions pending exact-head CI."
+    "qualification": "Intermediate candidate; final integrated proof/read-only review and fixture exact CI pending. No actual owner host."
   },
   "master_sync": {
     "status": "verify_current_main",
-    "note": "Record exact final candidate and paired claim handoff on master; no new milestone."
+    "note": "Publish exact final candidate and paired handoff on master."
   },
   "qa_policy": {
     "primary": "native Windows / PowerShell",
@@ -269,7 +269,7 @@
     ],
     "secondary": "Linux compatibility after both Windows jobs pass",
     "physical_acceptance": "pending; authorized lab host, Orca and Ollama separately",
-    "status": "previous 894c2f3 Windows-first CI 4/4 success; new integrated candidate exact-head CI pending",
+    "status": "Previous exact Windows-first baseline 4/4; new combined candidate pending",
     "owner_decision": "2026-12-09"
   }
 }

@@ -1,5 +1,15 @@
 # Granada - Project Progress
 
+## 2026-12-09 — GRANADA: exact campaign checkpoint and committed slot continuity
+
+**33% → 33% (4/12).** P0 [#4](https://github.com/michels-lab/granada/issues/4), draft PR #1. Windows-first. Previous exact verified [894c2f3](https://github.com/michels-lab/granada/actions/runs/48358085506) 4/4 success; subsequent 804ccd0 and 1354272 Windows runs cancelled by supersession, no pass claimed. Current combined exact-head CI pending.
+
+- [1354272](https://github.com/michels-lab/granada/commit/1354272221e355d3db921d64321189b22cbad8ec): exact baseline/result sample seal, private committed slot digest and managed/external continuity; legacy advanced nonce-only evidence held.
+- [598d726](https://github.com/michels-lab/granada/commit/598d726b97c9038353d9b1de69446b06546e2263): prior identity/dispatch/custody/completion projection and monotonic checkpoint transitions; strict source-pinned native custody scope, release/ownership enum and redacted finding codes.
+- Integrated successor: redacted proof state and anchored/legacy counts, actual disposable child exit after slot publication fixture, recovery tests moved before module main guard so unittest discovery includes them (two prior custody tests and three new recovery tests had been placed after the guard).
+
+**Scope and QA:** 15 new test methods across the campaign, with two earlier custody tests restored to discovery. No new full acceptance milestone. Exact combined candidate Windows-first CI pending; no local Linux tests, actual owner host, live Orca/Ollama, paid service, merge, release or production use. Digest seals are structural, not authentication; legacy nonempty inflight samples without prior projection hold. Complete coordinated rollback/tamper without independent retained evidence remains unresolved. Child AGENTS and analyst logs returned 404, master rules applied. Independent reviewer brief remains [here](https://github.com/michels-lab/granada/issues/4#issuecomment-7560598350); no reviewer invoked. Reentry: verify exact Windows CI first; independent upstream provider-owned root/OS creation identity and full containment contract, physical recovery and lab operational acceptance.
+
 ## 2026-12-09 — GRANADA: public Orca custody continuity and native Windows review
 
 **33% → 33% (4/12).** P0 [#4](https://github.com/michels-lab/granada/issues/4), existing draft PR #1, Windows first. Previous exact [894c2f3 CI](https://github.com/michels-lab/granada/actions/runs/48358085506) 4/4 SUCCESS: both Windows PowerShell/Python jobs completed before both secondary Linux jobs. No new integral milestone.

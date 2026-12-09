@@ -475,8 +475,6 @@ c.sample(SELECTOR,path,hostname=LAB,reader=Reader({101:1,102:101},{101:1000,102:
         self.assertNotEqual(interrupted,self.checkpoint())
         self.assertEqual(profile.status(self.root,self.cfg)["status"],"runtime_review_required")
 
-if __name__=="__main__":
-    unittest.main()
 
 
     def test_backup_refuses_resealed_sample_with_wrong_prior_identity(self):
@@ -497,3 +495,6 @@ if __name__=="__main__":
         with self.assertRaises(ValueError):
             self.checkpoint()
         self.assertTrue((self.vault/prior).exists())
+
+if __name__=="__main__":
+    unittest.main()
