@@ -782,6 +782,13 @@ def cmd_supervisor_rehearsal(args) -> int:
     return 0
 
 
+def cmd_supervisor_cycle_review(args) -> int:
+    report = supervisor_cycle.inspect_file(Path(args.journal))
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    # Inspection is not a successful runtime readiness check.
+    return 2
+
+
 def cmd_supervisor_preview(args) -> int:
     # Explicit local input only; no network or active engine state.
     try:
@@ -1055,6 +1062,11 @@ def build_parser() -> argparse.ArgumentParser:
     rehearsal = sub.add_parser("supervisor-rehearsal", parents=[common],
                                help="temporary synthetic lifecycle rehearsal; no dispatch")
     rehearsal.set_defaults(func=cmd_supervisor_rehearsal)
+
+    cycle_review = sub.add_parser("supervisor-cycle-review", parents=[common],
+                                  help="read-only review of a durable fixture cycle journal")
+    cycle_review.add_argument("--journal", required=True)
+    cycle_review.set_defaults(func=cmd_supervisor_cycle_review)
 
     preview = sub.add_parser("supervisor-preview", parents=[common],
                              help="read-only development supervisor decision from a snapshot")

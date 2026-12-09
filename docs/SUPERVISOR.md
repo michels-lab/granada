@@ -151,3 +151,7 @@ The fixture supervisor now validates the pending/terminal request identities, se
 ### Historical recovery entrypoints retired
 
 The old incident PowerShell launcher, Python campaign preparer and direct recovery.run_once entrypoint are disabled before configuration, process queries, provider access, clone creation, queue writes or execution. Prior incident implementation remains available in Git history; its offline validation helpers remain for regression coverage. This closes side effects that could occur before the CLI's existing production hold. Use only the read-only lab preflight and independent review during this development phase. This is not a sandbox against arbitrary Python imports or older installed copies.
+
+### Independent fixture journal recovery review
+
+`python -B tools/granada.py supervisor-cycle-review --journal PRIVATE.json` reads a bounded existing fixture journal without creating files or acquiring a write lock. It shares the structural validator with the transition engine and dashboard; accepted requests are distinguished from proposals without implying worker exit. Output omits request/dispatch/account IDs and returns 2 intentionally. Corrupt journals are preserved. The regression suite includes a real Python child process exiting immediately after a durable proposal; restart must hold the same intent rather than propose again. No actual Orca, provider, application task or production launch occurs.

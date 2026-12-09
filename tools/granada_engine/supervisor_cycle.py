@@ -25,7 +25,11 @@ def _empty():
 
 
 def _load(path):
-    doc = supervisor_intent.read_journal(path, _empty())
+    return validate(supervisor_intent.read_journal(path, _empty()))
+
+
+def validate(doc):
+    """Shared structural validation; no writes and no authority inference."""
     if (not isinstance(doc, dict) or type(doc.get("version")) is not int or doc.get("version") != 1 or doc.get("mode") != MODE
             or "pending" not in doc or "last" not in doc
             or (doc["pending"] is not None and not isinstance(doc["pending"], dict))
@@ -71,6 +75,16 @@ def _load(path):
                                   "status": last["status"], "request_id": last["request_id"]}:
             raise supervisor.SupervisorError("cycle settlement checkpoint mismatch")
     return doc
+
+
+def inspect_file(path):
+    """Read-only structural inspection of an existing fixture journal."""
+    from . import coordination_status
+    try:
+        doc = supervisor_intent.read_journal(path, None)
+    except supervisor.SupervisorError:
+        doc = {}
+    return coordination_status.supervisor(doc)
 
 
 def _output(decision, **fields):

@@ -40,6 +40,7 @@ const coordinationLabels={
  executing:'Ejecución registrada (no confirmada)',review_required:'Revisión pendiente',
  release_intent:'Entrega pendiente',released:'Entrega registrada',
  reconcile:'Conciliación pendiente',fixture_pending:'Solicitud de ensayo pendiente',
+ fixture_accepted:'Solicitud de ensayo aceptada · salida pendiente',
  fixture_no_outstanding_record:'Ensayo sin solicitud pendiente'
 };
 const nextActionLabels={
@@ -53,6 +54,7 @@ const nextActionLabels={
  verify_worker_and_preserve_claim:'Verifica trabajador y conserva reserva.',
  no_fixture_journal:'No hay registro de ensayo disponible.',
  fixture_receipt_required:'Solo ensayo: requiere recibo correlacionado.',
+ fixture_exit_reconciliation_required:'Solo ensayo: exige salida y conciliación de autoridad.',
  fixture_next_tick:'Solo ensayo: siguiente ciclo simulado.'
 };
 function renderCoordination(d){

@@ -83,26 +83,24 @@ def cluster(doc):
 
 
 def supervisor(doc):
+    from . import supervisor_cycle, supervisor as planner
     if doc is None:
         return {**_base("not_observed", "no_fixture_journal"), "fixture_only": True}
-    if (not isinstance(doc, dict) or doc.get("mode") != "development_supervisor_cycle"
-            or doc.get("version") != 1 or "pending" not in doc
-            or any(not isinstance(doc.get(k), list) for k in ("history", "excluded", "quota_holds"))):
+    try:
+        supervisor_cycle.validate(doc)
+    except (planner.SupervisorError, TypeError, KeyError, RecursionError):
         return {**_base("invalid", "preserve_journal"), "fixture_only": True}
     pending = doc["pending"]
-    if pending is not None and (not isinstance(pending, dict)
-            or pending.get("coordinator") not in PROVIDERS
-            or not _safe(pending.get("task_id"))):
-        return {**_base("invalid", "preserve_journal"), "fixture_only": True}
-    if any(not isinstance(h, dict) or h.get("agent") not in PROVIDERS
-           or h.get("reason") not in ("quota_exhausted", "billing_required")
-           for h in doc["quota_holds"]):
-        return {**_base("invalid", "preserve_journal"), "fixture_only": True}
-    return {**_base("fixture_pending" if pending else "fixture_no_outstanding_record",
-                    "fixture_receipt_required" if pending else "fixture_next_tick"),
-            "fixture_only": True, "coordinator": pending.get("coordinator") if pending else None,
+    accepted = pending is not None and pending.get("status") == "accepted"
+    state = ("fixture_accepted" if accepted else "fixture_pending" if pending else
+             "fixture_no_outstanding_record")
+    action = ("fixture_exit_reconciliation_required" if accepted else
+              "fixture_receipt_required" if pending else "fixture_next_tick")
+    return {**_base(state, action), "fixture_only": True,
+            "coordinator": pending.get("coordinator") if pending else None,
             "quota_held_providers": sorted({h["agent"] for h in doc["quota_holds"]}),
-            "history": len(doc["history"]), "excluded": len(doc["excluded"])}
+            "history": len(doc["history"]), "excluded": len(doc["excluded"]),
+            "exit_confirmed": False, "historical_only": True}
 
 
 def request_watch(doc):

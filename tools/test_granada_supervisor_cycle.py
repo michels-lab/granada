@@ -229,6 +229,45 @@ class CycleTests(unittest.TestCase):
             cycle.tick(self.path,self.snapshot,now=NOW-timedelta(seconds=1))
         self.assertEqual(self.path.read_bytes(),before)
 
+    def test_readonly_review_distinguishes_accepted_and_corrupt(self):
+        row=self.tick()["intent"]
+        self.assertEqual(cycle.inspect_file(self.path)["state"],"fixture_pending")
+        self.tick(self.receipt(row,status="accepted",dispatch_id="private-dispatch"))
+        before=self.path.read_bytes()
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.main(["supervisor-cycle-review","--journal",str(self.path)]),2)
+        report=json.loads(out.getvalue())
+        self.assertEqual(report["state"],"fixture_accepted")
+        self.assertFalse(report["exit_confirmed"])
+        self.assertNotIn("private-dispatch",out.getvalue())
+        self.assertNotIn(row["request_id"],out.getvalue())
+        self.assertEqual(self.path.read_bytes(),before)
+        self.path.write_text('{"pending":null,"pending":null}',encoding="utf-8")
+        self.assertEqual(cycle.inspect_file(self.path)["state"],"invalid")
+
+    def test_actual_subprocess_restart_preserves_intent(self):
+        import subprocess
+        import sys
+        tools=Path(__file__).resolve().parent
+        code = (
+            "import os,sys; from pathlib import Path; "
+            "from datetime import datetime; from granada_engine import supervisor_cycle as c; "
+            "now=datetime.fromisoformat(sys.argv[2]); "
+            "r=c.tick(Path(sys.argv[1]),c.fixture(now),now=now); "
+            "assert r['decision']=='proposal_recorded'; os._exit(23)"
+        )
+        proc=subprocess.run([sys.executable,"-B","-c",code,str(self.path),NOW.isoformat()],
+                            cwd=tools,capture_output=True,timeout=30)
+        self.assertEqual(proc.returncode,23,proc.stderr)
+        before=self.path.read_bytes()
+        self.assertEqual(self.tick()["decision"],"hold")
+        self.assertEqual(self.path.read_bytes(),before)
+        self.assertEqual(cycle.inspect_file(self.path)["state"],"fixture_pending")
+
+    def test_missing_review_does_not_create_journal(self):
+        self.assertEqual(cycle.inspect_file(self.path)["state"],"not_observed")
+        self.assertFalse(self.path.exists())
+
     def test_cli_complete_rehearsal(self):
         with redirect_stdout(io.StringIO()) as out:
             self.assertEqual(cli.main(["supervisor-rehearsal"]), 0)

@@ -118,7 +118,10 @@ class DashboardTests(unittest.TestCase):
         self.write(self.state / "supervisor-cycle.json", {"version": 1,
                    "mode": "development_supervisor_cycle",
                    "pending": {"task_id": "photo", "coordinator": "grok",
-                               "request_id": "private-request"}, "history": [], "excluded": [],
+                                "request_id": "c"*32, "runtime_id":"private-runtime",
+                                "repository":"michels-lab/FoamLens", "master_sha":"a"*40,
+                                "quota_group":"private-grok", "created_at":"2026-12-08T19:00:00Z"},
+                    "last":None, "history": [], "excluded": [],
                    "quota_holds": [{"agent": "codex", "group": "private-account",
                                     "reason": "quota_exhausted"}]})
         before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
