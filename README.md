@@ -1,5 +1,7 @@
 # Granada
 
+> **Development status (2026-12-09):** recoverable queue/ledger promotion, operator recovery inspection, queue-exit quarantine and full dependency provenance validation are implemented in the candidate; no runtime authorization. See [progress](docs/PROJECT_PROGRESS.md) and [ledger](docs/LEDGER.md).
+
 > **Development status (2026-12-08):** durable state, operator-control acknowledgement, queue snapshot and session inventory fences are implemented in the candidate. Production remains held; see [progress](docs/PROJECT_PROGRESS.md) and [ledger](docs/LEDGER.md).
 
 > **Development status (2026-12-08):** native request/campaign journal recovery, archived claim/handoff correlation and shared dashboard validation are implemented in the candidate. Historical observation is not runtime or exit proof. See [progress](docs/PROJECT_PROGRESS.md) and [supervisor](docs/SUPERVISOR.md). Production remains held.

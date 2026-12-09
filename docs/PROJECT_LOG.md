@@ -1,5 +1,16 @@
 # Granada - Project Audit Log
 
+## 2026-12-09 — GRANADA GRANDE: recoverable queue/ledger promotion and dependency integrity
+
+**33% → 33% (4/12).** Prior exact [782b831 CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48201866421), 521 tests. Previous master [PR #135](https://github.com/michels-lab/Michel-Software-Standards/pull/135) merged [7cdab29](https://github.com/michels-lab/Michel-Software-Standards/commit/7cdab292b7bf449a38871e0b5271ede9fc9248b4), live row verified at session start.
+- [c136fa5](https://github.com/michels-lab/granada/commit/c136fa50821f667d8870d4d8df08f06322821c36): stage both inventories before committing changes; exact default branch, pending-only adoption and existing queue scope.
+- [2963290](https://github.com/michels-lab/granada/commit/29632908f4104bc128ef6a96d2e0b97b38d5e5f2): local intent binds both snapshots, queue-first write with exact recovery stages, manual lease guard covers a different task in same repo. First [CI](https://github.com/michels-lab/granada/actions/runs/48280997764) and [second CI](https://github.com/michels-lab/granada/actions/runs/48281287700) failed because new fixtures indexed optional absent queued fields; corrected assertions to use documented false default.
+- [5c14eb5](https://github.com/michels-lab/granada/commit/5c14eb57fe879e0e6adfa06a3199c1967413866c): uncertain blocked attempt retains queue-origin quarantine lease; terminal manual completion idempotent, no evidence replacement. [Both Linux PASS, 532 tests](https://github.com/michels-lab/granada/actions/runs/48281577687).
+- [715c729](https://github.com/michels-lab/granada/commit/715c72914c88d7967e78f5b924fd6d50c73a13c4): promotion-status and recover-promotion share classification, dashboard holds readiness when intent present; actual disposable spawned process exits after queue replacement, exact reservation recovered. [Both Linux PASS, 535 tests](https://github.com/michels-lab/granada/actions/runs/48281970451).
+- [2056561](https://github.com/michels-lab/granada/commit/20565614c99d6b3780258c251422232d6cdde962): complete mirror origin and exact dependency projection validation, blocked premature completion, common bridge validation on recovery. [Functional CI](https://github.com/michels-lab/granada/actions/runs/48282336173) 2/4 PASS at checkpoint, 538 tests observed Linux 3.14. Seventeen new regression methods.
+
+Root causes: partial mutation in memory, queue-first crash gap, uncertain blocked exit mistaken for release, missing whole-inventory correlation and dependency completion guard. New intent is local and private; manual recovery preserves conflicts. No automatic release from quarantine, no power-loss guarantee, no real Orca worker or provider, no live claim mutation, no release or deployment. Existing PR remains draft. Next: exact closing matrix, current master sync, fresh authorized lab observation and independent acceptance of actual runtime dispatch/recovery.
+
 ## 2026-12-08 — GRANADA GRANDE: durable execution state, operator recovery and session fencing
 
 **33% → 33% (4/12).** Previous exact [443e681 CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48199095135), 508 tests.
