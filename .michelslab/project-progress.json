@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Five related blocks: durable campaign sample intent and baseline fencing; pinned local targeted receipt budget/identity; direct standalone hold and durable owned-child exit before completion; synthetic supervisor settlement archive correlation; fresh post-exit candidate review and durable unbound-liveness semantics. Prior exact f23498d CI 4/4 PASS (538 tests); functional 968674d CI 2/4 PASS (555 tests observed Linux 3.12) at checkpoint. No independent descendant exit or actual Orca acceptance.",
+  "current_phase": "Six related development fences: hold before direct dispatch mutation; FIFO across campaign labels; consumer and acknowledgement chronology before control application; reject JSON key collisions before state replacement; regular private claim selector; shared fresh bound Orca projection in task review, persistent watch and post-exit review. Exact prior 27749cc CI 4/4 PASS (555 tests); current 51db36d 2/4 PASS at checkpoint (562 tests observed Ubuntu 3.12). No live runtime or descendant exit acceptance.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "f23498d5f1cb80e1a12c074329788501dff385a4",
+  "source_sha": "27749cc7713ccfe9eb434683d61cd5c085f891d3",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,7 +25,7 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48282750780",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48286078856",
     "successful_jobs": 4,
     "total_jobs": 4
   },
@@ -34,7 +34,7 @@
       "id": 1,
       "name": "Standalone CLI, configuration, read-only status and production hold",
       "verified": true,
-      "evidence": "Offline suite and CLI smoke; exact code CI 4/4."
+      "evidence": "Prior exact offline CI 4/4; direct standalone hold now precedes even blocked-repository mutation."
     },
     {
       "id": 2,
@@ -46,13 +46,13 @@
       "id": 3,
       "name": "Dashboard read-only and authenticated control inbox",
       "verified": true,
-      "evidence": "Offline control/dashboard regressions; not rendered or installed acceptance."
+      "evidence": "Prior exact control/dashboard offline CI; adjacent FIFO and acknowledgement preconditions added, not rendered or installed acceptance."
     },
     {
       "id": 4,
       "name": "Local ledger atomic transactions and stale-lease fencing",
       "verified": true,
-      "evidence": "Concurrent subprocess, stale snapshot and token regressions in exact code CI 4/4."
+      "evidence": "Prior exact offline CI; duplicate-key write protection added. No independent power-loss or backup restore proof."
     },
     {
       "id": 5,
@@ -82,7 +82,7 @@
       "id": 9,
       "name": "Continuous deterministic supervision with non-overlapping restart",
       "verified": false,
-      "evidence": "Durable campaign per-sample intent, baseline under slot lock, nonce/prefix recovery; targeted pinned receipt budget and fresh post-exit review. No real unattended supervisor."
+      "evidence": "Durable campaign sample intent, baseline and nonce plus shared fresh bound evidence contract. Actual unattended supervision not accepted."
     },
     {
       "id": 10,
@@ -105,11 +105,11 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Previous exact f23498d CI 4/4 PASS (538 tests); d3f8436 Linux 541, 997c21b Linux 547, 785bf6a Linux 551, d901f09 Linux 552 PASS; current 968674d CI 2/4 PASS (555 tests observed).",
+    "result": "Prior exact 27749cc CI 4/4 PASS 555 tests. Intermediate fixture error corrected; Six related development fences: hold before direct dispatch mutation; FIFO across campaign labels; consumer and acknowledgement chronology before control application; reject JSON key collisions before state replacement; regular private claim selector; shared fresh bound Orca projection in task review, persistent watch and post-exit review. Exact prior 27749cc CI 4/4 PASS (555 tests); current 51db36d 2/4 PASS at checkpoint (562 tests observed Ubuntu 3.12). No live runtime or descendant exit acceptance.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "Previous exact matrix and current Linux checks success",
+    "compile_result": "Previous exact matrix and current successful Linux jobs",
     "kind": "offline real disposable Git repositories/worktrees and local fixture subprocesses plus deterministic tests; no actual Orca/provider/lab",
-    "total": 538
+    "total": 555
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
@@ -243,25 +243,24 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "968674d5bd9349dffa96167d623412a2a0764018",
-    "previous_verified_sha": "f23498d5f1cb80e1a12c074329788501dff385a4",
+    "code_sha": "51db36d5c3a7a8a4c02a18518ccea20d5c0bf509",
+    "previous_verified_sha": "27749cc7713ccfe9eb434683d61cd5c085f891d3",
     "commits": [
-      "d3f84367c7d8017f1da96f3d96bbd7c443736115",
-      "997c21bad79f3da1b5f66fdc72e874d5d429d3fa",
-      "785bf6aa53682e78e867b68b6719a20e132aa09d",
-      "d901f09c6efebe2d3c4e87222e1d07d0496a93b5",
-      "968674d5bd9349dffa96167d623412a2a0764018"
+      "dcb0b41a8c2137bfeacbeab802b3a091089210ab",
+      "82c0e916f14fa1cc9b3a42ac9927fb79b1e2785f",
+      "51db36d5c3a7a8a4c02a18518ccea20d5c0bf509"
     ],
-    "ci": "https://github.com/michels-lab/granada/actions/runs/48285725274",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/48289239530",
+    "ci_status": "linux_both_pass_windows_pending",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Five related blocks: durable campaign sample intent and baseline fencing; pinned local targeted receipt budget/identity; direct standalone hold and durable owned-child exit before completion; synthetic supervisor settlement archive correlation; fresh post-exit candidate review and durable unbound-liveness semantics. Prior exact f23498d CI 4/4 PASS (538 tests); functional 968674d CI 2/4 PASS (555 tests observed Linux 3.12) at checkpoint. No independent descendant exit or actual Orca acceptance."
+    "qualification": "Six related development fences: hold before direct dispatch mutation; FIFO across campaign labels; consumer and acknowledgement chronology before control application; reject JSON key collisions before state replacement; regular private claim selector; shared fresh bound Orca projection in task review, persistent watch and post-exit review. Exact prior 27749cc CI 4/4 PASS (555 tests); current 51db36d 2/4 PASS at checkpoint (562 tests observed Ubuntu 3.12). No live runtime or descendant exit acceptance."
   },
   "master_sync": {
     "status": "MASTER_SYNC_BLOCKED",
     "previous_verified_merge": "7cdab292b7bf449a38871e0b5271ede9fc9248b4",
     "pending_pr": "https://github.com/michels-lab/Michel-Software-Standards/pull/149",
-    "reason": "Previous exact governance success but main advanced. Reconcile both Dec 9 campaigns into existing PR against live master, preserving other project rows and claims."
+    "reason": "Reconcile existing #149 against current master, preserve other rows and claims, verify governance and main."
   }
 }

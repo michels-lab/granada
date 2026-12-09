@@ -128,3 +128,7 @@ The bridge rejects orphan `ledger_origin`, exact dependency projection drift, mi
 ### Direct legacy engine hold and owned-child completion fence
 
 The standalone checkout now rejects direct Engine run/tick/poll/dispatch/control/recovery/suspension before effects, in addition to the public CLI hold. Disposable legacy engine tests remain possible without the standalone marker. In the fixture lifecycle, poll requires exact queue identity, repository, branch, provider/model and owned process PID before completion. A durable child-only exit receipt is written before verification and claim closure; its immutable scope explicitly denies descendant-exit proof. Restart after interrupted verification holds the task; a missing or conflicting queue identity cannot clear recovery markers. This is not authorization for production or independent process-tree exit.
+
+### Pre-effect holds and durable control/state fencing (2026-12-09)
+
+The standalone engine hold precedes every direct dispatch mutation, including a disallowed repository. The legacy mode consumer treats campaign labels as metadata: only adjacent identical pending actions for the same label collapse, and an invalid consumer or acknowledgement earlier than the previous acknowledgement blocks before application. Atomic state writes reject duplicate serialized keys before replacing the old snapshot. These protections do not certify backup/restore, cache cleanup or power-loss durability; issue #4 remains open.

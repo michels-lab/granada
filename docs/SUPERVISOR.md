@@ -191,3 +191,7 @@ A synthetic supervisor settlement now requires a stopped-worker observation matc
 ### Fresh post-exit review bookends and durable liveness semantics
 
 Post-exit candidate inspection now requires the pinned source contract, a complete ordered read sequence including the native task, no findings, an observation timestamp inside the current read window and all negative authorization flags. Even a matching dispatch cannot use an old/partial receipt. Unbound native diagnostics are persisted only as unverifiable liveness; complete retained history cannot carry a fabricated completed marker. Campaign read-only review holds whenever a sample intent remains outstanding. None of these structural checks authenticate actual process exit or grant functional QA, claim mutation or release.
+
+### Shared positive bound projection contract (2026-12-09)
+
+Task review, bound watch and post-exit review require the same pinned source, exact ordered native observations, a timestamp inside the current read window, matching direct/fleet liveness, no findings and explicit negative authenticity, exit, retry, claim and dispatch permissions. A malformed positive projection enters durable review hold in the bound watch; ordinary unbound pending observations remain non-authoritative. Private claim selectors must be regular non-symlink files. These checks never authenticate native exit or grant production permission.

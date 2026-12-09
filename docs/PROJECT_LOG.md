@@ -1,5 +1,14 @@
 # Granada - Project Audit Log
 
+## 2026-12-09 — GRANADA GRANDE: pre-effect hold, durable controls and bound evidence
+
+**33% → 33% (4/12).** Exact prior [27749cc CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48286078856), 555 tests. Current [51db36d CI](https://github.com/michels-lab/granada/actions/runs/48289239530) 2/4 PASS at checkpoint; 562 tests observed Ubuntu 3.12. Existing PR #1 remains draft.
+- [dcb0b41](https://github.com/michels-lab/granada/commit/dcb0b41a8c2137bfeacbeab802b3a091089210ab): hold before any direct dispatch mutation, adjacent-only FIFO dedup across campaign labels, prevalidated acknowledgement consumer and monotonic prior ack, strict serialization round-trip before replacing durable state, regular private claim selector. Five added regression methods and expanded direct-hold cases.
+- [82c0e91](https://github.com/michels-lab/granada/commit/82c0e916f14fa1cc9b3a42ac9927fb79b1e2785f): shared pinned-source, freshness, observation order, consistent liveness and negative-permission validation for positive bound task/watch/post-exit evidence. Two added regression methods plus expanded post-exit cases.
+- [51db36d](https://github.com/michels-lab/granada/commit/51db36d5c3a7a8a4c02a18518ccea20d5c0bf509): fixed the private selector regression fixture to use exactly the six contract fields. Intermediate [560-test run](https://github.com/michels-lab/granada/actions/runs/48288887432) and [562-test run](https://github.com/michels-lab/granada/actions/runs/48289134215) failed on that same extra-field fixture, not an authorization relaxation. Current run above supersedes those attempts.
+
+Root causes: product-policy mutation preceded the standalone hold, non-adjacent dedup dropped the last global mode, invalid consumer/ack chronology could be discovered after effect, serialization could produce duplicate keys rejected by the reader, selector opened non-regular inputs, and bound projection consumers trusted different subsets of the native report. Seven new test methods; structural correlation remains distinct from authenticity, independent exit and functional QA. No live worker, release, paid provider or production. The new owner [issue #4](https://github.com/michels-lab/granada/issues/4) requires separate full cache cleanup, bounded backups and interrupted restore validation; this campaign only fixes self-invalid state writes, not that entire issue. MASTER_SYNC_BLOCKED at checkpoint until existing master #149 is reconciled, exact governance passes and main is verified. No claim mutation.
+
 ## 2026-12-09 — GRANADA GRANDE: observation ownership, child exit and settlement correlation
 
 **33% → 33% (4/12).** Previous exact [f23498d CI 4/4 PASS](https://github.com/michels-lab/granada/actions/runs/48282750780), 538 tests. Prior master #149 governance passed but main moved again; preserve current concurrent claims.
