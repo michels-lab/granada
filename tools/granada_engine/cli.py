@@ -975,14 +975,18 @@ def cmd_supervisor_process_cohort(args) -> int:
 
 
 def cmd_supervisor_post_exit_review(args) -> int:
-    from . import post_exit_review, orca_task_binding, orca_request_receipt
+    from . import post_exit_review, orca_task_binding, orca_request_receipt, process_cohort
     try:
         contract=candidate_review.read_contract(args.contract)
         claim=orca_task_binding.read_claim(args.claim)
         selector=orca_request_receipt.read_selector(args.selector)
         authority=master_bridge.MasterCheckout(args.master_checkout)
+        if bool(args.process_selector)!=bool(args.process_journal):
+            raise ValueError("both process cohort inputs required")
+        process_selector=process_cohort.read_selector(args.process_selector) if args.process_selector else None
         report=post_exit_review.review(authority,contract,claim,selector,args.journal,
-                         args.source,args.destination,args.candidate_sha,published=args.published)
+                         args.source,args.destination,args.candidate_sha,published=args.published,
+                         process_selector=process_selector,process_journal=args.process_journal)
         if args.output:
             lab_preflight.save_capture(args.output,report)
     except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
@@ -1316,6 +1320,8 @@ def build_parser() -> argparse.ArgumentParser:
         post_exit.add_argument("--"+option,required=True)
     post_exit.add_argument("--published",action="store_true",
                            help="verify an already published completed handoff instead of active claim")
+    post_exit.add_argument("--process-selector",help="optional exact private operator-selected process identity")
+    post_exit.add_argument("--process-journal",help="paired process-cohort.json evidence")
     post_exit.add_argument("--output")
     post_exit.set_defaults(func=cmd_supervisor_post_exit_review)
 

@@ -10,12 +10,13 @@ import hashlib
 import json
 import socket
 from datetime import datetime, timezone
+from contextlib import nullcontext
 from pathlib import Path
 
 from . import (candidate_review as git, workspace_preparation as workspace,
                orca_task_binding as binding, orca_request_receipt as native,
                orca_request_watch as watch, orca_campaign_watch as campaign,
-               master_bridge as bridge, lab_preflight)
+               master_bridge as bridge, lab_preflight, process_cohort as cohort)
 from .store import EngineLock
 from . import strict_json
 from .supervisor import LAB, SupervisorError
@@ -112,9 +113,12 @@ def _candidate(root, common, dest, contract, claim, sha):
 
 
 def review(authority, contract, claim, selector, journal, source, destination,
-           candidate_sha, *, published=False, hostname=None, observer=None):
+           candidate_sha, *, published=False, hostname=None, observer=None,
+           process_selector=None, process_journal=None, process_reader=None):
     binding._validate(contract,claim)
     selector=native.validate_selector(selector)
+    if (process_selector is None)!=(process_journal is None):
+        raise SupervisorError("both process cohort inputs required")
     host=(hostname or socket.gethostname()).casefold()
     if host!=LAB:
         raise SupervisorError("post-exit review must run on lab")
@@ -141,8 +145,11 @@ def review(authority, contract, claim, selector, journal, source, destination,
             return _published(authority,contract,claim,candidate_sha)
         return binding._authority_check(authority,contract,claim),None
 
-    with EngineLock(path.with_name(path.name+".owner")), EngineLock(common/"granada-prepare.owner"):
+    process_report=None
+    process_guard=cohort.review_guard(process_journal) if process_journal is not None else nullcontext()
+    with EngineLock(path.with_name(path.name+".owner")), EngineLock(common/"granada-prepare.owner"), process_guard:
         initial=_journal(path,contract,claim,selector)
+        process_doc=cohort.read(process_journal,process_selector) if process_journal is not None else None
         before=authority_proof()
         first=_candidate(root,common,dest,contract,claim,candidate_sha)
         # Native timestamps are emitted at whole-second resolution. The
@@ -157,8 +164,16 @@ def review(authority, contract, claim, selector, journal, source, destination,
                 or not isinstance(dispatch,str) or not native.orca.DISPATCH_ID.fullmatch(dispatch)
                 or watch.digest(initial["salt"],dispatch)!=initial["dispatch_digest"]):
             raise SupervisorError("fresh completed native exit projection does not match journal")
+        if process_doc is not None:
+            process_report=cohort.inspect_current(process_selector,process_doc,selector["runtime_id"],
+                                                  dispatch,reader=process_reader)
         second=_candidate(root,common,dest,contract,claim,candidate_sha)
         after=authority_proof()
+        if process_doc is not None:
+            if (cohort.inspect_current(process_selector,process_doc,selector["runtime_id"],dispatch,
+                                       reader=process_reader)!=process_report
+                    or cohort.read(process_journal,process_selector)!=process_doc):
+                raise SupervisorError("process cohort changed during candidate review")
         if before!=after or first!=second or _journal(path,contract,claim,selector)!=initial:
             raise SupervisorError("candidate or authority changed during review")
     return {"schema":1,"mode":"development_native_candidate_review",
@@ -168,6 +183,8 @@ def review(authority, contract, claim, selector, journal, source, destination,
             "file_count":len(contract.changes),"source_bytes":first["source_bytes"],
             "syntax_verified":True,"native_exit_projection_correlated":True,
             "published_handoff_observed":published,"handoff_digest":before[1],
+            "process_cohort_reviewed":process_report is not None,
+            "process_cohort":process_report,"complete_process_tree_verified":False,
             "functional_qa_verified":False,"authenticity_verified":False,
             "exit_confirmed":False,"dispatch_allowed":False,"retry_allowed":False,
             "claim_mutation_allowed":False,"release_allowed":False,

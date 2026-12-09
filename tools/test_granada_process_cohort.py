@@ -141,3 +141,35 @@ class CohortTests(unittest.TestCase):
         report=json.loads(p.stdout)
         self.assertEqual(report["known_members"],1)
         self.assertFalse(report["exit_confirmed"])
+
+    def test_snapshot_failure_is_recorded_as_unknown_without_erasing_identity(self):
+        self.sample(Reader({101:1},{101:1000}))
+        class Unavailable(Reader):
+            def parents(self):
+                raise OSError("fixture access unavailable")
+        result=self.sample(Unavailable({},{}))
+        self.assertEqual(result["known_members"],1)
+        self.assertEqual(result["unreadable_count"],1)
+        self.assertTrue(result["historical_uncertainty"])
+        self.assertEqual(result["samples"],2)
+
+    def test_native_windows_cohort_disposable_child_identity_and_absence(self):
+        import os
+        import subprocess
+        import sys
+        from granada_engine import quiet_process, windows_processes
+        if os.name!="nt":
+            self.skipTest("Windows native identity required")
+        reader=windows_processes.WindowsProcesses()
+        with quiet_process.Popen([sys.executable,"-I","-B","-c","import sys; sys.stdin.read()"],
+                                 stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL) as child:
+            try:
+                selector={**SELECTOR,"root_pid":child.pid,"root_created":reader.identity(child.pid)}
+                first=c.sample(selector,self.path,reader=reader,hostname=LAB,now=STAMP)
+                self.assertEqual(first["observed_count"],1)
+            finally:
+                child.stdin.close()
+                child.wait(timeout=15)
+        second=c.sample(selector,self.path,reader=reader,hostname=LAB,now=STAMP+timedelta(seconds=1))
+        self.assertEqual(second["observed_count"],0)
+        self.assertFalse(second["exit_confirmed"])

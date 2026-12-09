@@ -13,6 +13,7 @@ import json
 import secrets
 import socket
 from datetime import datetime, timezone
+from contextlib import contextmanager
 from pathlib import Path
 import re
 import os
@@ -264,6 +265,19 @@ def _scan(reader, doc):
             if pid not in active:
                 active[pid]=created
                 pending.append(pid)
+    # Detect impossible cycles within observed parent edges. Do not treat a
+    # known child visited before its parent as a cycle merely by PID order.
+    checked=set()
+    for pid in active:
+        chain=set()
+        current=pid
+        while current in active and current not in checked:
+            if current in chain:
+                ambiguous.update(chain)
+                break
+            chain.add(current)
+            current=rows[current]
+        checked.update(chain)
     # A child of a disappeared/reused/unreadable historical PID is only a
     # hint; do not adopt that process or claim it belongs to the dispatch.
     for pid,parent in rows.items():
@@ -274,8 +288,14 @@ def _scan(reader, doc):
 
 
 def _sample(reader, doc, now):
-    first, added1, ambiguity1 = _scan(reader,doc)
-    second, added2, ambiguity2 = _scan(reader,doc)
+    def scan():
+        try:
+            return _scan(reader,doc)
+        except (OSError, ValueError, TypeError, RuntimeError):
+            return ({m["identity_digest"]:"unreadable" for m in doc["members"]},
+                    [], frozenset(),)
+    first, added1, ambiguity1 = scan()
+    second, added2, ambiguity2 = scan()
     stable=(first==second and added1==added2 and ambiguity1==ambiguity2)
     members=list(doc["members"])
     known={m["identity_digest"] for m in members}
@@ -346,3 +366,43 @@ def guard_continuity(old,new):
             or new["members"][:len(old["members"])]!=old["members"]
             or new["history"][:len(old["history"])]!=old["history"]):
         _fail()
+
+@contextmanager
+def review_guard(journal):
+    """Use the same writer domain; historical restore cannot act as live evidence."""
+    from .runtime_journals import require_writable
+    path=_private_path(journal,journal=True)
+    require_writable(path)
+    if not path.is_file():
+        _fail()
+    with try_file_lock(path.with_name(GUARD)):
+        yield
+
+
+def inspect_current(selector, doc, runtime_id, dispatch_id, *, reader=None, now=None):
+    """Additional conservative post-exit gate, never a process exit proof.
+
+    The caller holds review_guard through native, candidate and master
+    bookends. Require a durably observed initial root, no historic ambiguity,
+    a retained all-missing observation and a fresh matching targeted census.
+    No claims, journal contents or worker processes are changed.
+    """
+    selector=validate_selector(selector)
+    validate(doc,selector)
+    if selector["runtime_id"]!=runtime_id or selector["dispatch_id"]!=dispatch_id:
+        _fail()
+    now=now or datetime.now(timezone.utc)
+    if now.tzinfo is None or now<_stamp(doc["history"][-1]["at"]):
+        _fail()
+    if projection(doc)["status"]!="known_members_not_observed":
+        _fail()
+    reader=reader or win.WindowsProcesses()
+    first,added1,ambiguous1=_scan(reader,doc)
+    second,added2,ambiguous2=_scan(reader,doc)
+    expected={m["identity_digest"]:"missing" for m in doc["members"]}
+    if first!=expected or second!=expected or added1 or added2 or ambiguous1 or ambiguous2:
+        _fail()
+    return {"known_members":len(expected),"fresh_targeted_census_matches":True,
+            "process_selector_correlated":True,"operator_association_verified":False,
+            "complete_process_tree_verified":False,"exit_confirmed":False,
+            "dispatch_allowed":False,"retry_allowed":False,"claim_mutation_allowed":False}

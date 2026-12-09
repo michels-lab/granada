@@ -239,3 +239,63 @@ class PostExitTests(unittest.TestCase):
         self.assertFalse(result["exit_confirmed"])
         self.assertEqual(before,journal.read_bytes())
         self.assertEqual(result["master_sha"],master.git("-C",str(master.seed),"rev-parse","HEAD"))
+
+    def process_fixture(self, *, missing=True):
+        from datetime import datetime, timezone
+        from granada_engine import process_cohort as c
+        from test_granada_process_cohort import Reader
+        path=self.dest.parent/c.NAME
+        selector={"runtime_id":fx.SEL["runtime_id"],"dispatch_id":fx.DISPATCH,
+                  "root_pid":101,"root_created":1000}
+        now=datetime.now(timezone.utc)
+        c.sample(selector,path,hostname=LAB,reader=Reader({101:1},{101:1000}),now=now)
+        if missing:
+            c.sample(selector,path,hostname=LAB,reader=Reader({},{}),now=now)
+        return path,selector
+
+    def test_post_exit_optional_cohort_binds_fresh_missing_observations_without_exit_proof(self):
+        from test_granada_process_cohort import Reader
+        path,selector=self.process_fixture()
+        before=path.read_bytes()
+        result=self.run_review(process_selector=selector,process_journal=path,process_reader=Reader({},{}))
+        self.assertTrue(result["process_cohort_reviewed"])
+        self.assertTrue(result["process_cohort"]["fresh_targeted_census_matches"])
+        self.assertFalse(result["exit_confirmed"])
+        self.assertFalse(result["complete_process_tree_verified"])
+        self.assertFalse(result["process_cohort"]["operator_association_verified"])
+        self.assertEqual(path.read_bytes(),before)
+
+    def test_native_exit_cannot_override_observed_or_reused_known_process(self):
+        from test_granada_process_cohort import Reader
+        path,selector=self.process_fixture()
+        before=path.read_bytes()
+        for times in ({101:1000},{101:9000},{101:None}):
+            with self.assertRaises(ValueError):
+                self.run_review(process_selector=selector,process_journal=path,
+                                process_reader=Reader({101:1},times))
+        self.assertEqual(path.read_bytes(),before)
+
+    def test_post_exit_rejects_unsettled_cohort_or_wrong_binding_and_partial_inputs(self):
+        from test_granada_process_cohort import Reader
+        path,selector=self.process_fixture(missing=False)
+        with self.assertRaises(ValueError):
+            self.run_review(process_selector=selector,process_journal=path,process_reader=Reader({},{}))
+        with self.assertRaises(ValueError):
+            self.run_review(process_selector={**selector,"dispatch_id":"another"},process_journal=path,
+                            process_reader=Reader({},{}))
+        with self.assertRaises(ValueError):
+            self.run_review(process_selector=selector)
+
+    def test_cohort_drift_between_post_exit_bookends_preserves_candidate_and_journal(self):
+        from test_granada_process_cohort import Reader
+        path,selector=self.process_fixture()
+        class Drift(Reader):
+            calls=0
+            def parents(self):
+                self.calls+=1
+                return {} if self.calls<=2 else {101:1}
+        before=path.read_bytes()
+        with self.assertRaises(ValueError):
+            self.run_review(process_selector=selector,process_journal=path,process_reader=Drift({}, {101:1000}))
+        self.assertEqual(path.read_bytes(),before)
+        self.assertEqual(review.git._text(self.dest,"rev-parse","HEAD"),self.sha)
