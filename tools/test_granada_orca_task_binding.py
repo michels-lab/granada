@@ -113,8 +113,9 @@ class BoundTests(unittest.TestCase):
 
     def test_claim_selector_rejects_directory_and_symlink(self):
         path=self.master.clone.parent/"private-claim.json"
-        path.write_text(json.dumps(self.claim),encoding="utf-8")
-        self.assertEqual(binding.read_claim(path),self.claim)
+        selector={k:self.claim[k] for k in ("task_id","repository","owner","branch","claim_commit","granada_contract")}
+        path.write_text(json.dumps(selector),encoding="utf-8")
+        self.assertEqual(binding.read_claim(path),selector)
         with self.assertRaises(ValueError):
             binding.read_claim(path.parent)
         link=path.with_suffix(".link")
