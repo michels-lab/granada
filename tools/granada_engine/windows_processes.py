@@ -9,6 +9,7 @@ association; this module does not attest Orca ownership.
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 
 MAX_PID = 2**32 - 1
 MAX_TIME = 2**64 - 1
@@ -21,6 +22,100 @@ def valid_pid(pid):
 
 def valid_creation(value):
     return type(value) is int and 0 < value <= MAX_TIME
+
+
+@dataclass(frozen=True)
+class ProcessSample:
+    pid: int
+    creation: int
+    signaled: bool
+    exit_time: int
+
+    def valid(self):
+        return (valid_pid(self.pid) and valid_creation(self.creation)
+                and type(self.signaled) is bool and type(self.exit_time) is int
+                and (self.creation<=self.exit_time<=MAX_TIME if self.signaled else self.exit_time==0))
+
+
+class RetainedProcess:
+    """Exact query/sync handle, owned by this object until close.
+
+    The caller supplies a previously observed creation FILETIME. A PID
+    lookup is only used during enrollment; subsequent samples never open
+    the number again. A signaled handle proves this one process exited,
+    not its descendants, Orca ownership, authority or release.
+    """
+    def __init__(self,reader,pid,creation):
+        if not valid_pid(pid) or not valid_creation(creation):
+            raise ValueError("exact prior process identity required")
+        self.reader,self.pid,self.creation=reader,pid,creation
+        self.handle=None
+        self.last=None
+        self.held=False
+        handle=reader._open(0x1000|0x00100000,False,pid)
+        if not handle:
+            raise ValueError("process identity unavailable")
+        self.handle=handle
+        try:
+            initial=self._sample()
+            if not initial.valid() or (initial.pid,initial.creation)!=(pid,creation) or initial.signaled:
+                raise ValueError("exact live process identity mismatch")
+            self.last=initial
+        except BaseException:
+            self.close()
+            raise
+
+    def _sample(self):
+        if not self.handle:
+            raise ValueError("retained process handle closed")
+        reader=self.reader
+        c,w=reader._c,reader._w
+        opening=reader._wait(self.handle,0)
+        created,exited,kernel,user=(w.FILETIME() for _ in range(4))
+        if not reader._times(self.handle,*(c.byref(v) for v in (created,exited,kernel,user))):
+            raise ValueError("process times unavailable")
+        pid=int(reader._pid(self.handle))
+        closing=reader._wait(self.handle,0)
+        if opening not in (0,258) or opening!=closing:
+            raise ValueError("process state changed during observation")
+        def ticks(value):
+            return (int(value.dwHighDateTime)<<32)|int(value.dwLowDateTime)
+        return ProcessSample(pid,ticks(created),closing==0,ticks(exited))
+
+    def observe(self):
+        try:
+            first=self._sample()
+            second=self._sample()
+            if (not first.valid() or first!=second
+                    or (first.pid,first.creation)!=(self.pid,self.creation)
+                    or self.last.signaled and (not first.signaled or first.exit_time!=self.last.exit_time)):
+                raise ValueError("retained process observation mismatch")
+            self.last=first
+            status="same_handle_exited" if first.signaled else "same_handle_live"
+        except (OSError,ValueError,TypeError,AttributeError,RuntimeError):
+            # Access loss or contradiction cannot be cleared by a later
+            # sample, and certainly cannot be repaired via PID reopening.
+            self.held=True
+            status="retained_identity_review"
+        if self.held:
+            status="retained_identity_review"
+        return {"schema":1,"scope":"retained_single_process_development",
+                "status":status,"single_process_exit_observed":status=="same_handle_exited",
+                "provider_root_verified":False,"complete_process_tree_verified":False,
+                "exit_confirmed":False,"release_allowed":False,"retry_allowed":False,
+                "dispatch_allowed":False,"claim_mutation_allowed":False,"production_hold":True}
+
+    def close(self):
+        if self.handle:
+            handle=self.handle
+            self.handle=None
+            self.reader._close(handle)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self,*_):
+        self.close()
 
 
 class WindowsProcesses:
@@ -51,6 +146,7 @@ class WindowsProcesses:
         self._first = bind("Process32FirstW", [w.HANDLE, c.POINTER(Entry)], w.BOOL)
         self._next = bind("Process32NextW", [w.HANDLE, c.POINTER(Entry)], w.BOOL)
         self._open = bind("OpenProcess", [w.DWORD, w.BOOL, w.DWORD], w.HANDLE)
+        self._pid = bind("GetProcessId", [w.HANDLE], w.DWORD)
         self._times = bind("GetProcessTimes", [w.HANDLE, *([c.POINTER(w.FILETIME)] * 4)], w.BOOL)
         self._wait = bind("WaitForSingleObject", [w.HANDLE, w.DWORD], w.DWORD)
         self._close = bind("CloseHandle", [w.HANDLE], w.BOOL)
@@ -85,6 +181,9 @@ class WindowsProcesses:
             return rows
         finally:
             self._close(handle)
+
+    def retain(self,pid,creation):
+        return RetainedProcess(self,pid,creation)
 
     def identity(self, pid):
         """Return creation ticks only while the exact opened process is live.

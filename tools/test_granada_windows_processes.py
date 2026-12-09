@@ -40,3 +40,37 @@ class ProcessIdentityTests(unittest.TestCase):
     def test_non_windows_refuses_native_reader_instead_of_emulating(self):
         with self.assertRaises(ValueError):
             w.WindowsProcesses()
+
+
+
+class RetainedProcessTests(unittest.TestCase):
+    def test_sample_contract_rejects_invalid_chronology_and_boolean_counters(self):
+        self.assertTrue(w.ProcessSample(1,100,False,0).valid())
+        self.assertTrue(w.ProcessSample(1,100,True,101).valid())
+        for row in (w.ProcessSample(True,100,False,0),w.ProcessSample(1,100,True,99),
+                    w.ProcessSample(1,100,False,101),w.ProcessSample(1,100,True,True)):
+            self.assertFalse(row.valid())
+
+    @unittest.skipUnless(os.name=="nt","Windows native identity required")
+    def test_exact_retained_handle_survives_exit_without_reopening_pid(self):
+        from granada_engine import quiet_process
+        from unittest.mock import patch
+        reader=w.WindowsProcesses()
+        with quiet_process.Popen([sys.executable,"-I","-B","-c","import sys; sys.stdin.read()"],
+                                  stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL) as child:
+            created=reader.identity(child.pid)
+            self.assertTrue(w.valid_creation(created))
+            with self.assertRaises(ValueError):
+                reader.retain(child.pid,created+1)
+            with reader.retain(child.pid,created) as retained:
+                self.assertEqual(retained.observe()["status"],"same_handle_live")
+                child.stdin.close()
+                child.wait(timeout=15)
+                with patch.object(reader,"_open",side_effect=AssertionError("must not reopen PID")):
+                    report=retained.observe()
+                    self.assertTrue(report["single_process_exit_observed"])
+                    self.assertFalse(report["complete_process_tree_verified"])
+                    self.assertFalse(report["exit_confirmed"])
+                    self.assertFalse(report["release_allowed"])
+            self.assertEqual(retained.observe()["status"],"retained_identity_review")

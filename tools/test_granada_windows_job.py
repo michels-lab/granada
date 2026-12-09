@@ -10,7 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock
 
-from granada_engine import windows_job as job
+from granada_engine import windows_job as job, windows_processes as processes
 
 BASE=job.Sample(123,100,False,True,job.KILL_ON_CLOSE,1,1,0)
 
@@ -223,6 +223,65 @@ class NativeJobTests(unittest.TestCase):
             reader.close()
             self.assertEqual(witness.observe()["status"],"observation_unavailable")
             self.assertFalse(witness.observe()["exit_confirmed"])
+
+
+    def test_abrupt_controller_exit_closes_private_job_and_signals_root_and_descendant(self):
+        # Controller owns the only job handle. A separate observer retains
+        # query/sync handles for the two exact disposable processes.
+        from granada_engine import quiet_process
+        import contextlib
+        with tempfile.TemporaryDirectory() as directory:
+            p=Path(directory)
+            ready,crash,meta=p/"ready",p/"crash",p/"identities.json"
+            grandchild=("import os,time; from pathlib import Path; "
+                        f"Path({str(ready)!r}).write_text(str(os.getpid())); time.sleep(45)")
+            child=("import subprocess,sys,time; "
+                   f"subprocess.Popen([sys.executable,'-I','-B','-c',{grandchild!r}],"
+                   "stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,"
+                   "creationflags=subprocess.CREATE_NO_WINDOW); time.sleep(45)")
+            controller=("import os,time,json; from pathlib import Path; "
+                        "from test_granada_windows_job import DisposableJob; "
+                        "from granada_engine.windows_processes import WindowsProcesses; "
+                        f"fixture=DisposableJob({child!r}); fixture.resume(); "
+                        f"ready=Path({str(ready)!r}); deadline=time.monotonic()+15; "
+                        "\nwhile not ready.exists() and time.monotonic()<deadline: time.sleep(.05)"
+                        "\nassert ready.exists(); reader=WindowsProcesses(); "
+                        "pids=[int(fixture.process.dwProcessId),int(ready.read_text())]; "
+                        "rows=[[pid,reader.identity(pid)] for pid in pids]; "
+                        f"meta=Path({str(meta)!r}); tmp=meta.with_suffix('.tmp'); "
+                        "tmp.write_text(json.dumps(rows)); tmp.replace(meta); "
+                        f"crash=Path({str(crash)!r}); deadline=time.monotonic()+25; "
+                        "\nwhile not crash.exists() and time.monotonic()<deadline: time.sleep(.05)"
+                        "\nos._exit(31)")
+            env=dict(os.environ,PYTHONPATH=str(Path(__file__).resolve().parent))
+            with quiet_process.Popen([sys.executable,"-B","-c",controller],env=env,
+                                     stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.PIPE) as owner:
+                try:
+                    deadline=time.monotonic()+20
+                    while not meta.exists() and owner.poll() is None and time.monotonic()<deadline:
+                        time.sleep(.05)
+                    self.assertTrue(meta.exists(),"controller failed to establish disposable identity")
+                    rows=json.loads(meta.read_text())
+                    self.assertEqual(len(rows),2)
+                    reader=processes.WindowsProcesses()
+                    with contextlib.ExitStack() as stack:
+                        retained=[stack.enter_context(reader.retain(pid,creation)) for pid,creation in rows]
+                        for handle in retained:
+                            self.assertEqual(handle.observe()["status"],"same_handle_live")
+                        crash.write_text("exit")
+                        self.assertEqual(owner.wait(timeout=15),31)
+                        # Use the owned retained handles rather than polling
+                        # historical PIDs. A signal alone is not tree proof.
+                        for handle in retained:
+                            self.assertEqual(reader._wait(handle.handle,15000),0)
+                            report=handle.observe()
+                            self.assertTrue(report["single_process_exit_observed"],report)
+                            self.assertFalse(report["release_allowed"])
+                finally:
+                    if owner.poll() is None:
+                        owner.terminate()
+                        owner.wait(timeout=15)
 
 
 if __name__=="__main__":
