@@ -41,7 +41,7 @@ class ReviewFlowTests(unittest.TestCase):
         sha = self.app.commit("throw new Error('never execute');")
         return Result("candidate", "fixture candidate", sha, exit_confirmed=True)
 
-    def published_handoff(self, **changes):
+    def published_handoff(self, *, archive=True, archive_changes=None, **changes):
         """External reviewer fixture writes a real commit to disposable remote."""
         m = self.master
         m.git("-C", str(m.seed), "pull", "--ff-only", "origin", "main")
@@ -53,7 +53,15 @@ class ReviewFlowTests(unittest.TestCase):
                    "validations": ["independent fixture test"], "blockers": [], **changes}
         claims_path = m.seed / bridge.CLAIMS
         claims = json.loads(claims_path.read_text(encoding="utf-8"))
-        claims["claims"].pop(row["task_id"])
+        original = claims["claims"].pop(row["task_id"])
+        handoff.setdefault("from_role", original["role"])
+        # Explicit fixture closure: same timestamp, paired histories, original
+        # reservation preserved. A handoff alone must not settle the journal.
+        handoff.setdefault("created_at", original["heartbeat_at"])
+        if archive:
+            claims["history"].append({**original, "status": handoff["status"],
+                "handoff_id": handoff["handoff_id"], "closed_at": handoff["created_at"],
+                **(archive_changes or {})})
         claims_path.write_text(json.dumps(claims), encoding="utf-8")
         handoffs_path = m.seed / bridge.HANDOFFS
         handoffs = json.loads(handoffs_path.read_text(encoding="utf-8"))
@@ -217,6 +225,35 @@ class ReviewFlowTests(unittest.TestCase):
         with self.assertRaises(cluster.ClusterError):
             cluster_review.record_candidate(self.path, self.app.root, self.contract)
         with self.assertRaises(cluster.ClusterError):
+            cluster_review.reconcile(self.path, self.master.checkout)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_unpaired_handoff_never_clears_active_journal(self):
+        self.cycle(self.execute).tick()
+        cluster_review.record_candidate(self.path, self.app.root, self.contract)
+        self.published_handoff(archive=False)
+        before = self.path.read_bytes()
+        with self.assertRaises(bridge.BridgeError):
+            cluster_review.reconcile(self.path, self.master.checkout)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_paired_handoff_changed_archive_owner_or_timestamp_held(self):
+        self.cycle(self.execute).tick()
+        cluster_review.record_candidate(self.path, self.app.root, self.contract)
+        self.published_handoff(archive_changes={"owner": "granada-foreign"})
+        before = self.path.read_bytes()
+        with self.assertRaises(bridge.BridgeError):
+            cluster_review.reconcile(self.path, self.master.checkout)
+        self.assertEqual(self.path.read_bytes(), before)
+        m=self.master
+        claims_path=m.seed/bridge.CLAIMS
+        doc=json.loads(claims_path.read_text(encoding="utf-8"))
+        doc["history"][-1]["owner"]=self.claim["owner"]
+        doc["history"][-1]["closed_at"]="2000-01-01T00:00:00Z"
+        claims_path.write_text(json.dumps(doc),encoding="utf-8")
+        m.commit(m.seed)
+        m.git("-C",str(m.seed),"push","origin","main")
+        with self.assertRaises(bridge.BridgeError):
             cluster_review.reconcile(self.path, self.master.checkout)
         self.assertEqual(self.path.read_bytes(), before)
 

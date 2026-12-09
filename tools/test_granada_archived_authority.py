@@ -112,5 +112,22 @@ class ArchivedAuthorityTests(unittest.TestCase):
         changed=self.commit()
         self.assertEqual(self.review(changed)["cluster_categories"],{"closure_review_required":1})
 
+    def test_historical_heartbeat_regression_and_claim_identity_change(self):
+        self.claim["heartbeat_at"]="2026-12-09T11:59:00Z"
+        sha=self.commit()
+        self.assertEqual(self.review(sha)["cluster_categories"],{"claim_chronology_review_required":1})
+        self.claim["heartbeat_at"]=STAMP
+        self.claim["branch"]="granada/changed"
+        changed=self.commit()
+        self.assertEqual(self.review(changed)["cluster_categories"],{"conflicting_claim":1})
+
+    def test_historical_closure_rejects_pruned_prior_history(self):
+        self.claims["history"]=[{"task_id":"earlier","status":"released","handoff_id":"earlier"}]
+        self.start=self.commit()
+        row={**self.row,"claim_commit":self.start}
+        closed=self.close()  # fixture close replaces history, deliberately losing prior record
+        reader=a.HistoricalGit(self.master)
+        self.assertEqual(a._active_cluster(row,reader.snapshot(closed),reader),"closure_review_required")
+
 if __name__=="__main__":
     unittest.main()

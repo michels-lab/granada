@@ -141,6 +141,54 @@ def handoff_structure(row, snapshot):
             "status": handoff["status"], "evidence_status": handoff["evidence_status"]}
 
 
+def paired_handoff(row, prior, snapshot, *, require_fresh=False):
+    """Correlate immutable claim origin, retained histories and exact closure.
+
+    An apparently valid latest handoff is insufficient: both append-only
+    histories must retain their original prefix and contain the same unique
+    closure ID. This predicate never proves process-tree exit or authenticity.
+    """
+    from .supervisor_intent import stamp
+    from .source_contract import valid_claim_metadata
+    proof = handoff_proof(row, snapshot) if require_fresh else handoff_structure(row, snapshot)
+    original = master_bridge.validate_claims(prior["claims"]).get(row["task_id"])
+    if (not isinstance(original, dict)
+            or any(original.get(k) != row.get(k) for k in ("task_id", "repository", "owner", "branch"))):
+        raise master_bridge.BridgeError("historical claim identity mismatch")
+    if row.get("contract_schema") == 2:
+        expected = {"schema": 2, "sha256": row.get("contract_sha256"), "base_sha": row.get("base_sha")}
+        if not valid_claim_metadata(expected) or original.get("granada_contract") != expected:
+            raise master_bridge.BridgeError("historical package claim mismatch")
+    elif "granada_contract" in original or row.get("contract_schema") is not None:
+        raise master_bridge.BridgeError("package claim cannot use legacy reconciliation")
+    ident = proof["handoff_id"]
+    for key in ("claims", "handoffs"):
+        old, new = prior[key].get("history"), snapshot[key].get("history")
+        if (not isinstance(old, list) or not isinstance(new, list) or new[:len(old)] != old
+                or any(isinstance(item, dict) and item.get("handoff_id") == ident for item in old)):
+            raise master_bridge.BridgeError("authority history changed or closure predates claim")
+    archived = [item for item in snapshot["claims"]["history"]
+                if isinstance(item, dict) and item.get("handoff_id") == ident]
+    if len(archived) != 1:
+        raise master_bridge.BridgeError("claim closure not uniquely archived")
+    closed = archived[0]
+    handoff = snapshot["handoffs"]["latest"][row["task_id"]]
+    if (any(closed.get(key) != value for key, value in original.items() if key != "heartbeat_at")
+            or closed.get("status") != proof["status"]
+            or handoff.get("from_role") != original.get("role")
+            or not isinstance(original.get("role"), str) or not original["role"]):
+        raise master_bridge.BridgeError("archived claim or reviewer role mismatch")
+    try:
+        chronology = (stamp(original["claimed_at"]) <= stamp(original["heartbeat_at"])
+                      <= stamp(closed["heartbeat_at"]) <= stamp(closed["closed_at"])
+                      == stamp(handoff["created_at"]))
+    except (ValueError, RuntimeError, KeyError, TypeError) as exc:
+        raise master_bridge.BridgeError("invalid closure chronology") from exc
+    if not chronology:
+        raise master_bridge.BridgeError("invalid closure chronology")
+    return proof, closed, handoff
+
+
 def reconcile(path, authority):
     """Resume after an external reviewer or an already published blocked release.
 

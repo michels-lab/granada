@@ -439,7 +439,7 @@ class MasterCheckout:
     def verify_handoff(self, row):
         """Read published handoff proof; never write or release a master claim."""
         from .lab_preflight import _authority_snapshot_locked, PreflightError
-        from .cluster_review import handoff_proof
+        from .cluster_review import paired_handoff
         try:
             snapshot = _authority_snapshot_locked(self)
         except PreflightError as exc:
@@ -448,21 +448,10 @@ class MasterCheckout:
         if not isinstance(claim_commit, str) or not re.fullmatch(r"[0-9a-f]{40}", claim_commit):
             raise BridgeError("invalid historical claim commit")
         self.git("merge-base", "--is-ancestor", claim_commit, snapshot["sha"])
-        prior = validate_claims(strict_json.loads(self.git("show", claim_commit + ":" + CLAIMS)))
-        original = prior.get(row.get("task_id"), {})
-        if (original.get("owner") != row.get("owner")
-                or original.get("branch") != row.get("branch")
-                or original.get("repository") != row.get("repository")):
-            raise BridgeError("historical claim identity mismatch")
-        if row.get("contract_schema") == 2:
-            from .source_contract import valid_claim_metadata
-            expected = {"schema": 2, "sha256": row.get("contract_sha256"),
-                        "base_sha": row.get("base_sha")}
-            if not valid_claim_metadata(expected) or original.get("granada_contract") != expected:
-                raise BridgeError("historical package claim mismatch")
-        elif "granada_contract" in original or row.get("contract_schema") is not None:
-            raise BridgeError("package claim cannot use legacy reconciliation")
-        proof = handoff_proof(row, snapshot)
+        from .lab_preflight import _read_doc
+        prior = {"claims": _read_doc(self, claim_commit, CLAIMS),
+                 "handoffs": _read_doc(self, claim_commit, HANDOFFS)}
+        proof, _, _ = paired_handoff(row, prior, snapshot, require_fresh=True)
         if self.git("ls-remote", "--exit-code", "origin", "refs/heads/main").split() != [
                 snapshot["sha"], "refs/heads/main"]:
             raise BridgeError("master moved during handoff verification")

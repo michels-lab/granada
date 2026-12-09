@@ -120,37 +120,22 @@ def _active_cluster(row, snapshot, reader):
         if (not isinstance(meta, dict) or meta.get("sha256") != row.get("contract_sha256")
                 or meta.get("base_sha") != row.get("base_sha")):
             return "contract_review_required"
+    elif "granada_contract" in original or row.get("contract_schema") is not None:
+        return "contract_review_required"
     if live:
-        if any(live[0].get(k) != original.get(k) for k in
-               ("role", "source", "claimed_at", "granada_contract", "granada_cluster")):
+        from .supervisor_intent import stamp
+        if ({k:v for k,v in live[0].items() if k != "heartbeat_at"} !=
+                {k:v for k,v in original.items() if k != "heartbeat_at"}):
             return "conflicting_claim"
+        try:
+            if not stamp(original["claimed_at"]) <= stamp(original["heartbeat_at"]) <= stamp(live[0]["heartbeat_at"]):
+                return "claim_chronology_review_required"
+        except (ValueError, RuntimeError, KeyError, TypeError):
+            return "claim_chronology_review_required"
         return "matching_claim_historical"
     try:
-        proof = cluster_review.handoff_structure(row, snapshot)
-    except (bridge.BridgeError, ValueError, TypeError, KeyError, AttributeError):
-        return "closure_review_required"
-    old = reader.snapshot(base)["handoffs"]["history"]
-    ident = proof["handoff_id"]
-    if any(isinstance(v, dict) and v.get("handoff_id") == ident for v in old):
-        return "closure_review_required"
-    archives = [v for v in snapshot["claims"]["history"] if isinstance(v, dict)
-                and v.get("handoff_id") == ident]
-    if len(archives) != 1:
-        return "closure_review_required"
-    archive = archives[0]
-    latest = snapshot["handoffs"]["latest"][row["task_id"]]
-    if (not _matching_identity(archive, row)
-            or archive.get("status") != proof["status"]
-            or any(archive.get(k) != original.get(k) for k in
-                   ("role", "source", "claimed_at", "granada_contract", "granada_cluster"))
-            or archive.get("role") != latest.get("from_role")):
-        return "closure_review_required"
-    from .supervisor_intent import stamp
-    try:
-        if not (stamp(original["claimed_at"]) <= stamp(archive["heartbeat_at"])
-                <= stamp(archive["closed_at"]) == stamp(latest["created_at"])):
-            return "closure_review_required"
-    except (ValueError, KeyError, TypeError):
+        cluster_review.paired_handoff(row, reader.snapshot(base), snapshot)
+    except (bridge.BridgeError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
         return "closure_review_required"
     return "closure_structure_matches"
 
