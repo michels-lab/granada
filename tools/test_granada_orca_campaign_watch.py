@@ -85,7 +85,9 @@ class CampaignTests(unittest.TestCase):
         path.write_text("{bad",encoding="utf-8")
         result=self.run_campaign(samples=3)
         self.assertEqual(result["slots"][0]["state"],"journal_review")
-        self.assertEqual(result["slots"][1]["ticks"],2)
+        self.assertEqual(result["slots"][1]["ticks"],3)
+        self.assertEqual(self.calls,["task-photo","task-history","task-history","task-history"])
+        self.assertEqual(result["attempts_this_run"],3)
         self.assertEqual(path.read_text(),"{bad")
 
     def test_manifest_changed_or_reordered_preserves_state(self):
