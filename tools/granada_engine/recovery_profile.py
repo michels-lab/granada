@@ -172,6 +172,9 @@ def status(root, config):
             result["status"] = "inventory_review_required"
             result["unclassified_count"] = len(excluded)
             return result
+        ext = external_journals.projection(records, r._json)
+        result["external_source_count"] = ext["source_count"]
+        result["external_journal_count"] = ext["journal_count"]
         if len(paths) > r.MAX_GENERATIONS:
             result["status"] = "retention_review_required"
         elif anchor["generation"] != paths[-1].name or records != snapshots[-1]:
@@ -179,9 +182,7 @@ def status(root, config):
         else:
             result["checkpoint_current"] = True
             runtime = runtime_journals.projection({name: r._json(records[name]) for name in runtime_journals.NAMES if name in records})
-            ext = external_journals.projection(records, r._json)
             result["runtime_journal_count"] = runtime["journal_count"] + ext["journal_count"]
-            result["external_source_count"] = ext["source_count"]
             result["status"] = ("runtime_review_required" if runtime["status"] == "runtime_review_required" or ext["review_required"] else
                                 "protected" if result["redundancy_ready"] else "baseline_only")
     except (OSError, ValueError, RuntimeError, TypeError, RecursionError):

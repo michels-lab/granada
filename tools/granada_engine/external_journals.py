@@ -103,9 +103,14 @@ def validate_groups(records, decode):
     inventory = groups(records)
     if len(inventory) > MAX_SOURCES:
         _fail("external recovery inventory exceeds source limit")
+    locations = set()
     for values in inventory.values():
         if BINDING not in values or len(values) < 2:
             _fail("external recovery group missing binding or journal")
+        location = decode(values[BINDING])["location_sha256"]
+        if location in locations:
+            _fail("external recovery source location duplicated")
+        locations.add(location)
         j.validate_set({name: decode(data) for name, data in values.items() if name != BINDING})
 
 
@@ -135,6 +140,29 @@ def guards(root, config):
         for _, source in resolve(root, config):
             stack.enter_context(j.guards(source))
         yield
+
+
+def plan(root, config, source):
+    """Generate a private config descriptor identity from reviewed evidence.
+
+    This is a read-only plan, not registration, configuration mutation or
+    activation. The first checkpoint must recheck the reviewed digest.
+    """
+    from . import state_recovery as r, runtime_journals as j
+    import uuid
+    if config.get("managed_recovery") is not True:
+        _fail("external source planning requires a managed offline profile")
+    existing = resolve(root, config)
+    if len(existing) >= MAX_SOURCES:
+        _fail("external recovery source limit reached")
+    source = j._external_source(root, config, source)
+    if any(r._overlaps(source, path) for _, path in existing):
+        _fail("source is already registered or overlaps registered source")
+    preview = j.external_preview(root, config, source)
+    ident = uuid.uuid4().hex
+    return {**preview, "status": "registration_plan", "source_id": ident,
+            "initial_digest": preview["source_digest"], "registered": False,
+            "config_modified": False}
 
 
 def collect(root, config, previous):

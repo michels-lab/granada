@@ -428,6 +428,43 @@ def checkpoint(root, config):
                 "files": len(records), "dispatch_allowed": False}
 
 
+def checkpoint_series(root, config, *, samples=3, interval=30, sleep=None):
+    """Explicit bounded foreground backup loop; never observes/starts workers.
+
+    One series per vault, one profile-operation guard per sample. The first
+    ambiguity ends the series; no hidden retry or infinite busy polling.
+    """
+    import time
+    from . import recovery_profile
+    if config.get("managed_recovery") is not True:
+        raise RecoveryError("checkpoint series requires a managed offline profile")
+    if type(samples) is not int or not 1 <= samples <= 12:
+        raise RecoveryError("checkpoint samples must be 1..12")
+    if type(interval) is not int or not 15 <= interval <= 300:
+        raise RecoveryError("checkpoint interval must be 15..300 seconds")
+    pause = sleep or time.sleep
+    directory = vault(root, config)
+    result = {"status": "series_complete", "requested": samples, "completed": 0,
+              "new_generations": 0, "unchanged": 0, "dispatch_allowed": False,
+              "activation_allowed": False, "retry_allowed": False}
+    with try_file_lock(directory / ".checkpoint-series.lock"):
+        for index in range(samples):
+            try:
+                with recovery_profile.operation(root, config):
+                    report = checkpoint(root, config)
+            except (OSError, ValueError, RuntimeError, RecursionError):
+                result["status"] = "series_held"
+                return result
+            result["completed"] += 1
+            if report["status"] == "checkpoint_verified":
+                result["new_generations"] += 1
+            else:
+                result["unchanged"] += 1
+            if index + 1 < samples:
+                pause(interval)
+    return result
+
+
 def _selected(root, config, generation):
     directory = vault(root, config)
     if not isinstance(generation, str) or not NAME.fullmatch(generation):

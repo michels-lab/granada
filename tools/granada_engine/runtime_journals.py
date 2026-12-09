@@ -172,12 +172,13 @@ def projection(docs):
 
 def read_projection(root, config):
     """Read only fixed bounded files twice; unknown or changing state is held."""
-    from . import config as cfg, state_recovery as r
+    from . import config as cfg, state_recovery as r, external_journals as ext
     state = cfg.state_dir(root, config)
     try:
         records = collect(state)
         if records != collect(state):
             _fail("coordination inventory changed")
+        previous = {}
         if config.get("recovery_vault"):
             directory = r.vault(root, config)
             if config.get("managed_recovery"):
@@ -187,6 +188,17 @@ def read_projection(root, config):
             guard_continuity(previous, records, r._json)
         first = {name: r._json(data) for name, data in records.items()}
         result = projection(first)
+        external = ext.collect(root, config, previous)
+        if external != ext.collect(root, config, previous):
+            _fail("external coordination inventory changed")
+        summary = ext.projection(external, r._json)
+        result["external_source_count"] = summary["source_count"]
+        result["external_journal_count"] = summary["journal_count"]
+        result["journal_count"] += summary["journal_count"]
+        if summary["review_required"]:
+            result["status"] = "runtime_review_required"
+        elif summary["journal_count"] and result["status"] == "not_observed":
+            result["status"] = "historical_records"
         if any((state / name).exists() or (state / name).is_symlink() for name in MARKERS):
             result["status"] = "runtime_review_required"
         return result

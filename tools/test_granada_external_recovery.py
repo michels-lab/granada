@@ -124,6 +124,68 @@ class ExternalRecoveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             r._validate_files(bad)
 
+    def test_read_only_source_plan_and_runtime_status(self):
+        from granada_engine import cli
+        import contextlib
+        import io
+        cfgpath=self.base/"profile"/"config.json"
+        original=cfgpath.read_bytes()
+        out=io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code=cli.main(["--root",str(self.root),"--config",str(cfgpath),
+                           "state-recovery","runtime-source-plan","--source",str(self.source)])
+        self.assertEqual(code,0)
+        plan=json.loads(out.getvalue())
+        self.assertFalse(plan["registered"])
+        self.assertNotIn(str(self.source),out.getvalue())
+        self.assertEqual(cfgpath.read_bytes(),original)
+        self.cfg["external_recovery_sources"]=[{"id":plan["source_id"],"path":str(self.source),
+                                               "initial_digest":plan["initial_digest"]}]
+        self.checkpoint()
+        status=j.read_projection(self.root,self.cfg)
+        self.assertEqual(status["external_source_count"],1)
+        self.assertEqual(status["external_journal_count"],1)
+        self.assertEqual(status["status"],"runtime_review_required")
+        self.assertFalse(status["dispatch_allowed"])
+
+    def test_bounded_checkpoint_series_rotates_only_verified_changes(self):
+        self.register()
+        called=[]
+        def pause(seconds):
+            called.append(seconds)
+            save_json(self.source/j.WATCH,watch_doc(len(called)+1))
+        result=r.checkpoint_series(self.root,self.cfg,samples=4,interval=15,sleep=pause)
+        self.assertEqual(result["status"],"series_complete")
+        self.assertEqual(result["completed"],4)
+        self.assertEqual(result["new_generations"],4)
+        self.assertEqual(called,[15,15,15])
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),3)
+        result=r.checkpoint_series(self.root,self.cfg,samples=1)
+        self.assertEqual(result["unchanged"],1)
+        self.assertFalse(result["dispatch_allowed"])
+
+    def test_checkpoint_series_stops_on_missing_source_without_retry(self):
+        self.register()
+        called=[]
+        def pause(seconds):
+            called.append(seconds)
+            (self.source/j.WATCH).unlink()
+        result=r.checkpoint_series(self.root,self.cfg,samples=4,interval=15,sleep=pause)
+        self.assertEqual(result["status"],"series_held")
+        self.assertEqual(result["completed"],1)
+        self.assertEqual(called,[15])
+        self.assertFalse(result["retry_allowed"])
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),2)
+
+    def test_series_guard_and_budget(self):
+        self.register()
+        with try_file_lock(self.vault/".checkpoint-series.lock"):
+            with self.assertRaises(RuntimeError):
+                r.checkpoint_series(self.root,self.cfg,samples=1)
+        for samples, interval in [(True,15),(13,15),(1,1)]:
+            with self.assertRaises(ValueError):
+                r.checkpoint_series(self.root,self.cfg,samples=samples,interval=interval)
+
     def test_explicit_descriptors_only_managed_and_bounded(self):
         self.register()
         self.assertFalse(config.validate(self.cfg))

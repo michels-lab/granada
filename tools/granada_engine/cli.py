@@ -738,11 +738,15 @@ def _cmd_ledger(args, root, config) -> int:
 
 
 def cmd_state_recovery(args) -> int:
-    from . import recovery, recovery_profile, runtime_journals
+    from . import recovery, recovery_profile, runtime_journals, external_journals, state_recovery
     root, config = _load(args, recovery_review=True)
     try:
         if args.recovery_action == "runtime-status":
             result = runtime_journals.read_projection(root, config)
+        elif args.recovery_action == "runtime-source-plan":
+            result = external_journals.plan(root, config, Path(args.source))
+        elif args.recovery_action == "checkpoint-series":
+            result = state_recovery.checkpoint_series(root, config, samples=args.samples, interval=args.interval)
         elif args.recovery_action == "runtime-preview":
             result = runtime_journals.external_preview(root, config, Path(args.source))
         elif args.recovery_action == "runtime-stage":
@@ -773,6 +777,8 @@ def cmd_state_recovery(args) -> int:
     if args.recovery_action == "profile-status" and result["status"] not in ("protected", "baseline_only"):
         return 2
     if args.recovery_action == "runtime-status" and result["status"] != "historical_records":
+        return 2
+    if args.recovery_action == "checkpoint-series" and result["status"] != "series_complete":
         return 2
     return 0
 
@@ -1095,6 +1101,7 @@ def build_parser() -> argparse.ArgumentParser:
     recovery_sub = state_recovery.add_subparsers(dest="recovery_action", required=True)
     for name in ("checkpoint", "list", "preview", "export", "restore-review", "import-review",
                  "profile-create", "profile-status", "runtime-status", "runtime-preview", "runtime-stage",
+                 "runtime-source-plan", "checkpoint-series",
                  "migration-preview", "migration-stage"):
         command = recovery_sub.add_parser(name, parents=[common])
         command.set_defaults(func=cmd_state_recovery)
@@ -1104,8 +1111,11 @@ def build_parser() -> argparse.ArgumentParser:
             command.add_argument("--destination", required=True)
         if name == "profile-create":
             command.add_argument("--vault", required=True)
-        if name in ("runtime-preview", "runtime-stage"):
+        if name in ("runtime-preview", "runtime-stage", "runtime-source-plan"):
             command.add_argument("--source", required=True)
+        if name == "checkpoint-series":
+            command.add_argument("--samples", type=int, default=3)
+            command.add_argument("--interval", type=int, default=30)
         if name in ("migration-stage", "runtime-stage"):
             command.add_argument("--expected-digest", required=True)
         if name == "import-review":
