@@ -167,3 +167,7 @@ Fresh planning now uses the same fetched, remote-bookended authority snapshot as
 ### Native request journal integrity
 
 The existing request watcher now refuses ambiguous JSON, invalid timestamps, clock rollback, inconsistent terminal markers and contradictory bound samples before any new native read. Exit and quarantine remain irreversible; no polling, retry, dispatch or release follows a terminal hold. The check preserves journal bytes and rejects symlink journals. Regression tests use private temporary files and fixture observations only.
+
+### Campaign checkpoint accounting
+
+The campaign validates the aggregate step/slot counters and durable slot state before adopting a checkpoint. Only the next eligible slot can be one observation ahead after interruption; another independently advanced slot is preserved for review while independent slots continue. A corrupt summary or zero-progress watcher cannot be mistaken for an observation. Independent review explicitly reports review_required for inconsistent or unreconciled slots. No release or retry is authorized.

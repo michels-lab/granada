@@ -183,3 +183,43 @@ class CampaignTests(unittest.TestCase):
         report=campaign.review(campaign.decode(self.doc),self.state)
         self.assertEqual(report["slots"][0]["status"],"journal_review")
         self.assertFalse(report["exit_confirmed"])
+
+    def test_invalid_campaign_accounting_holds_all_observers(self):
+        self.run_campaign()
+        path=self.state/"request-campaign.json"
+        good=json.loads(path.read_bytes())
+        for bad in ({**good,"steps":0},{**good,"steps":100},
+                    {**good,"slots":[{"state":"observed","ticks":0},good["slots"][1]]}):
+            path.write_text(json.dumps(bad),encoding="utf-8")
+            before=path.read_bytes()
+            observer=Mock()
+            with self.assertRaises(ValueError):
+                self.run_campaign(watcher=observer)
+            observer.assert_not_called()
+            self.assertEqual(path.read_bytes(),before)
+
+    def test_independent_out_of_order_slot_cannot_be_adopted(self):
+        def interrupt(*args,**kwargs):
+            raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_campaign(watcher=interrupt)
+        c,a,s=campaign.decode(self.doc)[1]
+        with patch.object(bound.binding,"_authority_check",return_value="c"*40):
+            self.watcher(self.authority,c,a,s,self.state/"request-slot-2.json",
+                         ticks=1,interval=15,hostname=LAB)
+        report=campaign.review(campaign.decode(self.doc),self.state)
+        self.assertEqual(report["slots"][1]["status"],"journal_review")
+        out=self.run_campaign(samples=2)
+        self.assertEqual(out["slots"][1]["state"],"journal_review")
+        self.assertEqual(out["slots"][0]["ticks"],2)
+        self.assertEqual(self.calls,["task-history","task-photo","task-photo"])
+
+    def test_summary_cannot_hide_terminal_slot(self):
+        self.run_campaign()
+        path=self.state/"request-campaign.json"
+        doc=json.loads(path.read_bytes())
+        doc["slots"][0]["state"]="review_required"
+        path.write_text(json.dumps(doc),encoding="utf-8")
+        out=self.run_campaign(samples=2)
+        self.assertEqual(out["slots"][0]["state"],"journal_review")
+        self.assertEqual(out["slots"][1]["ticks"],2)

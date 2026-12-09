@@ -108,7 +108,7 @@ def _read(path, selector):
             raise SupervisorError("terminal watch marker disagrees with history")
     elif doc["quarantined"] or doc["exit_seen"] or doc["completed_seen"] or doc["dispatch_digest"]:
         raise SupervisorError("empty watch has durable observation markers")
-    if any(r["binding"] and r["state"]=="completed" for r in doc["history"]) and not doc["completed_seen"]:
+    if any(r["binding"] and r["state"]=="completed" and r["status"]!="identity_conflict" for r in doc["history"]) and not doc["completed_seen"]:
         raise SupervisorError("completion marker missing")
     if any(r["status"]=="authority_review_required" for r in doc["history"]) and not doc["quarantined"]:
         raise SupervisorError("authority quarantine marker missing")

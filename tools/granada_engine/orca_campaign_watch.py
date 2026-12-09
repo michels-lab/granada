@@ -15,6 +15,7 @@ from pathlib import Path
 from . import orca_bound_watch as bound, orca_task_binding as binding
 from . import orca_request_receipt as native, source_contract, orca_request_watch as journal_module
 from .store import EngineLock, save_json
+from . import strict_json
 from .supervisor import LAB, SupervisorError
 
 MAX_ENTRIES = 3
@@ -31,11 +32,14 @@ def _canonical(value):
 
 
 def _read(path, limit):
-    with Path(path).open("rb") as stream:
+    path=Path(path)
+    if path.is_symlink() or not path.is_file():
+        raise SupervisorError("unsafe campaign input")
+    with path.open("rb") as stream:
         raw=stream.read(limit+1)
     if len(raw)>limit:
         raise SupervisorError("campaign input exceeds bound")
-    return json.loads(raw.decode("utf-8"),object_pairs_hook=native.worker._unique_pairs)
+    return strict_json.loads(raw.decode("utf-8"))
 
 
 def decode(doc):
@@ -82,6 +86,8 @@ def _fingerprint(rows):
 
 
 def _load(path, fingerprint, count):
+    if path.is_symlink():
+        raise SupervisorError("unsafe campaign state")
     if not path.exists():
         return {"schema":1,"fingerprint":fingerprint,"cursor":0,"steps":0,
                 "slots":[{"state":"unobserved","ticks":0} for _ in range(count)]}
@@ -97,8 +103,16 @@ def _load(path, fingerprint, count):
         if (not isinstance(slot,dict) or set(slot)!={"state","ticks"}
                 or not isinstance(slot["state"],str) or slot["state"] not in STATES or type(slot["ticks"]) is not int
                 or not 0<=slot["ticks"]<=10**9
-                or (slot["state"]=="unobserved" and slot["ticks"]!=0)):
+                or (slot["state"]=="unobserved" and slot["ticks"]!=0)
+                or (slot["state"] not in ("unobserved","journal_review") and slot["ticks"]==0)):
             raise SupervisorError("invalid campaign slot; preserve journal")
+    # Each committed step is either one observation or one held-slot decision.
+    # Never accept a fabricated summary ahead of the individual observations.
+    total = sum(s["ticks"] for s in doc["slots"])
+    if total > doc["steps"] or doc["steps"]-total > sum(s["state"]=="journal_review" for s in doc["slots"]):
+        raise SupervisorError("campaign step accounting mismatch")
+    if not doc["steps"] and doc["cursor"] != 0:
+        raise SupervisorError("empty campaign cursor mismatch")
     return doc
 
 
@@ -128,17 +142,29 @@ def _verify_slot(path,slot,contract,claim,selector):
         raise SupervisorError("slot quarantine marker lost")
     if slot["state"]=="exit_review" and not doc["exit_seen"]:
         raise SupervisorError("slot exit marker lost")
+    if doc["ticks"] == slot["ticks"] and slot["state"] != "journal_review":
+        expected = ("quarantined" if doc["quarantined"] else "exit_review" if doc["exit_seen"]
+                    else "unobserved" if not doc["ticks"] else
+                    "observed" if doc["history"][-1]["status"]=="correlated" else "review_required")
+        if slot["state"] != expected:
+            raise SupervisorError("campaign slot state contradicts durable journal")
     return doc
 
 
 def _result(report, old_ticks):
     if (not isinstance(report,dict) or report.get("dispatch_allowed") is not False
             or report.get("exit_confirmed") is not False or report.get("retry_allowed") is not False
-            or type(report.get("total_ticks")) is not int or report["total_ticks"]<old_ticks
+            or type(report.get("total_ticks")) is not int or not old_ticks<=report["total_ticks"]<=old_ticks+1
             or type(report.get("ticks_this_run")) is not int or report["ticks_this_run"] not in (0,1)
             or type(report.get("identity_quarantined")) is not bool
             or type(report.get("exit_review_required")) is not bool):
         raise SupervisorError("invalid bound watch result")
+    if report["total_ticks"] != old_ticks+report["ticks_this_run"]:
+        raise SupervisorError("watch report counter mismatch")
+    if report["identity_quarantined"] and report["exit_review_required"]:
+        raise SupervisorError("contradictory terminal watch result")
+    if report["ticks_this_run"] == 0:
+        raise SupervisorError("no new durable observation for eligible slot")
     last=report.get("last")
     if report["identity_quarantined"]:
         state="quarantined"
@@ -173,6 +199,9 @@ def review(rows, directory):
     doc=_load(path,fingerprint,len(rows))
     slots=[]
     bookends=[]
+    eligible=[(doc["cursor"]+i)%len(rows) for i in range(len(rows))
+              if doc["slots"][(doc["cursor"]+i)%len(rows)]["state"] not in TERMINAL]
+    recovery_slot=eligible[0] if eligible else None
     for i,(c,a,s) in enumerate(rows):
         slot=doc["slots"][i]
         journal=root/f"request-slot-{i+1}.json"
@@ -195,7 +224,7 @@ def review(rows, directory):
                 if slot["state"]=="journal_review":
                     status="journal_review"
                 elif count>slot["ticks"]:
-                    status="checkpoint_recovery_required"
+                    status="checkpoint_recovery_required" if i==recovery_slot else "journal_review"
                 elif observed["quarantined"]:
                     status="quarantined"
                 elif observed["exit_seen"]:
@@ -225,7 +254,7 @@ def review(rows, directory):
         for slot in slots:
             slot["status"]="concurrent_change_review"
     return {"schema":1,"mode":"development_request_campaign_review",
-            "status":"structural_review" if stable else "review_required",
+            "status":"structural_review" if stable and not any(s["status"] in ("journal_review","checkpoint_recovery_required") for s in slots) else "review_required",
             "bookends_match":stable,"slots":slots,"dispatch_allowed":False,
             "retry_allowed":False,"exit_confirmed":False,"claim_mutation_allowed":False,
             "production_hold":True,"authenticity_verified":False}
@@ -272,8 +301,24 @@ def run(authority, rows, directory, *, samples=12, interval=30,
                 except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
                     slot["state"]="journal_review"
                     save_json(path,doc)
+        # Only the next eligible slot could have been written by an interrupted
+        # campaign. An independently advanced later slot is not a checkpoint.
+        eligible=[(doc["cursor"]+i)%len(rows) for i in range(len(rows))
+                  if doc["slots"][(doc["cursor"]+i)%len(rows)]["state"] not in TERMINAL]
+        for idx in eligible[1:]:
+            slot=doc["slots"][idx]
+            c,a,s=rows[idx]
+            try:
+                found=_verify_slot(root/f"request-slot-{idx+1}.json",slot,c,a,s)
+                if found is not None and found["ticks"] != slot["ticks"]:
+                    raise SupervisorError("out-of-order checkpoint")
+            except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
+                slot["state"]="journal_review"
+                save_json(path,doc)
         attempted=0
         while attempted<samples:
+            if doc["steps"] >= 10**9:
+                raise SupervisorError("campaign counter exhausted")
             eligible=[(doc["cursor"]+i)%len(rows) for i in range(len(rows))
                       if doc["slots"][(doc["cursor"]+i)%len(rows)]["state"] not in TERMINAL]
             if not eligible:

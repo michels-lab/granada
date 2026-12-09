@@ -141,3 +141,11 @@ class WatchTests(unittest.TestCase):
                 self.run_watch(observer,ticks=1)
             observer.assert_not_called()
             self.assertEqual(self.path.read_bytes(),before)
+
+    def test_conflicting_completed_after_pending_is_durable_hold(self):
+        self.run_watch(Mock(return_value=obs("pending_accepted")),ticks=1)
+        self.run_watch(Mock(return_value=obs(dispatch="different")),ticks=1)
+        observer=Mock()
+        result=self.run_watch(observer,ticks=1)
+        observer.assert_not_called()
+        self.assertTrue(result["identity_quarantined"])
