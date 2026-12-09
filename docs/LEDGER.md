@@ -124,3 +124,7 @@ A blocked queue row with an attempt, session, tracked identity or explicit revie
 ### Complete mirror provenance and dependency gating
 
 The bridge rejects orphan `ledger_origin`, exact dependency projection drift, missing mirrors, conflicting manual ownership, overlapping queue reservations and progress without completed dependencies. The staged post-state is also checked before persistence. Manual completion cannot bypass unfinished parents; persisted completed ledger rows must have completed dependencies. Promotion recovery validates the same full bridge, so an intent cannot restore a target with contradictory scope. Existing legacy inconsistencies now require explicit review rather than silent adoption.
+
+### Direct legacy engine hold and owned-child completion fence
+
+The standalone checkout now rejects direct Engine run/tick/poll/dispatch/control/recovery/suspension before effects, in addition to the public CLI hold. Disposable legacy engine tests remain possible without the standalone marker. In the fixture lifecycle, poll requires exact queue identity, repository, branch, provider/model and owned process PID before completion. A durable child-only exit receipt is written before verification and claim closure; its immutable scope explicitly denies descendant-exit proof. Restart after interrupted verification holds the task; a missing or conflicting queue identity cannot clear recovery markers. This is not authorization for production or independent process-tree exit.

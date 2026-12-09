@@ -146,9 +146,15 @@ class Engine:
             payload["publish_note"] = detail
         return payload
 
+    def _require_development_fixture(self):
+        marker=self.root/".michelslab"/"standalone-granada.json"
+        if marker.exists() or marker.is_symlink():
+            raise EngineError("GRANADA DEVELOPMENT HOLD: legacy engine execution and mutation disabled")
+
     # -- lifecycle commands --------------------------------------------------
     def request(self, mode: str) -> dict:
         """Record a mode change; the run loop honours it on its next tick."""
+        self._require_development_fixture()
         if mode not in ("running", "paused", "stopped"):
             raise EngineError(f"unknown mode {mode!r}")
         state = self.state
@@ -166,6 +172,7 @@ class Engine:
 
     # -- recovery ------------------------------------------------------------
     def recover_interrupted(self) -> list[dict]:
+        self._require_development_fixture()
         sessions_module.recover(self.root, self.config, current_pid=os.getpid())
         recovered = [s for s in sessions_module.load_all(self.root, self.config)
                      if s.get("recovery_pending") is True]
@@ -173,12 +180,16 @@ class Engine:
             return []
         queue_doc = queue_module.load(self.root, self.config)
         standalone = (self.root / ".michelslab" / "standalone-granada.json").is_file()
+        # Preflight all correlations before changing any queue row. Missing
+        # ownership is not a receipt and must not clear a recovery marker.
         for session in recovered:
-            item = queue_module.get(queue_doc, session.get("task_id", ""))
-            if item is None:
-                continue
-            if item.get("session_id") not in (None, session["id"]):
+            item=queue_module.get(queue_doc,session["task_id"])
+            if item is None or item.get("session_id") not in (None,session["id"]):
                 raise EngineError("recovery session conflicts with current queue ownership")
+            if session.get("repository") is not None and item.get("repository")!=session["repository"]:
+                raise EngineError("recovery session conflicts with repository identity")
+        for session in recovered:
+            item=queue_module.get(queue_doc,session["task_id"])
             if item.get("state") not in ("running", "pending"):
                 continue
             # A restart cannot prove worker/descendant exit, claim release,
@@ -205,6 +216,7 @@ class Engine:
 
     # -- run loop ------------------------------------------------------------
     def run(self, *, max_ticks: int | None = None, exit_when_idle: bool = False) -> dict:
+        self._require_development_fixture()
         try:
             self.lock.acquire()
         except LockHeldError as error:
@@ -303,6 +315,7 @@ class Engine:
         ]
 
     def _suspend_running(self, reason: str) -> list[str]:
+        self._require_development_fixture()
         queue_doc = queue_module.load(self.root, self.config)
         interrupted = []
         standalone = (self.root / ".michelslab" / "standalone-granada.json").is_file()
@@ -360,6 +373,7 @@ class Engine:
     # -- operator control -----------------------------------------------------
     def apply_control(self) -> list[dict]:
         """Persist mode before acknowledging each FIFO operator request."""
+        self._require_development_fixture()
         def apply(entry):
             state=self.state
             mode="paused" if entry["action"]=="pause" else "running"
@@ -385,6 +399,7 @@ class Engine:
     # -- tick ----------------------------------------------------------------
     def tick(self) -> dict:
         """One deterministic iteration: control, poll, heartbeat, then dispatch."""
+        self._require_development_fixture()
         self.apply_control()
         self.reconcile_queue_dependencies()
         report = {"polled": 0, "dispatched": 0, "blocked": []}
@@ -433,6 +448,7 @@ class Engine:
         if reason:
             queue_module.touch(item, state="blocked", reason=reason)
             return "blocked", reason
+        self._require_development_fixture()
         now = self.clock()
         state = self.state
         cooldowns = self._cooldowns(state)
@@ -692,6 +708,7 @@ class Engine:
 
     # -- polling --------------------------------------------------------------
     def poll(self) -> int:
+        self._require_development_fixture()
         finished = 0
         now = self.clock()
         queue_doc = queue_module.load(self.root, self.config)
@@ -705,7 +722,13 @@ class Engine:
                 self._finish_without_exit_code(session, queue_doc)
                 self._mutate(mode="paused", last_reason="unowned worker; review required")
                 raise EngineError("unowned worker; no new dispatch until review")
-            rc = proc.poll() if proc is not None else None
+            item=queue_module.get(queue_doc,session["task_id"])
+            if (item is None or item.get("state")!="running" or item.get("session_id")!=session["id"]
+                    or session.get("pid")!=proc.pid or session.get("engine_pid")!=os.getpid()
+                    or any(item.get(key)!=session.get(key) for key in ("repository","branch","provider","model"))):
+                self._mutate(mode="paused",last_reason="owned process identity conflict")
+                raise EngineError("owned process identity conflict; preserve handle and reservation")
+            rc = proc.poll()
             if rc is None and not session_timeout:
                 started = session.get("started_at")
                 if started and (now - _parse(started)).total_seconds() > timeout:
@@ -723,6 +746,9 @@ class Engine:
                     session_timeout = True
             if rc is None:
                 continue
+            # Record the owned child exit before verification/claim effects.
+            # This does not attest that descendants have stopped.
+            session=sessions_module.record_child_exit(self.root,self.config,session,proc,rc)
             self._procs.pop(session["id"], None)
             self._finish(session, queue_doc, returncode=rc, timed_out=session_timeout)
             finished += 1
@@ -749,6 +775,14 @@ class Engine:
 
     def _finish(self, session, queue_doc, *, returncode: int | None, timed_out: bool,
                 result: providers_module.RunResult | None = None) -> None:
+        self._require_development_fixture()
+        item=queue_module.get(queue_doc,session["task_id"])
+        if item is None or item.get("session_id")!=session["id"] or item.get("state")!="running":
+            raise EngineError("completion queue identity conflict; preserve reservation")
+        if session.get("launch_phase")=="spawned":
+            durable=sessions_module.find(self.root,self.config,session["id"])
+            if durable!=session or not isinstance(session.get("child_exit"),dict) or session["child_exit"]["returncode"]!=returncode:
+                raise EngineError("completion lacks durable owned child exit receipt")
         out, err = self._read_output(session["id"])
         if result is None:
             result = providers_module.RunResult(

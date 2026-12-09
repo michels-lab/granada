@@ -43,6 +43,25 @@ class ProductionHoldTests(unittest.TestCase):
         self.assertIsNone(blocked_reason("michels-lab/MichelsLife"))
 
 
+    def test_direct_engine_api_holds_standalone_checkout_before_effects(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import Mock
+        from granada_engine import config,engine
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/".michelslab").mkdir()
+            (root/".michelslab"/"standalone-granada.json").write_text("{}")
+            instance=engine.Engine(root,config.default_config(),adapters=[])
+            item={"repository":"michels-lab/FoamLens","state":"pending"}
+            for method,args in ((instance.run,()),(instance.tick,()),(instance.poll,()),
+                                (instance.recover_interrupted,()),(instance.dispatch,(item,{})),
+                                (instance.request,("running",)),(instance._suspend_running,("stop",))):
+                with self.assertRaisesRegex(engine.EngineError,"GRANADA DEVELOPMENT HOLD"):
+                    method(*args)
+            self.assertEqual(item["state"],"pending")
+            self.assertFalse(instance.state_dir.exists())
+
     def test_direct_legacy_recovery_never_loads_configuration(self):
         from types import SimpleNamespace
         from unittest.mock import Mock

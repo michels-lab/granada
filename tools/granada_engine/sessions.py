@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import shutil
 import re
+import os
+from datetime import datetime
 from pathlib import Path
 
 from .config import state_dir
@@ -47,7 +49,38 @@ def validate(doc, *, expected=None):
     for key in ("pid","engine_pid"):
         if doc.get(key) is not None and (type(doc[key]) is not int or doc[key]<=0):
             raise ValueError("invalid session PID")
+    receipt=doc.get("child_exit")
+    if receipt is not None:
+        if (not isinstance(receipt,dict) or set(receipt)!={"scope","pid","engine_pid","returncode","observed_at","descendants_confirmed"}
+                or receipt["scope"]!="owned_child_only" or receipt["pid"]!=doc.get("pid")
+                or receipt["engine_pid"]!=doc.get("engine_pid") or type(receipt["returncode"]) is not int
+                or receipt["descendants_confirmed"] is not False or doc.get("launch_phase")!="spawned"):
+            raise ValueError("invalid owned child exit receipt")
+        try:
+            observed=datetime.fromisoformat(receipt["observed_at"])
+            started=datetime.fromisoformat(doc["started_at"])
+            if observed.tzinfo is None or started.tzinfo is None or observed<started:
+                raise ValueError("invalid child exit chronology")
+        except (ValueError,TypeError,KeyError,OverflowError) as exc:
+            raise ValueError("invalid child exit chronology") from exc
     return doc
+
+
+def record_child_exit(root,config,session,proc,returncode):
+    current=find(root,config,session["id"])
+    if (current!=session or current.get("state")!="running" or current.get("launch_phase")!="spawned"
+            or current.get("engine_pid")!=os.getpid() or current.get("pid")!=proc.pid
+            or type(returncode) is not int or proc.poll()!=returncode):
+        raise ValueError("owned child exit identity mismatch")
+    receipt={"scope":"owned_child_only","pid":proc.pid,"engine_pid":os.getpid(),
+             "returncode":returncode,"observed_at":iso(),"descendants_confirmed":False}
+    if current.get("child_exit") is not None:
+        if any(current["child_exit"][k]!=v for k,v in receipt.items() if k!="observed_at"):
+            raise ValueError("owned child exit receipt changed")
+        return current
+    current["child_exit"]=receipt
+    save(root,config,current)
+    return current
 
 
 def save(root: Path, config: dict, session: dict) -> None:
@@ -57,6 +90,8 @@ def save(root: Path, config: dict, session: dict) -> None:
         old=validate(load_json(target,None),expected=session["id"])
         if old["task_id"]!=session["task_id"]:
             raise ValueError("session task identity conflict")
+        if old.get("child_exit") is not None and old["child_exit"]!=session.get("child_exit"):
+            raise ValueError("owned child exit receipt is immutable")
     save_json(target,session)
 
 

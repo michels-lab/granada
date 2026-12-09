@@ -152,6 +152,45 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(sessions.prune(self.root,self.cfg,keep=0),1)
         self.assertEqual({x["id"] for x in sessions.load_all(self.root,self.cfg)},{"pending","tracked"})
 
+    def test_owned_child_exit_is_durable_before_verification(self):
+        self.engine.tick()
+        proc=next(iter(self.engine._procs.values()))
+        proc.wait(timeout=15)
+        def fail(*args,**kwargs):
+            row=sessions.load_all(self.root,self.cfg)[0]
+            self.assertEqual(row["child_exit"]["returncode"],0)
+            self.assertFalse(row["child_exit"]["descendants_confirmed"])
+            raise KeyboardInterrupt
+        with patch.object(self.engine,"_verify",side_effect=fail):
+            with self.assertRaises(KeyboardInterrupt):
+                self.engine.poll()
+        row=sessions.load_all(self.root,self.cfg)[0]
+        self.assertEqual(row["state"],"running")
+        # Actual owned child exited, but no verification/claim settlement.
+        self.engine.recover_interrupted()
+        self.assertEqual(self.current()["state"],"blocked")
+        self.assertEqual(sessions.find(self.root,self.cfg,row["id"])["child_exit"],row["child_exit"])
+
+    def test_owned_handle_cannot_finish_foreign_queue_session(self):
+        self.engine.tick()
+        proc=next(iter(self.engine._procs.values()))
+        proc.wait(timeout=15)
+        doc=queue.load(self.root,self.cfg)
+        queue.get(doc,"block-1")["session_id"]="foreign"
+        queue.save(self.root,self.cfg,doc)
+        with patch.object(self.engine,"_verify") as verify:
+            with self.assertRaisesRegex(module.EngineError,"identity conflict"):
+                self.engine.poll()
+            verify.assert_not_called()
+        self.assertEqual(self.current()["session_id"],"foreign")
+        self.assertEqual(len(self.engine._procs),1)
+
+    def test_missing_queue_identity_preserves_recovery_marker(self):
+        sessions.save(self.root,self.cfg,self.row(task_id="missing",state="interrupted",recovery_pending=True))
+        with self.assertRaisesRegex(module.EngineError,"conflicts"):
+            self.engine.recover_interrupted()
+        self.assertTrue(sessions.find(self.root,self.cfg,"orphan")["recovery_pending"])
+
     def test_pause_received_in_tick_prevents_dispatch(self):
         from granada_engine import control
         control.request_action(self.root,self.cfg,action="pause")
