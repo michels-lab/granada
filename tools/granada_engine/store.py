@@ -103,9 +103,17 @@ def save_json(path: Path, payload) -> None:
 
 
 def append_jsonl(path: Path, payload: dict) -> None:
+    raw = (json.dumps(payload, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+    strict_json.loads(raw.decode("utf-8"))
+    if path.is_symlink() or (path.exists() and (not path.is_file() or path.stat().st_nlink != 1)):
+        raise ValueError("unsafe progress journal")
+    if len(raw) + (path.stat().st_size if path.exists() else 0) > MAX_STATE_BYTES:
+        raise ValueError("progress journal exceeds bound; preserve original")
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(payload, ensure_ascii=False, allow_nan=False) + "\n")
+    with path.open("ab") as handle:
+        handle.write(raw)
+        handle.flush()
+        os.fsync(handle.fileno())
 
 
 class LockHeldError(RuntimeError):

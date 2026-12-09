@@ -78,9 +78,44 @@ def validate(doc):
     return doc
 
 
+def guard_continuity(old, new):
+    """Compare durable FIFO receipts to a retained generation.
+
+    The bounded consumed history may rotate only with a verifiable exact
+    overlapping suffix. A completely rotated history is not proof of a
+    request's acknowledgement; hold rather than infer.
+    """
+    old, new = validate(old), validate(new)
+    before, after = old["history"], new["history"]
+    overlap = next((n for n in range(min(len(before), len(after)), 0, -1)
+                    if before[-n:] == after[:n]), 0)
+    if before and (not overlap or (overlap < len(before) and len(after) != MAX_HISTORY)):
+        raise ControlError("retained control receipt history lost")
+    additions = after[overlap:]
+    prior_ids = {row["id"] for row in before}
+    if any(row["id"] in prior_ids for row in additions + new["pending"]):
+        raise ControlError("consumed request identity reused")
+    pending = old["pending"]
+    settled = 0
+    for row in additions:
+        if settled == len(pending):
+            break
+        original = {key: value for key, value in row.items()
+                    if key not in ("consumed_at", "consumed_by")}
+        if original != pending[settled]:
+            raise ControlError("control request overtaken or rewritten")
+        settled += 1
+    remaining = pending[settled:]
+    if new["pending"][:len(remaining)] != remaining:
+        raise ControlError("pending request lost or rewritten")
+    if any(row["id"] in {entry["id"] for entry in pending} for row in additions[settled:]):
+        raise ControlError("pending request replayed")
+    return new
+
+
 def load(root: Path, config: dict) -> dict:
     target = path(root, config)
-    if not target.exists() and config.get("recovery_vault"):
+    if config.get("recovery_vault"):
         from . import state_recovery
         state_recovery.require_primary(root, config)
     return validate(load_json(target, _empty()))

@@ -233,6 +233,123 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(recovery.verify_review(self.root,self.config,target,generation=name,
             archive_sha256=result["archive_sha256"])["status"],"review_held")
 
+    def test_progress_prefix_loss_blocks_reads_append_and_checkpoint(self):
+        from granada_engine import progress
+        progress.record(self.root,self.config,"first")
+        progress.record(self.root,self.config,"second")
+        name=self.checkpoint()
+        target=self.state/"progress.jsonl"
+        original=target.read_bytes()
+        target.write_bytes(original.splitlines(keepends=True)[1])
+        bad=target.read_bytes()
+        for action in (lambda: progress.history(self.root,self.config),
+                       lambda: progress.record(self.root,self.config,"third"),
+                       self.checkpoint):
+            with self.assertRaises(ValueError):
+                action()
+        self.assertEqual(target.read_bytes(),bad)
+        self.assertTrue((self.vault/name).exists())
+        target.write_bytes(original)
+        progress.record(self.root,self.config,"third")
+        self.assertNotEqual(self.checkpoint(),name)
+
+    def test_torn_progress_before_first_checkpoint_is_never_appended(self):
+        from granada_engine import progress
+        target=self.state/"progress.jsonl"
+        target.write_bytes(b'{"event":')
+        with self.assertRaises(ValueError):
+            progress.record(self.root,self.config,"new")
+        self.assertEqual(target.read_bytes(),b'{"event":')
+
+    def test_progress_writer_and_checkpoint_share_guard(self):
+        from granada_engine import progress
+        from granada_engine.store import try_file_lock
+        name=self.checkpoint()
+        with try_file_lock(self.state/"progress.lock"):
+            with self.assertRaises(RuntimeError):
+                progress.record(self.root,self.config,"held")
+            with self.assertRaises(RuntimeError):
+                self.checkpoint()
+        self.assertFalse((self.state/"progress.jsonl").exists())
+        self.assertTrue((self.vault/name).exists())
+        progress.record(self.root,self.config,"unlocked")
+        self.assertNotEqual(self.checkpoint(),name)
+
+    def test_control_fifo_receipt_survives_checkpoint_and_rejects_rollback(self):
+        from granada_engine import control
+        first=control.request_action(self.root,self.config,action="pause")
+        second=control.request_action(self.root,self.config,action="resume")
+        self.checkpoint()
+        target=self.state/"control.json"
+        old=target.read_bytes()
+        seen=[]
+        control.consume(self.root,self.config,lambda row: seen.append(row["id"]))
+        self.assertEqual(seen,[first["id"],second["id"]])
+        name=self.checkpoint()
+        current=target.read_bytes()
+        target.write_bytes(old)
+        for action in (lambda: control.load(self.root,self.config),
+                       lambda: control.request_action(self.root,self.config,action="pause"),
+                       self.checkpoint):
+            with self.assertRaises(ValueError):
+                action()
+        self.assertEqual(target.read_bytes(),old)
+        self.assertTrue((self.vault/name).exists())
+        target.write_bytes(current)
+        self.assertEqual(control.load(self.root,self.config)["pending"],[])
+
+    def test_control_reordered_or_forged_receipts_cannot_replace_checkpoint(self):
+        from granada_engine import control
+        control.request_action(self.root,self.config,action="pause")
+        control.request_action(self.root,self.config,action="resume")
+        self.checkpoint()
+        target=self.state/"control.json"
+        doc=json.loads(target.read_bytes())
+        doc["pending"].reverse()
+        save_json(target,doc)
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        doc["pending"].reverse()
+        save_json(target,doc)
+        control.consume(self.root,self.config,lambda row: None)
+        doc=json.loads(target.read_bytes())
+        doc["history"][0]["action"]="resume"
+        save_json(target,doc)
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+
+    def test_control_bounded_rotation_requires_exact_overlap(self):
+        from granada_engine import control
+        stamp="2026-12-09T12:00:00+00:00"
+        def row(i):
+            return {"id":f"{i:016x}","action":"pause","actor":"fixture",
+                    "requested_at":stamp,"consumed_at":stamp,"consumed_by":"fixture"}
+        old={**control._empty(),"history":[row(i) for i in range(100)]}
+        new={**control._empty(),"history":[row(i) for i in range(1,101)]}
+        self.assertEqual(control.guard_continuity(old,new),new)
+        for history in ([row(i) for i in range(1,100)], [row(i) for i in range(100,200)]):
+            with self.assertRaises(ValueError):
+                control.guard_continuity(old,{**new,"history":history})
+
+    def test_queue_terminal_and_attempt_counter_cannot_regress(self):
+        doc=queue.load(self.root,self.config)
+        item=queue.make_item("fixture/app","independent task","fixture brief",item_id="q")
+        item["state"]="done"
+        item["attempts"]=2
+        queue.add(doc,item)
+        queue.save(self.root,self.config,doc)
+        name=self.checkpoint()
+        path=self.state/"queue.json"
+        original=path.read_bytes()
+        for field,value in (("state","pending"),("attempts",1)):
+            broken=json.loads(original)
+            broken["items"][0][field]=value
+            save_json(path,broken)
+            with self.assertRaises(ValueError):
+                self.checkpoint()
+            self.assertTrue((self.vault/name).exists())
+        path.write_bytes(original)
+
     def test_missing_state_control_and_session_fail_closed(self):
         from granada_engine import control, engine, sessions, progress
         engine.save_state(self.root, self.config, engine._default_state())

@@ -128,6 +128,19 @@ def _no_secrets(value):
             raise RecoveryError("credential-shaped state; checkpoint held")
 
 
+def validate_progress(data):
+    if data and not data.endswith(b"\n"):
+        raise RecoveryError("partial progress journal; preserve original")
+    rows = []
+    for line in data.splitlines():
+        row = _json(line)
+        if not isinstance(row, dict) or not isinstance(row.get("event"), str):
+            raise RecoveryError("invalid progress journal row")
+        _no_secrets(row)
+        rows.append(row)
+    return rows
+
+
 def _validate_files(records, *, legacy_queue=False):
     if not records or len(records) > MAX_FILES or not any(k in records for k in ("ledger.json", "queue.json")):
         raise RecoveryError("no initialized ledger/queue inventory to preserve")
@@ -140,13 +153,7 @@ def _validate_files(records, *, legacy_queue=False):
             raise RecoveryError("invalid recovery inventory path or size")
         seen.add(name.casefold())
         if name == "progress.jsonl":
-            if data and not data.endswith(b"\n"):
-                raise RecoveryError("partial progress journal; preserve original")
-            for line in data.splitlines():
-                row = _json(line)
-                if not isinstance(row, dict) or not isinstance(row.get("event"), str):
-                    raise RecoveryError("invalid progress journal row")
-                _no_secrets(row)
+            validate_progress(data)
         else:
             docs[name] = _json(data)
             if name == SCHEDULE_BINDING:
@@ -333,7 +340,21 @@ def _guard_continuity(previous, current):
     if "queue.json" in previous:
         old = queue.validate(_json(previous["queue.json"]))
         new = queue.validate(_json(current["queue.json"]))
-        check_rows(old["items"], new["items"], ("repository", "fingerprint", "title", "depends_on"))
+        check_rows(old["items"], new["items"], ("repository", "fingerprint", "title", "depends_on"),
+                   queue.TERMINAL)
+        live = {row["id"]: row for row in new["items"]}
+        if any(live[row["id"]]["attempts"] < row["attempts"] for row in old["items"]):
+            raise RecoveryError("queue attempt counter regressed; preserve evidence")
+    if "control.json" in previous:
+        try:
+            control.guard_continuity(_json(previous["control.json"]), _json(current["control.json"]))
+        except (KeyError, ValueError) as exc:
+            raise RecoveryError("control request history regressed; preserve evidence") from exc
+    if "progress.jsonl" in previous:
+        older, newer = previous["progress.jsonl"], current.get("progress.jsonl")
+        if newer is None or not newer.startswith(older):
+            raise RecoveryError("progress journal prefix lost or replaced; preserve evidence")
+        validate_progress(newer)
     for name,data in previous.items():
         if name.startswith("sessions/"):
             if name not in current:
@@ -370,7 +391,7 @@ def require_primary(root, config):
             if not path.is_file() or path.is_symlink() or ("/" in name and path.parent.is_symlink()):
                 raise RecoveryError("previously recorded primary state missing; use recovery preview")
         current = {name: _raw(state / name, MAX_STATE_BYTES)
-                   for name in previous if name in ("ledger.json", "queue.json", SCHEDULE_BINDING)
+                   for name in previous if name in ("ledger.json", "queue.json", "control.json", "progress.jsonl", SCHEDULE_BINDING)
                    or name.startswith("sessions/")}
         current.update(runtime_journals.collect(state))
         current.update(external_journals.collect(root, config, previous))
@@ -418,7 +439,7 @@ def checkpoint_guards(root, config):
     state = cfg.state_dir(root, config)
     if not state.is_dir():
         raise RecoveryError("initialized primary state required")
-    with try_file_lock(state / "engine.lock.guard"), ledger.writer(root, config), queue._writer(root, config), try_file_lock(state / "control.lock"), runtime_journals.guards(state), external_journals.guards(root, config), try_file_lock(directory / ".vault.lock"):
+    with try_file_lock(state / "engine.lock.guard"), ledger.writer(root, config), queue._writer(root, config), try_file_lock(state / "control.lock"), try_file_lock(state / "progress.lock"), runtime_journals.guards(state), external_journals.guards(root, config), try_file_lock(directory / ".vault.lock"):
         yield directory, state
 
 

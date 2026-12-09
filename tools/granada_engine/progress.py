@@ -18,7 +18,7 @@ import tempfile
 from pathlib import Path
 
 from .config import state_dir
-from .store import append_jsonl, load_json
+from .store import MAX_STATE_BYTES, append_jsonl, load_json, try_file_lock
 from .util import iso, redact
 
 PUBLISH_EVENTS = {
@@ -46,19 +46,30 @@ def record(root: Path, config: dict, event: str, **fields) -> dict:
     }
     payload.update({key: _redact_value(value) for key, value in fields.items()})
     target = ledger_path(root, config)
-    if not target.exists() and config.get("recovery_vault"):
+    if config.get("recovery_vault"):
         from . import state_recovery
-        state_recovery.require_primary(root, config)
-    append_jsonl(target, payload)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # Same lock domain as checkpoint. Refuse an ambiguous/torn prior
+        # journal before adding an event, rather than hiding the damage.
+        with try_file_lock(target.with_suffix(".lock")):
+            state_recovery.require_primary(root, config)
+            if target.exists() or target.is_symlink():
+                state_recovery.validate_progress(state_recovery._raw(target, MAX_STATE_BYTES))
+            append_jsonl(target, payload)
+    else:
+        append_jsonl(target, payload)
     return payload
 
 
 def history(root: Path, config: dict, limit: int = 50) -> list[dict]:
     path = ledger_path(root, config)
+    if config.get("recovery_vault"):
+        from . import state_recovery
+        state_recovery.require_primary(root, config)
+        if not path.exists() and not path.is_symlink():
+            return []
+        return state_recovery.validate_progress(state_recovery._raw(path, MAX_STATE_BYTES))[-limit:]
     if not path.exists():
-        if config.get("recovery_vault"):
-            from . import state_recovery
-            state_recovery.require_primary(root, config)
         return []
     entries = []
     for line in path.read_text(encoding="utf-8").splitlines():
