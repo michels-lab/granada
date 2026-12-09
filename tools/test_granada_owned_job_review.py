@@ -55,6 +55,25 @@ class OwnedJobReviewTests(unittest.TestCase):
             self.assertNotIn(forbidden,raw)
         self.assertFalse(self.journal.exists())
 
+    def test_real_cli_verifies_committed_pair_after_source_loss_and_refuses_missing_marker(self):
+        import subprocess
+        import sys
+        result=self.export()
+        for name in recovery.FILES:
+            (self.source/name).unlink()
+        script=Path(__file__).resolve().parent/"granada.py"
+        command=[sys.executable,"-B",str(script),"supervisor-process-cohort","verify-owned-job-review",
+                 "--review",str(self.target),"--review-sha256",result["review_sha256"],
+                 "--bundle",str(self.bundle),"--bundle-sha256",self.ref]
+        good=subprocess.run(command,capture_output=True,encoding="utf-8",timeout=30)
+        self.assertEqual(good.returncode,2,good.stderr)
+        self.assertEqual(json.loads(good.stdout),result)
+        review._seal_path(self.target).unlink()
+        bad=subprocess.run(command,capture_output=True,encoding="utf-8",timeout=30)
+        self.assertNotEqual(bad.returncode,0)
+        self.assertNotIn("historical_owned_job_review_verified",bad.stdout)
+        self.assertFalse(self.journal.exists())
+
     def test_wrong_root_identity_or_live_job_cannot_export(self):
         for row in (replace(self.initial,pid=102,member_pids=(102,)),
                     replace(self.initial,created=999)):

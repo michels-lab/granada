@@ -973,6 +973,9 @@ def cmd_supervisor_process_cohort(args) -> int:
                 result=cohort_bundle.verify(args.bundle,args.bundle_sha256)
             else:
                 result=cohort_bundle.compare(args.journal,args.bundle,args.bundle_sha256)
+        elif args.cohort_action=="verify-owned-job-review":
+            from . import owned_job_review
+            result=owned_job_review.verify(args.review,args.review_sha256,args.bundle,args.bundle_sha256)
         elif args.cohort_action=="recover-missing-copy":
             from . import cohort_recovery
             result=cohort_recovery.recover_missing_copy(args.journal,
@@ -1357,6 +1360,12 @@ def build_parser() -> argparse.ArgumentParser:
             command.add_argument("--bundle",required=True)
             command.add_argument("--bundle-sha256",required=True)
         command.set_defaults(func=cmd_supervisor_process_cohort)
+
+    owned_review=cohort_sub.add_parser("verify-owned-job-review",parents=[common],
+                                      help="read-only historical job/cohort verification; never authorizes exit")
+    for option in ("review","review-sha256","bundle","bundle-sha256"):
+        owned_review.add_argument("--"+option,required=True)
+    owned_review.set_defaults(func=cmd_supervisor_process_cohort)
 
     post_exit = sub.add_parser("supervisor-post-exit-review",parents=[common],
                                help="correlate existing native exit checkpoint, candidate and handoff")
