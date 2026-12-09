@@ -194,8 +194,9 @@ def read_projection(root, config):
         summary = ext.projection(external, r._json)
         result["external_source_count"] = summary["source_count"]
         result["external_journal_count"] = summary["journal_count"]
+        result["external_unclassified_count"] = summary["excluded_count"]
         result["journal_count"] += summary["journal_count"]
-        if summary["review_required"]:
+        if summary["review_required"] or summary["excluded_count"]:
             result["status"] = "runtime_review_required"
         elif summary["journal_count"] and result["status"] == "not_observed":
             result["status"] = "historical_records"

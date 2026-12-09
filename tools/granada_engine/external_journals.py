@@ -16,6 +16,7 @@ MAX_SOURCES = 3
 ID = re.compile(r"[0-9a-f]{32}")
 HEX = re.compile(r"[0-9a-f]{64}")
 BINDING = "source.json"
+INVENTORY = "inventory.json"
 
 
 def _fail(message):
@@ -52,7 +53,7 @@ def member(name):
         return None
     parts = name.split("/")
     from . import runtime_journals as j
-    if len(parts) == 3 and parts[0] == "external" and ID.fullmatch(parts[1]) and parts[2] in (BINDING, *j.NAMES):
+    if len(parts) == 3 and parts[0] == "external" and ID.fullmatch(parts[1]) and parts[2] in (BINDING, INVENTORY, *j.NAMES):
         return parts[1], parts[2]
     return None
 
@@ -92,6 +93,14 @@ def validate_member(name, data, doc):
                        for k in ("location_sha256", "initial_digest"))):
             _fail("invalid external recovery binding")
         return
+    if local == INVENTORY:
+        if (len(data) > 1024 or not isinstance(doc, dict)
+                or set(doc) != {"schema", "excluded_count", "excluded_names_sha256"}
+                or type(doc["schema"]) is not int or doc["schema"] != 1
+                or type(doc["excluded_count"]) is not int or not 0 <= doc["excluded_count"] <= 512
+                or not isinstance(doc["excluded_names_sha256"], str) or not HEX.fullmatch(doc["excluded_names_sha256"])):
+            _fail("invalid external inventory classification")
+        return
     if len(data) > j.byte_limit(local):
         _fail("external journal exceeds schema bound")
     j.validate(local, doc)
@@ -105,13 +114,13 @@ def validate_groups(records, decode):
         _fail("external recovery inventory exceeds source limit")
     locations = set()
     for values in inventory.values():
-        if BINDING not in values or len(values) < 2:
+        if BINDING not in values or INVENTORY not in values or len(values) < 3:
             _fail("external recovery group missing binding or journal")
         location = decode(values[BINDING])["location_sha256"]
         if location in locations:
             _fail("external recovery source location duplicated")
         locations.add(location)
-        j.validate_set({name: decode(data) for name, data in values.items() if name != BINDING})
+        j.validate_set({name: decode(data) for name, data in values.items() if name in j.NAMES})
 
 
 def resolve(root, config):
@@ -179,6 +188,8 @@ def collect(root, config, previous):
         if existing is None and digest != row["initial_digest"]:
             _fail("new external source does not match reviewed digest")
         result[_key(ident, BINDING)] = _bytes(binding)
+        result[_key(ident, INVENTORY)] = _bytes({"schema": 1, "excluded_count": len(excluded),
+            "excluded_names_sha256": r._hash(_bytes(excluded))})
         for name, data in records.items():
             result[_key(ident, name)] = data
     guard_continuity(previous, result, r._json)
@@ -200,10 +211,11 @@ def guard_continuity(previous, current, decode):
 def projection(records, decode):
     from . import runtime_journals as j
     inventory = groups(records)
-    results = [j.projection({name: decode(data) for name, data in values.items() if name != BINDING})
+    results = [j.projection({name: decode(data) for name, data in values.items() if name in j.NAMES})
                for values in inventory.values()]
     return {"source_count": len(results),
             "journal_count": sum(row["journal_count"] for row in results),
+            "excluded_count": sum(decode(values[INVENTORY])["excluded_count"] for values in inventory.values()),
             "review_required": any(row["status"] == "runtime_review_required" for row in results),
             "dispatch_allowed": False, "historical_only": True}
 

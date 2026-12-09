@@ -58,7 +58,9 @@ class ExternalRecoveryTests(unittest.TestCase):
         self.assertTrue(result["checkpoint_current"])
         self.assertEqual(result["status"],"runtime_review_required")
         self.assertEqual(result["external_source_count"],1)
-        self.assertEqual(r.preview(self.root,self.cfg,second)["external"]["matching"],2)
+        self.assertEqual(r.preview(self.root,self.cfg,second)["external"]["matching"],3)
+        self.assertEqual(result["external_unclassified_count"],1)
+        self.assertEqual(r.verify_review(self.root,self.cfg,review,generation=second)["status"],"review_bytes_verified")
 
     def test_new_source_digest_must_match_before_first_generation(self):
         self.register()
@@ -185,6 +187,55 @@ class ExternalRecoveryTests(unittest.TestCase):
         for samples, interval in [(True,15),(13,15),(1,1)]:
             with self.assertRaises(ValueError):
                 r.checkpoint_series(self.root,self.cfg,samples=samples,interval=interval)
+
+    def test_independent_export_review_verifies_after_source_and_vault_loss(self):
+        import shutil
+        self.register()
+        name=self.checkpoint()
+        export=self.base/"export"
+        export.mkdir(mode=0o700)
+        r.export_generation(self.root,self.cfg,name,export)
+        shutil.rmtree(self.source)
+        shutil.rmtree(self.vault)
+        review=self.base/"review"
+        r.import_review(self.root,self.cfg,export/name,review)
+        report=r.verify_review(self.root,self.cfg,review,archive=export/name)
+        self.assertEqual(report["status"],"review_bytes_verified")
+        self.assertEqual(report["matching"],report["files"])
+        self.assertFalse(report["activation_allowed"])
+        (review/"data"/"external"/self.ident/j.WATCH).unlink()
+        report=r.verify_review(self.root,self.cfg,review,archive=export/name)
+        self.assertEqual(report["status"],"review_held")
+        self.assertEqual(report["missing"],1)
+
+    def test_review_verification_refuses_extra_files_and_tampered_marker(self):
+        self.register()
+        name=self.checkpoint()
+        review=self.base/"review"
+        r.restore_review(self.root,self.cfg,name,review)
+        extra=review/"data"/"unexpected.json"
+        extra.write_text("private unexpected")
+        report=r.verify_review(self.root,self.cfg,review,generation=name)
+        self.assertEqual(report["status"],"review_held")
+        self.assertEqual(report["unexpected"],1)
+        extra.unlink()
+        marker=review/r.REVIEW_MARKER
+        doc=json.loads(marker.read_text())
+        doc["status"]="incomplete"
+        save_json(marker,doc)
+        self.assertEqual(r.verify_review(self.root,self.cfg,review,generation=name)["status"],"review_held")
+
+    def test_external_unknown_inventory_is_explicit_not_protected(self):
+        (self.source/j.WATCH).unlink()
+        save_json(self.source/j.CLUSTER,{"version":1,"active":None,"attempted":[],"history":[]})
+        (self.source/"private-manifest.json").write_text("excluded input")
+        self.register()
+        self.checkpoint()
+        report=profile.status(self.root,self.cfg)
+        self.assertEqual(report["status"],"external_inventory_review_required")
+        self.assertEqual(report["external_unclassified_count"],1)
+        self.assertTrue(report["checkpoint_current"])
+        self.assertNotIn("private-manifest",json.dumps(report))
 
     def test_explicit_descriptors_only_managed_and_bounded(self):
         self.register()

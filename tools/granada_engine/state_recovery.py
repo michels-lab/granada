@@ -357,7 +357,8 @@ def _write_generation(directory, name, records, profile):
 def _publish(directory, name, payload, records, profile):
     # A crash can leave staging, but never a partial published generation.
     # Preserve unknown remnants and bound space rather than delete blindly.
-    if len(list(directory.glob(".generation-*.tmp"))) >= MAX_INTERRUPTED_STAGING:
+    from itertools import islice
+    if len(list(islice(directory.glob(".generation-*.tmp"), MAX_INTERRUPTED_STAGING))) >= MAX_INTERRUPTED_STAGING:
         raise RecoveryError("interrupted staging inventory requires review")
     temporary = None
     try:
@@ -554,6 +555,8 @@ def restore_review(root, config, generation, destination):
 
 
 def _restore_records(root, config, generation, records, destination, excluded, *, finalize=True):
+    if any(not _safe_name(name) for name in records):
+        raise RecoveryError("unsafe recovery member path")
     dest = _external(root, config, destination)
     if any(_overlaps(dest, path) for path in excluded):
         raise RecoveryError("restore destination overlaps recovery source")
@@ -578,3 +581,94 @@ def _restore_records(root, config, generation, records, destination, excluded, *
         report["status"] = "review_ready"
         save_json(marker, report)
     return report
+
+
+def verify_review(root, config, destination, *, generation=None, archive=None):
+    """Independently verify an existing quarantine against an exact archive.
+
+    Works with an owner-exported archive when the original vault/source was
+    lost. Does not trust the ready marker alone, alter files or activate data.
+    """
+    if (generation is None) == (archive is None):
+        raise RecoveryError("select exactly one generation or independent archive")
+    if archive is not None:
+        source = _external(root, config, archive)
+        records = _decode(source, _profile(config))
+        generation = source.name
+        excluded = source.parent
+    else:
+        excluded, records = _selected(root, config, generation)
+    dest = _external(root, config, destination)
+    if _overlaps(dest, excluded):
+        raise RecoveryError("review path overlaps archive source")
+    result = {"status": "review_held", "files": len(records), "matching": 0,
+              "changed": 0, "missing": 0, "unexpected": 0, "unreadable": 0,
+              "dispatch_allowed": False, "activation_allowed": False,
+              "overwrite_allowed": False, "claim_mutation_allowed": False}
+    def inventory():
+        if dest.is_symlink() or not dest.is_dir():
+            raise RecoveryError("existing quarantine directory required")
+        marker = _json(_raw(dest / REVIEW_MARKER, 8192))
+        if (not isinstance(marker, dict) or marker.get("schema") != VERSION
+                or marker.get("product") != PRODUCT or marker.get("generation") != generation
+                or marker.get("status") != "review_ready"
+                or type(marker.get("files")) is not int or marker["files"] != len(records)
+                or any(marker.get(k) is not False for k in
+                       ("dispatch_allowed", "overwrite_allowed", "claim_mutation_allowed"))):
+            raise RecoveryError("review marker not complete or mismatched")
+        data_root = dest / "data"
+        def safe_dir(path):
+            return (path.is_dir() and not path.is_symlink()
+                    and not getattr(path, "is_junction", lambda: False)())
+        if not safe_dir(data_root):
+            raise RecoveryError("unsafe review data directory")
+        allowed_dirs = {str(Path(name).parent).replace(os.sep, "/")
+                        for name in records if "/" in name}
+        allowed_dirs |= {str(Path(name).parent).replace(os.sep, "/")
+                         for name in tuple(allowed_dirs) if "/" in name}
+        actual, unexpected = {}, 0
+        for index, path in enumerate(dest.iterdir()):
+            if index > 4:
+                raise RecoveryError("review root inventory exceeds bound")
+            if path.name not in (REVIEW_MARKER, "data"):
+                unexpected += 1
+        stack = [data_root]
+        scanned = 0
+        while stack:
+            parent = stack.pop()
+            for path in parent.iterdir():
+                scanned += 1
+                if scanned > MAX_FILES * 2 + 16:
+                    raise RecoveryError("review inventory exceeds bound")
+                name = path.relative_to(data_root).as_posix()
+                if name in allowed_dirs and safe_dir(path):
+                    stack.append(path)
+                elif name in records:
+                    try:
+                        data = _raw(path, min(MAX_STATE_BYTES, len(records[name])))
+                        actual[name] = _hash(data)
+                    except (OSError, ValueError):
+                        actual[name] = None
+                else:
+                    unexpected += 1
+        return marker, actual, unexpected
+    try:
+        first = inventory()
+        if inventory() != first:
+            return result
+        _, actual, unexpected = first
+        result["unexpected"] = unexpected
+        for name, data in records.items():
+            if name not in actual:
+                result["missing"] += 1
+            elif actual[name] is None:
+                result["unreadable"] += 1
+            elif actual[name] == _hash(data):
+                result["matching"] += 1
+            else:
+                result["changed"] += 1
+        if result["matching"] == len(records) and not unexpected:
+            result["status"] = "review_bytes_verified"
+    except (OSError, ValueError, RuntimeError, RecursionError):
+        result["status"] = "review_held"
+    return result

@@ -76,6 +76,8 @@ class HistoricalGit:
             claims = self._document(sha, bridge.CLAIMS)
             handoffs = self._document(sha, bridge.HANDOFFS)
             bridge.validate_claims(claims)
+            if type(claims.get("version")) is not int:
+                _fail()
             if (type(handoffs.get("version")) is not int or handoffs["version"] != 1
                     or not isinstance(handoffs.get("latest"), dict)
                     or not isinstance(handoffs.get("history"), list)):
@@ -115,7 +117,8 @@ def _active_cluster(row, snapshot, reader):
         return "claim_revision_unproven"
     if row.get("contract_schema") == 2:
         meta = original.get("granada_contract")
-        if not isinstance(meta, dict) or meta.get("sha256") != row.get("contract_sha256"):
+        if (not isinstance(meta, dict) or meta.get("sha256") != row.get("contract_sha256")
+                or meta.get("base_sha") != row.get("base_sha")):
             return "contract_review_required"
     if live:
         if any(live[0].get(k) != original.get(k) for k in

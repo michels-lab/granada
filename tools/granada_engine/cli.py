@@ -743,6 +743,10 @@ def cmd_state_recovery(args) -> int:
     try:
         if args.recovery_action == "runtime-status":
             result = runtime_journals.read_projection(root, config)
+        elif args.recovery_action == "review-verify":
+            result = state_recovery.verify_review(root, config, Path(args.destination),
+                                                  generation=args.generation,
+                                                  archive=Path(args.archive) if args.archive else None)
         elif args.recovery_action == "runtime-authority-review":
             result = archived_authority.review_generation(root, config, args.generation,
                                                          Path(args.master_checkout), args.master_sha)
@@ -782,6 +786,8 @@ def cmd_state_recovery(args) -> int:
     if args.recovery_action == "runtime-status" and result["status"] != "historical_records":
         return 2
     if args.recovery_action == "checkpoint-series" and result["status"] != "series_complete":
+        return 2
+    if args.recovery_action == "review-verify" and result["status"] != "review_bytes_verified":
         return 2
     return 0
 
@@ -1104,12 +1110,17 @@ def build_parser() -> argparse.ArgumentParser:
     recovery_sub = state_recovery.add_subparsers(dest="recovery_action", required=True)
     for name in ("checkpoint", "list", "preview", "export", "restore-review", "import-review",
                  "profile-create", "profile-status", "runtime-status", "runtime-preview", "runtime-stage",
-                 "runtime-source-plan", "checkpoint-series", "runtime-authority-review",
+                 "runtime-source-plan", "checkpoint-series", "runtime-authority-review", "review-verify",
                  "migration-preview", "migration-stage"):
         command = recovery_sub.add_parser(name, parents=[common])
         command.set_defaults(func=cmd_state_recovery)
         if name in ("preview", "export", "restore-review", "runtime-authority-review"):
             command.add_argument("--generation", required=True)
+        if name == "review-verify":
+            selection = command.add_mutually_exclusive_group(required=True)
+            selection.add_argument("--generation")
+            selection.add_argument("--archive")
+            command.add_argument("--destination", required=True)
         if name == "runtime-authority-review":
             command.add_argument("--master-checkout", required=True)
             command.add_argument("--master-sha", required=True)
