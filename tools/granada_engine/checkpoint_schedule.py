@@ -99,14 +99,18 @@ def validate(doc):
 
 
 def _binding(doc):
-    return {k: doc[k] for k in ("schema", "product", "profile", "schedule_id", "config_sha256")}
+    return {k: doc[k] for k in ("schema", "product", "profile", "schedule_id", "config_sha256",
+                                "interval_minutes", "created_at")}
 
 
 def validate_binding(doc):
-    if (not isinstance(doc, dict) or set(doc) != {"schema", "product", "profile", "schedule_id", "config_sha256"}
+    if (not isinstance(doc, dict) or set(doc) != {"schema", "product", "profile", "schedule_id", "config_sha256",
+                                                  "interval_minutes", "created_at"}
             or type(doc["schema"]) is not int or doc["schema"] != 1 or doc["product"] != r.PRODUCT
-            or not _identity(doc["profile"]) or not _identity(doc["schedule_id"]) or not _hex(doc["config_sha256"])):
+            or not _identity(doc["profile"]) or not _identity(doc["schedule_id"]) or not _hex(doc["config_sha256"])
+            or type(doc["interval_minutes"]) is not int or not MIN_INTERVAL <= doc["interval_minutes"] <= MAX_INTERVAL):
         _fail("invalid checkpoint schedule binding")
+    _clock(doc["created_at"])
     return doc
 
 

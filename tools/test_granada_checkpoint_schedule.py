@@ -267,6 +267,19 @@ class CheckpointScheduleTests(unittest.TestCase):
         self.assertEqual(json.loads(child.stdout)["status"],"schedule_not_due")
         self.assertEqual(self.record.read_bytes(),before)
 
+    def test_schedule_cadence_change_cannot_rebind_archived_identity(self):
+        ident=self.create()
+        doc=json.loads(self.record.read_text())
+        doc["interval_minutes"]=30
+        doc["next_due"]=NOW+1800
+        save_json(self.record,doc)
+        self.assertEqual(s.validate(doc),doc)
+        self.assertEqual(s.status(self.root,self.cfg,now=NOW+1800)["status"],"schedule_invalid")
+        with patch.object(r,"_checkpoint_locked") as run:
+            with self.assertRaises(ValueError):
+                s.tick(self.root,self.cfg,ident,now=NOW+1800)
+            run.assert_not_called()
+
     def test_invalid_schedule_and_absent_do_not_initialize(self):
         self.assertEqual(s.status(self.root,self.cfg)["status"],"schedule_not_configured")
         with self.assertRaises(ValueError):
