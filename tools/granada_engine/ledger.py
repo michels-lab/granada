@@ -190,6 +190,9 @@ def save_locked(root: Path, config: dict, doc: dict) -> None:
     if revision != current["revision"]:
         raise LedgerError("stale ledger snapshot; reload and repeat validation")
     updated = {**doc, "revision": revision + 1, "updated_at": iso()}
+    if config.get("managed_recovery"):
+        from .state_recovery import _no_secrets
+        _no_secrets(updated)
     save_json(path(root, config), updated)
     doc.update(updated)
 

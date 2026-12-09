@@ -135,6 +135,90 @@ class RecoveryProfileTests(unittest.TestCase):
         self.assertEqual(recovered["status"], "unchanged")
         self.assertEqual(profile.verify(self.root, cfg, self.vault)["generation"], recovered["generation"])
 
+    def invoke(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(["--root", str(self.root), "--config", str(self.dest / "config.json"), *args])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_checkpoint_debt_blocks_next_mutation_until_explicit_reconciliation(self):
+        cfg = self.create()
+        self.assertEqual(profile.status(self.root, cfg)["status"], "baseline_only")
+        with patch.object(recovery, "checkpoint", side_effect=OSError("fixture disk full")):
+            code, _, err = self.invoke("ledger", "add", "--id", "one", "--title", "one",
+                                       "--repository", "fixture/app")
+        self.assertEqual(code, 2)
+        self.assertIn("do not replay", err)
+        self.assertEqual(profile.status(self.root, cfg)["status"], "checkpoint_pending")
+        code, _, err = self.invoke("ledger", "add", "--id", "two", "--title", "two",
+                                   "--repository", "fixture/app")
+        self.assertEqual(code, 1)
+        self.assertIn("checkpoint_pending", err)
+        self.assertEqual(len(ledger.load(self.root, cfg)["tasks"]), 1)
+        self.assertEqual(self.invoke("state-recovery", "checkpoint")[0], 0)
+        self.assertEqual(profile.status(self.root, cfg)["status"], "protected")
+        self.assertEqual(self.invoke("ledger", "add", "--id", "two", "--title", "two",
+                                     "--repository", "fixture/app")[0], 0)
+        self.assertEqual(len(ledger.load(self.root, cfg)["tasks"]), 2)
+
+    def test_managed_promotion_recovery_can_clear_intent_without_new_dispatch(self):
+        from granada_engine import promotion_tx as tx
+        cfg = self.create()
+        self.assertEqual(self.invoke("ledger", "add", "--id", "one", "--title", "one",
+                                     "--repository", "fixture/app")[0], 0)
+        def write(path, payload):
+            if path == ledger.path(self.root, cfg):
+                raise OSError("fixture interrupted ledger")
+            save_json(path, payload)
+        with patch.object(tx, "save_json", side_effect=write):
+            self.assertEqual(self.invoke("ledger", "promote", "--limit", "1")[0], 1)
+        self.assertEqual(profile.status(self.root, cfg)["status"], "promotion_pending")
+        self.assertEqual(self.invoke("ledger", "recover-promotion")[0], 0)
+        self.assertEqual(profile.status(self.root, cfg)["status"], "protected")
+        self.assertEqual(len(queue.load(self.root, cfg)["items"]), 1)
+        self.assertEqual(queue.load(self.root, cfg)["items"][0]["state"], "pending")
+
+    def test_manual_token_or_credential_is_rejected_before_managed_write(self):
+        cfg = self.create()
+        self.assertEqual(self.invoke("ledger", "add", "--id", "one", "--title", "one",
+                                     "--repository", "fixture/app")[0], 0)
+        before = ledger.path(self.root, cfg).read_bytes()
+        self.assertEqual(self.invoke("ledger", "lease", "--id", "one", "--worker", "w1")[0], 1)
+        doc = ledger.load(self.root, cfg)
+        doc["tasks"][0]["password"] = "fixture-private"
+        with self.assertRaises(ValueError):
+            ledger.save(self.root, cfg, doc)
+        self.assertEqual(ledger.path(self.root, cfg).read_bytes(), before)
+        self.assertEqual(profile.status(self.root, cfg)["status"], "protected")
+
+    def test_unclassified_state_is_not_certified_or_checkpointed(self):
+        cfg = self.create()
+        self.assertEqual(self.invoke("ledger", "add", "--id", "one", "--title", "one",
+                                     "--repository", "fixture/app")[0], 0)
+        private = self.dest / "state" / "request-watch.json"
+        private.write_text("private-journal", encoding="utf-8")
+        result = profile.status(self.root, cfg)
+        self.assertEqual(result["status"], "inventory_review_required")
+        self.assertEqual(result["unclassified_count"], 1)
+        self.assertNotIn("private-journal", json.dumps(result))
+        with self.assertRaises(ValueError):
+            recovery.checkpoint(self.root, cfg)
+        self.assertEqual(private.read_text(encoding="utf-8"), "private-journal")
+
+    def test_profile_operation_guard_blocks_second_cli_writer(self):
+        cfg = self.create()
+        with profile.operation(self.root, cfg):
+            self.assertEqual(self.invoke("ledger", "add", "--id", "one", "--title", "one",
+                                         "--repository", "fixture/app")[0], 1)
+        self.assertEqual(ledger.load(self.root, cfg)["tasks"], [])
+
+    def test_managed_configuration_cannot_enable_provider_or_publication(self):
+        cfg = self.create()
+        cfg["providers"][0]["enabled"] = True
+        cfg["github"]["publish"] = "lifecycle"
+        self.assertTrue(any("disabled" in x for x in config.validate(cfg)))
+        self.assertTrue(any("cannot publish" in x for x in config.validate(cfg)))
+
     def test_duplicate_config_keys_are_not_silently_accepted(self):
         cfg = self.create()
         path = self.dest / "config.json"

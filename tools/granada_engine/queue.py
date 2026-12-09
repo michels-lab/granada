@@ -121,6 +121,9 @@ def save(root: Path, config: dict, doc: dict) -> None:
         new=[row for row in current["items"] if row["id"] not in base]
         merged={**doc,"items":doc["items"]+new}
         validate(merged)
+        if config.get("managed_recovery"):
+            from .state_recovery import _no_secrets
+            _no_secrets(merged)
         save_json(path(root,config),merged)
         # Keep references to caller-owned rows used by dispatch/finish.
         doc["items"].extend(new)
@@ -137,6 +140,9 @@ def append_items(root: Path, config: dict, items: list[dict]) -> dict:
         for item in items:
             add(doc, item)
         validate(doc)
+        if config.get("managed_recovery"):
+            from .state_recovery import _no_secrets
+            _no_secrets(doc)
         save_json(path(root, config), doc)
         doc.baseline=copy.deepcopy(dict(doc))
     return doc

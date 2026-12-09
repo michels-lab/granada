@@ -206,6 +206,8 @@ def validate(config: dict) -> list[str]:
             errors.append(f"{where}.command must be a non-empty string array")
         if not isinstance(provider.get("enabled"), bool):
             errors.append(f"{where}.enabled must be a boolean")
+        elif managed is True and provider["enabled"]:
+            errors.append(f"{where} must be disabled for managed offline profiles")
         for key in ("cooldown_seconds", "timeout_seconds"):
             value = provider.get(key)
             if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
@@ -250,6 +252,8 @@ def validate(config: dict) -> list[str]:
     publish = github.get("publish")
     if publish not in ("off", "lifecycle"):
         errors.append("github.publish must be 'off' or 'lifecycle'")
+    elif managed is True and publish != "off":
+        errors.append("managed offline profiles cannot publish")
     interval = github.get("min_interval_seconds")
     if not isinstance(interval, int) or isinstance(interval, bool) or interval < 0:
         errors.append("github.min_interval_seconds must be a non-negative integer")

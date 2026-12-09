@@ -366,6 +366,8 @@ def checkpoint(root, config):
             recovery_profile.verify(root, config, directory)
         old = [_decode(path, profile) for path in previous]
         records = _collect(state)
+        if config.get("managed_recovery") and recovery_profile._inventory(state, records, managed=True):
+            raise RecoveryError("unclassified managed records require independent review")
         if old:
             if not set(old[-1]).issubset(records):
                 raise RecoveryError("primary inventory lost records; preserve previous generations")

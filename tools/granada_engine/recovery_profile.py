@@ -19,7 +19,7 @@ from .store import save_json, try_file_lock
 BINDING = ".granada-profile.json"
 ANCHOR = ".granada-generation-anchor.json"
 INITIALIZING = ".granada-profile-initializing.json"
-GUARDS = frozenset({"engine.lock.guard", "ledger.lock", "queue.lock", "control.lock"})
+GUARDS = frozenset({"engine.lock.guard", "ledger.lock", "queue.lock", "control.lock", "profile-operation.lock"})
 
 
 def _private_directory(path):
@@ -90,7 +90,7 @@ def _new_external(root, config, target):
     return dest
 
 
-def _inventory(state, records):
+def _inventory(state, records, *, managed=False):
     """Classify names without reading or copying credentials/unknown content."""
     excluded = []
     for path in state.iterdir():
@@ -99,6 +99,8 @@ def _inventory(state, records):
         if path.name == "sessions" and path.is_dir() and not path.is_symlink():
             excluded.extend("sessions/" + child.name for child in path.iterdir()
                             if "sessions/" + child.name not in records)
+            continue
+        if path.name == BINDING and managed and path.is_file() and not path.is_symlink():
             continue
         if path.name in GUARDS and path.is_file() and not path.is_symlink():
             continue
@@ -119,6 +121,71 @@ def _migration_snapshot(state):
                                   "excluded": excluded}, sort_keys=True,
                                  ensure_ascii=True, separators=(",", ":")).encode("utf-8"))
     return records, excluded, digest
+
+
+def status(root, config):
+    """Bounded, read-only projection: no paths, IDs, payloads or authority."""
+    result = {"status": "not_managed", "verified_generations": 0,
+              "redundancy_ready": False, "checkpoint_current": False,
+              "dispatch_allowed": False, "activation_allowed": False}
+    if not config.get("managed_recovery"):
+        return result
+    result["status"] = "recovery_required"
+    try:
+        state = cfg.state_dir(root, config)
+        directory = r.vault(root, config)
+        anchor = verify(root, config, directory)
+        paths = r._generations(directory)
+        profile = r._profile(config)
+        snapshots = [r._decode(path, profile) for path in paths]
+        result["verified_generations"] = len(snapshots)
+        result["redundancy_ready"] = len(snapshots) >= 2
+        for name, held in (("promotion-intent.json", "promotion_pending"),
+                           ("engine.lock", "runtime_review_required")):
+            marker = state / name
+            if marker.exists() or marker.is_symlink():
+                result["status"] = held
+                return result
+        records = r._collect(state)
+        if not set(snapshots[-1]).issubset(records):
+            return result
+        r._guard_continuity(snapshots[-1], records)
+        excluded = _inventory(state, records, managed=True)
+        if _migration_snapshot_managed(state) != (records, excluded):
+            return result
+        if verify(root, config, directory) != anchor or r._generations(directory) != paths:
+            return result
+        if excluded:
+            result["status"] = "inventory_review_required"
+            result["unclassified_count"] = len(excluded)
+            return result
+        if len(paths) > r.MAX_GENERATIONS:
+            result["status"] = "retention_review_required"
+        elif anchor["generation"] != paths[-1].name or records != snapshots[-1]:
+            result["status"] = "checkpoint_pending"
+        else:
+            result["checkpoint_current"] = True
+            result["status"] = "protected" if result["redundancy_ready"] else "baseline_only"
+    except (OSError, ValueError, RuntimeError, TypeError, RecursionError):
+        result.update(status="recovery_required", checkpoint_current=False)
+    return result
+
+
+def _migration_snapshot_managed(state):
+    records = r._collect(state)
+    return records, _inventory(state, records, managed=True)
+
+
+def require_checkpoint(root, config):
+    report = status(root, config)
+    if report["status"] not in ("protected", "baseline_only"):
+        raise r.RecoveryError("managed mutation held: " + report["status"] +
+                              "; inspect profile-status and reconcile checkpoint, do not replay")
+
+
+def operation(root, config):
+    # Covers the gap between a ledger commit and its automatic checkpoint.
+    return try_file_lock(cfg.state_dir(root, config) / "profile-operation.lock")
 
 
 def create(root, source_config, destination, vault_path):

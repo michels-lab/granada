@@ -86,6 +86,10 @@ def promote_locked(root,config,doc,q,*,limit):
     ledger.validate(target)
     queue.validate(q)
     _verify_target(before_ledger,target,q)
+    if config.get("managed_recovery"):
+        from .state_recovery import _no_secrets
+        _no_secrets(target)
+        _no_secrets(q)
     marker={"version":1,"before_ledger":digest(before_ledger),
             "before_queue":digest(before_queue),"after_queue":digest(q),
             "after_ledger":target,"after_ledger_sha":digest(target),
@@ -141,6 +145,10 @@ def recover_locked(root,config):
         q=queue.load(root,config,allow_promotion=True)
         status=classify(marker,current,q)
         if status=="ledger_recoverable":
+            if config.get("managed_recovery"):
+                from .state_recovery import _no_secrets
+                _no_secrets(marker["after_ledger"])
+                _no_secrets(q)
             save_json(ledger.path(root,config),marker["after_ledger"])
             status="ledger_recovered"
         marker_path.unlink()

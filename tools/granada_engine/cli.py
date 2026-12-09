@@ -561,10 +561,23 @@ def cmd_ledger(args) -> int:
     root, config = _load(args)
     if args.ledger_action in ("list", "ready", "show", "summary"):
         return _cmd_ledger(args, root, config)
+    if config.get("managed_recovery") and args.ledger_action != "promotion-status":
+        from . import recovery_profile
+        if args.ledger_action in ("lease", "renew", "release"):
+            raise CliError("managed offline profiles cannot create or consume execution lease tokens")
+        with recovery_profile.operation(root, config):
+            return _ledger_mutation(args, root, config)
+    return _ledger_mutation(args, root, config)
+
+
+def _ledger_mutation(args, root, config) -> int:
     with ledger_module.writer(root, config):
         if config.get("recovery_vault"):
             from . import state_recovery
             state_recovery.require_primary(root, config)
+        if config.get("managed_recovery") and args.ledger_action not in ("recover-promotion", "promotion-status"):
+            from . import recovery_profile
+            recovery_profile.require_checkpoint(root, config)
         result = _cmd_ledger(args, root, config)
     if result == 0 and config.get("recovery_vault") and args.ledger_action != "promotion-status":
         from . import state_recovery
@@ -728,7 +741,9 @@ def cmd_state_recovery(args) -> int:
     from . import recovery, recovery_profile
     root, config = _load(args, recovery_review=True)
     try:
-        if args.recovery_action == "profile-create":
+        if args.recovery_action == "profile-status":
+            result = recovery_profile.status(root, config)
+        elif args.recovery_action == "profile-create":
             result = recovery_profile.create(root, config, Path(args.destination), Path(args.vault))
         elif args.recovery_action == "migration-preview":
             result = recovery_profile.migration_preview(root, config)
@@ -1069,7 +1084,7 @@ def build_parser() -> argparse.ArgumentParser:
     state_recovery = sub.add_parser("state-recovery", help="offline durable state generations; no activation")
     recovery_sub = state_recovery.add_subparsers(dest="recovery_action", required=True)
     for name in ("checkpoint", "list", "preview", "export", "restore-review", "import-review",
-                 "profile-create", "migration-preview", "migration-stage"):
+                 "profile-create", "profile-status", "migration-preview", "migration-stage"):
         command = recovery_sub.add_parser(name, parents=[common])
         command.set_defaults(func=cmd_state_recovery)
         if name in ("preview", "export", "restore-review"):
@@ -1433,7 +1448,7 @@ def main(argv: list[str] | None = None) -> int:
         return int(args.func(args))
     except (CliError, config_module.ConfigError, queue_module.QueueError,
             ledger_module.LedgerError, supervisor.SupervisorError,
-            master_bridge.BridgeError, DispatchError) as error:
+            master_bridge.BridgeError, DispatchError, LockHeldError) as error:
         print(f"granada: {error}", file=sys.stderr)
         return 1
 
