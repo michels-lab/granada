@@ -67,13 +67,13 @@ def review(journal, selector):
     return result
 
 
-def recover(journal, selector, expected_digest):
+def recover(journal, selector, expected_digest, *, reference_bundle=None, reference_sha256=None):
     """Explicitly repair only an absent primary or a proven strict prefix.
 
     The full witness contains every prior member and sample. No observer
     runs, no new sample is added, and no claim or authority is settled.
     """
-    if not c._hex(expected_digest):
+    if (not c._hex(expected_digest) or (reference_bundle is None)!=(reference_sha256 is None)):
         c._fail()
     path=c._private_path(journal,journal=True)
     selector=c.validate_selector(selector)
@@ -90,6 +90,19 @@ def recover(journal, selector, expected_digest):
             c.guard_continuity(docs[c.NAME],witness)
             if docs[c.NAME]==witness:
                 c._fail()
+        reference=None
+        if reference_bundle is not None:
+            from . import cohort_bundle as bundle
+            target=bundle._path(reference_bundle)
+            bundle._separate(path,target)
+            reference=bundle._read(target,reference_sha256,selector)
+            # Compare the proposed repaired inventory, not the missing or
+            # interrupted primary, against the independent retained reference.
+            proposed=({**docs,c.NAME:witness},None)
+            if bundle.compare_records(proposed,reference[1][1])!="reference_history_retained":
+                c._fail()
+            if bundle._read(target,reference_sha256,selector)!=reference:
+                c._fail()
         if snapshot(path,selector)!=before:
             c._fail()
         if c.NAME in docs:
@@ -103,4 +116,5 @@ def recover(journal, selector, expected_digest):
         return {**report,"repair_status":"primary_recovered_for_review",
                 "prior_primary_present":c.NAME in records,
                 "recovered_samples":len(witness["history"]),"historical_only":True,
-                "source_authenticity_verified":False}
+                "source_authenticity_verified":False,
+                "independent_reference_checked":reference is not None}

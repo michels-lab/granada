@@ -965,11 +965,21 @@ def cmd_supervisor_process_cohort(args) -> int:
         elif args.cohort_action in ("initialize", "sample"):
             operation = process_cohort.initialize if args.cohort_action == "initialize" else process_cohort.sample
             result = operation(process_cohort.read_selector(args.selector), args.journal)
+        elif args.cohort_action in ("export-review","verify-review","compare-review"):
+            from . import cohort_bundle
+            if args.cohort_action=="export-review":
+                result=cohort_bundle.export(args.journal,args.destination)
+            elif args.cohort_action=="verify-review":
+                result=cohort_bundle.verify(args.bundle,args.bundle_sha256)
+            else:
+                result=cohort_bundle.compare(args.journal,args.bundle,args.bundle_sha256)
         elif args.cohort_action in ("review-recovery","recover-primary"):
             from . import cohort_recovery
             selector=process_cohort.read_selector(args.selector)
             result=(cohort_recovery.review(args.journal,selector) if args.cohort_action=="review-recovery"
-                    else cohort_recovery.recover(args.journal,selector,args.expected_digest))
+                    else cohort_recovery.recover(args.journal,selector,args.expected_digest,
+                                                 reference_bundle=args.reference_bundle,
+                                                 reference_sha256=args.reference_sha256))
         else:
             result = process_cohort.status(args.journal)
         if getattr(args, "output", None):
@@ -1318,7 +1328,20 @@ def build_parser() -> argparse.ArgumentParser:
             command.add_argument("--selector", required=True)
         if action=="recover-primary":
             command.add_argument("--expected-digest",required=True)
+            command.add_argument("--reference-bundle")
+            command.add_argument("--reference-sha256")
         command.add_argument("--output")
+        command.set_defaults(func=cmd_supervisor_process_cohort)
+
+    for action in ("export-review","verify-review","compare-review"):
+        command=cohort_sub.add_parser(action,parents=[common])
+        if action!="verify-review":
+            command.add_argument("--journal",required=True)
+        if action=="export-review":
+            command.add_argument("--destination",required=True)
+        else:
+            command.add_argument("--bundle",required=True)
+            command.add_argument("--bundle-sha256",required=True)
         command.set_defaults(func=cmd_supervisor_process_cohort)
 
     post_exit = sub.add_parser("supervisor-post-exit-review",parents=[common],
