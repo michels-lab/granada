@@ -225,6 +225,10 @@ def _review_result(ctx,candidate_sha,host,observer,process_selector,process_jour
                     or store.read_existing_bytes(ctx.watch_path,journal.MAX_JOURNAL)!=raw
                     or ctx.check(published_head=published_head,completed_handoff=completed_handoff)!=before):
                 raise SupervisorError("result context changed during retention")
+            package.workspace._check_at_revision(ctx.root,ctx.common,ctx.dest,
+                      "refs/heads/"+ctx.binding["branch"],candidate_sha)
+            if package.git._git(ctx.dest,"status","--porcelain","-z","--ignored","--untracked-files=all"):
+                raise SupervisorError("candidate worktree changed during result retention")
             if process_snapshot is not None and (
                     cohort_recovery.snapshot(process_journal,process_selector)!=process_snapshot
                     or cohort_bundle._read(process_reference,process_reference_sha256,process_selector)!=reference):

@@ -367,3 +367,20 @@ class PackageWatchTests(unittest.TestCase):
                 self.review(sha,self.observer(exited=True),result_output=output)
         self.assertFalse(output.exists())
         self.assertEqual(self.journal.read_bytes(),before)
+
+
+    def test_result_retention_refuses_worktree_change_at_publication(self):
+        from unittest.mock import patch
+        f=self.fx
+        self.run_watch(self.observer(exited=True))
+        sha=f.candidate()
+        output=f.private/"package-result.json"
+        original=watch.store.publish_new_bytes
+        def publish(path,raw,**kwargs):
+            (f.dest/"operator-local.txt").write_text("preserve",encoding="utf-8")
+            return original(path,raw,**kwargs)
+        with patch.object(watch.store,"publish_new_bytes",side_effect=publish):
+            with self.assertRaises(ValueError):
+                self.review(sha,self.observer(exited=True),result_output=output)
+        self.assertFalse(output.exists())
+        self.assertEqual((f.dest/"operator-local.txt").read_text(encoding="utf-8"),"preserve")

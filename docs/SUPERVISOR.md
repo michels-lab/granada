@@ -1,5 +1,13 @@
 # Deterministic supervisor (development preview)
 
+## Durable historical result recovery and completed master handoff
+
+`reviewed-package result --result-output <private>/package-result.json` optionally retains the exact result commitment using the existing no-overwrite durable publication primitive. Output path is private outside all Git storage; candidate local revision and cleanliness, retained watch, current authority and optional cohort/reference are rechecked around publication. Retain the returned `result_file_sha256` independently. An ambiguous post-publication failure preserves evidence for review, never deletes it. No new ledger or dispatch permission.
+
+`reviewed-package status --result-file <private>/package-result.json --expected-result-sha256 <digest>` requires both arguments in addition to the existing exact package/watch options. It validates canonical retained bytes and their binding to the exact envelope and terminal watch. No native poll or live master fetch. Historical QA, process, scope, handoff and candidate digests are retained; current QA/process/handoff are not revalidated. A matching digest does not authenticate the underlying source or authorize retry, exit, merge, dispatch or release.
+
+Completed handoff review derives the latest record from the actual append-only history and refuses stale/missing pointers or task repository drift. A completed task may no longer exist in current active queue (normal master regeneration); original admitted task, current product admission, exact new completed handoff and any remaining queue row's identity remain required. Current app main must still be at reviewed base. All operations remain development hold.
+
 ## Unified native result and externally completed handoff (development hold)
 
 Use existing `reviewed-package result` with explicit `--qa-run`, `--qa-workflow`, `--qa-workflow-blob` and QA obligations when reviewing a candidate already published externally. Without these options, retain the pre-publication path. Supply either repeated `--qa-job` and `--qa-step` (all jobs require all specified steps) or repeated `--qa-job-step JOB STEP` for job-specific requirements; never mix. Standalone `published-qa` uses the same policy. Native bookends now observe the exact published branch and local candidate while keeping the original package/watch identity, compare a fresh native exit after the retained exit timestamp, and optionally inspect the independent process cohort. Git and CI are rechecked through the final run attempt. The result evidence digest binds all retained evidence, not a signature or execution authority.

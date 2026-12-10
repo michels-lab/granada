@@ -83,7 +83,12 @@ def _completed_authority(authority,root,contract,binding,*,published_head,origin
             if (view["claims"].get("reservation_mode")!="disabled"
                     or product_policy.blocked_reason(contract.repository,view["registry"])):
                 raise SupervisorError("reservation-free product authority unavailable")
-        original=development_plan.project(prior["queue"],prior["claims"],prior["registry"],prior["handoffs"])
+        try:
+            original=development_plan.project(prior["queue"],prior["claims"],prior["registry"],prior["handoffs"])
+            current=bridge.index_items(snap["queue"]).get(contract.task_id)
+            latest=development_plan.index_handoffs(snap["handoffs"])
+        except bridge.BridgeError as exc:
+            raise SupervisorError("invalid completed authority inventory") from exc
         row=next((r for r in original["tasks"] if r["id"]==contract.task_id),None)
         if (row is None or row["repository"]!=contract.repository or not row["human_candidate"]
                 or row["existing_evidence_review"]):
@@ -91,10 +96,8 @@ def _completed_authority(authority,root,contract,binding,*,published_head,origin
         # The master rebuild removes completed tasks from its active queue.
         # The original task plus the append-only exact latest handoff remains
         # the identity. A current conflicting queue row is still a hold.
-        current=bridge.index_items(snap["queue"]).get(contract.task_id)
         if current is not None and current.get("repository")!=contract.repository:
             raise SupervisorError("current queue reuses the reviewed task identity")
-        latest=development_plan.index_handoffs(snap["handoffs"])
         old_history=prior["handoffs"]["history"]
         history=snap["handoffs"]["history"]
         handoff=latest.get(contract.task_id)
