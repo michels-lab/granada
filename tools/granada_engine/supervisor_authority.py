@@ -106,6 +106,42 @@ def select(master, now, *, snapshot_at, retry_bindings=None):
 
 
 
+def handoff_digest(handoff):
+    """Exact historical record commitment; not a signature."""
+    import hashlib
+    import json
+    return hashlib.sha256(json.dumps(handoff,sort_keys=True,separators=(",",":"),
+                             ensure_ascii=True,allow_nan=False).encode("ascii")).hexdigest()
+
+
+def retained_settlements(master, history):
+    """Revalidate every prior settlement before another fixture proposal.
+
+    A later handoff may exist, but must not rewrite or remove the exact
+    historical closure. Older journals without the digest remain readable,
+    yet require independent review before any new proposal.
+    """
+    try:
+        archive=master["handoffs"]
+        development_plan.index_handoffs(archive)
+        records={row["handoff_id"]:row for row in archive["history"]}
+        items=master_bridge.index_items(master["queue"])
+        for row in history:
+            if row["status"]!="settled_no_live_worker":
+                continue
+            proof=row["settlement_proof"]
+            original=records.get(proof["handoff_id"])
+            current=items.get(row["task_id"])
+            if (original is None or "handoff_sha256" not in proof
+                    or any(original.get(key)!=row[key] for key in ("task_id","repository","branch"))
+                    or handoff_digest(original)!=proof["handoff_sha256"]
+                    or (current is not None and current.get("repository")!=row["repository"])):
+                return False
+        return True
+    except (master_bridge.BridgeError,ValueError,TypeError,KeyError,RecursionError,AttributeError):
+        return False
+
+
 def settlement(snapshot, row, receipt, observed, now):
     """Correlate independent exit/authority/Git fixture evidence, not claims.
 
@@ -136,7 +172,7 @@ def settlement(snapshot, row, receipt, observed, now):
     try:
         latest = development_plan.index_handoffs(handoffs)
         active = master_bridge.index_items(master["queue"]).get(row["task_id"])
-    except (ValueError,TypeError,KeyError,RecursionError):
+    except (master_bridge.BridgeError,ValueError,TypeError,KeyError,RecursionError):
         fail()
     if active is not None and active.get("repository") != row["repository"]:
         fail()
@@ -178,4 +214,4 @@ def settlement(snapshot, row, receipt, observed, now):
     digest = hashlib.sha256(json.dumps(evidence, sort_keys=True, separators=(",", ":"),
                                       ensure_ascii=True).encode("ascii")).hexdigest()
     return {"handoff_id": ident, "master_sha": master["sha"], "candidate_sha": candidate,
-            "evidence_sha256": digest}
+            "evidence_sha256": digest, "handoff_sha256":handoff_digest(handoff)}

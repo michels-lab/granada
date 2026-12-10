@@ -254,6 +254,52 @@ class PackageCycleTests(unittest.TestCase):
             self.tick(receipt)
         self.assertEqual(self.path.read_bytes(),raw)
 
+    def test_restart_requires_all_retained_closures_even_if_new_master_is_fresh(self):
+        row=self.accept()
+        receipt=self.settle(row)
+        self.tick(receipt)
+        master=self.s["master"]
+        original=copy.deepcopy(master["handoffs"])
+        raw=self.path.read_bytes()
+        proof=json.loads(raw)["last"]["settlement_proof"]
+        self.assertEqual(len(proof["handoff_sha256"]),64)
+        master["sha"]="e"*40
+        for entry in master["reviewed_packages"]:
+            entry["master_sha"]=master["sha"]
+        master["handoffs"]={"version":1,"latest":{},"history":[]}
+        self.assertEqual(self.tick()["decision"],"hold")
+        self.assertEqual(self.path.read_bytes(),raw)
+        altered=copy.deepcopy(original)
+        altered["history"][0]["validations"]=["rewritten"]
+        altered["latest"][row["task_id"]]=altered["history"][0]
+        master["handoffs"]=altered
+        self.assertEqual(self.tick()["decision"],"hold")
+        self.assertEqual(self.path.read_bytes(),raw)
+        master["handoffs"]=original
+        self.assertEqual(self.tick()["intent"]["task_id"],"fixture-b")
+
+    def test_old_fixture_proof_is_readable_but_cannot_advance(self):
+        row=self.accept()
+        self.tick(self.settle(row))
+        doc=json.loads(self.path.read_bytes())
+        doc["last"]["settlement_proof"].pop("handoff_sha256")
+        doc["history"][-1]=copy.deepcopy(doc["last"])
+        supervisor_cycle.validate(doc)
+        self.path.write_text(json.dumps(doc),encoding="utf-8")
+        before=self.path.read_bytes()
+        self.assertEqual(self.tick()["decision"],"hold")
+        self.assertEqual(self.path.read_bytes(),before)
+
+    def test_retained_history_allows_later_appended_record_without_replaying_settled_task(self):
+        row=self.accept()
+        self.tick(self.settle(row))
+        master=self.s["master"]
+        archive=master["handoffs"]
+        record={**archive["history"][0],"handoff_id":"newer","outcome":"later historical checkpoint"}
+        archive["history"].append(record)
+        archive["latest"][row["task_id"]]=record
+        self.assertEqual(self.tick()["intent"]["task_id"],"fixture-b")
+
     def test_quota_failover_preserves_exact_package_and_request_identity(self):
         first=self.tick()["intent"]
         self.tick(self.receipt(first,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted"))

@@ -82,12 +82,15 @@ def validate_row(row, *, cycle=False, terminal=False, package_bound=False):
     if package_bound:
         proof = row.get("settlement_proof")
         if status == "settled_no_live_worker":
-            if (not isinstance(proof, dict) or set(proof) != {"handoff_id", "master_sha", "candidate_sha", "evidence_sha256"}
+            if (not isinstance(proof, dict) or set(proof) not in ({"handoff_id", "master_sha", "candidate_sha", "evidence_sha256"},
+                                                   {"handoff_id", "master_sha", "candidate_sha", "evidence_sha256","handoff_sha256"})
                     or not isinstance(proof["handoff_id"], str) or not SAFE_ID.fullmatch(proof["handoff_id"])
                     or not isinstance(proof["master_sha"], str) or not SHA.fullmatch(proof["master_sha"])
                     or proof["master_sha"] == row["master_sha"]
                     or not isinstance(proof["candidate_sha"], str) or not SHA.fullmatch(proof["candidate_sha"])
-                    or not isinstance(proof["evidence_sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", proof["evidence_sha256"])):
+                    or not isinstance(proof["evidence_sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", proof["evidence_sha256"])
+                    or ("handoff_sha256" in proof and (not isinstance(proof["handoff_sha256"],str)
+                        or not re.fullmatch(r"[0-9a-f]{64}",proof["handoff_sha256"])))):
                 raise SupervisorError("missing exact package settlement proof")
         elif "settlement_proof" in row:
             raise SupervisorError("unexpected package settlement proof")

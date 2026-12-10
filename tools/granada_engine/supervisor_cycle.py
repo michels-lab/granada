@@ -319,6 +319,9 @@ def _propose(path, doc, raw, snapshot, now):
         if (last["status"] == "settled_no_live_worker"
                 and master.get("sha") == last["master_sha"]):
             return _output("hold", reason="master observation precedes settled handoff")
+    if version == 2 and any(row["status"]=="settled_no_live_worker" for row in doc["history"]):
+        if not isinstance(master,dict) or not supervisor_authority.retained_settlements(master,doc["history"]):
+            return _output("hold",reason="retained settlement authority changed or requires independent review")
     if isinstance(master, dict) and isinstance(master.get("excluded"), list):
         master["excluded"] = master["excluded"] + doc["excluded"]
     decision = supervisor.evaluate(observed, now=now, quota_holds=doc["quota_holds"],
