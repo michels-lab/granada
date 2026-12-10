@@ -69,7 +69,8 @@ def evaluate(snapshot: dict, *, now: datetime | None = None) -> dict:
     if now.tzinfo is None:
         raise SupervisorError("clock must be timezone aware")
     s = _object(snapshot, "snapshot")
-    if s.get("schema") != 1:
+    schema = s.get("schema")
+    if type(schema) is not int or schema not in (1, 2):
         raise SupervisorError("unsupported snapshot schema")
     if str(s.get("host", "")).casefold() != LAB:
         return _result("hold", "wrong host; laptop is remote/reserve only")
@@ -135,32 +136,46 @@ def evaluate(snapshot: dict, *, now: datetime | None = None) -> dict:
     if s.get("unresolved_intents") != []:
         return _result("hold", "dispatch intent unresolved or inventory missing")
 
-    approved = _array(master.get("approved"), "approved contracts")
-    excluded = _array(master.get("excluded"), "excluded tasks")
-    for item in approved + excluded:
-        _id(item, "task id")
-    queue = _object(master.get("queue"), "master queue")
-    claims = _object(master.get("claims"), "master claims")
-    registry = _object(master.get("registry"), "master registry")
-    handoffs = _object(master.get("handoffs"), "master handoffs")
-    latest = _object(handoffs.get("latest"), "latest handoffs")
-    # Do not mutate the caller's snapshot; authoritative handoffs supersede
-    # stale summary fields from the generated queue.
-    rows = master_bridge.index_items(queue)
-    merged = {**queue, "items": [
-        {**row, **({"last_handoff": latest[ident]} if ident in latest else {})}
-        for ident, row in rows.items()]}
-    reservations = master_bridge.validate_claims(claims)
-    # The authority planner excludes claimed repositories. A claim on an
-    # independent scope must not starve all other apps after complete local
-    # inventory confirms no workers are active.
-    tasks = [r for r in master_bridge.plan(merged, claims, registry, approved, excluded)
-             if r["eligible"] and not product_policy.blocked_reason(r["repository"], registry)]
-    if not tasks:
-        if reservations:
-            return _result("hold", "no eligible task; existing claims preserved",
-                           claimed_tasks=sorted(reservations), master_sha=sha)
-        return _result("idle", "no eligible reviewed task", master_sha=sha)
+    # Schema 1 is the historical fixture planner. Schema 2 has a single
+    # package-bound authority path and never consults claim status for admission.
+    task_withheld = {}
+    if schema == 2:
+        from . import supervisor_authority
+        try:
+            tasks, task_withheld = supervisor_authority.select(master, now, snapshot_at=s["observed_at"])
+        except (ValueError, TypeError, KeyError, RecursionError) as exc:
+            raise SupervisorError("invalid package-bound authority observation") from exc
+        if not tasks:
+            return _result("hold" if task_withheld else "idle",
+                           "no eligible reviewed package", master_sha=sha,
+                           task_withheld=task_withheld)
+    else:
+        approved = _array(master.get("approved"), "approved contracts")
+        excluded = _array(master.get("excluded"), "excluded tasks")
+        for item in approved + excluded:
+            _id(item, "task id")
+        queue = _object(master.get("queue"), "master queue")
+        claims = _object(master.get("claims"), "master claims")
+        registry = _object(master.get("registry"), "master registry")
+        handoffs = _object(master.get("handoffs"), "master handoffs")
+        latest = _object(handoffs.get("latest"), "latest handoffs")
+        # Do not mutate the caller's snapshot; authoritative handoffs supersede
+        # stale summary fields from the generated queue.
+        rows = master_bridge.index_items(queue)
+        merged = {**queue, "items": [
+            {**row, **({"last_handoff": latest[ident]} if ident in latest else {})}
+            for ident, row in rows.items()]}
+        reservations = master_bridge.validate_claims(claims)
+        # The authority planner excludes claimed repositories. A claim on an
+        # independent scope must not starve all other apps after complete local
+        # inventory confirms no workers are active.
+        tasks = [r for r in master_bridge.plan(merged, claims, registry, approved, excluded)
+                 if r["eligible"] and not product_policy.blocked_reason(r["repository"], registry)]
+        if not tasks:
+            if reservations:
+                return _result("hold", "no eligible task; existing claims preserved",
+                               claimed_tasks=sorted(reservations), master_sha=sha)
+            return _result("idle", "no eligible reviewed task", master_sha=sha)
 
     health = _array(s.get("providers"), "provider health")
     eligible = {}
@@ -200,6 +215,11 @@ def evaluate(snapshot: dict, *, now: datetime | None = None) -> dict:
         return _result("wait", "no verified no-extra-cost coordinator",
                        withheld=withheld, master_sha=sha)
     task = tasks[0]
+    binding = {}
+    if schema == 2:
+        binding = {key: task[key] for key in supervisor_authority.FIELDS}
+        binding["task_withheld"] = task_withheld
+        binding["quota_group"] = eligible[choice]
     return _result("propose_coordinator", "eligible task and available coordinator",
                    coordinator=choice, task_id=task["id"], repository=task["repository"],
-                   master_sha=sha, runtime_id=runtime, withheld=withheld)
+                   master_sha=sha, runtime_id=runtime, withheld=withheld, **binding)
