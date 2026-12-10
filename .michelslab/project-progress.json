@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Reservation-free package-bound supervisor, durable exact receipts/settlement and provider admission, shared master capture; previous 5543220 exact 4/4 PASS, integrated successor CI pending.",
+  "current_phase": "Explicit local observer, same-runtime Orca/Ollama capture, public terminal cross-census, local target pinning and Windows single entrypoint. 922e976 verified 4/4; successor full CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "55432200d541c8f68c3b3b50f52f290052668552",
+  "source_sha": "922e9765dd9fef96cc8d3b57f0475a580c11870e",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,10 +25,10 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48586190643",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48594504712",
     "successful_jobs": 4,
     "total_jobs": 4,
-    "qualification": "Exact verified baseline 5543220 4/4 SUCCESS; Windows 973 each (969 pass, 4 skips). Both Windows db2a345 package lifecycle early gate PASS; integrated successor pending."
+    "qualification": "Exact baseline 922e976 4/4 SUCCESS; Windows 993 each (989 pass, 4 skips). a0b39ee Windows 3.12 observer and PowerShell parse gates PASS; full successor CI pending."
   },
   "milestones": [
     {
@@ -71,13 +71,13 @@
       "id": 7,
       "name": "Live Orca worker dispatch, isolated edits and verified tests",
       "verified": false,
-      "evidence": "Source-pinned Orca public projection lacks authenticated provider-owned root/Job association; new retained native membership/exit chronology is scoped to caller-owned disposable job. Actual provider dispatch and full containment unaccepted. Source-pinned per-PTY versus daemon job distinction, cross-worker custody collisions and restart quarantine; actual provider ownership still absent. Direct handle/worktree participates in fleet collision detection, optional identity contradictions and live released conflicts held; watch preserves competing state. No native ownership proof."
+      "evidence": "Source-pinned Orca public projection lacks authenticated provider-owned root/Job association; new retained native membership/exit chronology is scoped to caller-owned disposable job. Actual provider dispatch and full containment unaccepted. Source-pinned per-PTY versus daemon job distinction, cross-worker custody collisions and restart quarantine; actual provider ownership still absent. Direct handle/worktree participates in fleet collision detection, optional identity contradictions and live released conflicts held; watch preserves competing state. No native ownership proof. Public terminal/worker cross-census implemented with ambiguous/remote/unassociated preservation; no actual provider-owned root or exit proof."
     },
     {
       "id": 8,
       "name": "Quota exhaustion and multi-provider failover",
       "verified": false,
-      "evidence": "Offline supervisor/provider-wide quota fallback and shared-account admission tests PASS; live provider fallback not certified. Centralized account-group and local model resource admission; durable alias holds, synthetic quota failover only."
+      "evidence": "Offline supervisor/provider-wide quota fallback and shared-account admission tests PASS; live provider fallback not certified. Centralized account-group and local model resource admission; durable alias holds, synthetic quota failover only. Combined local read-only Orca/Ollama observation; no real quota/failover acceptance."
     },
     {
       "id": 9,
@@ -89,7 +89,7 @@
       "id": 10,
       "name": "Host/capacity admission and recovery",
       "verified": false,
-      "evidence": "Local lease tests pass; runtime admission and physical-host identity/recovery not certified."
+      "evidence": "Local lease tests pass; runtime admission and physical-host identity/recovery not certified. Explicit laptop observer and local target pinning; no execution admission or physical-host recovery."
     },
     {
       "id": 11,
@@ -106,11 +106,11 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "5543220 Windows 973 cases per job (969 pass, 4 skipped), Linux compatibility success. 20 new methods; db2a345 both Windows early package lifecycle gates passed. Integrated exact CI pending.",
+    "result": "922e976: 993 cases per Windows job (989 pass, 4 skips); 4/4 matrix SUCCESS. 17 new tests, successor Windows 3.12 observer and script syntax gates PASS; full exact matrix pending.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "5543220 full matrix PASS; intermediate malformed test literal corrected; db2a345 both Windows compile PASS.",
+    "compile_result": "922e976 full matrix PASS; a0b39ee Windows 3.12 and 3.14 compile PASS.",
     "kind": "Offline fixture regressions including real disposable filesystem/Git, mocked Orca observations, Windows-first hosted CI; no owner host or actual provider.",
-    "total": 973
+    "total": 993
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
@@ -239,24 +239,24 @@
     "qualification": "Historical engineering block only; concurrency audit invalidated production-safety assumption."
   },
   "last_granada": {
-    "date": "2026-12-09",
+    "date": "2026-12-10",
     "progress_before": 33,
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "5b46d8c234d6f9eb00481d3603942976ed80db2b",
-    "previous_verified_sha": "105a1882a6830fb614af6e62e7b5b1ea069ba689",
-    "previous_ci": "https://github.com/michels-lab/granada/actions/runs/48432623403",
+    "code_sha": "a0b39eeb12f5566f2a9796b1a50f82dc69445db9",
+    "previous_verified_sha": "922e9765dd9fef96cc8d3b57f0475a580c11870e",
+    "previous_ci": "https://github.com/michels-lab/granada/actions/runs/48594504712",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/48603570424",
     "ci_status": "pending",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Cross-worker custody, durable quarantine, snapshot/archive identity, Windows timestamp correction, exact export. Both Windows early guard/native gates passed at 2d224ea; full integrated successor pending. No live runtime/owner acceptance.",
-    "ci": "https://github.com/michels-lab/granada/actions/runs/48469336904"
+    "qualification": "Four functional blocks; 17 tests; Windows 3.12 early observer and script syntax gates PASS; no owner host/runtime launch or production."
   },
   "master_sync": {
     "status": "verify_current_main",
-    "note": "Reservation-free structured handoff and central report; preserve concurrent changes."
+    "note": "Reconcile child checkpoint and central report without overwriting concurrent changes."
   },
   "qa_policy": {
     "primary": "native Windows / PowerShell",

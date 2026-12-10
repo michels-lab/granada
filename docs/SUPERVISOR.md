@@ -4,6 +4,12 @@ The lab is the only execution host; the EliteBook remains a remote client
 and reserve. Orca is the intended runtime. This candidate does not start
 providers, create schedules, mutate master claims or launch workers.
 
+## Local observer (read-only)
+
+Use the development CLI `supervisor-local-diagnostics --output NEW.json` on the laptop or lab for a same-runtime Orca/Ollama diagnostic. `supervisor-review-local REPORT.json` independently checks scope, chronology, correlation and negative authority. Exit 2 is intentional for both: observations do not authorize execution. The existing lab-only commands retain their gate. Both scopes pin Orca CLI `--environment local` (including when a remote environment was selected previously). No real provider generation or worker launch. Public worker/terminal census counts remain advisory; no root PID/Job ownership or exit proof.
+
+On Windows, the checked-in `tools/granada_local_diagnostics.ps1` resolves its own CLI path and saves a new redacted report under the local app-data directory, then performs offline review. This is not a production installer or scheduled task.
+
 ## Reservation-free package lifecycle (schema 2 development fixture)
 
 The new planner uses the master reservation-free policy and an explicit reviewed

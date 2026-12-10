@@ -1,5 +1,7 @@
 # Granada
 
+> **Local observer (2026-12-10):** separate laptop read-only diagnostics from lab execution authority; same-runtime Orca/Ollama observation, public terminal cross-census and Windows single entrypoint. See [supervisor](docs/SUPERVISOR.md#local-observer-read-only). Production remains held.
+
 > **Development convergence (2026-12-09):** cross-worker Orca custody and durable quarantine, single-link state/archive identity, exact independent export. Prior 105a188 full matrix PASS; new integrated CI pending. No live provider or production authority. See [progress](docs/PROJECT_PROGRESS.md), [supervisor](docs/SUPERVISOR.md), [recovery](docs/STATE_RECOVERY.md).
 
 > **Development convergence (2026-12-09):** historical fixture isolation, retained OS lock identity, post-publication recovery bookends and optional exact committed path scope. Prior Windows full suite failed; exact integrated successor QA pending. No production, provider or publication authority. See [progress](docs/PROJECT_PROGRESS.md), [ledger](docs/LEDGER.md) and [recovery](docs/STATE_RECOVERY.md).

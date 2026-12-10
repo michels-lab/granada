@@ -1,5 +1,16 @@
 # Granada - Project Audit Log
 
+## 2026-12-10 — GRANADA GRANDE: local observer, native terminal census and Windows entrypoint
+
+**33% → 33% (4/12).** [PR #1](https://github.com/michels-lab/granada/pull/1), P0 [#4](https://github.com/michels-lab/granada/issues/4). Verified baseline [922e976](https://github.com/michels-lab/granada/actions/runs/48594504712): 4/4 matrix PASS, Windows 993 cases per job (989 passed, 4 skipped). Owner laptop's former lab-only diagnostic rejection was an admission-boundary issue; schema 2 rehearsal remained synthetic.
+
+- [1f170ed](https://github.com/michels-lab/granada/commit/1f170ed34b38d8ccb67224d67ede880d91c64b22): separate explicit local observer from unchanged lab-only authority. Distinct evidence modes; no dispatch selectors or acceptance.
+- [ca80877](https://github.com/michels-lab/granada/commit/ca808775379223b363a019fc958f138243f0dcb2): combined read-only Orca/Ollama observation, same-runtime binding, chronological and scope review, non-clobber capture.
+- [58bb879](https://github.com/michels-lab/granada/commit/58bb879bdd6ed04d4a9d0899fc734a6487ec4523): public terminal/worker cross-census association, ambiguity/remote/unassociated resource preservation and bounded independent review. Source pin Orca v1.4.286 / 761f5274; public PTY identity does not prove provider-owned root, Job membership or exit.
+- [a0b39ee](https://github.com/michels-lab/granada/commit/a0b39eeb12f5566f2a9796b1a50f82dc69445db9): explicitly local Orca target for both observation scopes, single Windows diagnostic entrypoint independent of current directory, early CI and PowerShell parse gate.
+
+17 new tests. [Code candidate CI](https://github.com/michels-lab/granada/actions/runs/48603570424): Windows 3.12 observer and script parse gates PASS as observed; full exact matrix not yet verified. No actual owner-host invocation, provider generation, dispatch, production, release or new paid service. Expected-head connector writes failed; isolated ancestor branch retained; checked normal non-force fast-forward restored original PR. Actual upstream provider-owned containment and physical lab acceptance remain P0. Central reconciliation pending.
+
 ## 2026-12-10 — GRANADA GRANDE: package-bound supervisor lifecycle and provider admission
 
 **33% → 33% (4/12).** [PR #1](https://github.com/michels-lab/granada/pull/1), P0 [#4](https://github.com/michels-lab/granada/issues/4). Previous exact [5543220 CI 48586190643](https://github.com/michels-lab/granada/actions/runs/48586190643) **4/4 SUCCESS**, Windows full suites 973 each (969 passed, 4 skipped), Linux compatibility passed. New schema 2 is a development-only fixture lifecycle; schema 1 remains historical.
