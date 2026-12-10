@@ -12,7 +12,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import supervisor, supervisor_intent, master_bridge, supervisor_authority
+from . import supervisor, supervisor_intent, master_bridge, supervisor_authority, supervisor_provider_policy
 from .store import file_lock, save_json
 
 MODE = "development_supervisor_cycle"
@@ -240,21 +240,9 @@ def _receipt(doc, snapshot, receipt, now):
     if status == "rejected_no_effect" and receipt["reason"] in ("quota_exhausted", "billing_required"):
         # Quarantine every known alias of the same account at rejection.
         # A later inventory rename must not restore an already held agent.
-        agents = {row["coordinator"]}
-        providers = supervisor._array(snapshot.get("providers"), "provider health")
-        seen_agents = set()
-        for p in providers:
-            p = supervisor._object(p, "provider")
-            agent = supervisor._id(p.get("agent"), "agent")
-            group = supervisor._id(p.get("quota_group"), "quota group")
-            if agent not in supervisor.ORDER or agent in seen_agents:
-                raise supervisor.SupervisorError("ambiguous quota inventory")
-            seen_agents.add(agent)
-            if group == row["quota_group"]:
-                agents.add(agent)
-        existing = {(h["agent"], h["group"]) for h in doc["quota_holds"]}
-        new = [{"agent": agent, "group": row["quota_group"], "reason": receipt["reason"]}
-               for agent in sorted(agents) if (agent, row["quota_group"]) not in existing]
+        new = supervisor_provider_policy.rejection_holds(
+            snapshot.get("providers"), row["coordinator"], row["quota_group"],
+            receipt["reason"], doc["quota_holds"])
         if len(doc["quota_holds"]) + len(new) > LIMIT:
             raise supervisor.SupervisorError("quota history full")
         doc["quota_holds"].extend(new)
@@ -307,19 +295,10 @@ def tick(path, snapshot, *, receipt=None, now=None):
         master = observed.get("master")
         if isinstance(master, dict) and isinstance(master.get("excluded"), list):
             master["excluded"] = master["excluded"] + doc["excluded"]
-        providers = observed.get("providers")
-        if isinstance(providers, list):
-            for row in providers:
-                if isinstance(row, dict):
-                    hold = next((h for h in doc["quota_holds"] if
-                                 h["agent"] == row.get("agent") or
-                                 h["group"] == row.get("quota_group")), None)
-                    if hold is not None:
-                        row["state"] = hold["reason"]
-        decision = supervisor.evaluate(observed, now=now)
+        decision = supervisor.evaluate(observed, now=now, quota_holds=doc["quota_holds"])
         if decision["decision"] != "propose_coordinator":
             return _output(decision["decision"], reason=decision["reason"])
-        selected = next(p for p in providers if p["agent"] == decision["coordinator"])
+        selected = next(p for p in observed["providers"] if p["agent"] == decision["coordinator"])
         row = supervisor_intent.reserve_document(doc, decision, now=now, package_bound=version == 2)
         row["quota_group"] = selected["quota_group"]
         validate(doc)

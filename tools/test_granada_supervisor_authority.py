@@ -80,6 +80,30 @@ class AuthorityTests(unittest.TestCase):
         with self.assertRaises(supervisor.SupervisorError):
             self.evaluate()
 
+    def test_local_provider_requires_idle_model_and_memory_evidence(self):
+        for row in self.s["providers"]:
+            row["state"]="unavailable"
+        self.s["providers"].append({"agent":"ollama","quota_group":"local","state":"ready",
+            "checked_at":NOW.isoformat(),"runtime_id":"fixture-runtime",
+            "no_extra_cost":True,"coordinator_verified":True})
+        self.assertEqual(self.evaluate()["decision"],"wait")
+        local=self.s["providers"][-1]
+        local["local_resources"]={"runtime_id":"fixture-runtime","observed_at":NOW.isoformat(),
+            "inventory_stable":True,"model":"qwen3.5:4b","model_present":True,
+            "running_models":0,"available_mb":6143,"total_mb":16384}
+        self.assertEqual(self.evaluate()["decision"],"wait")
+        local["local_resources"]["available_mb"]=6144
+        self.assertEqual(self.evaluate()["coordinator"],"ollama")
+        local["local_resources"]["running_models"]=1
+        self.assertEqual(self.evaluate()["decision"],"wait")
+
+    def test_provider_observation_must_precede_runtime_snapshot(self):
+        from datetime import timedelta
+        self.s["providers"][0]["checked_at"]=(NOW+timedelta(seconds=1)).isoformat()
+        result=supervisor.evaluate(self.s,now=NOW+timedelta(seconds=2))
+        self.assertEqual(result["coordinator"],"antigravity")
+        self.assertIn("newer",result["withheld"]["grok"])
+
     def test_existing_evidence_and_provider_failover_use_same_policy(self):
         row = {"task_id":"fixture-a","repository":"michels-lab/FoamLens",
                "handoff_id":"proof","status":"completed","evidence_status":"verified"}
@@ -163,6 +187,21 @@ class PackageCycleTests(unittest.TestCase):
         self.assertNotEqual(second["request_id"],first["request_id"])
         self.assertEqual(second["coordinator"],"antigravity")
         self.assertFalse(self.tick()["dispatch_allowed"])
+
+    def test_renamed_held_agent_blocks_new_account_alias(self):
+        first=self.tick()["intent"]
+        self.tick(self.receipt(first,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted"))
+        self.s["providers"][0]["quota_group"]="renamed"
+        self.s["providers"][1]["quota_group"]="renamed"
+        self.assertEqual(self.tick()["intent"]["coordinator"],"codex")
+
+    def test_rejection_cannot_settle_after_account_identity_changes(self):
+        first=self.tick()["intent"]
+        raw=self.path.read_bytes()
+        self.s["providers"][0]["quota_group"]="different"
+        with self.assertRaises(supervisor.SupervisorError):
+            self.tick(self.receipt(first,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted"))
+        self.assertEqual(self.path.read_bytes(),raw)
 
     def test_changed_contract_receipt_and_version_switch_preserve_bytes(self):
         row=self.tick()["intent"]

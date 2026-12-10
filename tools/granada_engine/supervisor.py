@@ -58,7 +58,7 @@ def _result(decision, reason, **details):
             "decision": decision, "reason": reason, **details}
 
 
-def evaluate(snapshot: dict, *, now: datetime | None = None) -> dict:
+def evaluate(snapshot: dict, *, now: datetime | None = None, quota_holds=()) -> dict:
     """Propose at most one coordinator wake; never start or retry a worker.
 
     All inventory, entitlement and authority observations must be supplied
@@ -177,40 +177,10 @@ def evaluate(snapshot: dict, *, now: datetime | None = None) -> dict:
                                claimed_tasks=sorted(reservations), master_sha=sha)
             return _result("idle", "no eligible reviewed task", master_sha=sha)
 
-    health = _array(s.get("providers"), "provider health")
-    eligible = {}
-    withheld = {}
-    groups = set()
-    seen_agents = set()
-    for value in health:
-        p = _object(value, "provider")
-        agent = _id(p.get("agent"), "agent")
-        group = _id(p.get("quota_group"), "quota group")
-        if agent not in ORDER or agent in seen_agents:
-            raise SupervisorError("unknown or duplicate agent")
-        seen_agents.add(agent)
-        state = p.get("state")
-        if state not in HEALTH:
-            raise SupervisorError("unknown provider health state")
-        if state in ("quota_exhausted", "billing_required"):
-            groups.add(group)
-        if state != "ready":
-            withheld[agent] = state
-        elif not _fresh(p.get("checked_at"), now):
-            withheld[agent] = "stale readiness"
-        elif p.get("no_extra_cost") is not True:
-            withheld[agent] = "cost not authorized"
-        elif p.get("coordinator_verified") is not True:
-            withheld[agent] = "coordination capability not verified"
-        elif p.get("runtime_id") != runtime:
-            withheld[agent] = "different runtime"
-        else:
-            eligible[agent] = group
-    for agent, group in list(eligible.items()):
-        if group in groups:
-            withheld[agent] = "shared account quota/billing hold"
-            del eligible[agent]
-    choice = next((a for a in ORDER if a in eligible), None)
+    from . import supervisor_provider_policy
+    choice, eligible, withheld = supervisor_provider_policy.choose(
+        s.get("providers"), runtime, now, schema=schema, snapshot_at=s["observed_at"],
+        durable_holds=quota_holds)
     if choice is None:
         return _result("wait", "no verified no-extra-cost coordinator",
                        withheld=withheld, master_sha=sha)
