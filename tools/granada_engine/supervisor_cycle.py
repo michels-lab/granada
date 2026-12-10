@@ -77,6 +77,7 @@ def validate(doc):
     seen, dispatches, packages = set(), set(), {}
     previous_resolution = None
     finished = set()
+    expected_excluded, legacy_rejected = set(), set()
     for row in doc["history"]:
         if package_bound:
             supervisor_intent.validate_row(row, cycle=True, terminal=True, package_bound=True)
@@ -96,6 +97,17 @@ def validate(doc):
                     raise supervisor.SupervisorError("duplicate dispatch or missing settled task exclusion")
                 dispatches.add(dispatch)
                 finished.add(task)
+                expected_excluded.add(task)
+            elif "rejection_reason" not in row:
+                legacy_rejected.add(task)
+                if task in doc["excluded"]:
+                    finished.add(task)
+            elif row["rejection_reason"]=="rejected":
+                expected_excluded.add(task)
+                finished.add(task)
+            elif {"agent":row["coordinator"],"group":row["quota_group"],
+                  "reason":row["rejection_reason"]} not in doc["quota_holds"]:
+                raise supervisor.SupervisorError("quota rejection lacks durable direct hold")
             continue
         if (not isinstance(row, dict) or set(row) != {"task_id", "agent", "status", "request_id"}
                 or not isinstance(row.get("task_id"), str) or not supervisor.SAFE_ID.fullmatch(row["task_id"])
@@ -106,6 +118,9 @@ def validate(doc):
                 or row["request_id"] in seen):
             raise supervisor.SupervisorError("invalid cycle history")
         seen.add(row["request_id"])
+    if package_bound and (not expected_excluded.issubset(doc["excluded"])
+            or not set(doc["excluded"]).issubset(expected_excluded | legacy_rejected)):
+        raise supervisor.SupervisorError("cycle exclusions contradict terminal receipt history")
     if doc["pending"] is not None and doc["pending"]["request_id"] in seen:
         raise supervisor.SupervisorError("pending request already settled")
     if package_bound and doc["pending"] is not None:
@@ -326,6 +341,8 @@ def _receipt(doc, snapshot, receipt, now):
                        reason="accepted request remains outstanding")
     if package_bound:
         doc["last"]["receipt_sha256"]=_receipt_digest(receipt)
+        if status=="rejected_no_effect":
+            doc["last"]["rejection_reason"]=receipt["reason"]
     if len(doc["history"]) >= LIMIT:
         raise supervisor.SupervisorError("cycle history full; manual archive required")
     if status == "rejected_no_effect" and receipt["reason"] in ("quota_exhausted", "billing_required"):
@@ -373,6 +390,9 @@ def _propose(path, doc, raw, snapshot, now):
         if (last["status"] == "settled_no_live_worker"
                 and master.get("sha") == last["master_sha"]):
             return _output("hold", reason="master observation precedes settled handoff")
+    if version == 2 and any(row["status"]=="rejected_no_effect" and "rejection_reason" not in row
+                            for row in doc["history"]):
+        return _output("hold",reason="historical rejection disposition requires independent review")
     if version == 2 and any(row["status"]=="settled_no_live_worker" for row in doc["history"]):
         if not isinstance(master,dict) or not supervisor_authority.retained_settlements(master,doc["history"]):
             return _output("hold",reason="retained settlement authority changed or requires independent review")

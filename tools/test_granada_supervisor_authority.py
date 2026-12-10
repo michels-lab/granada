@@ -356,6 +356,46 @@ class PackageCycleTests(unittest.TestCase):
             self.tick(receipt)
         self.assertEqual(raw,self.path.read_bytes())
 
+    def test_durable_exclusions_derive_from_actual_terminal_dispositions(self):
+        row=self.tick()["intent"]
+        self.tick(self.receipt(row,"rejected_no_effect",no_effect_confirmed=True,reason="rejected"))
+        doc=json.loads(self.path.read_bytes())
+        self.assertEqual(doc["excluded"],[row["task_id"]])
+        self.assertEqual(doc["last"]["rejection_reason"],"rejected")
+        for excluded in ([],[row["task_id"],"fixture-b"]):
+            changed=copy.deepcopy(doc)
+            changed["excluded"]=excluded
+            with self.assertRaisesRegex(supervisor.SupervisorError,"exclusions"):
+                supervisor_cycle.validate(changed)
+        self.assertEqual(self.tick()["intent"]["task_id"],"fixture-b")
+
+    def test_quota_rejection_cannot_be_excluded_or_lose_direct_account_hold(self):
+        row=self.tick()["intent"]
+        self.tick(self.receipt(row,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted"))
+        doc=json.loads(self.path.read_bytes())
+        self.assertEqual(doc["last"]["rejection_reason"],"quota_exhausted")
+        changed=copy.deepcopy(doc)
+        changed["excluded"]=[row["task_id"]]
+        with self.assertRaises(supervisor.SupervisorError):
+            supervisor_cycle.validate(changed)
+        changed=copy.deepcopy(doc)
+        changed["quota_holds"]=[]
+        with self.assertRaisesRegex(supervisor.SupervisorError,"direct hold"):
+            supervisor_cycle.validate(changed)
+        self.assertEqual(self.tick()["intent"]["task_id"],row["task_id"])
+
+    def test_legacy_rejection_disposition_not_inferred_after_restart(self):
+        row=self.tick()["intent"]
+        self.tick(self.receipt(row,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted"))
+        doc=json.loads(self.path.read_bytes())
+        doc["last"].pop("rejection_reason")
+        doc["history"][-1]=copy.deepcopy(doc["last"])
+        self.path.write_text(json.dumps(doc),encoding="utf-8")
+        raw=self.path.read_bytes()
+        supervisor_cycle.validate(doc)
+        self.assertEqual(self.tick()["decision"],"hold")
+        self.assertEqual(raw,self.path.read_bytes())
+
     def test_quota_failover_preserves_exact_package_and_request_identity(self):
         first=self.tick()["intent"]
         self.tick(self.receipt(first,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted"))
