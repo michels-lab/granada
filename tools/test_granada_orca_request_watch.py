@@ -207,6 +207,31 @@ class WatchTests(unittest.TestCase):
         self.assertTrue(out["identity_quarantined"])
         self.assertEqual(json.loads(self.path.read_text())["custody_digest"],prior)
 
+    def test_fleet_conflict_is_durable_quarantine_not_transient_timeout(self):
+        from test_granada_orca_custody import complete
+        import copy
+        data,fleet,_=complete()
+        first=native.observe(fx.SEL,runner=fx.run_payloads(data),hostname=LAB,_private=True)
+        self.run_watch(Mock(return_value=first),ticks=1)
+        before=json.loads(self.path.read_text())["custody_digest"]
+        data,fleet,_=complete()
+        other=copy.deepcopy(fleet)
+        other["dispatchId"]="other-dispatch"
+        other["projection"]["dispatchId"]="other-dispatch"
+        other["projection"]["resource"]["ownerDispatchId"]="other-dispatch"
+        data[2]["result"]["workers"].append(other)
+        data[2]["result"]["page"]["total"]=2
+        observation=native.observe(fx.SEL,runner=fx.run_payloads(data),hostname=LAB,_private=True)
+        self.assertEqual(observation[0]["custody"]["status"],"contradictory")
+        self.assertIsNone(observation[1])
+        out=self.run_watch(Mock(return_value=observation),ticks=4)
+        self.assertTrue(out["identity_quarantined"])
+        self.assertEqual(out["ticks_this_run"],1)
+        self.assertEqual(json.loads(self.path.read_text())["custody_digest"],before)
+        worker=Mock()
+        self.run_watch(worker,ticks=2)
+        worker.assert_not_called()
+
     def test_explicit_custody_conflict_quarantines_without_known_dispatch(self):
         from test_granada_orca_custody import complete
         data,_,direct=complete()

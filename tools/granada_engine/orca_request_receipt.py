@@ -139,6 +139,7 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
     else:
         state, dispatch = query("request")
         if state in ("completed","pending_accepted"):
+            rows = []
             fleet = call("fleet", "orchestration", "worker-list", "--full", "--limit", "100")
             if fleet is not None and not orca.inventory_flags("worker_list", fleet):
                 rows = fleet["result"]["workers"]
@@ -148,7 +149,6 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
                     row = rows[ids.index(dispatch)]
                     if row.get("taskId") == expected["task_id"] and row.get("runId") == expected["run_id"]:
                         fleet_row = row
-                        findings.extend(orca_custody.fleet_conflicts(rows, fleet_row))
                         fleet_state = orca.worker_observation(row)
                     else:
                         findings.append("fleet_task_run_mismatch")
@@ -167,7 +167,7 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
                 else:
                     findings.append("direct_task_run_mismatch")
             if fleet_row is not None and direct_row is not None:
-                custody = orca_custody.compare(fleet_row, direct_row, dispatch)
+                custody = orca_custody.compare_fleet(rows, fleet_row, direct_row, dispatch)
                 findings.extend(custody["findings"])
             if fleet_state != direct_state or direct_state not in ("live", "exit_reported_not_authorized"):
                 findings.append("worker_liveness_unverified")

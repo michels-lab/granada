@@ -96,6 +96,7 @@ def observe(selector, *, runner=None, hostname=None):
     if opening is None or opening[1] != contract.SOURCE_VERSION:
         findings.append("opening_runtime_not_source_pinned")
     else:
+        rows = []
         fleet = call("fleet", "orchestration", "worker-list", "--full", "--limit", "100")
         if fleet is not None:
             flags = contract.inventory_flags("worker_list", fleet)
@@ -113,14 +114,13 @@ def observe(selector, *, runner=None, hostname=None):
                         findings.append("fleet_dispatch_not_unique")
                     else:
                         fleet_row = matches[0]
-                        findings.extend(orca_custody.fleet_conflicts(rows, fleet_row))
                         fleet_state = contract.worker_observation(fleet_row)
         direct = call("worker", "orchestration", "worker-show", "--dispatch", dispatch, "--full")
         if direct is not None:
             direct_state = contract.worker_summary(direct, dispatch=dispatch)["status"]
             direct_row = direct.get("result")
         if fleet_row is not None and direct_row is not None:
-            custody = orca_custody.compare(fleet_row, direct_row, dispatch)
+            custody = orca_custody.compare_fleet(rows, fleet_row, direct_row, dispatch)
             findings.extend(custody["findings"])
         closing = contract.runtime_identity(call("status_end", "status"))
         if closing != opening:

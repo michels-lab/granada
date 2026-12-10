@@ -18,6 +18,12 @@ FINDINGS = frozenset({
     "custody_release_state_invalid","custody_ownership_state_invalid","custody_terminal_observation_invalid",
 })
 
+FLEET_FINDINGS = frozenset({
+    "fleet_custody_inventory_invalid", "fleet_resource_custody_conflict",
+    "fleet_terminal_custody_conflict", "fleet_worktree_custody_conflict",
+})
+FINDINGS = FINDINGS | FLEET_FINDINGS
+
 MINTED = re.compile(r"^.+:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
 
@@ -150,6 +156,15 @@ def fleet_conflicts(rows, selected):
         if shared[2]:
             claims.append("fleet_worktree_custody_conflict")
     return sorted(set(claims))
+
+
+def compare_fleet(rows, selected, direct, dispatch):
+    """A conflict in another fleet row survives as contradictory custody."""
+    report = compare(selected, direct, dispatch)
+    report["findings"] = list(dict.fromkeys(report["findings"] + fleet_conflicts(rows, selected)))
+    if report["findings"]:
+        report["status"] = "contradictory"
+    return report
 
 
 def private_identity(fleet, direct, dispatch):
