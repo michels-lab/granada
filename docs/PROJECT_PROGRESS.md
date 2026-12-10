@@ -1,5 +1,14 @@
 # Granada - Project Progress
 
+## 2026-12-10 — GRANADA GRANDE: reservation-free private package and exact result review
+
+**33% → 33% (4/12).** Existing draft [PR #1](https://github.com/michels-lab/granada/pull/1), [P0 #4](https://github.com/michels-lab/granada/issues/4). Last full exact green baseline [eecb157 run 48631279118](https://github.com/michels-lab/granada/actions/runs/48631279118). The prior checkpoint [94e6f89 run 48650863050](https://github.com/michels-lab/granada/actions/runs/48650863050) FAILED both Windows compiles: supervisor_cycle.py line 543 stray quote in the campaign expected_head literal; Linux skipped. [c1eba38](https://github.com/michels-lab/granada/commit/c1eba389bf3b639bae6db08abd6bd3e66b708ef9) corrects it. [Repair CI 48657607067](https://github.com/michels-lab/granada/actions/runs/48657607067) passed both native Windows compile and package-bound lifecycle gates, including six-task rehearsal; full suite still running at checkpoint.
+
+- [c5b9333](https://github.com/michels-lab/granada/commit/c5b9333d546fbffd54c8ba34291feab2fea2dace): canonical full fetch/push origin identity and source bookends; require exact contract base in branch binding.
+- [2f33c4e](https://github.com/michels-lab/granada/commit/2f33c4ef422f70583c33d5ab9fac8fe433c5eaed): reservation-free private package prepare/verify on an already-existing isolated Git worktree; current master and source/ref bookends, no-overwrite exact private envelope, no claim or branch/worktree creation.
+- [b7023bc](https://github.com/michels-lab/granada/commit/b7023bcca6f8dceadc0f31147005dfd5aee4bcd5): independently retained envelope digest required; candidate review joins exact base/branch/contract, fresh master, local linked worktree and remote branch-at-base, exact direct-child scope and syntax, no candidate execution. Shared registered worktree revision check. New CLI action candidate.
+- Integrated checkpoint adds actual disposable Git CLI roundtrip and directed Windows gate. Ten new test methods (one source identity, eight package preparation/result, one CLI roundtrip); no test count inflation of acceptance. No live provider, owner-host test, branch creation in product, production dispatch, release or merge. Local GitHub checkout blocked by DNS, GitHub connector publication only. Master previous #230 merged; reconcile new checkpoint without disturbing concurrent master work. Actual Orca-owned root/Job receipt and physical acceptance remain blocked. No actual independent agent invocation.
+
 ## 2026-12-10 — GRANADA GRANDE: durable continuation and complete multi-task fixture
 
 **33% → 33% (4/12).** [PR #1](https://github.com/michels-lab/granada/pull/1), P0 [#4](https://github.com/michels-lab/granada/issues/4). Exact prior [eecb157 run 48631279118](https://github.com/michels-lab/granada/actions/runs/48631279118) 4/4 SUCCESS, native Windows 3.12 and 3.14 then Linux compatibility.

@@ -1,5 +1,18 @@
 # Deterministic supervisor (development preview)
 
+## Reservation-free private package review (development-only)
+
+The `reviewed-package` CLI does not invoke Orca, create worktrees, launch agents or reserve repositories. It consumes one explicitly reviewed schema-2 contract, a current master checkout, and an **already existing** isolated linked worktree on the exact reviewed branch/base. Current main and remote branch must match the contract base; all origin fetch/push URLs are checked. Private envelope must live outside Git worktrees and metadata in an owner-private directory (Windows ACL acceptance remains physical). Prepare writes an immutable no-overwrite UTF-8 envelope; retain the returned SHA-256 separately. Verify requires that independent digest and the original master SHA; fresh changed authority requires explicit new review. Candidate mode accepts a new stable master revision if current task admission remains eligible, and requires exact remote branch still at base, local candidate as direct child, exact path/action/blob scope and syntax, clean registered worktree and independently retained envelope digest. No candidate code execution, functional QA, worker exit, conflict clearance or publication permission. Historical claim commands remain held.
+
+Example argument shape (private paths supplied by operator; no automatic execution):
+```
+python -B tools/granada.py reviewed-package prepare --master-checkout <master> --source <source> --worktree <existing> --contract <contract.json> --branch granada/<reviewed> --envelope <private.json>
+python -B tools/granada.py reviewed-package verify --master-checkout <master> --source <source> --worktree <existing> --envelope <private.json> --expected-envelope-sha256 <retained-digest>
+python -B tools/granada.py reviewed-package candidate --master-checkout <master> --source <source> --worktree <existing> --envelope <private.json> --expected-envelope-sha256 <retained-digest> --candidate-sha <local-commit>
+```
+
+All successful review reports retain exit code 2 (development hold); inspect JSON. CI uses disposable Git and fixture remote/authority reads. No actual app work, provider, or physical lab acceptance.
+
 ## Durable multi-task continuation (schema 2 development fixture)
 
 The existing cycle journal retains exact task/repository/contract/base/branch/head across all attempts. Quota/billing rejection may switch providers, not the package; mismatched current scope is withheld while unrelated work remains selectable. A terminal receipt plus a distinct fresh schema-2 observation can reconcile the old intent and propose at most one successor within the same writer guard, in **two** durable commits. A failure in continuation cannot erase the first successful commit. Accepted, ambiguous or stale observations hold; no historic master snapshot may reopen a settled handoff. Fresh same-runtime verified account-alias edges persist even while waiting, with no timed reset. The bounded development-only CLI below uses temporary fixture journals and fabricated receipts/readiness, never runs actual providers or app worktrees:

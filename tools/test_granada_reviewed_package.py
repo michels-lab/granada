@@ -155,3 +155,28 @@ class ReviewedPackageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.review(sha)
         self.assertTrue((self.dest/"local-only.txt").exists())
+
+
+    def test_cli_preparation_verification_and_candidate_roundtrip(self):
+        import io
+        from contextlib import redirect_stdout
+        from dataclasses import asdict
+        from granada_engine import cli
+        contract_path=self.private/"contract.json"
+        contract_path.write_text(json.dumps({"schema":2,**asdict(self.contract)}),encoding="utf-8")
+        common=["--master-checkout",str(self.authority.root),"--source",str(self.app.root),
+                "--worktree",str(self.dest),"--envelope",str(self.envelope)]
+        def run(action,args):
+            with patch.object(cli.master_bridge,"MasterCheckout",return_value=self.authority), \
+                 redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(cli.main(["reviewed-package",action,*common,*args]),2)
+            return json.loads(out.getvalue())
+        prepared=run("prepare",["--contract",str(contract_path),"--branch",self.branch])
+        digest=prepared["envelope_sha256"]
+        verified=run("verify",["--expected-envelope-sha256",digest])
+        self.assertEqual(verified["status"],"private_package_verified")
+        sha=self.candidate()
+        result=run("candidate",["--expected-envelope-sha256",digest,"--candidate-sha",sha])
+        self.assertEqual(result["status"],"candidate_scope_and_syntax_observed")
+        self.assertFalse(result["dispatch_allowed"])
+        self.assertFalse(result["functional_qa_verified"])
