@@ -66,13 +66,14 @@ class Sample:
         return (valid_pid(self.pid) and valid_creation(self.created)
                 and type(self.root_signaled) is bool and type(self.member) is bool
                 and all(_uint(v) for v in (self.flags,self.total,self.active,self.limit_terminated))
-                and self.active <= self.total and self.limit_terminated <= self.total
+                and self.active <= self.total and self.limit_terminated <= self.total-self.active
                 and type(self.root_exit_time) is int
                 and (self.created <= self.root_exit_time <= MAX_TIME if self.root_signaled else self.root_exit_time == 0)
                 and type(self.member_pids) is tuple and len(self.member_pids) == self.active <= MAX_MEMBERS
                 and all(valid_pid(p) for p in self.member_pids)
                 and tuple(sorted(set(self.member_pids))) == self.member_pids
-                and (self.root_signaled or self.pid in self.member_pids)
+                and ((self.pid not in self.member_pids) if self.root_signaled
+                     else (self.member and self.pid in self.member_pids))
                 and self.total >= 1 and bool(self.flags & KILL_ON_CLOSE)
                 and not self.flags & (BREAKAWAY | SILENT_BREAKAWAY))
 
@@ -101,6 +102,7 @@ class Witness:
                 and (row.pid,row.created,row.flags)==
                     (self.initial.pid,self.initial.created,self.initial.flags)
                 and row.total>=previous.total
+                and row.total-row.active>=previous.total-previous.active
                 and len(set(row.member_pids)-set(previous.member_pids)) <= row.total-previous.total
                 and row.limit_terminated>=previous.limit_terminated
                 and (not previous.root_signaled or (row.root_signaled and row.root_exit_time == previous.root_exit_time))
@@ -300,8 +302,11 @@ class NativeJobReader:
         exit_time=((int(exited.dwHighDateTime)<<32)|int(exited.dwLowDateTime)) if state==0 else 0
         if state==258 and not member.value:
             raise JobContradiction("live root is not a member of retained job")
-        if state==258 and pid not in pids:
-            raise JobChanging("live root and job inventory disagree")
+        if (state==258 and pid not in pids) or (state==0 and pid in pids):
+            # Accounting/list and root signal come from distinct kernel calls.
+            # A signaled retained process cannot be an active member; treat
+            # a cross-call transition as changing, never stable evidence.
+            raise JobChanging("root signal and job inventory disagree")
         return Sample(pid,creation,state==0,bool(member.value),
                       int(limits.BasicLimitInformation.LimitFlags),int(account.TotalProcesses),
                       int(account.ActiveProcesses),int(account.TotalTerminatedProcesses),exit_time,pids)

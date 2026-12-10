@@ -103,8 +103,13 @@ class RetainedProcess:
     def _observe_locked(self):
         try:
             first=self._sample()
+            if not self._matches(first,self.last):
+                raise ValueError("retained process observation mismatch")
+            # Commit each validated observation before reading again. A
+            # transient second read cannot erase an already observed exit.
+            self.last=first
             second=self._sample()
-            if not self._matches(first,self.last) or not self._matches(second,first):
+            if not self._matches(second,first):
                 raise ValueError("retained process observation mismatch")
             self.last=second
             status=("retained_process_changing" if first!=second else

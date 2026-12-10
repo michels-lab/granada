@@ -104,3 +104,34 @@ class RetainedProcessTests(unittest.TestCase):
             retained._sample=Mock(side_effect=[bad,bad,retained.last,retained.last])
             self.assertEqual(retained.observe()["status"],"retained_identity_review")
             self.assertFalse(retained.observe()["single_process_exit_observed"])
+
+
+    def test_partial_bookend_cannot_erase_observed_exit(self):
+        from unittest.mock import Mock
+        import threading
+        live=w.ProcessSample(1,100,False,0)
+        exited=w.ProcessSample(1,100,True,101)
+        for bad in (live,w.ProcessSample(1,100,True,102)):
+            retained=object.__new__(w.RetainedProcess)
+            retained.pid,retained.creation=1,100
+            retained._guard=threading.RLock()
+            retained.last=live
+            retained.held=False
+            retained._sample=Mock(side_effect=[exited,w.ProcessChanging("transition"),bad,bad])
+            result=retained.observe()
+            self.assertEqual(retained.last,exited)
+            self.assertEqual(result["status"],"retained_identity_review")
+            self.assertFalse(retained.observe()["single_process_exit_observed"])
+
+    def test_bad_first_sample_is_never_replaced_by_second_read(self):
+        from unittest.mock import Mock
+        import threading
+        retained=object.__new__(w.RetainedProcess)
+        retained.pid,retained.creation=1,100
+        retained._guard=threading.RLock()
+        retained.last=w.ProcessSample(1,100,False,0)
+        retained.held=False
+        retained._sample=Mock(side_effect=[w.ProcessSample(2,100,False,0),
+                                          w.ProcessChanging("transition")])
+        self.assertEqual(retained.observe()["status"],"retained_identity_review")
+        self.assertEqual(retained._sample.call_count,1)

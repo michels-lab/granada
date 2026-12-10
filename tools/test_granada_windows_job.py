@@ -131,6 +131,22 @@ class WitnessTests(unittest.TestCase):
             self.assertEqual(w.observe()["status"],"identity_or_accounting_review")
             self.assertFalse(w.observe()["member_inventory_correlated"])
 
+    def test_job_completed_count_never_regresses_even_with_new_members(self):
+        first=replace(BASE,total=3,active=1,member_pids=(123,))
+        impossible=replace(first,total=4,active=3,member_pids=(123,124,125))
+        witness=job.Witness(self.reader(first,first,impossible,impossible))
+        self.assertEqual(witness.observe()["status"],"root_or_members_active")
+        self.assertEqual(witness.observe()["status"],"identity_or_accounting_review")
+
+    def test_signaled_root_and_limit_termination_must_agree_with_active_census(self):
+        for row in (replace(BASE,root_signaled=True,root_exit_time=110),
+                    replace(BASE,total=2,active=2,member_pids=(123,124),limit_terminated=1),
+                    replace(BASE,member=False)):
+            self.assertFalse(row.valid())
+            witness=job.Witness(self.reader(row,row,BASE,BASE))
+            self.assertEqual(witness.observe()["status"],"identity_or_accounting_review")
+            self.assertFalse(witness.observe()["owned_job_drained_observed"])
+
     @unittest.skipIf(os.name=="nt","non-Windows native refusal")
     def test_non_windows_never_emulates_job_handle(self):
         with self.assertRaises(ValueError):
