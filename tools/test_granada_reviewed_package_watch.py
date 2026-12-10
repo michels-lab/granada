@@ -105,3 +105,32 @@ class PackageWatchTests(unittest.TestCase):
             self.run_watch(obs)
         obs.assert_not_called()
         self.assertFalse(self.journal.exists())
+
+
+    def test_status_matches_private_context_without_native_or_authority_call(self):
+        from unittest.mock import patch
+        f=self.fx
+        def inspect():
+            return watch.inspect(f.authority,f.app.root,f.dest,f.envelope,
+                    expected_digest=f.digest,selector=fx.SEL,watch_path=self.journal)
+        with patch.object(watch.package,"_authority",side_effect=AssertionError("must not fetch")), \
+             patch.object(native,"observe",side_effect=AssertionError("must not observe")):
+            missing=inspect()
+            self.assertEqual(missing["state"],"not_observed")
+            self.assertFalse(missing["retained_package_context_matched"])
+            self.assertFalse(self.journal.exists())
+        self.run_watch(self.observer(exited=True))
+        raw=self.journal.read_bytes()
+        with patch.object(watch.package,"_authority",side_effect=AssertionError("must not fetch")), \
+             patch.object(native,"observe",side_effect=AssertionError("must not observe")):
+            report=inspect()
+        self.assertTrue(report["retained_package_context_matched"])
+        self.assertTrue(report["public_custody_anchor_present"])
+        self.assertTrue(report["native_request_completion_recorded"])
+        self.assertEqual(report["state"],"watch_exit_review")
+        self.assertFalse(report["live_authority_verified"])
+        self.assertFalse(report["exit_confirmed"])
+        self.assertEqual(self.journal.read_bytes(),raw)
+        with self.assertRaises(ValueError):
+            watch.inspect(f.authority,f.app.root,f.dest,f.envelope,expected_digest=f.digest,
+                    selector={**fx.SEL,"task_id":"other"},watch_path=self.journal)

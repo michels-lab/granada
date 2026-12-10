@@ -320,6 +320,10 @@ class DashboardTests(unittest.TestCase):
         before=path.read_bytes()
         result=dashboard.snapshot(self.root)["coordination"]["request_watch"]
         self.assertEqual(result["state"],"watch_exit_review")
+        self.assertFalse(result["provider_root_verified"])
+        self.assertFalse(result["os_identity_verified"])
+        self.assertEqual(result["last_liveness"],"exit_reported_not_authorized")
+        self.assertTrue(result["native_request_completion_recorded"])
         self.assertFalse(result["live_worker_verified"])
         self.assertFalse(result["exit_confirmed"])
         self.assertFalse(result["dispatch_allowed"])

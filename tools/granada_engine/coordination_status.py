@@ -125,7 +125,11 @@ def request_watch(doc):
         state,action="watch_observation_recorded","verify_runtime_and_authority"
     return {**_base(state,action),"ticks":doc["ticks"],
             "last_state":doc["history"][-1]["state"] if doc["history"] else None,
-            "historical_only":True,"exit_confirmed":False,"selector_binding_verified":False}
+            "last_liveness":doc["history"][-1]["liveness"] if doc["history"] else None,
+            "public_custody_anchor_present":doc.get("custody_digest") is not None,
+            "native_request_completion_recorded":doc["completed_seen"],
+            "historical_only":True,"exit_confirmed":False,"selector_binding_verified":False,
+            "provider_root_verified":False,"os_identity_verified":False}
 
 
 def request_campaign(doc):

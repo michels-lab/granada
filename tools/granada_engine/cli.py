@@ -931,6 +931,8 @@ def cmd_reviewed_package(args) -> int:
             if args.package_action == "watch":
                 report = reviewed_package_watch.watch(authority,args.source,args.worktree,args.envelope,
                         ticks=args.ticks,interval=args.interval,**opts)
+            elif args.package_action == "status":
+                report = reviewed_package_watch.inspect(authority,args.source,args.worktree,args.envelope,**opts)
             else:
                 report = reviewed_package_watch.review_result(authority,args.source,args.worktree,args.envelope,
                         candidate_sha=args.candidate_sha,**opts)
@@ -1360,7 +1362,7 @@ def build_parser() -> argparse.ArgumentParser:
     package = sub.add_parser("reviewed-package", parents=[common],
                              help="reservation-free private package review; never dispatch")
     actions = package.add_subparsers(dest="package_action",required=True)
-    for name in ("prepare","verify","candidate","spec","watch","result"):
+    for name in ("prepare","verify","candidate","spec","watch","result","status"):
         action = actions.add_parser(name)
         action.add_argument("--master-checkout",required=True)
         action.add_argument("--source",required=True)
@@ -1375,7 +1377,7 @@ def build_parser() -> argparse.ArgumentParser:
             action.add_argument("--candidate-sha",required=True)
         if name=="spec":
             action.add_argument("--spec-output",required=True)
-        if name in ("watch","result"):
+        if name in ("watch","result","status"):
             action.add_argument("--selector",required=True)
             action.add_argument("--journal",required=True)
         if name=="watch":

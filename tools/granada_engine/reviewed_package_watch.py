@@ -138,3 +138,30 @@ def review_result(authority,source,destination,envelope,*,expected_digest,select
             "authenticity_verified":False,"native_worktree_attribution_verified":False,
             "provider_root_verified":False,"os_identity_verified":False,
             "exit_confirmed":False,"retry_allowed":False}
+
+
+def inspect(authority,source,destination,envelope,*,expected_digest,selector,watch_path):
+    """Read the exact private context and journal, even from a reserve host.
+
+    No native request, live authority fetch, journal creation or state change.
+    The local Git identity is only a context for matching the historical
+    journal; it does not imply current ownership or execution readiness.
+    """
+    from . import coordination_status
+    ctx=Context(authority,source,destination,envelope,expected_digest,selector,watch_path)
+    identity={"selector":ctx.selector,"binding":ctx.fingerprint}
+    doc,raw=journal._read(ctx.watch_path,identity,with_raw=True)
+    report=coordination_status.request_watch(doc if raw is not None else None)
+    if (package._context(source,destination)!=(ctx.root,ctx.dest,ctx.common)
+            or package._private(envelope,authority,ctx.root,ctx.common)!=ctx.path
+            or package._private(watch_path,authority,ctx.root,ctx.common)!=ctx.watch_path
+            or store.read_existing_bytes(ctx.path,package.MAX_ENVELOPE)!=ctx.raw
+            or store._read_state_bytes(ctx.watch_path,journal.MAX_JOURNAL)!=raw):
+        raise SupervisorError("historical package/watch snapshot changed")
+    return {**report,"mode":"reservation_free_package_watch_status",
+            "contract_sha256":ctx.contract.digest,"envelope_sha256":expected_digest,
+            "retained_package_context_matched":raw is not None,
+            "native_worktree_attribution_verified":False,"authenticity_verified":False,
+            "functional_qa_verified":False,"provider_root_verified":False,
+            "os_identity_verified":False,"retry_allowed":False,"release_allowed":False,
+            "live_authority_verified":False}
