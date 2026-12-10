@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import quiet_process, product_policy
 from .cluster_cycle import Contract
-from . import source_contract
+from . import source_contract, store, strict_json
 
 SHA = re.compile(r"[0-9a-f]{40}")
 BRANCH = re.compile(r"granada/[A-Za-z0-9][A-Za-z0-9_.-]{0,119}")
@@ -40,12 +40,12 @@ def _unique_pairs(pairs):
 
 
 def read_contract(path):
-    with Path(path).open("rb") as f:
-        raw = f.read(MAX_CONTRACT + 1)
-    if len(raw) > MAX_CONTRACT:
-        raise CandidateError("contract_too_large")
     try:
-        doc = json.loads(raw, object_pairs_hook=_unique_pairs)
+        raw = store.read_existing_bytes(Path(path), MAX_CONTRACT)
+    except (OSError, ValueError) as exc:
+        raise CandidateError("contract_unreadable_or_oversized") from exc
+    try:
+        doc = strict_json.loads(raw.decode("utf-8"))
         if isinstance(doc, dict) and "schema" in doc:
             return source_contract.decode(doc)
         if not isinstance(doc, dict) or set(doc) != {

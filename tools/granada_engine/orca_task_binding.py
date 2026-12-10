@@ -6,27 +6,22 @@ structural evidence, not proof of who submitted it or what the agent did.
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 import socket
 import subprocess
 from pathlib import Path
 from datetime import datetime, timezone
 from . import orca_request_receipt as native, candidate_review, source_contract
-from . import master_bridge as bridge, lab_preflight, authority_review, strict_json
+from . import master_bridge as bridge, lab_preflight, authority_review, strict_json, store
 from .supervisor import LAB, SupervisorError
 
 MAX_EXPECTED = 16000
 
 
 def read_claim(path):
-    path = Path(path)
-    if path.is_symlink() or not path.is_file():
-        raise ValueError("unsafe private claim selector")
-    with path.open("rb") as stream:
-        raw = stream.read(MAX_EXPECTED+1)
-    if len(raw) > MAX_EXPECTED:
-        raise ValueError("claim selector too large")
+    try:
+        raw = store.read_existing_bytes(Path(path), MAX_EXPECTED)
+    except (OSError, ValueError) as exc:
+        raise ValueError("unsafe or unavailable private claim selector") from exc
     doc = strict_json.loads(raw.decode("utf-8"))
     if not isinstance(doc,dict) or set(doc) != {"task_id","repository","owner","branch","claim_commit","granada_contract"}:
         raise ValueError("invalid private package claim")
@@ -147,20 +142,13 @@ def prepare_spec(authority,contract,claim,output,*,hostname=None):
     if len(body.encode("utf-8")) > 16000:
         raise SupervisorError("native task specification exceeds bound")
     path = Path(output)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="wb",dir=path.parent,
-                prefix=".granada-spec-",suffix=".tmp",delete=False) as stream:
-            temporary = Path(stream.name)
-            stream.write(body.encode("utf-8"))
-            stream.flush()
-            os.fsync(stream.fileno())
+    def recheck():
         if _authority_check(authority,contract,claim,new_work=True)!=sha:
             raise SupervisorError("master changed during spec preparation")
-        os.link(temporary,path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    store.publish_new_bytes(path,body.encode("utf-8"),prefix=".granada-spec-",before_link=recheck)
+    # Do not report success if authority moved after the no-clobber publish.
+    # Preserve the already-published file for explicit historical review.
+    recheck()
     return {"schema":1,"mode":"development_native_spec_preparation",
             "status":"private_spec_prepared","master_sha":sha,
             "contract_sha256":contract.digest,"file_count":len(contract.changes),

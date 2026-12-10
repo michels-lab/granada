@@ -15,6 +15,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 from . import orca_observe as orca, orca_worker_receipt as worker, quiet_process, strict_json, orca_custody
+from . import store
 from .config import resolve_command
 from .supervisor import LAB, SupervisorError
 from .util import iso
@@ -34,13 +35,10 @@ def validate_selector(doc):
 
 
 def read_selector(path):
-    path=Path(path)
-    if path.is_symlink() or not path.is_file():
-        raise ValueError("unsafe private request selector")
-    with path.open("rb") as stream:
-        raw = stream.read(worker.MAX_SELECTOR + 1)
-    if len(raw) > worker.MAX_SELECTOR:
-        raise ValueError("request selector too large")
+    try:
+        raw = store.read_existing_bytes(Path(path), worker.MAX_SELECTOR)
+    except (OSError, ValueError) as exc:
+        raise ValueError("unsafe or unavailable private request selector") from exc
     return validate_selector(strict_json.loads(raw.decode("utf-8")))
 
 

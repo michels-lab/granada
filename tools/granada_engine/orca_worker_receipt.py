@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 from . import orca_observe as contract, quiet_process, strict_json, orca_custody
+from . import store
 from .config import resolve_command
 from .supervisor import LAB, SupervisorError
 from .util import iso
@@ -43,13 +44,10 @@ def _unique_pairs(pairs):
 
 
 def read_selector(path):
-    path=Path(path)
-    if path.is_symlink() or not path.is_file():
-        raise ValueError("unsafe private worker selector")
-    with path.open("rb") as stream:
-        raw = stream.read(MAX_SELECTOR + 1)
-    if len(raw) > MAX_SELECTOR:
-        raise ValueError("worker selector too large")
+    try:
+        raw = store.read_existing_bytes(Path(path), MAX_SELECTOR)
+    except (OSError, ValueError) as exc:
+        raise ValueError("unsafe or unavailable private worker selector") from exc
     return validate_selector(strict_json.loads(raw.decode("utf-8")))
 
 

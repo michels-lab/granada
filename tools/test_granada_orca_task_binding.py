@@ -1,10 +1,14 @@
 """Read-only structural native task/contract/master binding; disposable Git."""
 import copy
 import json
+import os
+import tempfile
+from pathlib import Path
 import unittest
 from unittest.mock import Mock,patch
 from granada_engine import orca_task_binding as binding, orca_request_receipt as req
 from granada_engine import source_contract as scope, cluster, master_bridge as bridge
+from granada_engine import orca_worker_receipt as worker, candidate_review, store
 from granada_engine.supervisor import LAB
 import test_granada_authority_git_integration as gitfx
 import test_granada_orca_request_receipt as fx
@@ -41,6 +45,53 @@ class NativeSpecTests(unittest.TestCase):
                 task["spec"]="different"
             payload=fx.env({"runId":fx.SEL["run_id"],"count":len(rows),"tasks":rows})
             self.assertFalse(req.native_task_matches(payload,fx.SEL,fx.DISPATCH,"reviewed"))
+
+
+class PrivateInputIdentityTests(unittest.TestCase):
+    def readers(self):
+        return (worker.read_selector,req.read_selector,binding.read_claim,candidate_review.read_contract)
+
+    def test_all_private_inputs_refuse_aliases_before_decoding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"selector.json"
+            source=Path(tmp)/"source.json"
+            source.write_bytes(b"{}")
+            os.link(source,path)
+            with patch.object(store.strict_json,"loads",side_effect=AssertionError("must not decode alias")):
+                for reader in self.readers():
+                    with self.subTest(reader=reader.__module__), self.assertRaises(ValueError):
+                        reader(path)
+            self.assertEqual(source.read_bytes(),b"{}")
+            self.assertEqual(path.stat().st_nlink,2)
+
+    def test_private_input_substituted_with_same_bytes_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"selector.json"
+            foreign=Path(tmp)/"foreign.json"
+            raw=json.dumps(fx.SEL).encode("utf-8")
+            path.write_bytes(raw)
+            foreign.write_bytes(raw)
+            original=Path.open
+            def redirected(p,*args,**kwargs):
+                return original(foreign if p==path else p,*args,**kwargs)
+            with patch.object(Path,"open",redirected):
+                with self.assertRaises(ValueError):
+                    req.read_selector(path)
+            self.assertEqual(req.read_selector(path),fx.SEL)
+
+    def test_private_inputs_reject_missing_and_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for reader in self.readers():
+                for p in (Path(tmp),Path(tmp)/"missing.json"):
+                    with self.subTest(reader=reader.__module__), self.assertRaises(ValueError):
+                        reader(p)
+
+    def test_legacy_contract_rejects_ambiguous_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"contract.json"
+            path.write_bytes(b'{"schema":1,"schema":2}')
+            with self.assertRaises(candidate_review.CandidateError):
+                candidate_review.read_contract(path)
 
 
 class BoundTests(unittest.TestCase):
@@ -90,6 +141,16 @@ class BoundTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             binding.prepare_spec(self.authority,self.contract,self.claim,path,hostname=LAB)
         self.assertEqual(path.read_bytes(),before)
+        self.assertEqual(path.stat().st_nlink,1)
+
+    def test_spec_publication_rechecks_authority_after_commit_and_preserves_bytes(self):
+        path=self.master.clone.parent/"private-spec-late-change.txt"
+        expected=binding.task_spec(self.contract,self.claim).encode("utf-8")
+        with patch.object(binding,"_authority_check",side_effect=["a"*40,"a"*40,"b"*40]):
+            with self.assertRaisesRegex(ValueError,"master changed"):
+                binding.prepare_spec(self.authority,self.contract,self.claim,path,hostname=LAB)
+        self.assertEqual(path.read_bytes(),expected)
+        self.assertEqual(path.stat().st_nlink,1)
 
     def test_owner_disabled_mode_blocks_new_spec_but_keeps_historical_review(self):
         m=self.master
