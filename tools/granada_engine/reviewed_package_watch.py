@@ -129,7 +129,11 @@ def review_result(authority,source,destination,envelope,*,expected_digest,select
                 or not {"run_id","workflow","workflow_blob"}.issubset(qa_options)
                 or not set(qa_options).issubset({"run_id","workflow","workflow_blob","jobs","steps","job_steps"})):
             raise SupervisorError("explicit published QA policy required")
-        published_qa.matrix_policy(qa_options.get("jobs"),qa_options.get("steps"),qa_options.get("job_steps"))
+        policy=published_qa.review_policy(**qa_options)
+        # Normalize to a detached policy so no mutable caller-owned mapping
+        # can alter the test obligations between the native bookends.
+        qa_options={key:qa_options[key] for key in ("run_id","workflow","workflow_blob")}
+        qa_options["job_steps"]={job:sorted(steps) for job,steps in policy.items()}
         if not isinstance(candidate_sha,str) or not package.source_contract.SHA.fullmatch(candidate_sha):
             raise SupervisorError("exact published candidate required")
     observer=observer or native.observe

@@ -124,13 +124,17 @@ def _jobs(doc,policy,run_id,candidate):
     return sorted(evidence)
 
 
-def review(authority,source,destination,envelope,*,expected_digest,candidate_sha,run_id,
-           workflow,workflow_blob,jobs=None,steps=None,job_steps=None,runner=None,completed_handoff=False):
+def review_policy(run_id,workflow,workflow_blob,*,jobs=None,steps=None,job_steps=None):
     if (type(run_id) is not int or not 1<=run_id<10**18
             or not isinstance(workflow,str) or not WORKFLOW.fullmatch(workflow)
             or not isinstance(workflow_blob,str) or not SHA.fullmatch(workflow_blob)):
         raise SupervisorError("explicit reviewed workflow identity required")
-    policy=matrix_policy(jobs,steps,job_steps)
+    return matrix_policy(jobs,steps,job_steps)
+
+
+def review(authority,source,destination,envelope,*,expected_digest,candidate_sha,run_id,
+           workflow,workflow_blob,jobs=None,steps=None,job_steps=None,runner=None,completed_handoff=False):
+    policy=review_policy(run_id,workflow,workflow_blob,jobs=jobs,steps=steps,job_steps=job_steps)
     runner=runner or quiet_process.run
 
     def candidate():

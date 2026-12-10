@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Source-pinned native worktree path correlation; independent Windows process cohort and published exact candidate GitHub Actions metadata review; transition observation fence. Prior c1eba38 4/4; integrated successor QA pending.",
+  "current_phase": "Unified native/Windows cohort/exact published QA result; job-specific matrix, retained evidence digest and explicit completed-handoff review. c9be8d5 both Windows directed lifecycle/development gates PASS, full matrix pending; integrated successor QA pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -28,7 +28,7 @@
     "run_url": "https://github.com/michels-lab/granada/actions/runs/48657607067",
     "successful_jobs": 4,
     "total_jobs": 4,
-    "qualification": "Exact c1eba38 4/4 SUCCESS, Windows first then Linux. Subsequent queued runs superseded; latest integrated candidate not certified."
+    "qualification": "Exact c1eba38 4/4 SUCCESS. c9be8d5 both Windows compile and directed package lifecycle/reservation-free gates PASS; full regression running at checkpoint, new integrated successor pending."
   },
   "milestones": [
     {
@@ -59,19 +59,19 @@
       "id": 5,
       "name": "Ledger/queue crash consistency and dispatch fencing in runtime",
       "verified": false,
-      "evidence": "Deterministic exact preimage promotion, witness-first recovery and source-bound snapshot continuity implemented with crash fixtures; actual runtime dispatch fencing and physical recovery unaccepted. Retained guard identity and final archive/anchor/primary bookend before retention added in candidate; exact CI pending. Single-link state/archives, pre-replace/append snapshot comparison and exact independent export added; successor QA pending. Exact staged bytes/identity, retained recovery read, journal tail, binding and bootstrap/migration quarantine bookends added; no live/physical acceptance. Shared independent publication for schedule/promotion/cohort and exact watch preimage added; no physical recovery or actual dispatch. Campaign preimage and retained reads cover multi-slot observation/review; no real runtime acceptance. Package-bound supervisor journal exact preimage and backup continuity; no real dispatch or physical recovery. Durable capture reader/publication convergence with safe ambiguous staging, exact candidate CI pending. Private input identity and durable no-overwrite spec publication with authority bookends. Two-commit settlement/continuation, exact retry package history and preimage restart fencing. Durable no-overwrite private package envelope and independently retained digest, no actual runtime. Exact envelope-derived native specification and durable package/context-bound watch using existing recoverable request journal. Bound private watch/result plus exact independently retained process-cohort reference and fresh targeted census under existing guards."
+      "evidence": "Deterministic exact preimage promotion, witness-first recovery and source-bound snapshot continuity implemented with crash fixtures; actual runtime dispatch fencing and physical recovery unaccepted. Retained guard identity and final archive/anchor/primary bookend before retention added in candidate; exact CI pending. Single-link state/archives, pre-replace/append snapshot comparison and exact independent export added; successor QA pending. Exact staged bytes/identity, retained recovery read, journal tail, binding and bootstrap/migration quarantine bookends added; no live/physical acceptance. Shared independent publication for schedule/promotion/cohort and exact watch preimage added; no physical recovery or actual dispatch. Campaign preimage and retained reads cover multi-slot observation/review; no real runtime acceptance. Package-bound supervisor journal exact preimage and backup continuity; no real dispatch or physical recovery. Durable capture reader/publication convergence with safe ambiguous staging, exact candidate CI pending. Private input identity and durable no-overwrite spec publication with authority bookends. Two-commit settlement/continuation, exact retry package history and preimage restart fencing. Durable no-overwrite private package envelope and independently retained digest, no actual runtime. Exact envelope-derived native specification and durable package/context-bound watch using existing recoverable request journal. Bound private watch/result plus exact independently retained process-cohort reference and fresh targeted census under existing guards. One stable evidence commitment binds retained watch, optional independent process cohort, Git result and exact CI metadata, no settlement authority."
     },
     {
       "id": 6,
       "name": "Authoritative master claim integration",
       "verified": false,
-      "evidence": "Owner reservation mode disabled; new read-only commit-pinned development plan and exact branch comparison, old claim/new worker/preparation fences. Actual new runtime concurrency authority contract and live integration unaccepted. Historical fixture separation and optional exact committed scope/digest added; no runtime authority. Linear multi-commit scope/history comparison and independent reservation-free advisory batch with CLI limit/exclusions; no runtime permission. Reservation-free package selection and claim-free exact handoff/QA settlement, shared master read capture and explicit source branch check; fixture-only. Durable retry scope holds across changed package review; stale/pre-handoff master observation cannot drive successor. Claim-free current authority/source/ref review before and after private handoff, exact candidate verification on existing linked worktree. Fresh reservation-free source/ref/master checks around every native sample; result review requires stable current authority. Fresh reservation-free source/authority review of candidate already published externally, original base and workflow blob pinned."
+      "evidence": "Owner reservation mode disabled; new read-only commit-pinned development plan and exact branch comparison, old claim/new worker/preparation fences. Actual new runtime concurrency authority contract and live integration unaccepted. Historical fixture separation and optional exact committed scope/digest added; no runtime authority. Linear multi-commit scope/history comparison and independent reservation-free advisory batch with CLI limit/exclusions; no runtime permission. Reservation-free package selection and claim-free exact handoff/QA settlement, shared master read capture and explicit source branch check; fixture-only. Durable retry scope holds across changed package review; stale/pre-handoff master observation cannot drive successor. Claim-free current authority/source/ref review before and after private handoff, exact candidate verification on existing linked worktree. Fresh reservation-free source/ref/master checks around every native sample; result review requires stable current authority. Fresh reservation-free source/authority review of candidate already published externally, original base and workflow blob pinned. Explicit completed-handoff review compares original eligible master and descendant append-only history with exact published candidate; no reservation or task reopening."
     },
     {
       "id": 7,
       "name": "Live Orca worker dispatch, isolated edits and verified tests",
       "verified": false,
-      "evidence": "Source-pinned Orca public projection lacks authenticated provider-owned root/Job association; new retained native membership/exit chronology is scoped to caller-owned disposable job. Actual provider dispatch and full containment unaccepted. Source-pinned per-PTY versus daemon job distinction, cross-worker custody collisions and restart quarantine; actual provider ownership still absent. Direct handle/worktree participates in fleet collision detection, optional identity contradictions and live released conflicts held; watch preserves competing state. No native ownership proof. Public terminal/worker cross-census implemented with ambiguous/remote/unassociated preservation; no actual provider-owned root or exit proof. Report-local pseudonymous census recomputation; no native provider-owned root/Job/exit proof. Retained Windows single-process exit chronology, monotonic Job accounting and conservative public fleet incarnation/release collision handling; no provider-owned Job/exit proof. Candidate Git direct-child scope and syntax proof without historical claims; no actual provider root, worker or QA acceptance. Existing native request and public custody correlation with independently verified Git candidate; provider root/Job, actual worktree attribution and functional QA unverified. Native repoId::path and terminal path correlated to local Git, same runtime/dispatch and process-cohort reference checked; true provider root/Job ownership remains unverified."
+      "evidence": "Source-pinned Orca public projection lacks authenticated provider-owned root/Job association; new retained native membership/exit chronology is scoped to caller-owned disposable job. Actual provider dispatch and full containment unaccepted. Source-pinned per-PTY versus daemon job distinction, cross-worker custody collisions and restart quarantine; actual provider ownership still absent. Direct handle/worktree participates in fleet collision detection, optional identity contradictions and live released conflicts held; watch preserves competing state. No native ownership proof. Public terminal/worker cross-census implemented with ambiguous/remote/unassociated preservation; no actual provider-owned root or exit proof. Report-local pseudonymous census recomputation; no native provider-owned root/Job/exit proof. Retained Windows single-process exit chronology, monotonic Job accounting and conservative public fleet incarnation/release collision handling; no provider-owned Job/exit proof. Candidate Git direct-child scope and syntax proof without historical claims; no actual provider root, worker or QA acceptance. Existing native request and public custody correlation with independently verified Git candidate; provider root/Job, actual worktree attribution and functional QA unverified. Native repoId::path and terminal path correlated to local Git, same runtime/dispatch and process-cohort reference checked; true provider root/Job ownership remains unverified. Unified published phase and native exit result under the same private context; no live worker or authentic provider-owned Job/root proof."
     },
     {
       "id": 8,
@@ -83,7 +83,7 @@
       "id": 9,
       "name": "Continuous deterministic supervision with non-overlapping restart",
       "verified": false,
-      "evidence": "Fixed cadence single-shot offline backup scheduling, non-overlap/clock/replay fences and disabled Windows XML candidate; no actual OS scheduler or unattended agent supervision. Complete schema 2 synthetic quota->fallback->accepted->settled->next task rehearsal; actual unattended runtime remains unaccepted. Schema-2 bounded continuation and 3–6 task queue-drain fixture CLI; no unattended live runtime. Package-bound historical status and dashboard expose native receipt completion, custody anchor and exit report without granting runtime readiness. Avoid direct worker-show when strict native fleet stage is starting/stopping/unknown; source indicates possible internal reconciliation race, no pure-read guarantee."
+      "evidence": "Fixed cadence single-shot offline backup scheduling, non-overlap/clock/replay fences and disabled Windows XML candidate; no actual OS scheduler or unattended agent supervision. Complete schema 2 synthetic quota->fallback->accepted->settled->next task rehearsal; actual unattended runtime remains unaccepted. Schema-2 bounded continuation and 3–6 task queue-drain fixture CLI; no unattended live runtime. Package-bound historical status and dashboard expose native receipt completion, custody anchor and exit report without granting runtime readiness. Avoid direct worker-show when strict native fleet stage is starting/stopping/unknown; source indicates possible internal reconciliation race, no pure-read guarantee. Existing result review supports independent completed handoff without new admission; actual automatic settlement remains disabled."
     },
     {
       "id": 10,
@@ -95,7 +95,7 @@
       "id": 11,
       "name": "Independent end-to-end Windows/dashboard/runtime and owner acceptance",
       "verified": false,
-      "evidence": "Not performed. Read-only exact same-repo push GitHub Actions run/attempt/jobs/required step metadata comparison on reviewed candidate; no functional QA adequacy or physical acceptance."
+      "evidence": "Not performed. Read-only exact same-repo push GitHub Actions run/attempt/jobs/required step metadata comparison on reviewed candidate; no functional QA adequacy or physical acceptance. Per-job reviewed QA step requirements across heterogeneous matrices and complete real disposable Git/simulated native and CI roundtrip; semantic QA/physical acceptance unverified."
     },
     {
       "id": 12,
@@ -106,9 +106,9 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "c1eba38 full 4/4 SUCCESS. New native path/cohort/published CI metadata/transition regressions pending exact CI.",
+    "result": "c9be8d5 both Windows directed package/watch/published-QA/supervisor and reservation-free gates PASS; full suite running. Eight new regression methods pending exact CI.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "c1eba38 exact both Windows compile PASS; successor pending.",
+    "compile_result": "c9be8d5 both Windows compile PASS; successor pending.",
     "kind": "Offline fixture regressions including real disposable filesystem/Git, mocked Orca observations, Windows-first hosted CI; no owner host or actual provider.",
     "total": 993
   },
@@ -244,19 +244,19 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "579fd60e6866372e77e0a3c8b3ff05b17b155a15",
+    "code_sha": "961b54f7c9ee720224b3e0a5cdc0a4c9a1d23a51",
     "previous_verified_sha": "c1eba389bf3b639bae6db08abd6bd3e66b708ef9",
     "previous_ci": "https://github.com/michels-lab/granada/actions/runs/48657607067",
-    "ci": "https://github.com/michels-lab/granada/actions/runs/48662948290",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/48665626299",
     "ci_status": "pending",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Four connected functional blocks; ten new regression methods. Previous 993f133 and intermediate queued CI superseded; latest exact QA pending. No physical process root/Job or functional QA acceptance."
+    "qualification": "Three connected product blocks plus early QA validation; eight new regression methods. c9be8d5 both Windows compile and directed lifecycle/reservation-free development gates PASS; full exact matrix and new integrated QA pending. No live or physical acceptance."
   },
   "master_sync": {
     "status": "pending_reconciliation",
-    "note": "Open #233 overlaps central report/continuity. Current master advanced; defer central write and preserve exact handoff."
+    "note": "Open #233 overlaps central reports/continuity; current master advanced. Exact handoff to central owner without conflicting write."
   },
   "qa_policy": {
     "primary": "native Windows / PowerShell",
@@ -266,7 +266,7 @@
     ],
     "secondary": "Linux compatibility after both Windows jobs pass",
     "physical_acceptance": "pending; authorized lab host, Orca and Ollama separately",
-    "status": "Exact c1eba38 full Windows-first and Linux matrix 4/4 SUCCESS; subsequent queued runs superseded; latest integrated exact QA pending.",
+    "status": "c1eba38 exact full 4/4; c9be8d5 Windows 3.12/3.14 compile and package-bound supervisor/reservation-free gates PASS, full regression running; latest successor QA pending.",
     "owner_decision": "2026-12-09"
   }
 }

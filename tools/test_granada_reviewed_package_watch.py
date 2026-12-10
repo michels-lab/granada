@@ -289,6 +289,10 @@ class PackageWatchTests(unittest.TestCase):
         sha=self.fx.candidate()
         obs=self.observer(exited=True)
         for policy in ({"run_id":123},
+                       {"run_id":True,"workflow":".github/workflows/qa.yml","workflow_blob":"a"*40,
+                        "job_steps":{"Windows":["Tests"]}},
+                       {"run_id":123,"workflow":"../not-a-workflow.yml","workflow_blob":"a"*40,
+                        "job_steps":{"Windows":["Tests"]}},
                        {"run_id":123,"workflow":".github/workflows/qa.yml","workflow_blob":"a"*40,
                         "jobs":["Windows"],"steps":["Tests"],"job_steps":{"Windows":["Tests"]}}):
             with self.assertRaises(ValueError):
