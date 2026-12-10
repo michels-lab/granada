@@ -163,5 +163,25 @@ class DevelopmentPlanTests(unittest.TestCase):
                 self.assertIn("Reservations disabled",result.stderr)
                 self.assertEqual(path.read_bytes(),raw)
 
+    def test_stale_or_missing_latest_cannot_reopen_completed_work(self):
+        older={"handoff_id":"older","task_id":"photo","repository":REPO,
+               "status":"released","evidence_status":"blocked"}
+        newer={**older,"handoff_id":"newer","status":"completed","evidence_status":"verified"}
+        self.handoffs["history"]=[older,newer]
+        for latest in ({"photo":older},{}):
+            self.handoffs["latest"]=latest
+            with self.assertRaisesRegex(bridge.BridgeError,"final history"):
+                self.report()
+        self.handoffs["latest"]={"photo":newer}
+        out=self.report()
+        self.assertTrue(next(row for row in out["tasks"] if row["id"]=="photo")["existing_evidence_review"])
+
+    def test_task_identity_cannot_change_repository_in_history(self):
+        row={"handoff_id":"original","task_id":"photo","repository":REPO}
+        moved={**row,"handoff_id":"moved","repository":GE}
+        self.handoffs={"version":1,"history":[row,moved],"latest":{"photo":moved}}
+        with self.assertRaisesRegex(bridge.BridgeError,"repository identity changed"):
+            self.report()
+
 if __name__=="__main__":
     unittest.main()

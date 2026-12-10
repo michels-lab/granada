@@ -213,6 +213,7 @@ class PublishedQATests(unittest.TestCase):
                  "repository":f.contract.repository,"branch":f.branch,
                  "from_owner":"independent-maintainer","from_role":"app-maintainer",
                  "status":"completed","evidence_status":"verified","created_at":now,
+                 "outcome":"fixture candidate reviewed","areas_changed":["helper.py"],
                  "commits":[self.sha],"validations":["fixture QA metadata"],
                  "blockers":[],"remaining_work":[]}
         current["handoffs"]["history"].append(handoff)
@@ -272,3 +273,35 @@ class PublishedQATests(unittest.TestCase):
         self.assertEqual(status["historical_process_reference_sha256"],inputs["process_reference_sha256"])
         self.assertFalse(status["functional_qa_verified"])
         self.assertFalse(status["current_workflow_evidence_revalidated"])
+
+
+    def test_completed_task_removed_from_active_queue_remains_reviewable(self):
+        helper=self._native_result_fixture()
+        current,handoff=self.completed_master()
+        current["queue"]["items"]=[r for r in current["queue"]["items"]
+                                  if r["id"]!=self.fx.contract.task_id]
+        out=helper.review(self.sha,helper.observer(exited=True),qa_options=self._qa_options(),
+                          qa_runner=self._runner(),completed_handoff=True)
+        self.assertTrue(out["completed_handoff_observed"])
+        self.assertFalse(out["dispatch_allowed"])
+        self.assertFalse(out["functional_qa_verified"])
+
+    def test_completed_handoff_cannot_ignore_newer_history_or_conflicting_current_queue(self):
+        current,handoff=self.completed_master()
+        row=current["queue"]["items"][0]
+        row["repository"]="michels-lab/IG-Cleaner-Pro"
+        with self.assertRaises(ValueError):
+            self.observe(completed_handoff=True)
+        row["repository"]=self.fx.contract.repository
+        current["handoffs"]["history"].append({**handoff,"handoff_id":"later",
+                                                 "status":"released","evidence_status":"blocked"})
+        with self.assertRaises(ValueError):
+            self.observe(completed_handoff=True)
+
+    def test_completed_handoff_missing_required_closure_fields_is_refused(self):
+        current,handoff=self.completed_master()
+        for key in ("outcome","areas_changed","blockers","remaining_work"):
+            value=handoff.pop(key)
+            with self.assertRaises(ValueError):
+                self.observe(completed_handoff=True)
+            handoff[key]=value

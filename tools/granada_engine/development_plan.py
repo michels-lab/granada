@@ -43,6 +43,36 @@ def independent_batch(rows, *, limit=3):
             "dispatch_allowed": False, "write_authorization": False}
 
 
+def index_handoffs(handoffs):
+    """Reconstruct canonical latest records from the append-only master log.
+
+    A valid historical ID is not enough: a stale or missing latest pointer
+    could turn a completed task back into duplicate implementation.
+    """
+    if (not isinstance(handoffs,dict) or type(handoffs.get("version")) is not int
+            or handoffs["version"]!=1 or not isinstance(handoffs.get("history"),list)
+            or not isinstance(handoffs.get("latest"),dict)):
+        raise bridge.BridgeError("invalid handoff inventory")
+    history_ids=set()
+    latest={}
+    for row in handoffs["history"]:
+        if (not isinstance(row,dict) or not isinstance(row.get("handoff_id"),str)
+                or not row["handoff_id"].strip() or not isinstance(row.get("task_id"),str)
+                or not row["task_id"].strip() or not isinstance(row.get("repository"),str)
+                or not product_policy.REPO.fullmatch(row["repository"])):
+            raise bridge.BridgeError("invalid historical handoff")
+        ident,task=row["handoff_id"],row["task_id"]
+        if ident in history_ids:
+            raise bridge.BridgeError("duplicate historical handoff")
+        if task in latest and latest[task]["repository"]!=row["repository"]:
+            raise bridge.BridgeError("historical handoff repository identity changed")
+        history_ids.add(ident)
+        latest[task]=row
+    if handoffs["latest"]!=latest:
+        raise bridge.BridgeError("latest handoff does not match final history record")
+    return latest
+
+
 def project(queue, claims, registry, handoffs, *, excluded=(), batch_limit=3):
     items = bridge.index_items(queue)
     apps = product_policy.registry_index(registry)
@@ -57,23 +87,7 @@ def project(queue, claims, registry, handoffs, *, excluded=(), batch_limit=3):
     except (bridge.BridgeError, ValueError, TypeError, AttributeError):
         advisory = []
         history_status = "review_required"
-    if (not isinstance(handoffs, dict) or type(handoffs.get("version")) is not int
-            or handoffs["version"] != 1 or not isinstance(handoffs.get("history"), list)
-            or not isinstance(handoffs.get("latest"), dict)):
-        raise bridge.BridgeError("invalid handoff inventory")
-    history = {}
-    for row in handoffs["history"]:
-        if not isinstance(row, dict) or not isinstance(row.get("handoff_id"), str) or not row["handoff_id"]:
-            raise bridge.BridgeError("invalid historical handoff")
-        ident = row["handoff_id"]
-        if ident in history:
-            raise bridge.BridgeError("duplicate historical handoff")
-        history[ident] = row
-    for ident, row in handoffs["latest"].items():
-        if (not isinstance(row, dict) or row.get("task_id") != ident
-                or not isinstance(row.get("handoff_id"), str)
-                or history.get(row["handoff_id"]) != row):
-            raise bridge.BridgeError("latest handoff does not match history")
+    latest_by_task = index_handoffs(handoffs)
     rows = []
     excluded = set(excluded)
     for ident, item in items.items():
@@ -89,7 +103,7 @@ def project(queue, claims, registry, handoffs, *, excluded=(), batch_limit=3):
                      or (repo != GRANADA and app["role"] == "application")))
         priority = item.get("priority")
         cap, execution = item.get("capability"), item.get("execution")
-        latest = handoffs["latest"].get(ident)
+        latest = latest_by_task.get(ident)
         if latest is not None and latest.get("repository") != repo:
             raise bridge.BridgeError("handoff repository identity mismatch")
         if not admitted:

@@ -79,21 +79,25 @@ def _completed_authority(authority,root,contract,binding,*,published_head,origin
         authority.git("merge-base","--is-ancestor",original_master,sha)
         prior={key:preflight._read_doc(authority,original_master,file) for key,file in
                (("queue",bridge.QUEUE),("claims",bridge.CLAIMS),("registry",bridge.APPS),("handoffs",bridge.HANDOFFS))}
-        projections=[]
         for view in (prior,snap):
             if (view["claims"].get("reservation_mode")!="disabled"
                     or product_policy.blocked_reason(contract.repository,view["registry"])):
                 raise SupervisorError("reservation-free product authority unavailable")
-            rows=development_plan.project(view["queue"],view["claims"],view["registry"],view["handoffs"])["tasks"]
-            row=next((r for r in rows if r["id"]==contract.task_id),None)
-            if row is None or row["repository"]!=contract.repository:
-                raise SupervisorError("handoff task identity differs from original package")
-            projections.append(row)
-        if not projections[0]["human_candidate"] or projections[0]["existing_evidence_review"]:
+        original=development_plan.project(prior["queue"],prior["claims"],prior["registry"],prior["handoffs"])
+        row=next((r for r in original["tasks"] if r["id"]==contract.task_id),None)
+        if (row is None or row["repository"]!=contract.repository or not row["human_candidate"]
+                or row["existing_evidence_review"]):
             raise SupervisorError("original authority did not admit reviewed package")
+        # The master rebuild removes completed tasks from its active queue.
+        # The original task plus the append-only exact latest handoff remains
+        # the identity. A current conflicting queue row is still a hold.
+        current=bridge.index_items(snap["queue"]).get(contract.task_id)
+        if current is not None and current.get("repository")!=contract.repository:
+            raise SupervisorError("current queue reuses the reviewed task identity")
+        latest=development_plan.index_handoffs(snap["handoffs"])
         old_history=prior["handoffs"]["history"]
         history=snap["handoffs"]["history"]
-        handoff=snap["handoffs"]["latest"].get(contract.task_id)
+        handoff=latest.get(contract.task_id)
         if (not isinstance(handoff,dict) or len(history)<=len(old_history)
                 or history[:len(old_history)]!=old_history
                 or handoff not in history[len(old_history):]
@@ -102,7 +106,10 @@ def _completed_authority(authority,root,contract,binding,*,published_head,origin
                 or handoff.get("from_role")!="app-maintainer"
                 or not isinstance(handoff.get("from_owner"),str) or not handoff["from_owner"].strip()
                 or handoff.get("status")!="completed" or handoff.get("evidence_status")!="verified"
-                or handoff.get("blockers") or handoff.get("remaining_work")
+                or handoff.get("blockers")!=[] or handoff.get("remaining_work")!=[]
+                or not isinstance(handoff.get("outcome"),str) or not handoff["outcome"].strip()
+                or not isinstance(handoff.get("areas_changed"),list)
+                or any(not isinstance(v,str) or not v.strip() for v in handoff["areas_changed"])
                 or not isinstance(handoff.get("commits"),list) or handoff["commits"]!=[published_head]
                 or not isinstance(handoff.get("validations"),list) or not handoff["validations"]
                 or any(not isinstance(v,str) or not v.strip() for v in handoff["validations"])
