@@ -1,0 +1,173 @@
+"""Reservation-free private package handoff for human-reviewed development.
+
+Read live Git and authority; prepare a private, non-executable review envelope
+for an existing isolated worktree. Never create a branch/worktree, run Orca,
+execute candidate code, make a claim, or grant dispatch or publication.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict
+import hashlib
+import json
+import os
+from pathlib import Path
+
+from . import campaign_preflight as campaign, source_contract, supervisor_authority
+from . import workspace_preparation as workspace, candidate_review as git
+from . import store, strict_json
+from .recovery_profile import _private_directory
+from .supervisor import SupervisorError
+
+MAX_ENVELOPE = 32000
+KIND = "granada-private-package-review"
+
+
+def _binding(contract, branch):
+    value = {"authority_mode":supervisor_authority.MODE,
+             "repository":contract.repository,"contract_sha256":contract.digest,
+             "base_sha":contract.base_sha,"branch":branch,"expected_head":contract.base_sha}
+    if not isinstance(contract,source_contract.PackageContract) or not supervisor_authority.valid_binding(value):
+        raise SupervisorError("invalid reviewed package identity")
+    return value
+
+
+def _authority(authority, root, contract, binding):
+    report = campaign.plan(authority, [(root,contract,binding)])
+    rows = report.get("tasks")
+    if (report.get("authority_mode")!="reservation_free"
+            or report.get("master_bookends_match") is not True
+            or not isinstance(report.get("master_sha"),str)
+            or not source_contract.SHA.fullmatch(report["master_sha"])
+            or not isinstance(rows,list) or len(rows)!=1):
+        raise SupervisorError("reservation-free authority review unavailable")
+    row = rows[0]
+    if (row.get("task_id")!=contract.task_id or row.get("repository")!=contract.repository
+            or row.get("contract_sha256")!=contract.digest or row.get("base_sha")!=contract.base_sha
+            or row.get("branch")!=binding["branch"] or row.get("expected_head")!=binding["expected_head"]
+            or row.get("status")!="source_reviewed" or row.get("source_proof")!=contract.source_proof()
+            or row.get("git_conflict_state")!="unknown"):
+        raise SupervisorError("package source/authority not independently reviewed")
+    return report["master_sha"]
+
+
+def _context(source, destination):
+    root = workspace._root(source)
+    dest = workspace._root(destination)
+    common = workspace._common(root)
+    if (dest==root or dest.is_relative_to(root) or root.is_relative_to(dest)
+            or workspace._common(dest)!=common):
+        raise SupervisorError("existing isolated linked worktree required")
+    return root,dest,common
+
+
+def _private(path, authority, root, common):
+    path = Path(path)
+    if not path.is_absolute() or ".." in path.parts:
+        raise SupervisorError("absolute private envelope path required")
+    for member in (path,*path.parents):
+        if member.is_symlink() or getattr(member,"is_junction",lambda:False)():
+            raise SupervisorError("private envelope path contains an alias")
+    if any(os.path.lexists(parent/".git") for parent in path.parents):
+        raise SupervisorError("private envelope must be outside Git checkouts")
+    resolved = path.resolve()
+    forbidden = [common,Path(authority.root).resolve(),*[row["path"] for row in workspace._worktrees(root)]]
+    if any(resolved.is_relative_to(parent) for parent in forbidden):
+        raise SupervisorError("private envelope overlaps Git storage")
+    _private_directory(resolved.parent)
+    return resolved
+
+
+def _clean(root,dest,common,contract,binding):
+    workspace._check_prepared(root,common,dest,"refs/heads/"+binding["branch"],contract)
+    if git._git(dest,"status","--porcelain","-z","--ignored","--untracked-files=all"):
+        raise SupervisorError("worktree contains unreviewed local files")
+
+
+def _envelope(contract,binding,master_sha):
+    return {"schema":1,"kind":KIND,"master_sha":master_sha,
+            "contract":{"schema":2,**asdict(contract)},
+            "binding":binding,"dispatch_allowed":False,
+            "production_hold":True,"actual_concurrent_writes_verified":False}
+
+
+def _encoded(doc):
+    raw = (json.dumps(doc,sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False)+"\n").encode("utf-8")
+    if len(raw)>MAX_ENVELOPE:
+        raise SupervisorError("private package envelope exceeds bound")
+    strict_json.loads(raw.decode("utf-8"))
+    return raw
+
+
+def _read(path):
+    raw = store.read_existing_bytes(path,MAX_ENVELOPE)
+    doc = strict_json.loads(raw.decode("utf-8"))
+    if (not isinstance(doc,dict) or set(doc)!={"schema","kind","master_sha","contract","binding",
+            "dispatch_allowed","production_hold","actual_concurrent_writes_verified"}
+            or type(doc["schema"]) is not int or doc["schema"]!=1 or doc["kind"]!=KIND
+            or doc["dispatch_allowed"] is not False or doc["production_hold"] is not True
+            or doc["actual_concurrent_writes_verified"] is not False
+            or not isinstance(doc["master_sha"],str) or not source_contract.SHA.fullmatch(doc["master_sha"])
+            or not isinstance(doc["binding"],dict)):
+        raise SupervisorError("invalid private package envelope")
+    contract = source_contract.decode(doc["contract"])
+    binding = _binding(contract,doc["binding"].get("branch"))
+    if doc["binding"]!=binding or _encoded(_envelope(contract,binding,doc["master_sha"]))!=raw:
+        raise SupervisorError("private package envelope scope or bytes mismatch")
+    return doc,contract,binding,raw
+
+
+def _report(doc,raw,status,**details):
+    return {"schema":1,"mode":"reservation_free_package_review","status":status,
+            "task_id":doc["contract"]["task_id"],"repository":doc["binding"]["repository"],
+            "contract_sha256":doc["binding"]["contract_sha256"],"base_sha":doc["binding"]["base_sha"],
+            "branch":doc["binding"]["branch"],"master_sha":doc["master_sha"],
+            "envelope_sha256":hashlib.sha256(raw).hexdigest(),**details,
+            "actual_concurrent_writes_verified":False,"functional_qa_verified":False,
+            "worker_exit_verified":False,"write_authorization":False,"dispatch_allowed":False,
+            "claim_mutation_allowed":False,"merge_allowed":False,"release_allowed":False,
+            "production_hold":True}
+
+
+def prepare(authority,contract,branch,source,destination,output):
+    """Seal one reviewed package at its clean already-existing worktree.
+
+    No persistent reservation. Every bookend re-reads the master/source/ref
+    and exact local base. Ambiguous publication leaves the envelope for review.
+    """
+    binding = _binding(contract,branch)
+    root,dest,common = _context(source,destination)
+    target = _private(output,authority,root,common)
+    master_sha = _authority(authority,root,contract,binding)
+    _clean(root,dest,common,contract,binding)
+    doc = _envelope(contract,binding,master_sha)
+    raw = _encoded(doc)
+
+    def recheck():
+        if (_private(output,authority,root,common)!=target
+                or _context(source,destination)!=(root,dest,common)
+                or _authority(authority,root,contract,binding)!=master_sha):
+            raise SupervisorError("authority or worktree changed; preserve evidence")
+        _clean(root,dest,common,contract,binding)
+
+    store.publish_new_bytes(target,raw,prefix=".granada-package-",before_link=recheck)
+    recheck()
+    if store.read_existing_bytes(target,MAX_ENVELOPE)!=raw:
+        raise SupervisorError("published envelope changed; preserve evidence")
+    return _report(doc,raw,"private_package_prepared",worktree_clean=True)
+
+
+def verify(authority,source,destination,envelope):
+    """Re-evaluate an existing envelope before any human-reviewed edits."""
+    root,dest,common = _context(source,destination)
+    path = _private(envelope,authority,root,common)
+    doc,contract,binding,raw = _read(path)
+    first = _authority(authority,root,contract,binding)
+    _clean(root,dest,common,contract,binding)
+    if (first!=doc["master_sha"] or _authority(authority,root,contract,binding)!=first
+            or _context(source,destination)!=(root,dest,common)
+            or _private(envelope,authority,root,common)!=path):
+        raise SupervisorError("package authority changed; new independent review required")
+    _clean(root,dest,common,contract,binding)
+    if store.read_existing_bytes(path,MAX_ENVELOPE)!=raw:
+        raise SupervisorError("private envelope changed during review")
+    return _report(doc,raw,"private_package_verified",worktree_clean=True)

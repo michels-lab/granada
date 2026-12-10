@@ -907,6 +907,22 @@ def cmd_campaign_preflight(args) -> int:
     return 2
 
 
+def cmd_reviewed_package(args) -> int:
+    from . import reviewed_package
+    try:
+        authority = master_bridge.MasterCheckout(args.master_checkout)
+        if args.package_action == "prepare":
+            contract = candidate_review.read_contract(args.contract)
+            report = reviewed_package.prepare(authority,contract,args.branch,args.source,
+                                               args.worktree,args.envelope)
+        else:
+            report = reviewed_package.verify(authority,args.source,args.worktree,args.envelope)
+    except (OSError,ValueError,TypeError,RecursionError,RuntimeError):
+        raise CliError("package review held; preserve worktree and envelope") from None
+    print(json.dumps(report,indent=2,ensure_ascii=False))
+    return 2
+
+
 def cmd_supervisor_rehearsal(args) -> int:
     if args.campaign_tasks is not None:
         if args.schema != 2:
@@ -1323,6 +1339,20 @@ def build_parser() -> argparse.ArgumentParser:
     campaign.add_argument("--manifest", required=True)
     campaign.add_argument("--output", help="create a new private evidence JSON file")
     campaign.set_defaults(func=cmd_campaign_preflight)
+
+    package = sub.add_parser("reviewed-package", parents=[common],
+                             help="reservation-free private package review; never dispatch")
+    actions = package.add_subparsers(dest="package_action",required=True)
+    for name in ("prepare","verify"):
+        action = actions.add_parser(name)
+        action.add_argument("--master-checkout",required=True)
+        action.add_argument("--source",required=True)
+        action.add_argument("--worktree",required=True)
+        action.add_argument("--envelope",required=True)
+        if name=="prepare":
+            action.add_argument("--contract",required=True)
+            action.add_argument("--branch",required=True)
+        action.set_defaults(func=cmd_reviewed_package)
 
     rehearsal = sub.add_parser("supervisor-rehearsal", parents=[common],
                                help="temporary synthetic lifecycle rehearsal; no dispatch")
