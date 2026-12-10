@@ -178,6 +178,8 @@ def _review_result(ctx,candidate_sha,host,observer,process_selector,process_jour
             if (cohort_recovery.snapshot(process_journal,process_selector)!=process_snapshot
                     or cohort_bundle._read(process_reference,process_reference_sha256,process_selector)!=reference):
                 raise SupervisorError("process cohort or independent reference changed")
+        if store.read_existing_bytes(ctx.watch_path,journal.MAX_JOURNAL)!=raw:
+            raise SupervisorError("native watch history changed during process review")
         return sha,process_report
 
     before,process_report=bookend()
@@ -191,7 +193,19 @@ def _review_result(ctx,candidate_sha,host,observer,process_selector,process_jour
                      runner=qa_runner,**qa_options)
     if candidate["reviewed_master_sha"]!=before or bookend()!=(before,process_report):
         raise SupervisorError("authority or process evidence changed across result review")
+    # One evidence commitment binds all the exact correlated observations,
+    # not just the independent CI report. It is not a signature or receipt
+    # authorizing supervisor settlement.
+    commitment={"envelope":ctx.expected_digest,"candidate":candidate_sha,
+                "scope":candidate["scope_sha256"],"master":before,
+                "watch":hashlib.sha256(raw).hexdigest(),
+                "process_inventory":cohort_recovery.digest(process_snapshot[0]) if process_snapshot else None,
+                "process_reference":process_reference_sha256,
+                "qa":candidate.get("qa_evidence_sha256")}
+    evidence_sha=hashlib.sha256(json.dumps(commitment,sort_keys=True,separators=(",",":"),
+                                          ensure_ascii=True).encode("ascii")).hexdigest()
     return {**candidate,"mode":"reservation_free_package_result_review",
+            "result_evidence_sha256":evidence_sha,"evidence_authenticity_verified":False,
             "status":("native_exit_report_candidate_and_workflow_correlated" if qa_options is not None
                       else "native_exit_report_and_candidate_correlated"),
             "watch_sha256":hashlib.sha256(raw).hexdigest(),

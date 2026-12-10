@@ -116,3 +116,85 @@ class PublishedQATests(unittest.TestCase):
         matrix["jobs"][0]["steps"].append({"name":"Other","number":2,"status":"completed","conclusion":"success"})
         with self.assertRaises(ValueError):
             self.observe([self.run,matrix,matrix,self.run])
+
+
+    def _native_result_fixture(self):
+        from test_granada_reviewed_package_watch import PackageWatchTests
+        helper=PackageWatchTests(methodName="test_watch_restart_and_exit_candidate_correlation_never_authorize")
+        self.addCleanup(helper.doCleanups)
+        helper.fx=self.fx
+        helper.journal=self.fx.private/"request-watch.json"
+        # Before publication, an externally observed existing native worker
+        # has reported exit. No task is dispatched by this fixture.
+        with patch.object(campaign.development_ref,"_remote",return_value=self.fx.contract.base_sha):
+            recorded=helper.run_watch(helper.observer(exited=True))
+        self.assertTrue(recorded["exit_review_required"])
+        return helper
+
+    def _qa_options(self):
+        return dict(run_id=123,workflow=self.workflow,workflow_blob=self.blob,
+                    job_steps={"Windows QA":["Functional tests"]})
+
+    def _runner(self,rows=None):
+        return Mock(side_effect=[SimpleNamespace(returncode=0,stdout=json.dumps(x))
+                    for x in (rows or [self.run,self.matrix,self.matrix,self.run])])
+
+    def test_full_result_pipeline_keeps_same_watch_after_publication(self):
+        from test_granada_process_cohort import Reader
+        helper=self._native_result_fixture()
+        inputs=helper.process_fixture()
+        raw=helper.journal.read_bytes()
+        cohort_raw=inputs["process_journal"].read_bytes()
+        obs=helper.observer(exited=True)
+        result=helper.review(self.sha,obs,qa_options=self._qa_options(),qa_runner=self._runner(),
+                             process_reader=Reader({},{}),**inputs)
+        self.assertEqual(obs.call_count,2)
+        self.assertEqual(result["status"],"native_exit_report_candidate_and_workflow_correlated")
+        self.assertTrue(result["remote_branch_at_candidate_observed"])
+        self.assertTrue(result["workflow_metadata_verified"])
+        self.assertTrue(result["process_cohort_reviewed"])
+        self.assertEqual(result["envelope_sha256"],self.fx.digest)
+        self.assertEqual(len(result["result_evidence_sha256"]),64)
+        for key in ("evidence_authenticity_verified","functional_qa_verified","exit_confirmed",
+                    "worker_exit_verified","dispatch_allowed","release_allowed"):
+            self.assertIs(result[key],False)
+        self.assertEqual(helper.journal.read_bytes(),raw)
+        self.assertEqual(inputs["process_journal"].read_bytes(),cohort_raw)
+        again=helper.review(self.sha,helper.observer(exited=True),qa_options=self._qa_options(),
+                            qa_runner=self._runner(),process_reader=Reader({},{}),**inputs)
+        self.assertEqual(again["result_evidence_sha256"],result["result_evidence_sha256"])
+
+    def test_pipeline_refuses_wrong_qa_attempt_or_new_native_identity(self):
+        helper=self._native_result_fixture()
+        raw=helper.journal.read_bytes()
+        bad={**self.run,"run_attempt":2}
+        with self.assertRaises(ValueError):
+            helper.review(self.sha,helper.observer(exited=True),qa_options=self._qa_options(),
+                          qa_runner=self._runner([self.run,self.matrix,self.matrix,bad]))
+        from unittest.mock import Mock
+        first=helper.observer(exited=True)
+        changed=helper.observer(exited=True,changed=True)
+        def observe(*args,**kwargs):
+            return (changed if first.call_count else first)(*args,**kwargs)
+        with self.assertRaises(ValueError):
+            helper.review(self.sha,observe,qa_options=self._qa_options(),qa_runner=self._runner())
+        self.assertEqual(helper.journal.read_bytes(),raw)
+
+    def test_qa_bookend_detects_git_change_after_final_run(self):
+        runner=self._runner()
+        real=runner.side_effect
+        from granada_engine import published_qa
+        original=package.review_candidate
+        calls=[]
+        def candidate(*args,**kwargs):
+            calls.append(1)
+            result=original(*args,**kwargs)
+            if len(calls)==3:
+                result["reviewed_master_sha"]="f"*40
+            return result
+        f=self.fx
+        with patch.object(package,"review_candidate",side_effect=candidate):
+            with self.assertRaises(ValueError):
+                published_qa.review(f.authority,f.app.root,f.dest,f.envelope,
+                        expected_digest=f.digest,candidate_sha=self.sha,runner=runner,**self._qa_options())
+        self.assertEqual(len(calls),3)

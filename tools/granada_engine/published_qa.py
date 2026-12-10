@@ -153,6 +153,8 @@ def review(authority,source,destination,envelope,*,expected_digest,candidate_sha
     closing=_run(_get(prefix,runner),first["repository"],first["branch"],candidate_sha,run_id,workflow)
     if opening!=closing or jobs_before!=jobs_after:
         raise SupervisorError("GitHub run attempt or QA matrix changed")
+    if candidate()!=first:
+        raise SupervisorError("published candidate or authority changed after QA matrix")
     proof=hashlib.sha256(json.dumps([first["repository"],first["branch"],candidate_sha,
                           expected_digest,first["scope_sha256"],opening,jobs_before,workflow_blob],sort_keys=True,
                           separators=(",",":"),ensure_ascii=False).encode("utf-8")).hexdigest()
