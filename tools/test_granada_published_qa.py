@@ -198,3 +198,58 @@ class PublishedQATests(unittest.TestCase):
                 published_qa.review(f.authority,f.app.root,f.dest,f.envelope,
                         expected_digest=f.digest,candidate_sha=self.sha,runner=runner,**self._qa_options())
         self.assertEqual(len(calls),3)
+
+
+    def completed_master(self):
+        from datetime import datetime,timezone
+        from contextlib import nullcontext
+        from granada_engine import master_bridge as bridge
+        f=self.fx
+        prior=copy.deepcopy(f.snapshot)
+        now=datetime.now(timezone.utc).isoformat()
+        current=copy.deepcopy(prior)
+        current.update(sha="f"*40,fresh_fetch=True,observed_at=now)
+        handoff={"handoff_id":"fixture-complete","task_id":f.contract.task_id,
+                 "repository":f.contract.repository,"branch":f.branch,
+                 "from_owner":"independent-maintainer","from_role":"app-maintainer",
+                 "status":"completed","evidence_status":"verified","created_at":now,
+                 "commits":[self.sha],"validations":["fixture QA metadata"],
+                 "blockers":[],"remaining_work":[]}
+        current["handoffs"]["history"].append(handoff)
+        current["handoffs"]["latest"][f.contract.task_id]=handoff
+        current["queue"]["items"][0]["execution"]="done"
+        f.authority.transaction.side_effect=lambda: nullcontext()
+        historical={bridge.QUEUE:prior["queue"],bridge.CLAIMS:prior["claims"],
+                    bridge.APPS:prior["registry"],bridge.HANDOFFS:prior["handoffs"]}
+        for target,name,kwargs in (
+            (campaign.lab_preflight,"_authority_snapshot_locked",{"return_value":current}),
+            (campaign.lab_preflight,"_read_doc",{"side_effect":lambda auth,sha,path:historical[path]}),
+            (campaign.lab_preflight,"_remote_head",{"return_value":current["sha"]})):
+            p=patch.object(target,name,**kwargs);p.start();self.addCleanup(p.stop)
+        return current,handoff
+
+    def test_completed_handoff_is_observed_without_reopening_admission(self):
+        helper=self._native_result_fixture()
+        current,handoff=self.completed_master()
+        with patch.object(campaign.lab_preflight,"authority_snapshot",return_value=current):
+            with self.assertRaises(ValueError):
+                self.observe()
+        raw=helper.journal.read_bytes()
+        out=helper.review(self.sha,helper.observer(exited=True),qa_options=self._qa_options(),
+                          qa_runner=self._runner(),completed_handoff=True)
+        self.assertTrue(out["completed_handoff_observed"])
+        self.assertEqual(out["reviewed_master_sha"],current["sha"])
+        self.assertEqual(len(out["handoff_sha256"]),64)
+        self.assertFalse(out["functional_qa_verified"])
+        self.assertFalse(out["exit_confirmed"])
+        self.assertEqual(helper.journal.read_bytes(),raw)
+
+    def test_completed_handoff_rejects_wrong_candidate_or_noncompleted_evidence(self):
+        current,handoff=self.completed_master()
+        for key,value in (("commits",["b"*40]),("status","released"),
+                          ("evidence_status","blocked"),("branch","granada/wrong"),
+                          ("validations",[]),("remaining_work",["unfinished"])):
+            old=handoff[key];handoff[key]=value
+            with self.assertRaises(ValueError):
+                self.observe(completed_handoff=True)
+            handoff[key]=old

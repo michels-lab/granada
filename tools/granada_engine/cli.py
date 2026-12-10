@@ -926,6 +926,7 @@ def cmd_reviewed_package(args) -> int:
             report = published_qa.review(authority,args.source,args.worktree,args.envelope,
                     expected_digest=args.expected_envelope_sha256,candidate_sha=args.candidate_sha,
                     run_id=args.qa_run,workflow=args.qa_workflow,workflow_blob=args.qa_workflow_blob,
+                    completed_handoff=args.completed_handoff,
                     **published_qa.cli_matrix(args.qa_job,args.qa_step,args.qa_job_step))
         elif args.package_action == "spec":
             report = reviewed_package.prepare_native_spec(authority,args.source,args.worktree,args.envelope,
@@ -953,7 +954,7 @@ def cmd_reviewed_package(args) -> int:
                 report = reviewed_package_watch.review_result(authority,args.source,args.worktree,args.envelope,
                         candidate_sha=args.candidate_sha,process_selector=process_selector,
                         process_journal=args.process_journal,process_reference=args.process_reference,
-                        process_reference_sha256=args.process_reference_sha256,qa_options=qa_options,**opts)
+                        process_reference_sha256=args.process_reference_sha256,qa_options=qa_options,completed_handoff=args.completed_handoff,**opts)
     except (OSError,ValueError,TypeError,RecursionError,RuntimeError):
         raise CliError("package review held; preserve worktree and envelope") from None
     print(json.dumps(report,indent=2,ensure_ascii=False))
@@ -1395,6 +1396,7 @@ def build_parser() -> argparse.ArgumentParser:
             action.add_argument("--candidate-sha",required=True)
         if name in ("published-qa","result"):
             required=name=="published-qa"
+            action.add_argument("--completed-handoff",action="store_true",help="observe exact externally completed handoff, not write or settle")
             action.add_argument("--qa-run",type=int,required=required)
             action.add_argument("--qa-workflow",required=required)
             action.add_argument("--qa-workflow-blob",required=required)

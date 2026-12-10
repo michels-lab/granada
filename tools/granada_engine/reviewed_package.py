@@ -57,6 +57,66 @@ def _authority(authority, root, contract, binding, *, published_head=None):
     return report["master_sha"]
 
 
+def _completed_authority(authority,root,contract,binding,*,published_head,original_master):
+    """Observe an independently recorded closure instead of reopening intake.
+
+    Require historical eligibility, append-only handoff history, and a later
+    exact completed handoff. No claim lookup, closure write or QA approval.
+    The app main still has to be at the reviewed base (pre-merge review).
+    """
+    from . import lab_preflight as preflight, master_bridge as bridge, development_plan, product_policy
+    from .supervisor_intent import stamp
+    if (not isinstance(original_master,str) or not source_contract.SHA.fullmatch(original_master)
+            or not isinstance(published_head,str) or not source_contract.SHA.fullmatch(published_head)
+            or published_head==contract.base_sha):
+        raise SupervisorError("exact original authority and published candidate required")
+    with authority.transaction():
+        snap=preflight._authority_snapshot_locked(authority,development=True)
+        sha=snap["sha"]
+        if (not isinstance(sha,str) or not source_contract.SHA.fullmatch(sha)
+                or sha==original_master or snap.get("fresh_fetch") is not True):
+            raise SupervisorError("later fresh master handoff required")
+        authority.git("merge-base","--is-ancestor",original_master,sha)
+        prior={key:preflight._read_doc(authority,original_master,file) for key,file in
+               (("queue",bridge.QUEUE),("claims",bridge.CLAIMS),("registry",bridge.APPS),("handoffs",bridge.HANDOFFS))}
+        projections=[]
+        for view in (prior,snap):
+            if (view["claims"].get("reservation_mode")!="disabled"
+                    or product_policy.blocked_reason(contract.repository,view["registry"])):
+                raise SupervisorError("reservation-free product authority unavailable")
+            rows=development_plan.project(view["queue"],view["claims"],view["registry"],view["handoffs"])["tasks"]
+            row=next((r for r in rows if r["id"]==contract.task_id),None)
+            if row is None or row["repository"]!=contract.repository:
+                raise SupervisorError("handoff task identity differs from original package")
+            projections.append(row)
+        if not projections[0]["human_candidate"] or projections[0]["existing_evidence_review"]:
+            raise SupervisorError("original authority did not admit reviewed package")
+        old_history=prior["handoffs"]["history"]
+        history=snap["handoffs"]["history"]
+        handoff=snap["handoffs"]["latest"].get(contract.task_id)
+        if (not isinstance(handoff,dict) or len(history)<=len(old_history)
+                or history[:len(old_history)]!=old_history
+                or handoff not in history[len(old_history):]
+                or handoff.get("repository")!=contract.repository
+                or handoff.get("branch")!=binding["branch"]
+                or handoff.get("from_role")!="app-maintainer"
+                or not isinstance(handoff.get("from_owner"),str) or not handoff["from_owner"].strip()
+                or handoff.get("status")!="completed" or handoff.get("evidence_status")!="verified"
+                or handoff.get("blockers") or handoff.get("remaining_work")
+                or not isinstance(handoff.get("commits"),list) or handoff["commits"]!=[published_head]
+                or not isinstance(handoff.get("validations"),list) or not handoff["validations"]
+                or any(not isinstance(v,str) or not v.strip() for v in handoff["validations"])
+                or stamp(handoff.get("created_at"))>stamp(snap["observed_at"])):
+            raise SupervisorError("exact new completed handoff not retained")
+        if campaign.check_branch(root,contract,binding,published_head=published_head)!=contract.source_proof():
+            raise SupervisorError("published candidate source changed during handoff review")
+        if preflight._remote_head(authority)!=sha:
+            raise SupervisorError("master moved during completed handoff review")
+        digest=hashlib.sha256(json.dumps(handoff,sort_keys=True,separators=(",",":"),
+                                         ensure_ascii=False,allow_nan=False).encode("utf-8")).hexdigest()
+        return sha,digest
+
+
 def _context(source, destination):
     root = workspace._root(source)
     dest = workspace._root(destination)
@@ -184,7 +244,7 @@ def verify(authority,source,destination,envelope,*,expected_digest):
     return _report(doc,raw,"private_package_verified",worktree_clean=True)
 
 
-def review_candidate(authority,source,destination,envelope,*,expected_digest,candidate_sha,published=False):
+def review_candidate(authority,source,destination,envelope,*,expected_digest,candidate_sha,published=False,completed_handoff=False):
     """Join one retained private package to an independently reviewed Git result.
 
     An existing local candidate must be an exact direct child, with reviewed
@@ -199,12 +259,15 @@ def review_candidate(authority,source,destination,envelope,*,expected_digest,can
     if (not isinstance(candidate_sha,str) or not source_contract.SHA.fullmatch(candidate_sha)
             or candidate_sha==contract.base_sha):
         raise SupervisorError("exact changed candidate SHA required")
-    if type(published) is not bool:
-        raise SupervisorError("explicit candidate review mode required")
+    if type(published) is not bool or type(completed_handoff) is not bool or (completed_handoff and not published):
+        raise SupervisorError("explicit published candidate review mode required")
     branch = binding["branch"]
     def authority_check():
-        return _authority(authority,root,contract,binding,published_head=candidate_sha if published else None)
-    master_sha = authority_check()
+        if completed_handoff:
+            return _completed_authority(authority,root,contract,binding,published_head=candidate_sha,
+                                        original_master=doc["master_sha"])
+        return _authority(authority,root,contract,binding,published_head=candidate_sha if published else None),None
+    master_sha,handoff_digest = authority_check()
 
     def check_candidate():
         if _context(source,destination)!=(root,dest,common):
@@ -228,12 +291,12 @@ def review_candidate(authority,source,destination,envelope,*,expected_digest,can
         return scope["committed_scope_sha256"],reviewed
 
     first = check_candidate()
-    if authority_check()!=master_sha:
+    if authority_check()!=(master_sha,handoff_digest):
         raise SupervisorError("master changed during candidate review")
     second = check_candidate()
     if (first!=second or _private(envelope,authority,root,common)!=path
             or store.read_existing_bytes(path,MAX_ENVELOPE)!=raw
-            or authority_check()!=master_sha):
+            or authority_check()!=(master_sha,handoff_digest)):
         raise SupervisorError("candidate or envelope changed during review")
     # This is Git/syntax evidence, not functional QA or a worker exit receipt.
     return _report(doc,raw,"published_candidate_scope_and_syntax_observed" if published else "candidate_scope_and_syntax_observed",
@@ -241,7 +304,8 @@ def review_candidate(authority,source,destination,envelope,*,expected_digest,can
                    scope_sha256=first[0],file_count=len(contract.changes),
                    source_bytes=first[1]["source_bytes"],worktree_clean=True,
                    syntax_verified=True,remote_branch_at_base_observed=not published,
-                   remote_branch_at_candidate_observed=published)
+                   remote_branch_at_candidate_observed=published,
+                   completed_handoff_observed=completed_handoff,handoff_sha256=handoff_digest)
 
 
 def native_spec(doc, raw):

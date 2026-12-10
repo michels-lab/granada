@@ -125,7 +125,7 @@ def _jobs(doc,policy,run_id,candidate):
 
 
 def review(authority,source,destination,envelope,*,expected_digest,candidate_sha,run_id,
-           workflow,workflow_blob,jobs=None,steps=None,job_steps=None,runner=None):
+           workflow,workflow_blob,jobs=None,steps=None,job_steps=None,runner=None,completed_handoff=False):
     if (type(run_id) is not int or not 1<=run_id<10**18
             or not isinstance(workflow,str) or not WORKFLOW.fullmatch(workflow)
             or not isinstance(workflow_blob,str) or not SHA.fullmatch(workflow_blob)):
@@ -135,7 +135,8 @@ def review(authority,source,destination,envelope,*,expected_digest,candidate_sha
 
     def candidate():
         out=package.review_candidate(authority,source,destination,envelope,
-            expected_digest=expected_digest,candidate_sha=candidate_sha,published=True)
+            expected_digest=expected_digest,candidate_sha=candidate_sha,published=True,
+            completed_handoff=completed_handoff)
         root=Path(destination).resolve(strict=True)
         for revision in (out["base_sha"],candidate_sha):
             if git._entry(root,revision,workflow)!=workflow_blob:
@@ -156,7 +157,8 @@ def review(authority,source,destination,envelope,*,expected_digest,candidate_sha
     if candidate()!=first:
         raise SupervisorError("published candidate or authority changed after QA matrix")
     proof=hashlib.sha256(json.dumps([first["repository"],first["branch"],candidate_sha,
-                          expected_digest,first["scope_sha256"],opening,jobs_before,workflow_blob],sort_keys=True,
+                          expected_digest,first["scope_sha256"],first["reviewed_master_sha"],first["handoff_sha256"],
+                          opening,jobs_before,workflow_blob],sort_keys=True,
                           separators=(",",":"),ensure_ascii=False).encode("utf-8")).hexdigest()
     return {**first,"mode":"published_candidate_qa_observation",
             "status":"exact_workflow_jobs_and_steps_observed","workflow_blob_sha":workflow_blob,
