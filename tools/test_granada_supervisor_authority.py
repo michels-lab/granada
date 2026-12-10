@@ -328,6 +328,43 @@ class PackageCycleTests(unittest.TestCase):
         self.assertEqual(supervisor_cycle.tick(self.path,stale,now=NOW)["decision"],"hold")
         self.assertEqual(self.tick()["intent"]["task_id"],"fixture-b")
 
+    def test_new_alias_discovered_while_waiting_remains_held_after_rename(self):
+        row=self.tick()["intent"]
+        self.tick(self.receipt(row,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted"))
+        providers=self.s["providers"]
+        providers[1]["state"]=providers[2]["state"]="unavailable"
+        providers.append({**providers[0],"agent":"opencode"})
+        self.assertEqual(self.tick()["decision"],"wait")
+        held=json.loads(self.path.read_bytes())["quota_holds"]
+        self.assertIn({"agent":"opencode","group":"grok","reason":"quota_exhausted"},held)
+        providers.pop(0)
+        providers[-1]["quota_group"]="new-account-name"
+        self.assertEqual(self.tick()["decision"],"wait")
+        providers[1]["state"]="ready"
+        self.assertEqual(self.tick()["intent"]["coordinator"],"codex")
+
+    def test_stale_or_foreign_alias_does_not_add_durable_edge(self):
+        from datetime import timedelta
+        from granada_engine import supervisor_provider_policy as policy
+        existing=[{"agent":"grok","group":"grok","reason":"quota_exhausted"}]
+        base=self.s["providers"][0]
+        for changes in ({"runtime_id":"other-runtime"},{"coordinator_verified":False},
+                        {"checked_at":(NOW-timedelta(seconds=301)).isoformat()},
+                        {"checked_at":(NOW+timedelta(seconds=1)).isoformat()}):
+            rows=[base,{**base,"agent":"opencode",**changes}]
+            self.assertEqual(policy.expand_holds(rows,"fixture-runtime",NOW,NOW.isoformat(),existing),[])
+
+    def test_durable_alias_graph_keeps_both_old_and_new_group_edges(self):
+        from granada_engine import supervisor_provider_policy as policy
+        existing=[{"agent":"grok","group":"original","reason":"billing_required"}]
+        base=self.s["providers"][0]
+        rows=[{**base,"quota_group":"renamed"},
+              {**base,"agent":"opencode","quota_group":"renamed"}]
+        expanded=policy.expand_holds(rows,"fixture-runtime",NOW,NOW.isoformat(),existing)
+        self.assertEqual({(r["agent"],r["group"],r["reason"]) for r in expanded},
+                         {("grok","renamed","billing_required"),("opencode","renamed","billing_required")})
+        self.assertEqual(policy.expand_holds(rows,"fixture-runtime",NOW,NOW.isoformat(),existing+expanded),[])
+
     def test_renamed_held_agent_blocks_new_account_alias(self):
         first=self.tick()["intent"]
         self.tick(self.receipt(first,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted"))

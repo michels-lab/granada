@@ -323,7 +323,21 @@ def _propose(path, doc, raw, snapshot, now):
         master["excluded"] = master["excluded"] + doc["excluded"]
     decision = supervisor.evaluate(observed, now=now, quota_holds=doc["quota_holds"],
                                    retry_bindings=_retry_bindings(doc))
+    # Only a decision that reached the validated provider inventory may
+    # extend the durable alias graph. Retain new edges even while waiting:
+    # otherwise an alias could disappear and reappear under a new group.
+    expanded = []
+    if version == 2 and decision["decision"] in ("wait","propose_coordinator"):
+        expanded = supervisor_provider_policy.expand_holds(
+            observed["providers"], observed["runtime_id"], now,
+            observed["observed_at"], doc["quota_holds"])
+        if len(doc["quota_holds"])+len(expanded)>LIMIT:
+            raise supervisor.SupervisorError("quota alias history full")
+        doc["quota_holds"].extend(expanded)
     if decision["decision"] != "propose_coordinator":
+        if expanded:
+            validate(doc)
+            save_json(path, doc, expected_raw=raw)
         return _output(decision["decision"], reason=decision["reason"],
                        task_withheld=decision.get("task_withheld", {}), withheld=decision.get("withheld", {}))
     selected = next(p for p in observed["providers"] if p["agent"] == decision["coordinator"])
