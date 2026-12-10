@@ -71,6 +71,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -m unittest discover -s tools -p "test_granada_reviewed_package.py" -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s tools -p "test_granada_reviewed_package_watch.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -m unittest discover -s tools -p "test_granada_lab_preflight.py" -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B tools/granada.py supervisor-rehearsal --schema 2

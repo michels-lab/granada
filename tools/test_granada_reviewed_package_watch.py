@@ -134,3 +134,28 @@ class PackageWatchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             watch.inspect(f.authority,f.app.root,f.dest,f.envelope,expected_digest=f.digest,
                     selector={**fx.SEL,"task_id":"other"},watch_path=self.journal)
+
+
+    def test_cli_status_retains_private_context_without_live_observation(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        from granada_engine import cli
+        f=self.fx
+        self.run_watch(self.observer(exited=True))
+        selector=f.private/"selector.json"
+        selector.write_text(json.dumps(fx.SEL),encoding="utf-8")
+        args=["reviewed-package","status","--master-checkout",str(f.authority.root),
+              "--source",str(f.app.root),"--worktree",str(f.dest),"--envelope",str(f.envelope),
+              "--expected-envelope-sha256",f.digest,"--selector",str(selector),"--journal",str(self.journal)]
+        before=self.journal.read_bytes()
+        with patch.object(cli.master_bridge,"MasterCheckout",return_value=f.authority), \
+             patch.object(watch.package,"_authority",side_effect=AssertionError("must not fetch")), \
+             patch.object(native,"observe",side_effect=AssertionError("must not observe")), \
+             redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.main(args),2)
+        report=json.loads(out.getvalue())
+        self.assertTrue(report["retained_package_context_matched"])
+        self.assertEqual(report["state"],"watch_exit_review")
+        self.assertFalse(report["dispatch_allowed"])
+        self.assertEqual(self.journal.read_bytes(),before)
