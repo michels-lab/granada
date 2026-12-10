@@ -1134,6 +1134,24 @@ def cmd_supervisor_worker_receipt(args) -> int:
     return 2  # Even consistent local observations never grant dispatch/release.
 
 
+def cmd_supervisor_local_diagnostics(args) -> int:
+    from . import local_diagnostics
+    try:
+        report = local_diagnostics.observe()
+        if args.output:
+            lab_preflight.save_capture(args.output, report)
+    except (OSError, ValueError, TypeError, RuntimeError, RecursionError):
+        raise CliError("local diagnostic held; no worker launched") from None
+    print(json.dumps(local_diagnostics.review(report), indent=2, ensure_ascii=False))
+    return 2
+
+
+def cmd_supervisor_review_local(args) -> int:
+    from . import local_diagnostics
+    print(json.dumps(local_diagnostics.review_file(args.report), indent=2, ensure_ascii=False))
+    return 2
+
+
 def cmd_supervisor_review_lab(args) -> int:
     result = lab_evidence_review.review_file(args.report)
     print(json.dumps(result, indent=2, ensure_ascii=False))
@@ -1470,6 +1488,16 @@ def build_parser() -> argparse.ArgumentParser:
     preflight.add_argument("--output", help="create a new UTF-8 JSON report; never overwrite")
     preflight.add_argument("--include-providers",action="store_true",help="include read-only provider evidence")
     preflight.set_defaults(func=cmd_supervisor_lab_preflight)
+
+    local_diagnostic = sub.add_parser("supervisor-local-diagnostics", parents=[common],
+                                      help="read-only local Orca and provider evidence; no lab admission")
+    local_diagnostic.add_argument("--output", help="create a new sanitized JSON report")
+    local_diagnostic.set_defaults(func=cmd_supervisor_local_diagnostics)
+
+    review_local = sub.add_parser("supervisor-review-local", parents=[common],
+                                  help="offline structural review; never lab evidence")
+    review_local.add_argument("report")
+    review_local.set_defaults(func=cmd_supervisor_review_local)
 
     review_lab = sub.add_parser("supervisor-review-lab", parents=[common],
                                 help="offline review of a saved lab preflight; no dispatch")

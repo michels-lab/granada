@@ -1,0 +1,93 @@
+"""Local observer end-to-end CLI, correlation, and fail-closed boundary."""
+import copy
+import io
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+from granada_engine import cli, local_diagnostics as local, observation_scope
+from granada_engine import lab_evidence_review, lab_preflight
+from granada_engine import lab_provider_review, orca_capture_review
+import test_granada_orca_capture_review as cfx
+import test_granada_lab_provider_probe as pfx
+
+NOW = datetime(2026,12,8,18,0,10,tzinfo=timezone.utc)
+
+
+def fixture():
+    cap=cfx.fixture()
+    cap.update(mode="development_local_diagnostics",host="local_observer")
+    cap["observations"]=[r for r in cap["observations"] if r["command"]!="worker_show_1"]
+    providers,_,_=pfx.observe()
+    providers.update(mode="development_local_provider_observation",
+        capture_runtime_correlation="matched",started_at="2026-12-08T18:00:01Z",
+        completed_at="2026-12-08T18:00:04Z")
+    return {"schema":1,"mode":local.MODE,"production_hold":True,
+            "started_at":"2026-12-08T18:00:00Z","completed_at":"2026-12-08T18:00:05Z",
+            "orca_capture":cap,"provider_capture":providers,**dict.fromkeys(local.NEGATIVE,False)}
+
+
+class LocalDiagnosticsTests(unittest.TestCase):
+    def test_composed_observer_passes_same_runtime_in_memory(self):
+        expected=fixture()
+        identity=("private-runtime","1.4.286",42)
+        with patch.object(local.orca_observe,"inspect",return_value=(expected["orca_capture"],identity)) as a, \
+             patch.object(local.lab_provider_probe,"observe",return_value=expected["provider_capture"]) as b:
+            observed=local.observe(hostname="private-laptop")
+        a.assert_called_once_with(hostname="private-laptop",scope=observation_scope.LOCAL_OBSERVER,_private=True)
+        b.assert_called_once_with(hostname="private-laptop",scope=observation_scope.LOCAL_OBSERVER,expected_runtime=identity)
+        self.assertNotIn("private-runtime",json.dumps(observed))
+        self.assertNotIn("private-laptop",json.dumps(observed))
+        self.assertFalse(observed["lab_admission"])
+
+    def test_clean_local_review_is_hold_and_not_lab_bundle(self):
+        doc=fixture()
+        out=local.review(doc,now=NOW)
+        self.assertEqual(out["structural_status"],"structural_checks_passed",out)
+        self.assertEqual(out["status"],"hold")
+        self.assertTrue(all(out[k] is False for k in local.NEGATIVE))
+        self.assertIn("preflight_contract_invalid",lab_evidence_review.review(doc,now=NOW)["findings"])
+
+    def test_correlation_chronology_and_scope_fail_closed(self):
+        for change in ("runtime","clock","authority","wrong_scope"):
+            doc=fixture()
+            if change=="runtime":
+                doc["provider_capture"]["capture_runtime_correlation"]="unverified"
+            elif change=="clock":
+                doc["provider_capture"]["started_at"]="2026-12-08T17:59:59Z"
+            elif change=="authority":
+                doc["lab_admission"]=True
+            else:
+                doc["provider_capture"]["mode"]="development_provider_observation"
+            out=local.review(doc,now=NOW)
+            self.assertEqual(out["structural_status"],"review_required",change)
+            self.assertTrue(all(out[k] is False for k in local.NEGATIVE))
+
+    def test_cli_new_capture_and_offline_review_never_overwrite(self):
+        doc=fixture()
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/"report.json"
+            with patch.object(local,"observe",return_value=doc),redirect_stdout(io.StringIO()):
+                self.assertEqual(cli.main(["supervisor-local-diagnostics","--output",str(path)]),2)
+            before=path.read_bytes()
+            with patch.object(local,"observe",return_value=doc),redirect_stdout(io.StringIO()):
+                self.assertEqual(cli.main(["supervisor-local-diagnostics","--output",str(path)]),1)
+            self.assertEqual(path.read_bytes(),before)
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(cli.main(["supervisor-review-local",str(path)]),2)
+            self.assertEqual(json.loads(output.getvalue())["mode"],"offline_local_observer_review")
+
+    def test_duplicate_json_and_forged_summary_fail(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/"report.json"
+            path.write_text('{"schema":1,"schema":1}',encoding="utf-8")
+            self.assertIn("local_report_unreadable_or_oversized",local.review_file(path,now=NOW)["findings"])
+        doc=fixture()
+        doc["provider_capture"]["ollama"]["state"]="private-fake"
+        out=local.review(doc,now=NOW)
+        self.assertEqual(out["structural_status"],"review_required")
+        self.assertNotIn("private-fake",json.dumps(out))
