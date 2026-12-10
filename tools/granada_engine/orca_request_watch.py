@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import orca_request_receipt as receipt, strict_json
-from .store import EngineLock, save_json
+from .store import EngineLock, save_json, _read_state_bytes
 from .supervisor import LAB, SupervisorError
 from .util import iso
 
@@ -64,17 +64,15 @@ def _hash(value):
 
 
 def _read(path, selector):
-    if path.is_symlink() or (path.exists() and not path.is_file()):
-        raise SupervisorError("unsafe watch journal")
-    if not path.exists():
+    try:
+        raw = _read_state_bytes(path, MAX_JOURNAL)
+    except (OSError, ValueError) as exc:
+        raise SupervisorError("unsafe or changed watch journal; preserve for review") from exc
+    if raw is None:
         salt = secrets.token_hex(32)
         return {"schema":1,"salt":salt,"selector_digest":_selector_digest(salt,selector),
                 "dispatch_digest":None,"ticks":0,"history":[],"quarantined":False,
                 "completed_seen":False,"exit_seen":False}
-    with path.open("rb") as stream:
-        raw = stream.read(MAX_JOURNAL+1)
-    if len(raw) > MAX_JOURNAL:
-        raise SupervisorError("watch journal exceeds bound")
     doc = strict_json.loads(raw.decode("utf-8"))
     # No migration of a legacy journal without the irreversible completion
     # marker; derive it from history only if the history has never truncated.

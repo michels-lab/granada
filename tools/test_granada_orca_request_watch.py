@@ -1,5 +1,6 @@
 """Durable watch: repeated samples, restart and identity quarantine."""
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -73,6 +74,18 @@ class WatchTests(unittest.TestCase):
         out = self.run_watch(Mock(return_value=obs("absent")),ticks=3)
         self.assertTrue(out["identity_quarantined"])
         self.assertEqual(json.loads(self.path.read_text())["dispatch_digest"],prior)
+
+    def test_aliased_watch_is_held_before_observation(self):
+        self.run_watch(Mock(return_value=obs()), ticks=1)
+        alias = self.path.with_name("alias.json")
+        os.link(self.path, alias)
+        before = self.path.read_bytes()
+        observer = Mock()
+        with self.assertRaises(ValueError):
+            self.run_watch(observer, ticks=1)
+        observer.assert_not_called()
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(alias.read_bytes(), before)
 
     def test_changed_selector_and_corrupt_journal_preserve_bytes(self):
         self.run_watch(Mock(return_value=obs()),ticks=1)

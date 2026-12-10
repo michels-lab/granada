@@ -96,6 +96,12 @@ def compare(fleet, direct, dispatch):
     handles = same("custody_handle_mismatch", dp.get("assigneeHandle"), dw.get("agentTerminalHandle"),
                    tr.get("terminalHandle"), terminal.get("handle"))
     worktree = same("custody_worktree_mismatch", dw.get("worktreeId"), tr.get("worktreeId"), terminal.get("worktreeId"))
+    # Optional fleet fields are not required for legacy observations, but
+    # must never contradict the direct worker/terminal identity when present.
+    same("custody_handle_mismatch", fleet.get("agentTerminalHandle"),
+         dp.get("assigneeHandle"), dw.get("agentTerminalHandle"), tr.get("terminalHandle"))
+    same("custody_worktree_mismatch", fleet.get("worktreeId"), _row(fleet.get("resource")).get("worktreeId"),
+         dw.get("worktreeId"), tr.get("worktreeId"))
     incarnation = dp.get("processIncarnation")
     pty, generation = terminal.get("ptyId"), terminal.get("incarnationId")
     exact = (_identity(incarnation) and MINTED.fullmatch(incarnation) is not None
@@ -118,42 +124,57 @@ def compare(fleet, direct, dispatch):
             "dispatch_allowed": False, "claim_mutation_allowed": False}
 
 
-def fleet_conflicts(rows, selected):
+def _identities(row, direct=None):
+    """Compare only source-projected identifiers, never publish their values."""
+    projection = _row(row.get("projection"))
+    resource = _row(projection.get("resource"))
+    direct = _row(direct)
+    dp, dw = _row(direct.get("dispatch")), _row(direct.get("worker"))
+    tr, terminal = _row(direct.get("terminalResource")), _row(direct.get("terminal"))
+    def observed(*values):
+        return {v for v in values if _identity(v)}
+    return (
+        observed(resource.get("id"), tr.get("id")),
+        observed(resource.get("ownerDispatchId"), tr.get("ownerDispatchId")),
+        observed(row.get("agentTerminalHandle"), dp.get("assigneeHandle"),
+                 dw.get("agentTerminalHandle"), tr.get("terminalHandle"), terminal.get("handle")),
+        observed(row.get("worktreeId"), _row(row.get("resource")).get("worktreeId"),
+                 dw.get("worktreeId"), tr.get("worktreeId"), terminal.get("worktreeId")),
+    )
+
+
+def fleet_conflicts(rows, selected, direct=None):
     """Check exclusive current custody across a complete, already read fleet.
 
-    Historical released/transferred rows do not establish simultaneous
-    ownership. Unknown/malformed competing ownership is held, not treated
-    as free. Only fixed diagnostic codes leave this function.
+    Directly observed handles/worktrees fill missing fleet fields, but do
+    not authenticate OS ownership. A supposedly retired row still reporting
+    live is not proof of free capacity. Fixed codes only leave this function.
     """
     if not isinstance(rows, list) or not isinstance(selected, dict):
         return ["fleet_custody_inventory_invalid"]
-    target = _row(selected.get("projection"))
-    target_resource = _row(target.get("resource"))
     selected_id = selected.get("dispatchId")
-    fields = ("id", "ownerDispatchId")
+    if (not _identity(selected_id) or any(not isinstance(row, dict) or not _identity(row.get("dispatchId"))
+                                         for row in rows)):
+        return ["fleet_custody_inventory_invalid"]
+    ids = [row["dispatchId"] for row in rows]
+    if len(set(ids)) != len(ids) or ids.count(selected_id) != 1 or rows[ids.index(selected_id)] != selected:
+        return ["fleet_custody_inventory_invalid"]
+    target = _identities(selected, direct)
     claims = []
     for row in rows:
-        if not isinstance(row, dict):
-            return ["fleet_custody_inventory_invalid"]
-        if row.get("dispatchId") == selected_id:
+        if row["dispatchId"] == selected_id:
             continue
         p = _row(row.get("projection"))
         resource = _row(p.get("resource"))
-        if resource.get("state") in ("released", "transferred", "absent"):
+        live = _row(p.get("liveness")).get("verdict") == "live"
+        if resource.get("state") in ("released", "transferred", "absent") and not live:
             continue
-        shared = (
-            any(_identity(target_resource.get(k)) and target_resource[k] == resource.get(k)
-                for k in fields),
-            _identity(selected.get("agentTerminalHandle")) and
-                selected["agentTerminalHandle"] == row.get("agentTerminalHandle"),
-            _identity(_row(selected.get("resource")).get("worktreeId")) and
-                _row(selected.get("resource"))["worktreeId"] == _row(row.get("resource")).get("worktreeId"),
-        )
-        if shared[0]:
+        other = _identities(row)
+        if target[0] & other[0] or target[1] & other[1]:
             claims.append("fleet_resource_custody_conflict")
-        if shared[1]:
+        if target[2] & other[2]:
             claims.append("fleet_terminal_custody_conflict")
-        if shared[2]:
+        if target[3] & other[3]:
             claims.append("fleet_worktree_custody_conflict")
     return sorted(set(claims))
 
@@ -161,7 +182,7 @@ def fleet_conflicts(rows, selected):
 def compare_fleet(rows, selected, direct, dispatch):
     """A conflict in another fleet row survives as contradictory custody."""
     report = compare(selected, direct, dispatch)
-    report["findings"] = list(dict.fromkeys(report["findings"] + fleet_conflicts(rows, selected)))
+    report["findings"] = list(dict.fromkeys(report["findings"] + fleet_conflicts(rows, selected, direct)))
     if report["findings"]:
         report["status"] = "contradictory"
     return report

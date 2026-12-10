@@ -168,6 +168,45 @@ class CustodyTests(unittest.TestCase):
                 "ownerDispatchId":"other","state":"owned"}}}
         self.assertEqual(orca_custody.fleet_conflicts([fleet,other],fleet),[])
 
+    def test_direct_identity_detects_collision_hidden_by_missing_fleet_fields(self):
+        data, fleet, direct = complete()
+        other = {"dispatchId": "other-dispatch", "agentTerminalHandle": "private-handle",
+                 "worktreeId": "private-worktree", "projection": {"resource": {"state": "owned"}}}
+        data[2]["result"]["workers"].append(other)
+        data[2]["result"]["page"]["total"] = 2
+        out = orca_request_receipt.observe(SEL, runner=run_payloads(data), hostname=LAB)
+        self.assertFalse(out["request_binding_observed"])
+        self.assertIn("fleet_terminal_custody_conflict", out["findings"])
+        self.assertIn("fleet_worktree_custody_conflict", out["findings"])
+        self.assertNotIn("private-worktree", json.dumps(out))
+
+    def test_live_released_competing_row_is_not_free(self):
+        _, fleet, direct = complete()
+        other = {"dispatchId": "other", "agentTerminalHandle": "private-handle",
+                 "projection": {"resource": {"state": "released"}, "liveness": {"verdict": "live"}}}
+        report = orca_custody.compare_fleet([fleet, other], fleet, direct, DISPATCH)
+        self.assertIn("fleet_terminal_custody_conflict", report["findings"])
+        self.assertEqual(report["status"], "contradictory")
+        other["projection"]["liveness"]["verdict"] = "exited"
+        self.assertEqual(orca_custody.compare_fleet([fleet, other], fleet, direct, DISPATCH)["status"],
+                         "public_pty_matched")
+
+    def test_optional_selected_fleet_fields_cannot_contradict_direct_identity(self):
+        _, fleet, direct = complete()
+        fleet["agentTerminalHandle"] = "different"
+        fleet["worktreeId"] = "different"
+        report = orca_custody.compare(fleet, direct, DISPATCH)
+        self.assertIn("custody_handle_mismatch", report["findings"])
+        self.assertIn("custody_worktree_mismatch", report["findings"])
+        self.assertIsNone(orca_custody.private_identity(fleet, direct, DISPATCH))
+
+    def test_incomplete_or_duplicated_fleet_cannot_certify_custody(self):
+        _, fleet, direct = complete()
+        for rows in ([], [fleet, copy.deepcopy(fleet)], [{"dispatchId": "other"}]):
+            report = orca_custody.compare_fleet(rows, fleet, direct, DISPATCH)
+            self.assertIn("fleet_custody_inventory_invalid", report["findings"])
+            self.assertEqual(report["status"], "contradictory")
+
     def test_unrecognized_finding_cannot_be_exported_as_valid_diagnostic(self):
         _,fleet,direct=complete()
         direct["terminalResource"]["id"]="other"
