@@ -300,6 +300,62 @@ class PackageCycleTests(unittest.TestCase):
         archive["latest"][row["task_id"]]=record
         self.assertEqual(self.tick()["intent"]["task_id"],"fixture-b")
 
+    def test_lost_settlement_ack_is_idempotent_and_preserves_successor(self):
+        row=self.accept()
+        receipt=self.settle(row)
+        self.tick(receipt)
+        raw=self.path.read_bytes()
+        out=self.tick(receipt)
+        self.assertEqual(out["decision"],"receipt_already_recorded")
+        self.assertTrue(out["historical_only"])
+        self.assertFalse(out["dispatch_allowed"])
+        self.assertEqual(raw,self.path.read_bytes())
+        successor=self.tick()["intent"]
+        raw=self.path.read_bytes()
+        out=supervisor_cycle.tick(self.path,self.s,receipt=receipt,now=NOW,
+                                  next_snapshot=copy.deepcopy(self.s))
+        self.assertTrue(out["pending_preserved"])
+        self.assertEqual(out["continuation"]["decision"],"hold")
+        self.assertEqual(raw,self.path.read_bytes())
+        self.assertEqual(json.loads(raw)["pending"],successor)
+
+    def test_historical_receipt_changed_fields_never_acknowledge_or_mutate(self):
+        row=self.accept()
+        receipt=self.settle(row)
+        self.tick(receipt)
+        raw=self.path.read_bytes()
+        for changes in ({"dispatch_id":"different"},{"exit_confirmed":False},
+                        {"settled_master_sha":"e"*40},{"contract_sha256":"e"*64},
+                        {"settled_handoff_id":"different"},{"observed_at":"2026-12-10T12:00:01+00:00"}):
+            with self.assertRaises(supervisor.SupervisorError):
+                self.tick({**receipt,**changes})
+            self.assertEqual(self.path.read_bytes(),raw)
+
+    def test_rejected_receipt_replay_cannot_add_holds_or_exclusions(self):
+        row=self.tick()["intent"]
+        receipt=self.receipt(row,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted")
+        self.tick(receipt)
+        successor=self.tick()["intent"]
+        raw=self.path.read_bytes()
+        self.assertEqual(self.tick(receipt)["decision"],"receipt_already_recorded")
+        with self.assertRaises(supervisor.SupervisorError):
+            self.tick({**receipt,"reason":"billing_required"})
+        self.assertEqual(raw,self.path.read_bytes())
+        self.assertEqual(json.loads(raw)["pending"],successor)
+
+    def test_legacy_terminal_receipt_without_digest_stays_held_on_replay(self):
+        row=self.tick()["intent"]
+        receipt=self.receipt(row,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted")
+        self.tick(receipt)
+        doc=json.loads(self.path.read_bytes())
+        doc["last"].pop("receipt_sha256")
+        doc["history"][-1]=copy.deepcopy(doc["last"])
+        self.path.write_text(json.dumps(doc),encoding="utf-8")
+        raw=self.path.read_bytes()
+        with self.assertRaises(supervisor.SupervisorError):
+            self.tick(receipt)
+        self.assertEqual(raw,self.path.read_bytes())
+
     def test_quota_failover_preserves_exact_package_and_request_identity(self):
         first=self.tick()["intent"]
         self.tick(self.receipt(first,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted"))

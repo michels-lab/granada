@@ -79,6 +79,10 @@ def validate_row(row, *, cycle=False, terminal=False, package_bound=False):
             raise SupervisorError("invalid durable acceptance chronology")
     elif dispatch is not None or row.get("accepted_at") is not None:
         raise SupervisorError("contradictory durable intent")
+    if "receipt_sha256" in row and (not package_bound or not terminal
+            or not isinstance(row["receipt_sha256"],str)
+            or not re.fullmatch(r"[0-9a-f]{64}",row["receipt_sha256"])):
+        raise SupervisorError("invalid historical receipt commitment")
     if package_bound:
         proof = row.get("settlement_proof")
         if status == "settled_no_live_worker":

@@ -223,6 +223,58 @@ def _settlement_authority(snapshot,row,receipt,observed,now):
         raise supervisor.SupervisorError("completed fixture handoff lacks verification")
 
 
+def _receipt_digest(receipt):
+    """Commit the semantic identity of a terminal fixture receipt.
+
+    Unknown extension fields have no effect. The exact observation time,
+    request scope, disposition and its required evidence fields are retained.
+    """
+    import hashlib
+    import json
+    fields=("source","status","request_id","runtime_id","task_id","repository",
+            "coordinator","master_sha","quota_group","created_at","observed_at","dispatch_id",
+            *supervisor_authority.FIELDS)
+    status=receipt.get("status")
+    if status=="rejected_no_effect":
+        fields+=("reason","no_effect_confirmed")
+    elif status=="settled_no_live_worker":
+        fields+=("exit_confirmed","master_reconciled","settled_master_sha","settled_handoff_id")
+    else:
+        raise supervisor.SupervisorError("terminal fixture receipt required")
+    try:
+        value={key:receipt.get(key) for key in fields}
+        if any(v is not None and type(v) not in (str,bool) for v in value.values()):
+            raise ValueError("invalid receipt identity")
+        raw=json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=True,
+                       allow_nan=False).encode("ascii")
+        if len(raw)>16384:
+            raise ValueError("receipt identity exceeds bound")
+        return hashlib.sha256(raw).hexdigest()
+    except (ValueError,TypeError,RecursionError) as exc:
+        raise supervisor.SupervisorError("invalid terminal receipt identity") from exc
+
+
+def _replayed_receipt(doc,receipt):
+    """Acknowledge a previously committed exact terminal receipt without writing.
+
+    This is a historical acknowledgement, not a renewed runtime observation
+    or permission to proceed. Never apply it to a different pending request.
+    """
+    if doc["version"]!=2 or not isinstance(receipt,dict):
+        return None
+    matches=[row for row in doc["history"] if row["request_id"]==receipt.get("request_id")]
+    if not matches:
+        return None
+    row=matches[0]
+    digest=row.get("receipt_sha256")
+    if digest is None or _receipt_digest(receipt)!=digest:
+        raise supervisor.SupervisorError("historical receipt differs or requires independent review")
+    return _output("receipt_already_recorded",reason=row["status"],
+                   request_id=row["request_id"],historical_only=True,
+                   pending_preserved=doc["pending"] is not None,
+                   continuation=_output("hold",reason="historical acknowledgement; use fresh tick"))
+
+
 def _receipt(doc, snapshot, receipt, now):
     row = doc["pending"]
     if not isinstance(receipt, dict) or row is None:
@@ -272,6 +324,8 @@ def _receipt(doc, snapshot, receipt, now):
         row.setdefault("accepted_at", receipt["observed_at"])
         return _output("preserve", request_id=row["request_id"],
                        reason="accepted request remains outstanding")
+    if package_bound:
+        doc["last"]["receipt_sha256"]=_receipt_digest(receipt)
     if len(doc["history"]) >= LIMIT:
         raise supervisor.SupervisorError("cycle history full; manual archive required")
     if status == "rejected_no_effect" and receipt["reason"] in ("quota_exhausted", "billing_required"):
@@ -381,6 +435,9 @@ def tick(path, snapshot, *, receipt=None, now=None, next_snapshot=None):
             raise supervisor.SupervisorError("cycle clock precedes durable intent")
         if receipt is None:
             return _propose(path, doc, raw, snapshot, now)
+        replay = _replayed_receipt(doc,receipt)
+        if replay is not None:
+            return replay
         result = _receipt(doc, snapshot, receipt, now)
         validate(doc)
         save_json(path, doc, expected_raw=raw)
