@@ -96,6 +96,37 @@ class InventoryTests(unittest.TestCase):
             self.assertEqual(reviewed["findings"],["cross_census_summary_invalid"])
             self.assertNotIn("private-secret",json.dumps(reviewed))
 
+    def test_projected_census_recomputes_exact_buckets_without_raw_identifiers(self):
+        for ts, ws in (([TERMINAL], [WORKER]),
+                       ([dict(TERMINAL, executionHostId="remote")], [WORKER]),
+                       ([dict(TERMINAL, handle="other")], [WORKER]),
+                       ([TERMINAL], [dict(WORKER, resource={"worktreeId": ""})]),
+                       ([TERMINAL, dict(TERMINAL, handle="other")], [WORKER]),
+                       ([], [])):
+            t,w=receipts(ts,ws)
+            for partial in (False,True):
+                t["result"]["truncated"]=partial
+                evidence=inventory.project(t,w,RUNTIME,b"fixture",stable=True)
+                self.assertNotIn("private-",json.dumps(evidence))
+                self.assertEqual(inventory.recompute(evidence,terminal_count=len(ts),
+                    worker_count=len(ws),source_stable=True,partial=partial),
+                    inventory.correlate(t,w,RUNTIME,stable=True))
+
+    def test_projection_missing_or_invalid_cannot_recompute(self):
+        t,w=receipts()
+        evidence=inventory.project(t,w,RUNTIME,b"fixture",stable=True)
+        def review(value, **kw):
+            options=dict(terminal_count=1,worker_count=1,source_stable=True,partial=False)
+            options.update(kw)
+            return inventory.recompute(value,**options)
+        self.assertIsNone(review(None))
+        self.assertIsNone(review(evidence,worker_count=2))
+        self.assertIsNone(review(evidence,source_stable=False))
+        self.assertIsNone(review(evidence,partial=True))
+        malformed=copy.deepcopy(evidence)
+        malformed["workers"][0]["workspace"]="private-fake"
+        self.assertIsNone(review(malformed))
+
     def test_live_readonly_collector_wires_exact_source_bookends(self):
         t,w=receipts()
         status=ofx.ready_status(runtime=RUNTIME)
@@ -111,3 +142,6 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(result["terminal_binding"]["workers"]["tracked_unique_local_pty"],1)
         self.assertFalse(result["terminal_binding"]["worker_exit_verified"])
         self.assertNotIn("private-handle",json.dumps(result))
+        self.assertEqual(inventory.recompute(result["terminal_binding_evidence"],
+            terminal_count=1,worker_count=1,source_stable=True,partial=False),
+            result["terminal_binding"])

@@ -28,6 +28,8 @@ def fixture():
     from granada_engine import orca_terminal_inventory as inventory
     cap["terminal_binding"]=inventory._report(dict.fromkeys(inventory.BUCKETS,0),
         dict.fromkeys(inventory.TERMINAL_BUCKETS,0),[],True)
+    cap["terminal_binding_evidence"]={"schema":1,"local_scope":True,
+        "partial":False,"terminals":[],"workers":[]}
     providers,_,_=pfx.observe()
     providers.update(mode="development_local_provider_observation",
         capture_runtime_correlation="matched",started_at="2026-12-08T18:00:01Z",
@@ -72,6 +74,19 @@ class LocalDiagnosticsTests(unittest.TestCase):
             out=local.review(doc,now=NOW)
             self.assertEqual(out["structural_status"],"review_required",change)
             self.assertTrue(all(out[k] is False for k in local.NEGATIVE))
+
+    def test_old_or_changed_census_projection_requires_review(self):
+        for change in ("missing","scope"):
+            doc=fixture()
+            cap=doc["orca_capture"]
+            if change=="missing":
+                cap.pop("terminal_binding_evidence")
+            else:
+                cap["terminal_binding_evidence"]["local_scope"]=False
+            out=local.review(doc,now=NOW)
+            self.assertEqual(out["structural_status"],"review_required")
+            self.assertIn("local_terminal_binding_evidence_unverified",out["orca"]["findings"])
+            self.assertFalse(out["dispatch_allowed"])
 
     def test_cli_new_capture_and_offline_review_never_overwrite(self):
         doc=fixture()

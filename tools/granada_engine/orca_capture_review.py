@@ -242,17 +242,25 @@ def review(report, *, local_observer=False):
     binding = None
     if local_observer:
         from . import orca_terminal_inventory
-        def observed_count(label, key):
+        def observed(label, key):
             selected = [r for r in rows if isinstance(r,dict) and r.get("command")==label]
             if len(selected)!=1 or selected[0].get("status")!="json_observed":
-                return None
+                return None, None
             node = _field(_field(selected[0].get("shape"),"result"),key)
-            return node.get("count") if isinstance(node,dict) and node.get("type")=="array" else None
+            flags = selected[0].get("inventory_flags")
+            count = node.get("count") if isinstance(node,dict) and node.get("type")=="array" else None
+            return count, bool(flags) if isinstance(flags,list) else None
+        tc, tf = observed("terminal_list","terminals")
+        wc, wf = observed("worker_list","workers")
+        stable = (report.get("runtime_bookends_match") is True
+                  and isinstance(source,dict) and source.get("observed_version_matches") is True)
         binding = orca_terminal_inventory.review(report.get("terminal_binding"),
-            terminal_count=observed_count("terminal_list","terminals"),
-            worker_count=observed_count("worker_list","workers"),
-            source_stable=(report.get("runtime_bookends_match") is True
-                and isinstance(source,dict) and source.get("observed_version_matches") is True))
+            terminal_count=tc, worker_count=wc, source_stable=stable)
+        recomputed = orca_terminal_inventory.recompute(report.get("terminal_binding_evidence"),
+            terminal_count=tc, worker_count=wc, source_stable=stable,
+            partial=(tf or wf) if tf is not None and wf is not None else None)
+        if recomputed is None or recomputed != binding:
+            flag("local_terminal_binding_evidence_unverified")
         if binding["findings"] or not binding["observed"]:
             flag("local_terminal_binding_requires_review")
 

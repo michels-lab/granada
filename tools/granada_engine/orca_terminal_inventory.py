@@ -7,6 +7,7 @@ Raw identities stay in memory. Only bounded counts and reason codes leave.
 from __future__ import annotations
 
 from collections import Counter
+import re
 from . import orca_observe
 
 MAX_ROWS = 100
@@ -112,6 +113,96 @@ def correlate(terminal_payload, worker_payload, runtime, *, stable=False):
     if counts["remote_or_unverifiable_worker"] or terminals["remote_or_unverifiable_terminal"]:
         findings.append("remote_or_unverifiable_resource_preserve")
     return _report(counts,terminals,findings,True)
+
+
+# Report-local pseudonyms retain identity equality, never private raw IDs.
+ALIAS = re.compile(r"[0-9a-f]{24}")
+TERMINAL_IDS = ("handle", "ptyId", "incarnationId", "worktreeId")
+WORKER_IDS = ("dispatchId", "agentTerminalHandle", "workspace")
+WORKER_FLAGS = ("local", "server_present", "coordinated")
+
+
+def project(terminal_payload, worker_payload, runtime, salt, *, stable):
+    trows = _rows(terminal_payload, "terminals", runtime)
+    wrows = _rows(worker_payload, "workers", runtime)
+    if stable is not True or trows is None or wrows is None:
+        return None
+
+    def alias(value):
+        return orca_observe.identity_alias(value, salt) if _id(value) else None
+
+    def terminal(row):
+        return {"local": row.get("executionHostId") == "local",
+                **{k: alias(row.get(k)) for k in TERMINAL_IDS}}
+
+    def worker(row):
+        projection = _obj(row.get("projection"))
+        host = _obj(projection.get("host"))
+        resource = _obj(row.get("resource")).get("worktreeId")
+        return {"local": host.get("id") == "local" and host.get("kind") == "local",
+                "dispatchId": alias(row.get("dispatchId")),
+                "agentTerminalHandle": alias(row.get("agentTerminalHandle")),
+                "workspace": alias(_obj(projection.get("workspace")).get("id")),
+                "resource": None if resource is None else (alias(resource) or False),
+                "server_present": row.get("server") is not None,
+                "coordinated": bool(row.get("coordinatedFrom"))}
+
+    scope = _obj(_obj(terminal_payload.get("result")).get("hostScope"))
+    hosts = scope.get("hostIds")
+    return {"schema": 1,
+            "local_scope": isinstance(hosts, list) and "local" in hosts,
+            "partial": bool(orca_observe.inventory_flags("terminal_list", terminal_payload)
+                            or orca_observe.inventory_flags("worker_list", worker_payload)),
+            "terminals": [terminal(r) for r in trows],
+            "workers": [worker(r) for r in wrows]}
+
+
+def recompute(evidence, *, terminal_count, worker_count, source_stable, partial):
+    """Recompute with the original classifier; refuse unreviewable projections."""
+    def valid_alias(v):
+        return v is None or isinstance(v, str) and ALIAS.fullmatch(v) is not None
+
+    if (source_stable is not True or not isinstance(evidence, dict)
+            or set(evidence) != {"schema", "local_scope", "partial", "terminals", "workers"}
+            or type(evidence.get("schema")) is not int or evidence["schema"] != 1
+            or type(evidence.get("local_scope")) is not bool
+            or type(evidence.get("partial")) is not bool or evidence["partial"] is not partial
+            or type(terminal_count) is not int or type(worker_count) is not int
+            or not 0 <= terminal_count <= MAX_ROWS or not 0 <= worker_count <= MAX_ROWS):
+        return None
+    ts, ws = evidence["terminals"], evidence["workers"]
+    if (not isinstance(ts, list) or len(ts) != terminal_count
+            or not isinstance(ws, list) or len(ws) != worker_count):
+        return None
+    terminals, workers = [], []
+    for r in ts:
+        if (not isinstance(r, dict) or set(r) != {"local", *TERMINAL_IDS}
+                or type(r["local"]) is not bool or not all(valid_alias(r[k]) for k in TERMINAL_IDS)):
+            return None
+        terminals.append({"executionHostId": "local" if r["local"] else "remote",
+                          **{k: r[k] for k in TERMINAL_IDS}})
+    for r in ws:
+        if (not isinstance(r, dict) or set(r) != {*WORKER_IDS, *WORKER_FLAGS, "resource"}
+                or any(type(r[k]) is not bool for k in WORKER_FLAGS)
+                or not all(valid_alias(r[k]) for k in WORKER_IDS)
+                or not (r["resource"] is False or valid_alias(r["resource"]))):
+            return None
+        workers.append({"dispatchId": r["dispatchId"], "agentTerminalHandle": r["agentTerminalHandle"],
+            "projection": {"host": {"id": "local", "kind": "local"} if r["local"] else {},
+                           "workspace": {"id": r["workspace"]}},
+            "resource": {"worktreeId": r["resource"]},
+            "server": {} if r["server_present"] else None, "coordinatedFrom": r["coordinated"]})
+    # Internal normalized envelopes, not native receipts. Any coverage gap is
+    # carried as a partial flag; no omitted host identifiers are published.
+    runtime = "report-local"
+    def receipt(result):
+        return {"ok": True, "_meta": {"runtimeId": runtime}, "result": result}
+    t = receipt({"terminals": terminals, "totalCount": terminal_count, "truncated": partial,
+                 "hostScope": {"hostIds": ["local" if evidence["local_scope"] else "remote"],
+                               "omittedHostIds": []}})
+    w = receipt({"workers": workers, "scope": {"source": "all"},
+                 "page": {"hasMore": False, "nextCursor": None, "total": worker_count}})
+    return correlate(t, w, runtime, stable=True)
 
 
 def _report(workers,terminals,findings,observed):

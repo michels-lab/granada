@@ -485,9 +485,12 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
             "note": "aliases are report-local; installed does not prove quota or readiness"}
     if scope == observation_scope.LOCAL_OBSERVER:
         from . import orca_terminal_inventory
+        binding_stable = bool(runtime_stable and opening_identity and opening_identity[1] == SOURCE_VERSION)
+        binding_runtime = opening_identity[0] if opening_identity else None
         report["terminal_binding"] = orca_terminal_inventory.correlate(
-            terminal_payload, worker_payload, opening_identity[0] if opening_identity else None,
-            stable=bool(runtime_stable and opening_identity and opening_identity[1] == SOURCE_VERSION))
+            terminal_payload, worker_payload, binding_runtime, stable=binding_stable)
+        report["terminal_binding_evidence"] = orca_terminal_inventory.project(
+            terminal_payload, worker_payload, binding_runtime, salt, stable=binding_stable)
     if _private:
         identity=opening_identity if runtime_stable and opening_identity[1]==SOURCE_VERSION else None
         return report,identity
