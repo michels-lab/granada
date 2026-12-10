@@ -11,7 +11,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import orca_capture_review, strict_json
+from . import orca_capture_review, strict_json, store
 
 MAX_BYTES = 8_000_000
 MAX_BUNDLE_SECONDS = 600
@@ -137,10 +137,7 @@ def review(document, *, now=None):
 
 def review_file(path, *, now=None):
     try:
-        with Path(path).open("rb") as stream:
-            raw = stream.read(MAX_BYTES + 1)
-        if len(raw) > MAX_BYTES:
-            raise ValueError("bundle exceeds limit")
+        raw = store.read_existing_bytes(Path(path), MAX_BYTES)
         document = strict_json.loads(raw.decode("utf-8"))
     except (OSError, ValueError, UnicodeError, RecursionError):
         report = review(None, now=now)

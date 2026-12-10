@@ -146,6 +146,14 @@ def _read_state_bytes(path, limit):
     return raw
 
 
+def read_existing_bytes(path: Path, limit: int) -> bytes:
+    """Read an independent, bounded snapshot; absence is not evidence."""
+    raw = _read_state_bytes(Path(path), limit)
+    if raw is None:
+        raise FileNotFoundError("required snapshot missing")
+    return raw
+
+
 def load_json(path: Path, default):
     try:
         raw = _read_state_bytes(path, MAX_STATE_BYTES)

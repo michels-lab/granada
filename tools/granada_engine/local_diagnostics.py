@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import (observation_scope, orca_observe, orca_capture_review,
-               lab_provider_probe, lab_provider_review, strict_json)
+               lab_provider_probe, lab_provider_review, strict_json, store)
 
 MAX_BYTES = 8_000_000
 MAX_SECONDS = 600
@@ -86,10 +86,7 @@ def review(doc, *, now=None):
 
 def review_file(path, *, now=None):
     try:
-        with Path(path).open("rb") as stream:
-            raw = stream.read(MAX_BYTES + 1)
-        if len(raw) > MAX_BYTES:
-            raise ValueError("size limit")
+        raw = store.read_existing_bytes(Path(path), MAX_BYTES)
         doc = strict_json.loads(raw.decode("utf-8"))
     except (OSError, ValueError, TypeError, RecursionError):
         out = review(None, now=now)

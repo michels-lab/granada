@@ -12,7 +12,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import strict_json
+from . import strict_json, store
 from .orca_observe import COMMANDS, SOURCE_VERSION, SOURCE_COMMIT, MAX_TASK_RUNS, MAX_CAPTURE_SECONDS
 
 MAX_CAPTURE_BYTES = 4_000_000
@@ -275,10 +275,7 @@ def main(argv=None):
     parser.add_argument("capture", type=Path)
     args = parser.parse_args(argv)
     try:
-        with args.capture.open("rb") as stream:
-            raw = stream.read(MAX_CAPTURE_BYTES + 1)
-        if len(raw) > MAX_CAPTURE_BYTES:
-            raise ValueError("size limit")
+        raw = store.read_existing_bytes(args.capture, MAX_CAPTURE_BYTES)
         result = review(strict_json.loads(raw))
     except (OSError, ValueError, UnicodeError, RecursionError):
         result = review(None)

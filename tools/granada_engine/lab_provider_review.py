@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import lab_provider_probe as probe
+from . import store
 from .supervisor import ORDER
 
 TOP={"schema","mode","started_at","completed_at","orca_source_version",
@@ -129,8 +130,7 @@ def review(doc, *, now=None, local_observer=False):
 
 def review_file(path, *, now=None):
     try:
-        with Path(path).open("rb") as stream:
-            raw=stream.read(probe.MAX_BYTES+1)
+        raw=store.read_existing_bytes(Path(path), probe.MAX_BYTES)
         doc=probe._json(raw)
     except (OSError,ValueError,TypeError,RecursionError):
         result=review(None,now=now)
