@@ -46,11 +46,11 @@ class PackageWatchTests(unittest.TestCase):
                            selector=fx.SEL,watch_path=self.journal,hostname=LAB,
                            observer=observer,ticks=ticks,sleep=Mock())
 
-    def review(self,sha,observer):
+    def review(self,sha,observer,**kwargs):
         f=self.fx
         return watch.review_result(f.authority,f.app.root,f.dest,f.envelope,expected_digest=f.digest,
                           selector=fx.SEL,watch_path=self.journal,candidate_sha=sha,
-                          hostname=LAB,observer=observer)
+                          hostname=LAB,observer=observer,**kwargs)
 
     def test_watch_restart_and_exit_candidate_correlation_never_authorize(self):
         self.assertEqual(self.run_watch(self.observer())["last"]["status"],"correlated")
@@ -200,3 +200,59 @@ class PackageWatchTests(unittest.TestCase):
         direct["worker"]["worktreeId"]=ident+"::workspace:"+"a"*36
         direct["terminalResource"]["worktreeId"]=direct["worker"]["worktreeId"]
         self.assertFalse(custody.orca_custody.worktree_path_matches(direct,f.dest))
+
+
+    def process_fixture(self,missing=True):
+        from datetime import datetime,timezone
+        from granada_engine import process_cohort as c, cohort_bundle as b
+        from test_granada_process_cohort import Reader
+        import tempfile
+        from pathlib import Path
+        path=self.fx.private/c.NAME
+        selector={"runtime_id":fx.SEL["runtime_id"],"dispatch_id":fx.DISPATCH,
+                  "root_pid":101,"root_created":1000}
+        now=datetime.now(timezone.utc)
+        c.initialize(selector,path,hostname=LAB,reader=Reader({101:1},{101:1000}),now=now)
+        if missing:
+            c.sample(selector,path,hostname=LAB,reader=Reader({},{}),now=now)
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        reference=Path(tmp.name).resolve()/"cohort-review-reference.json"
+        proof=b.export(path,reference)
+        return dict(process_selector=selector,process_journal=path,process_reference=reference,
+                    process_reference_sha256=proof["bundle_sha256"])
+
+    def test_result_cross_checks_known_process_cohort_and_independent_reference(self):
+        from test_granada_process_cohort import Reader
+        self.run_watch(self.observer(exited=True))
+        sha=self.fx.candidate()
+        inputs=self.process_fixture()
+        raw=inputs["process_journal"].read_bytes()
+        out=self.review(sha,self.observer(exited=True),process_reader=Reader({},{}),**inputs)
+        self.assertTrue(out["process_cohort_reviewed"])
+        self.assertTrue(out["independent_process_reference_checked"])
+        self.assertTrue(out["process_cohort"]["fresh_targeted_census_matches"])
+        self.assertFalse(out["complete_process_tree_verified"])
+        self.assertFalse(out["exit_confirmed"])
+        self.assertEqual(raw,inputs["process_journal"].read_bytes())
+
+    def test_native_exit_cannot_override_live_or_reused_process_identity(self):
+        from test_granada_process_cohort import Reader
+        self.run_watch(self.observer(exited=True))
+        sha=self.fx.candidate()
+        inputs=self.process_fixture()
+        for creation in (1000,9000,None):
+            with self.assertRaises(ValueError):
+                self.review(sha,self.observer(exited=True),process_reader=Reader({101:1},{101:creation}),**inputs)
+
+    def test_process_reference_change_or_partial_input_held(self):
+        from test_granada_process_cohort import Reader
+        self.run_watch(self.observer(exited=True))
+        sha=self.fx.candidate()
+        inputs=self.process_fixture()
+        with self.assertRaises(ValueError):
+            self.review(sha,self.observer(exited=True),process_selector=inputs["process_selector"])
+        raw=inputs["process_reference"].read_bytes()
+        inputs["process_reference"].write_bytes(raw+b" ")
+        with self.assertRaises(ValueError):
+            self.review(sha,self.observer(exited=True),process_reader=Reader({},{}),**inputs)

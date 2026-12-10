@@ -934,8 +934,12 @@ def cmd_reviewed_package(args) -> int:
             elif args.package_action == "status":
                 report = reviewed_package_watch.inspect(authority,args.source,args.worktree,args.envelope,**opts)
             else:
+                from . import process_cohort
+                process_selector = process_cohort.read_selector(args.process_selector) if args.process_selector else None
                 report = reviewed_package_watch.review_result(authority,args.source,args.worktree,args.envelope,
-                        candidate_sha=args.candidate_sha,**opts)
+                        candidate_sha=args.candidate_sha,process_selector=process_selector,
+                        process_journal=args.process_journal,process_reference=args.process_reference,
+                        process_reference_sha256=args.process_reference_sha256,**opts)
     except (OSError,ValueError,TypeError,RecursionError,RuntimeError):
         raise CliError("package review held; preserve worktree and envelope") from None
     print(json.dumps(report,indent=2,ensure_ascii=False))
@@ -1375,6 +1379,9 @@ def build_parser() -> argparse.ArgumentParser:
             action.add_argument("--expected-envelope-sha256",required=True)
         if name in ("candidate","result"):
             action.add_argument("--candidate-sha",required=True)
+        if name=="result":
+            for option in ("process-selector","process-journal","process-reference","process-reference-sha256"):
+                action.add_argument("--"+option)
         if name=="spec":
             action.add_argument("--spec-output",required=True)
         if name in ("watch","result","status"):

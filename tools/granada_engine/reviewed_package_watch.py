@@ -11,6 +11,8 @@ import os
 import socket
 import subprocess
 from datetime import datetime, timezone
+from contextlib import nullcontext
+from . import process_cohort as cohort, cohort_recovery, cohort_bundle
 from pathlib import Path
 
 from . import reviewed_package as package, orca_request_receipt as native
@@ -101,7 +103,9 @@ def watch(authority,source,destination,envelope,*,expected_digest,selector,watch
 
 
 def review_result(authority,source,destination,envelope,*,expected_digest,selector,watch_path,
-                  candidate_sha,hostname=None,observer=None):
+                  candidate_sha,hostname=None,observer=None,process_selector=None,
+                  process_journal=None,process_reference=None,process_reference_sha256=None,
+                  process_reader=None):
     """Combine historical exit-report anchor, fresh observations and Git result.
 
     No lock/lease clearance, journal mutation, acceptance, or worker replay.
@@ -110,12 +114,41 @@ def review_result(authority,source,destination,envelope,*,expected_digest,select
     """
     host=_host(hostname)
     ctx=Context(authority,source,destination,envelope,expected_digest,selector,watch_path)
+    inputs=(process_selector,process_journal,process_reference,process_reference_sha256)
+    if any(v is not None for v in inputs) and not all(v is not None for v in inputs):
+        raise SupervisorError("complete independently retained process reference inputs required")
+    observer=observer or native.observe
+    if process_journal is not None:
+        process_selector=cohort.validate_selector(process_selector)
+        process_journal=cohort._private_path(process_journal,journal=True)
+        process_reference=cohort_bundle._path(process_reference)
+        for value in (process_journal,process_reference):
+            package._private(value,authority,ctx.root,ctx.common)
+        cohort_bundle._separate(process_journal,process_reference)
+    guard=cohort.review_guard(process_journal) if process_journal is not None else nullcontext()
+    from .runtime_journals import require_writable
+    require_writable(ctx.watch_path)
+    with store.EngineLock(ctx.watch_path.with_name(ctx.watch_path.name+".owner")),guard:
+        return _review_result(ctx,candidate_sha,host,observer,process_selector,process_journal,
+                              process_reference,process_reference_sha256,process_reader)
+
+
+def _review_result(ctx,candidate_sha,host,observer,process_selector,process_journal,
+                   process_reference,process_reference_sha256,process_reader):
     identity={"selector":ctx.selector,"binding":ctx.fingerprint}
     doc,raw=journal._read(ctx.watch_path,identity,with_raw=True)
     if (raw is None or not doc["exit_seen"] or doc["quarantined"]
             or not doc["completed_seen"] or not journal._hash(doc.get("custody_digest"))):
         raise SupervisorError("durable bound exit review anchor required")
-    observer=observer or native.observe
+    process_doc=process_snapshot=reference=None
+    if process_journal is not None:
+        process_doc=cohort.read(process_journal,process_selector)
+        process_snapshot=cohort_recovery.snapshot(process_journal,process_selector)
+        reference=cohort_bundle._read(process_reference,process_reference_sha256,process_selector)
+        docs=process_snapshot[1][0]
+        if (docs.get(cohort.NAME)!=process_doc or docs.get(cohort.WITNESS)!=process_doc
+                or cohort_bundle.compare_records(process_snapshot[1],reference[1][1])!="reference_history_retained"):
+            raise SupervisorError("independent process reference not retained")
 
     def bookend():
         report,dispatch,sha=ctx.observe(host,observer)
@@ -126,13 +159,20 @@ def review_result(authority,source,destination,envelope,*,expected_digest,select
                 or journal.digest(doc["salt"],report["_custody_identity"])!=doc["custody_digest"]
                 or store.read_existing_bytes(ctx.watch_path,journal.MAX_JOURNAL)!=raw):
             raise SupervisorError("fresh native exit observation differs from retained watch")
-        return sha
+        process_report=None
+        if process_doc is not None:
+            process_report=cohort.inspect_current(process_selector,process_doc,ctx.selector["runtime_id"],
+                                                  dispatch,reader=process_reader)
+            if (cohort_recovery.snapshot(process_journal,process_selector)!=process_snapshot
+                    or cohort_bundle._read(process_reference,process_reference_sha256,process_selector)!=reference):
+                raise SupervisorError("process cohort or independent reference changed")
+        return sha,process_report
 
-    before=bookend()
-    candidate=package.review_candidate(authority,source,destination,envelope,
-                 expected_digest=expected_digest,candidate_sha=candidate_sha)
-    if candidate["reviewed_master_sha"]!=before or bookend()!=before:
-        raise SupervisorError("authority changed across result review")
+    before,process_report=bookend()
+    candidate=package.review_candidate(ctx.authority,ctx.source,ctx.destination,ctx.envelope,
+                 expected_digest=ctx.expected_digest,candidate_sha=candidate_sha)
+    if candidate["reviewed_master_sha"]!=before or bookend()!=(before,process_report):
+        raise SupervisorError("authority or process evidence changed across result review")
     return {**candidate,"mode":"reservation_free_package_result_review",
             "status":"native_exit_report_and_candidate_correlated",
             "watch_sha256":hashlib.sha256(raw).hexdigest(),
@@ -140,6 +180,9 @@ def review_result(authority,source,destination,envelope,*,expected_digest,select
             "native_worktree_path_correlated":True,
             "authenticity_verified":False,"native_worktree_attribution_verified":False,
             "provider_root_verified":False,"os_identity_verified":False,
+            "process_cohort_reviewed":process_report is not None,
+            "independent_process_reference_checked":reference is not None,
+            "process_cohort":process_report,"complete_process_tree_verified":False,
             "exit_confirmed":False,"retry_allowed":False}
 
 
