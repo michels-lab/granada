@@ -395,6 +395,7 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
     opening_identity = None
     runtime_stable = False
     run_payload = None
+    terminal_payload = worker_payload = None
     for label, args in commands:
         remaining = min(20, deadline-time.monotonic())
         if remaining <= 0:
@@ -452,7 +453,11 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
                             row["inventory_flags"] = inventory_flags(label, payload)
                             if label == "run_list":
                                 run_payload = payload
+                            if label == "terminal_list" and scope == observation_scope.LOCAL_OBSERVER:
+                                terminal_payload = payload
                             if label == "worker_list":
+                                if scope == observation_scope.LOCAL_OBSERVER:
+                                    worker_payload = payload
                                 row["worker_liveness"] = worker_summary(payload)
                             elif label.startswith("worker_show_"):
                                 row["worker_liveness"] = worker_summary(payload, dispatch=args[3])
@@ -478,6 +483,11 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
             "source_contract": {"version": SOURCE_VERSION, "commit": SOURCE_COMMIT,
                 "observed_version_matches": bool(opening_identity and opening_identity[1] == SOURCE_VERSION)},
             "note": "aliases are report-local; installed does not prove quota or readiness"}
+    if scope == observation_scope.LOCAL_OBSERVER:
+        from . import orca_terminal_inventory
+        report["terminal_binding"] = orca_terminal_inventory.correlate(
+            terminal_payload, worker_payload, opening_identity[0] if opening_identity else None,
+            stable=bool(runtime_stable and opening_identity and opening_identity[1] == SOURCE_VERSION))
     if _private:
         identity=opening_identity if runtime_stable and opening_identity[1]==SOURCE_VERSION else None
         return report,identity
