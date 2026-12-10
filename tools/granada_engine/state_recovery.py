@@ -815,7 +815,7 @@ def _restore_records(root, config, generation, records, destination, excluded, *
     return report
 
 
-def _review_inventory(dest, records):
+def _review_inventory(dest, records, *, allowed_root=()):
     def safe_dir(path):
         return (path.is_dir() and not path.is_symlink()
                 and not getattr(path, "is_junction", lambda: False)())
@@ -830,7 +830,7 @@ def _review_inventory(dest, records):
     for index, path in enumerate(dest.iterdir()):
         if index > 4:
             raise RecoveryError("review root inventory exceeds bound")
-        if path.name not in (REVIEW_MARKER, "data"):
+        if path.name not in (REVIEW_MARKER, "data", *allowed_root):
             unexpected += 1
     stack = [data_root]
     scanned = 0

@@ -1,6 +1,6 @@
 {
   "schema": "michels-lab-child-progress-v1",
-  "as_of": "2026-12-09",
+  "as_of": "2026-12-10",
   "repository": "michels-lab/granada",
   "name": "Granada",
   "state": "measured",
@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "P0 #4: cross-worker Orca custody conflict and durable quarantine, single-link state and archive identity, exact export source/destination bookends; Windows timestamp comparison correction passed both early native/guard gates, integrated CI pending.",
+  "current_phase": "P0 #4: exact snapshot/archive staging and retained reads, torn journal refusal, managed anchor binding, complete bootstrap/migration quarantine verification; integrated Windows-first CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "105a1882a6830fb614af6e62e7b5b1ea069ba689",
+  "source_sha": "62b4fe6d234c1a21a5c964b8a09a605448668bca",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,10 +25,10 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48432623403",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48469506424",
     "successful_jobs": 4,
     "total_jobs": 4,
-    "qualification": "Prior exact 105a188 4/4 SUCCESS; both Windows full suites 912 cases each, 908 pass, 4 skips; not current candidate. 0d939af and a3a32fc failed native early gate; 2d224ea both Windows early guard/native/review gates passed. Current exact integrated CI pending."
+    "qualification": "Exact baseline 62b4fe6 4/4 SUCCESS, not current candidate; b8e107d Windows 3.14 early compile, durable lock/native/historical review gates succeeded, full integrated successor pending."
   },
   "milestones": [
     {
@@ -59,7 +59,7 @@
       "id": 5,
       "name": "Ledger/queue crash consistency and dispatch fencing in runtime",
       "verified": false,
-      "evidence": "Deterministic exact preimage promotion, witness-first recovery and source-bound snapshot continuity implemented with crash fixtures; actual runtime dispatch fencing and physical recovery unaccepted. Retained guard identity and final archive/anchor/primary bookend before retention added in candidate; exact CI pending. Single-link state/archives, pre-replace/append snapshot comparison and exact independent export added; successor QA pending."
+      "evidence": "Deterministic exact preimage promotion, witness-first recovery and source-bound snapshot continuity implemented with crash fixtures; actual runtime dispatch fencing and physical recovery unaccepted. Retained guard identity and final archive/anchor/primary bookend before retention added in candidate; exact CI pending. Single-link state/archives, pre-replace/append snapshot comparison and exact independent export added; successor QA pending. Exact staged bytes/identity, retained recovery read, journal tail, binding and bootstrap/migration quarantine bookends added; no live/physical acceptance."
     },
     {
       "id": 6,
@@ -106,9 +106,9 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Prior exact 105a188 4/4; both Windows 912 cases (908 pass, 4 skips). 17 new methods; 2d224ea both Windows early guard/native/historical review gates passed, full successor CI pending.",
+    "result": "Exact prior 62b4fe6 4/4 success. 13 new regression methods since that baseline; b8e107d Windows 3.14 early gates passed. Full integrated exact successor QA pending.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "2d224ea both Windows compile succeeded before early gates; final exact successor pending.",
+    "compile_result": "b8e107d Windows 3.14 compile succeeded; integrated successor pending.",
     "kind": "Offline fixture regressions including real disposable filesystem/Git, mocked Orca observations, Windows-first hosted CI; no owner host or actual provider.",
     "total": 912
   },
@@ -132,7 +132,7 @@
     "lifecycle_campaign": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/GRANADA_LIFECYCLE_CAMPAIGN.md",
     "candidate_handoff": "https://github.com/michels-lab/granada/blob/a5597da7073d2a2a25f63db0b73930bf1b8fa68d/docs/CANDIDATE_HANDOFF.md"
   },
-  "last_updated": "2026-12-09",
+  "last_updated": "2026-12-10",
   "historical_block": {
     "as_of": "2026-12-01",
     "scope": "Production-readiness block for the standalone Granada engine: CI, persistent multi-repository coordination, dependencies and duplicate prevention, worker/host leases, safe dashboard controls and recovery, tests and documentation. No merge, release, deployment or self-development.",

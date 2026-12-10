@@ -1,5 +1,16 @@
 # Granada - Project Progress
 
+## 2026-12-10 — GRANADA GRANDE: recovery publication and complete quarantine verification
+
+**33% → 33% (4/12).** P0 [#4](https://github.com/michels-lab/granada/issues/4), existing draft [PR #1](https://github.com/michels-lab/granada/pull/1). Baseline exact [62b4fe6](https://github.com/michels-lab/granada/commit/62b4fe6d234c1a21a5c964b8a09a605448668bca): actual [run 48469506424](https://github.com/michels-lab/granada/actions/runs/48469506424) 4/4 SUCCESS (Windows 3.12/3.14 then Linux 3.12/3.14). No persistent claim under the current master mandate.
+
+- [b8e107d](https://github.com/michels-lab/granada/commit/b8e107d29d5543bd7ccc3aceca3d82164fcfe3e8): exact staged bytes/identity before snapshot replace; safe staging cleanup; archive link-pair identity and unexpected alias hold; retained-handle bounded reads across recovery, anchors and review records; torn JSONL tail refusal; validated archive digest and repeated binding observations. Ten additional negative/positive regression methods.
+- Integrated successor: preserve initialization quarantine until exact config, primary inventory, archive and bindings pass; legacy migration checks the complete byte-exact destination and normalized queue inventory at both source bookends. Three additional regression methods. Full Windows-first CI pending on integrated successor.
+- [b8e107d run 48566362650](https://github.com/michels-lab/granada/actions/runs/48566362650) Windows 3.14 compile, ledger/metadata smoke, durable lock/snapshot identity, native containment and historical native review gates completed successfully at observation; Windows 3.12 still in progress. No complete matrix claim for this commit.
+
+Local full checkout blocked by GitHub DNS; actual GitHub writes via authorized connector, hosted CI used. No actual provider, physical Windows laboratory, active worker, merge, release or production. Cooperative/path bookends do not protect against arbitrary untrusted filesystem changes after observation; ambiguous publication is preserved, not replayed. Reentry: integrated exact Windows 3.12/3.14 full regression and Linux compatibility; independent reviewer for the Windows file/Job ownership boundaries; physical acceptance and source-pinned actual Orca receipt ownership remain open.
+
+
 ## 2026-12-09 — GRANADA GRANDE: cross-worker Orca custody and independent persistent recovery
 
 **33% → 33% (4/12).** P0 [#4](https://github.com/michels-lab/granada/issues/4), existing draft [PR #1](https://github.com/michels-lab/granada/pull/1), no persistent human/chat claim. Exact previous [105a188 CI 48432623403](https://github.com/michels-lab/granada/actions/runs/48432623403) 4/4 SUCCESS; both Windows 3.12/3.14 full suites each ran 912 cases (908 passed, 4 skipped), then both Linux jobs succeeded. Four related functional areas plus Windows correction:

@@ -339,3 +339,26 @@ Blocking/nonblocking guards, the engine lifetime guard and historical recovery g
 ### Independent snapshot and export identity (2026-12-09)
 
 Private JSON reads refuse aliased or disappearing records; compare same-file identity and size across path/handle, and timestamps within each source. Atomic replacement checks the previous snapshot again after staging; append checks the retained handle and byte ceiling. Archive checkpoint retires its temporary hardlink before verification, so two-name crash residue is held. Retained archives and primary checkpoint reads require single-link stable identity. Export holds both nonblocking vault guards, compares exact source and copy before returning its digest; a late mismatch preserves both without successful receipt. These cooperative checks are not physical durability or protection from arbitrary untrusted directory mutation after a bookend.
+
+
+## 2026-12-10 — End-to-end recovery publication and quarantine fences
+
+Snapshot and archive staging share a single-link, retained-handle write/read
+verification. Exact staged bytes and identity are checked before publication;
+a late mismatch is review evidence, never permission to retry or overwrite.
+Staging cleanup only removes an unchanged known single-link temporary.
+A changed, replaced or unexpected hardlink staging name stays for review.
+Recovery readers (including bindings, anchors, quarantine markers and runtime
+journals) now bind bytes to the actual open file and bounded size. An
+unterminated progress row cannot be silently extended by a later append.
+Managed anchor validation and digest come from the same archive read.
+Initialization retains its marker until the new configuration, primary,
+inventory, binding and archive are verified. Legacy migration rechecks the
+exact source and both the byte-exact destination and the optional normalized
+queue before marking the review ready; extra files or changed bytes keep
+quarantine incomplete. No restored content is activated.
+
+Limits: checks are bounded observations under cooperative writer guards,
+not hostile-filesystem isolation or physical power-loss guarantees. A
+publication may already be visible when a late check fails; preserve it and
+reconcile independently. No new dispatch, production or release authority.

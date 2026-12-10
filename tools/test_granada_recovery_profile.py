@@ -120,6 +120,48 @@ class RecoveryProfileTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             profile.create(self.root, self.legacy, self.dest, self.vault)
 
+    def test_bootstrap_late_state_mutation_keeps_initialization_quarantine(self):
+        def write(path, payload):
+            save_json(path, payload)
+            if path == self.dest / "config.json":
+                (self.dest / "state" / "ledger.json").write_bytes(b"interrupted")
+        with patch.object(profile, "save_json", side_effect=write):
+            with self.assertRaises(ValueError):
+                profile.create(self.root, self.legacy, self.dest, self.vault)
+        self.assertTrue((self.dest / profile.INITIALIZING).exists())
+        self.assertEqual((self.dest / "state" / "ledger.json").read_bytes(), b"interrupted")
+        with self.assertRaises(ValueError):
+            config.state_dir(self.root, {**self.legacy, "state_dir": str(self.dest / "state")})
+
+    def test_migration_late_destination_change_stays_incomplete(self):
+        self.add(self.legacy, "one")
+        original = ledger.path(self.root, self.legacy).read_bytes()
+        preview = profile.migration_preview(self.root, self.legacy)
+        restore = recovery._restore_records
+        def changed(*args, **kwargs):
+            result = restore(*args, **kwargs)
+            (self.dest / "data" / "ledger.json").write_bytes(b"changed")
+            return result
+        with patch.object(recovery, "_restore_records", side_effect=changed):
+            with self.assertRaises(ValueError):
+                profile.stage_migration(self.root, self.legacy, preview["source_digest"], self.dest)
+        self.assertEqual(ledger.path(self.root, self.legacy).read_bytes(), original)
+        self.assertEqual(json.loads((self.dest / recovery.REVIEW_MARKER).read_text())["status"], "incomplete")
+
+    def test_normalization_extra_member_keeps_migration_incomplete(self):
+        source = self.legacy_queue()
+        before = source.read_bytes()
+        preview = profile.migration_preview(self.root, self.legacy)
+        def write(path, payload):
+            save_json(path, payload)
+            if path.parent.name == "normalized":
+                (path.parent / "unexpected.json").write_text("{}", encoding="utf-8")
+        with patch.object(profile, "save_json", side_effect=write):
+            with self.assertRaises(ValueError):
+                profile.stage_migration(self.root, self.legacy, preview["source_digest"], self.dest)
+        self.assertEqual(source.read_bytes(), before)
+        self.assertEqual(json.loads((self.dest / recovery.REVIEW_MARKER).read_text())["status"], "incomplete")
+
     def test_legacy_preview_and_stage_are_exact_and_nonactivating(self):
         self.add(self.legacy, "old")
         source = ledger.path(self.root, self.legacy)

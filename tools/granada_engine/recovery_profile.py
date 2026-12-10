@@ -58,7 +58,11 @@ def write_anchor(directory, target, profile):
 
 def verify(root, config, directory):
     """Verify the durable identity and the anchored generation; no writes."""
-    state = cfg.state_dir(root, config)
+    return _verify_bound(cfg.state_dir(root, config), config, directory)
+
+
+def _verify_bound(state, config, directory):
+    """Private bootstrap check; never removes or bypasses quarantine for callers."""
     _private_directory(state)
     _private_directory(directory)
     profile = r._profile(config)
@@ -248,8 +252,9 @@ def create(root, source_config, destination, vault_path):
         raise r.RecoveryError("profile and vault must not overlap")
     dest.mkdir(mode=0o700)
     marker = dest / INITIALIZING
-    save_json(marker, {"schema": 1, "product": r.PRODUCT, "status": "incomplete",
-                       "dispatch_allowed": False})
+    initializing = {"schema": 1, "product": r.PRODUCT, "status": "incomplete",
+                    "dispatch_allowed": False}
+    save_json(marker, initializing)
     state = dest / "state"
     state.mkdir(mode=0o700)
     vault.mkdir(mode=0o700)
@@ -277,6 +282,21 @@ def create(root, source_config, destination, vault_path):
     # Publish the explicit config only after all required data is verified.
     config_path = dest / "config.json"
     save_json(config_path, config)
+
+    def verify_bootstrap():
+        anchored = _verify_bound(state, config, vault)
+        if (anchored["generation"] != generation or anchored["generations"] != 1
+                or r._collect(state) != records
+                or _inventory(state, records, managed=True)
+                or r._archive_snapshot(target, profile)[1] != records
+                or r._json(r._raw(config_path, r.MAX_STATE_BYTES)) != config
+                or _read(marker) != initializing):
+            raise r.RecoveryError("bootstrap inventory changed; preserve initialization quarantine")
+
+    # State_dir intentionally refuses the initializing profile. Check its
+    # exact private records directly before removing the quarantine marker.
+    verify_bootstrap()
+    verify_bootstrap()
     marker.unlink()
     verify(root, config, vault)
     return {"status": "profile_ready", "config": str(config_path),
@@ -320,7 +340,9 @@ def stage_migration(root, config, expected_digest, destination):
         if excluded:
             raise r.RecoveryError("unclassified legacy records require independent review before staging")
         result = r._restore_records(root, config, "legacy-preview-" + digest, records, dest, (), finalize=False)
+        incomplete = dict(result)
         version = _queue_version(records)
+        normalized_bytes = None
         result["source_queue_version"] = version
         result["candidate_queue_version"] = queue.VERSION if version is not None else None
         if version == 1:
@@ -334,11 +356,31 @@ def stage_migration(root, config, expected_digest, destination):
                 raise r.RecoveryError("normalized queue verification failed; preserve quarantine")
             # Revalidate the complete projected inventory against the ledger,
             # without replacing the byte-exact old queue in data/.
-            projected = {**records, "queue.json": r._raw(candidate, r.MAX_STATE_BYTES)}
+            normalized_bytes = r._raw(candidate, r.MAX_STATE_BYTES)
+            projected = {**records, "queue.json": normalized_bytes}
             r._validate_files(projected)
-            result["normalized_queue_sha256"] = r._hash(projected["queue.json"])
+            result["normalized_queue_sha256"] = r._hash(normalized_bytes)
+
+        def verify_destination():
+            if r._read_review_marker(dest / r.REVIEW_MARKER) != incomplete:
+                raise r.RecoveryError("migration quarantine marker changed; preserve originals")
+            allowed = ("normalized",) if normalized_bytes is not None else ()
+            actual, unexpected = r._review_inventory(dest, records, allowed_root=allowed)
+            if actual != {name: r._hash(data) for name, data in records.items()} or unexpected:
+                raise r.RecoveryError("migration inventory changed; preserve incomplete quarantine")
+            if normalized_bytes is not None:
+                from itertools import islice
+                folder = dest / "normalized"
+                if (not folder.is_dir() or folder.is_symlink()
+                        or getattr(folder, "is_junction", lambda: False)()
+                        or list(islice(folder.iterdir(), 2)) != [folder / "queue.json"]
+                        or r._raw(folder / "queue.json", r.MAX_STATE_BYTES) != normalized_bytes):
+                    raise r.RecoveryError("normalized migration inventory changed; preserve incomplete quarantine")
+
+        verify_destination()
         if _migration_snapshot(state) != (records, excluded, digest):
             raise r.RecoveryError("source changed during staging; preserve incomplete quarantine")
+        verify_destination()
         result["status"] = "migration_review_ready"
         result["source_digest"] = digest
         result["activation_allowed"] = False
