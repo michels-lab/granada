@@ -74,7 +74,10 @@ jobs:
       - name: Promotion transaction gate (offline fixtures)
         run: python -B -m unittest discover -s tools -p "test_granada_promotion_tx.py" -v
       - name: Durable lock identity gate (offline fixtures)
-        run: python -B -m unittest discover -s tools -p "test_granada_guard_identity.py" -v
+        run: |
+          python -B -m unittest discover -s tools -p "test_granada_guard_identity.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s tools -p "test_granada_snapshot_identity.py" -v
       - name: Durable state recovery gate (offline fixtures)
         run: |
           python -B -m unittest discover -s tools -p "test_granada_state_recovery.py" -v

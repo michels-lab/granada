@@ -101,17 +101,47 @@ def try_file_lock(path: Path):
         yield
 
 
+def _state_stat(path):
+    try:
+        return _guard_stat(path)
+    except ValueError as exc:
+        raise ValueError("unsafe state file") from exc
+
+
+def _same_snapshot(before, after):
+    return (before is not None and after is not None
+            and os.path.samestat(before, after)
+            and before.st_size == after.st_size
+            and before.st_mtime_ns == after.st_mtime_ns
+            and before.st_ctime_ns == after.st_ctime_ns
+            and before.st_nlink == after.st_nlink == 1)
+
+
+def _read_state_bytes(path, limit):
+    """Read one existing single-link snapshot; do not mistake a race for absence."""
+    before = _state_stat(path)
+    if before is None:
+        return None
+    try:
+        with path.open("rb") as stream:
+            opened = os.fstat(stream.fileno())
+            if not _same_snapshot(before, opened):
+                raise ValueError("state changed during open")
+            raw = stream.read(limit + 1)
+            if (not _same_snapshot(opened, os.fstat(stream.fileno()))
+                    or not _same_snapshot(opened, _state_stat(path))):
+                raise ValueError("state changed during read")
+    except FileNotFoundError as exc:
+        raise ValueError("state disappeared during read; preserve for review") from exc
+    if len(raw) > limit:
+        raise ValueError("state file exceeds size bound")
+    return raw
+
+
 def load_json(path: Path, default):
     try:
-        if path.is_symlink() or (path.exists() and not path.is_file()):
-            raise ValueError("unsafe state file")
-        with path.open("rb") as stream:
-            raw = stream.read(MAX_STATE_BYTES + 1)
-        if len(raw) > MAX_STATE_BYTES:
-            raise ValueError("state file exceeds size bound")
-        return strict_json.loads(raw.decode("utf-8"))
-    except FileNotFoundError:
-        return default
+        raw = _read_state_bytes(path, MAX_STATE_BYTES)
+        return default if raw is None else strict_json.loads(raw.decode("utf-8"))
     except (OSError, ValueError, RecursionError) as error:
         raise ValueError(f"cannot decode state {path}; preserve for review") from error
 
@@ -123,8 +153,7 @@ def save_json(path: Path, payload) -> None:
     # json.dumps can coerce distinct Python keys to the same JSON key.
     # Never atomically replace readable state with our own unreadable output.
     strict_json.loads(text)
-    if path.is_symlink() or (path.exists() and not path.is_file()):
-        raise ValueError("unsafe state file")
+    before = _state_stat(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = None
     try:
@@ -137,6 +166,9 @@ def save_json(path: Path, payload) -> None:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
+        current = _state_stat(path)
+        if not (before is None and current is None) and not _same_snapshot(before, current):
+            raise ValueError("state changed before replacement; preserve current snapshot")
         os.replace(tmp, path)
         tmp = None
     finally:
@@ -147,15 +179,21 @@ def save_json(path: Path, payload) -> None:
 def append_jsonl(path: Path, payload: dict) -> None:
     raw = (json.dumps(payload, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
     strict_json.loads(raw.decode("utf-8"))
-    if path.is_symlink() or (path.exists() and (not path.is_file() or path.stat().st_nlink != 1)):
-        raise ValueError("unsafe progress journal")
-    if len(raw) + (path.stat().st_size if path.exists() else 0) > MAX_STATE_BYTES:
+    before = _state_stat(path)
+    if len(raw) + (before.st_size if before is not None else 0) > MAX_STATE_BYTES:
         raise ValueError("progress journal exceeds bound; preserve original")
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("ab") as handle:
+    with _open_guard(path) as handle:
+        opened = os.fstat(handle.fileno())
+        if ((before is not None and not _same_snapshot(before, opened))
+                or (before is None and opened.st_size != 0)):
+            raise ValueError("progress journal changed before append")
+        if len(raw) + opened.st_size > MAX_STATE_BYTES:
+            raise ValueError("progress journal exceeds bound; preserve original")
         handle.write(raw)
         handle.flush()
         os.fsync(handle.fileno())
+        _verify_guard(path, handle)
 
 
 class LockHeldError(RuntimeError):
