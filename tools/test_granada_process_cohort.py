@@ -2,6 +2,7 @@
 import copy
 from datetime import datetime, timezone, timedelta
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -24,6 +25,18 @@ class Reader:
 
 
 class CohortTests(unittest.TestCase):
+    def test_private_read_refuses_hardlink_and_new_publication_is_independent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            path, alias = root / "private.json", root / "alias.json"
+            c._publish_bytes_new(path, b'{"v":1}')
+            self.assertEqual(path.stat().st_nlink, 1)
+            os.link(path, alias)
+            with self.assertRaises(c.SupervisorError):
+                c._raw(path, 100)
+            self.assertEqual(path.read_bytes(), alias.read_bytes())
+
+
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

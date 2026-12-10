@@ -10,11 +10,10 @@ import hashlib
 import json
 import os
 import re
-import tempfile
 
 from . import ledger, queue
 from .config import state_dir
-from .store import MAX_STATE_BYTES, save_json
+from .store import MAX_STATE_BYTES, save_json, _read_state_bytes, publish_new_bytes
 from . import strict_json
 from .util import iso
 
@@ -81,14 +80,12 @@ def _decode(marker):
 
 
 def _snapshot(marker_path):
-    if marker_path.is_symlink() or getattr(marker_path, "is_junction", lambda: False)():
-        raise ledger.LedgerError("unsafe promotion marker")
-    with marker_path.open("rb") as stream:
-        if os.fstat(stream.fileno()).st_nlink != 1:
-            raise ledger.LedgerError("aliased promotion marker")
-        raw = stream.read(MAX_STATE_BYTES + 1)
-    if len(raw) > MAX_STATE_BYTES:
-        raise ledger.LedgerError("promotion intent exceeds bound")
+    try:
+        raw = _read_state_bytes(marker_path, MAX_STATE_BYTES)
+        if raw is None:
+            raise ValueError("missing promotion marker")
+    except (OSError, ValueError) as exc:
+        raise ledger.LedgerError("unsafe or changed promotion marker; preserve for review") from exc
     return raw, _decode(strict_json.loads(raw.decode("utf-8")))
 
 
@@ -98,18 +95,7 @@ def _publish_new(marker_path, marker):
     if len(raw) > MAX_STATE_BYTES:
         raise ledger.LedgerError("promotion intent exceeds bound; no state changed")
     _decode(strict_json.loads(raw.decode("utf-8")))
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="wb", dir=marker_path.parent, prefix=".promotion-intent-",
-                                         suffix=".tmp", delete=False) as stream:
-            temporary = marker_path.with_name(os.path.basename(stream.name))
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.link(temporary, marker_path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    publish_new_bytes(marker_path, raw, prefix=".promotion-intent-")
     if _snapshot(marker_path) != (raw, marker):
         raise ledger.LedgerError("published promotion intent changed")
     return raw, marker

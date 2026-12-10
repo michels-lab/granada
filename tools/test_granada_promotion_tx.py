@@ -24,6 +24,17 @@ def crash_after_queue(root):
 
 
 class PromotionTests(unittest.TestCase):
+    def test_promotion_snapshot_refuses_aliased_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "marker.json"
+            path.write_bytes(b"{}")
+            alias = path.with_name("alias.json")
+            os.link(path, alias)
+            with self.assertRaises(ledger.LedgerError):
+                tx._snapshot(path)
+            self.assertEqual(path.read_bytes(), alias.read_bytes())
+
+
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

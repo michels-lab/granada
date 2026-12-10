@@ -139,6 +139,26 @@ class SnapshotIdentityTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store.load_json(self.path, {})
 
+    def test_no_overwrite_publication_preserves_existing_file(self):
+        self.path.write_bytes(b"existing")
+        with self.assertRaises(FileExistsError):
+            store.publish_new_bytes(self.path, b"new")
+        self.assertEqual(self.path.read_bytes(), b"existing")
+        self.assertEqual(list(self.root.glob("*.tmp")), [])
+
+    def test_no_overwrite_publication_is_independent_after_link(self):
+        store.publish_new_bytes(self.path, b"exact")
+        self.assertEqual(self.path.stat().st_nlink, 1)
+        self.assertEqual(self.path.read_bytes(), b"exact")
+        self.assertEqual(list(self.root.glob("*.tmp")), [])
+
+    def test_no_overwrite_publication_rechecks_source_callback(self):
+        def fail():
+            raise ValueError("source changed")
+        with self.assertRaisesRegex(ValueError, "source changed"):
+            store.publish_new_bytes(self.path, b"exact", before_link=fail)
+        self.assertFalse(self.path.exists())
+
     def test_normal_snapshot_and_append(self):
         store.save_json(self.path, {"v":1})
         self.assertEqual(store.load_json(self.path, {}), {"v":1})

@@ -17,11 +17,10 @@ from contextlib import contextmanager
 from pathlib import Path
 import re
 import os
-import tempfile
 
 from . import strict_json, windows_processes as win, orca_worker_receipt as worker
 from .supervisor import LAB, SupervisorError
-from .store import try_file_lock, save_json
+from .store import try_file_lock, save_json, _read_state_bytes, publish_new_bytes
 
 NAME = "process-cohort.json"
 ORIGIN = "process-cohort-origin.json"
@@ -77,11 +76,11 @@ def _selector_digest(salt, selector):
 
 
 def _raw(path, limit):
-    if path.is_symlink() or not path.is_file():
+    try:
+        data = _read_state_bytes(path, limit)
+    except (OSError, ValueError):
         _fail()
-    with path.open("rb") as f:
-        data = f.read(limit + 1)
-    if len(data) > limit:
+    if data is None:
         _fail()
     return data
 
@@ -128,20 +127,11 @@ def prepare_selector(worker_selector, pid, destination, *, hostname=None, reader
             or reader.identity(pid) != first):
         _fail()
     selector = validate_selector({**native, "root_pid":pid, "root_created":first})
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="wb",dir=path.parent,prefix=".process-selector-",
-                                         suffix=".tmp",delete=False) as f:
-            temporary = Path(f.name)
-            f.write((json.dumps(selector, sort_keys=True) + "\n").encode("ascii"))
-            f.flush()
-            os.fsync(f.fileno())
-        if reader.identity(pid) != first:
+    raw = (json.dumps(selector, sort_keys=True) + "\n").encode("ascii")
+    def recheck():
+        if reader.identity(pid) != first or pid not in reader.parents():
             _fail()
-        os.link(temporary, path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    publish_new_bytes(path, raw, prefix=".process-selector-", before_link=recheck)
     return {"status":"private_process_selector_prepared","operator_association_verified":False,
             "exit_confirmed":False,"dispatch_allowed":False,"production_hold":True}
 
@@ -290,19 +280,8 @@ def status(journal):
 
 
 def _publish_bytes_new(path, raw):
-    """Flush a complete file then publish no-clobber; never replace evidence."""
-    temporary=None
-    try:
-        with tempfile.NamedTemporaryFile(mode="wb",dir=path.parent,prefix=".cohort-",
-                                         suffix=".tmp",delete=False) as f:
-            temporary=Path(f.name)
-            f.write(raw)
-            f.flush()
-            os.fsync(f.fileno())
-        os.link(temporary,path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    """Flush a complete independent file; never replace evidence."""
+    publish_new_bytes(path, raw, prefix=".cohort-")
 
 
 def _publish_new(path, doc):
