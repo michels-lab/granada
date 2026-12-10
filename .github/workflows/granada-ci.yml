@@ -42,55 +42,24 @@ jobs:
       - name: Progress metadata smoke (read-only)
         run: python -B -c "import json,pathlib; json.loads(pathlib.Path('.michelslab/project-progress.json').read_text(encoding='utf-8'))"
       - name: Durable lock identity gate (offline fixtures)
-        run: |
-          python -B -m unittest discover -s tools -p "test_granada_guard_identity.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_snapshot_identity.py" -v
+        run: python -B tools/granada_ci_suite.py identity
       - name: Schedule metadata publication gate (offline fixtures)
-        run: python -B -m unittest discover -s tools -p "test_granada_checkpoint_schedule.py" -v
+        run: python -B tools/granada_ci_suite.py schedule
       - name: Native Windows containment gate (disposable fixtures)
-        run: python -B -m unittest discover -s tools -p "test_granada_windows*.py" -v
+        run: python -B tools/granada_ci_suite.py windows
       - name: Historical native review gate (offline fixtures)
-        run: python -B -m unittest discover -s tools -p "test_granada_owned_job_review.py" -v
+        run: python -B tools/granada_ci_suite.py historical
       - name: Orca custody and durable observation gate (offline fixtures)
-        run: |
-          python -B -m unittest discover -s tools -p "test_granada_orca_custody.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_orca_worker_receipt.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_orca_request_receipt.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_orca_request_watch.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_orca_task_binding.py" -v
+        run: python -B tools/granada_ci_suite.py custody
       - name: Package-bound supervisor lifecycle gate (offline fixtures)
         run: |
-          python -B -m unittest discover -s tools -p "test_granada_supervisor_authority.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_campaign_preflight.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_reviewed_package.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_reviewed_package_watch.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_published_qa.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_lab_preflight.py" -v
+          python -B tools/granada_ci_suite.py package
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B tools/granada.py supervisor-rehearsal --schema 2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B tools/granada.py supervisor-rehearsal --schema 2 --campaign-tasks 6
       - name: Local observer and public terminal binding gate (offline fixtures)
-        run: |
-          python -B -m unittest discover -s tools -p "test_granada_observation_scope.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_capture_output.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_local_diagnostics.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_orca_terminal_inventory.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_orca_observe.py" -v
+        run: python -B tools/granada_ci_suite.py observer
       - name: Local observer PowerShell syntax gate (no execution)
         run: |
           $tokens = $null
@@ -98,33 +67,15 @@ jobs:
           [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD "tools/granada_local_diagnostics.ps1"), [ref]$tokens, [ref]$parseErrors) | Out-Null
           if ($parseErrors.Count -gt 0) { $parseErrors | Format-List; exit 1 }
       - name: Reservation-free development gate (offline fixtures)
-        run: |
-          python -B -m unittest discover -s tools -p "test_granada_development_plan.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_development_ref.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_master_bridge.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_authority_git_integration.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_cluster.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_cluster_review.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_cluster_cycle.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_workspace_preparation.py" -v
+        run: python -B tools/granada_ci_suite.py development
       - name: Ledger persistence and concurrency gate (offline fixtures)
-        run: python -B -m unittest discover -s tools -p "test_granada_ledger.py" -v
+        run: python -B tools/granada_ci_suite.py ledger
       - name: Promotion transaction gate (offline fixtures)
-        run: python -B -m unittest discover -s tools -p "test_granada_promotion_tx.py" -v
+        run: python -B tools/granada_ci_suite.py promotion
       - name: Durable state recovery gate (offline fixtures)
-        run: |
-          python -B -m unittest discover -s tools -p "test_granada_state_recovery.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_recovery_profile.py" -v
+        run: python -B tools/granada_ci_suite.py recovery
       - name: Offline regression suite
-        run: python -B -m unittest discover -s tools -p "test_granada*.py" -v
+        run: python -B tools/granada_ci_suite.py remaining
       - name: Scientific photo contract self-test
         run: python -B tools/granada_photo_validation.py
   # Compatibility must never precede or substitute for the Windows gate.
