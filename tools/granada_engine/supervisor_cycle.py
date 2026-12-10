@@ -603,6 +603,10 @@ def rehearsal_campaign(*, tasks=4):
                            "commits":[candidate],"validations":["synthetic QA"],"blockers":[],"remaining_work":[]}
                 master["handoffs"]["latest"][row["task_id"]]=handoff
                 master["handoffs"]["history"].append(copy.deepcopy(handoff))
+                # Reproduce the canonical queue rebuild: a completed task
+                # disappears while its reviewed package and handoff survive.
+                master["queue"]["items"] = [item for item in master["queue"]["items"]
+                                            if item["id"] != row["task_id"]]
                 snapshot["workers"].append(fixture_worker(row,dispatch,now))
                 snapshot["settlement_evidence"]={key:row[key] for key in
                     ("request_id","task_id","repository","branch","contract_sha256","base_sha")}
@@ -628,7 +632,10 @@ def rehearsal_campaign(*, tasks=4):
                 or len(journal["excluded"])!=tasks or completed+rejected!=tasks
                 or failures!=3 or len(journal["history"])!=tasks+3):
             raise supervisor.SupervisorError("fixture campaign did not drain exactly")
+        if len(master["queue"]["items"]) != rejected:
+            raise supervisor.SupervisorError("fixture queue regeneration mismatch")
         return _output("rehearsal_campaign_complete",evidence="synthetic_only",
+                       completed_tasks_removed_from_queue=completed,
                        authority_schema=2,tasks=tasks,completed=completed,
                        definite_rejections=rejected,provider_rejections=failures,
                        attempts=len(journal["history"]),held_providers=sorted({h["agent"] for h in journal["quota_holds"]}),

@@ -72,12 +72,14 @@ def select(master, now, *, snapshot_at, retry_bindings=None):
             raise SupervisorError("package source proof mismatch")
         if entry["git_conflict_state"] not in ("clear", "active", "unknown"):
             raise SupervisorError("invalid Git conflict observation")
-        if row is None or row["repository"] != contract.repository:
+        if row is not None and row["repository"] != contract.repository:
             withheld[task] = "task or repository not in authority"
         elif task in excluded:
-            # Explicitly settled/excluded work is not a blocked remaining
-            # package; otherwise a fully drained queue can never report idle.
+            # A settled task may have been removed by master queue rebuild.
+            # Still validate the package shape and any present task identity.
             continue
+        elif row is None:
+            withheld[task] = "task or repository not in authority"
         elif not row["human_candidate"] or product_policy.blocked_reason(contract.repository, master["registry"]):
             withheld[task] = "task not eligible for reviewed work"
         elif row["existing_evidence_review"]:
@@ -131,7 +133,14 @@ def settlement(snapshot, row, receipt, observed, now):
     handoffs = master.get("handoffs")
     if not isinstance(handoffs, dict) or not isinstance(handoffs.get("latest"), dict) or not isinstance(handoffs.get("history"), list):
         fail()
-    handoff = handoffs["latest"].get(row["task_id"])
+    try:
+        latest = development_plan.index_handoffs(handoffs)
+        active = master_bridge.index_items(master["queue"]).get(row["task_id"])
+    except (ValueError,TypeError,KeyError,RecursionError):
+        fail()
+    if active is not None and active.get("repository") != row["repository"]:
+        fail()
+    handoff = latest.get(row["task_id"])
     ident = receipt.get("settled_handoff_id")
     if (not isinstance(ident, str) or not SAFE_ID.fullmatch(ident)
             or not isinstance(handoff, dict) or handoff.get("handoff_id") != ident
@@ -157,8 +166,7 @@ def settlement(snapshot, row, receipt, observed, now):
     if status == ("completed", "verified"):
         commits = handoff.get("commits")
         if (candidate == row["base_sha"] or not isinstance(commits, list)
-                or not commits or any(not isinstance(c, str) or not SHA.fullmatch(c) for c in commits)
-                or commits[-1] != candidate or evidence["qa_verified"] is not True
+                or commits != [candidate] or evidence["qa_verified"] is not True
                 or not isinstance(handoff.get("validations"), list) or not handoff["validations"]
                 or handoff.get("blockers") or handoff.get("remaining_work")):
             fail()

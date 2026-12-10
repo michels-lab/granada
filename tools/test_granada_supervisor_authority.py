@@ -157,6 +157,7 @@ class PackageCycleTests(unittest.TestCase):
         for count in (3,6):
             report=supervisor_cycle.rehearsal_campaign(tasks=count)
             self.assertEqual(report["completed"],count-1)
+            self.assertEqual(report["completed_tasks_removed_from_queue"],count-1)
             self.assertEqual(report["definite_rejections"],1)
             self.assertEqual(report["provider_rejections"],3)
             self.assertEqual(report["attempts"],count+3)
@@ -204,6 +205,54 @@ class PackageCycleTests(unittest.TestCase):
         self.assertFalse(self.s["master"]["claims"]["history"])
         next_row=self.tick()["intent"]
         self.assertEqual(next_row["task_id"],"fixture-b")
+
+    def test_rebuilt_queue_drains_after_settlement_and_restart(self):
+        row=self.accept()
+        receipt=self.settle(row)
+        master=self.s["master"]
+        master["queue"]["items"]=[r for r in master["queue"]["items"] if r["id"]!=row["task_id"]]
+        self.tick(receipt)
+        following=self.tick()["intent"]
+        self.assertEqual(following["task_id"],"fixture-b")
+        self.assertFalse(self.tick()["dispatch_allowed"])
+
+    def test_excluded_removed_package_is_not_unresolved_but_unknown_task_is(self):
+        master=self.s["master"]
+        master["excluded"]=["fixture-a","fixture-b"]
+        master["queue"]["items"]=[]
+        self.assertEqual(supervisor.evaluate(self.s,now=NOW)["decision"],"idle")
+        master["excluded"].remove("fixture-b")
+        result=supervisor.evaluate(self.s,now=NOW)
+        self.assertEqual(result["decision"],"hold")
+        self.assertIn("fixture-b",result["task_withheld"])
+
+    def test_settlement_rejects_stale_latest_and_reused_task_identity(self):
+        row=self.accept()
+        receipt=self.settle(row)
+        master=self.s["master"]
+        old=copy.deepcopy(master["handoffs"])
+        original=self.path.read_bytes()
+        handoff=master["handoffs"]["latest"][row["task_id"]]
+        master["handoffs"]["history"].append({**handoff,"handoff_id":"later",
+                                               "status":"released","evidence_status":"blocked"})
+        with self.assertRaises(supervisor.SupervisorError):
+            self.tick(receipt)
+        self.assertEqual(self.path.read_bytes(),original)
+        master["handoffs"]=old
+        master["queue"]["items"][0]["repository"]="michels-lab/IG-Cleaner-Pro"
+        with self.assertRaises(supervisor.SupervisorError):
+            self.tick(receipt)
+        self.assertEqual(self.path.read_bytes(),original)
+
+    def test_settlement_rejects_extra_unreviewed_commit(self):
+        row=self.accept()
+        receipt=self.settle(row)
+        raw=self.path.read_bytes()
+        handoff=self.s["master"]["handoffs"]["latest"][row["task_id"]]
+        handoff["commits"].insert(0,"e"*40)
+        with self.assertRaises(supervisor.SupervisorError):
+            self.tick(receipt)
+        self.assertEqual(self.path.read_bytes(),raw)
 
     def test_quota_failover_preserves_exact_package_and_request_identity(self):
         first=self.tick()["intent"]
