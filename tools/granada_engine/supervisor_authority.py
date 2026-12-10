@@ -29,7 +29,7 @@ def valid_binding(value):
             and value.get("repository") in product_policy.SOURCE_APPS)
 
 
-def select(master, now, *, snapshot_at):
+def select(master, now, *, snapshot_at, retry_bindings=None):
     """Return reviewed work in priority order, plus precise withholding reasons."""
     from .supervisor import SupervisorError, _fresh, _id
     from .supervisor_intent import stamp
@@ -50,6 +50,7 @@ def select(master, now, *, snapshot_at):
     packages = master.get("reviewed_packages")
     if not isinstance(packages, list) or len(packages) > MAX_PACKAGES:
         raise SupervisorError("invalid reviewed package inventory")
+    retry_bindings = retry_bindings or {}
     candidates, withheld, seen = [], {}, set()
     for entry in packages:
         if not isinstance(entry, dict) or set(entry) != {
@@ -83,6 +84,11 @@ def select(master, now, *, snapshot_at):
             withheld[task] = "source observation outside master/runtime window"
         elif entry["git_conflict_state"] != "clear":
             withheld[task] = "Git conflict not cleared"
+        elif task in retry_bindings and retry_bindings[task] != {
+                "repository": contract.repository, **binding}:
+            # A definitive no-effect rejection permits a different provider,
+            # not silently changing the reviewed task or its source boundary.
+            withheld[task] = "retry package differs from durable intent"
         else:
             candidates.append({"id": task, "repository": contract.repository,
                                "priority": row["priority"], **binding})

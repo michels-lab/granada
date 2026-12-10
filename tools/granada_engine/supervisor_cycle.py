@@ -32,6 +32,21 @@ def _load(path, version=1, *, with_raw=False):
     return (doc, raw) if with_raw else doc
 
 
+def _package_identity(row):
+    return {key: row[key] for key in ("repository", *supervisor_authority.FIELDS)}
+
+
+def _retry_bindings(doc):
+    """Recover exact package scope from append-only attempts; no new state store."""
+    if doc["version"] != 2:
+        return {}
+    bindings = {}
+    for row in doc["history"]:
+        if row["status"] == "rejected_no_effect" and row["task_id"] not in doc["excluded"]:
+            bindings[row["task_id"]] = _package_identity(row)
+    return bindings
+
+
 def validate(doc):
     """Shared structural validation; no writes and no authority inference."""
     if (not isinstance(doc, dict) or type(doc.get("version")) is not int or doc.get("version") not in (1, 2) or doc.get("mode") != MODE
@@ -59,13 +74,28 @@ def validate(doc):
     if (any(not isinstance(v, str) or not supervisor.SAFE_ID.fullmatch(v) for v in doc["excluded"])
             or len(set(doc["excluded"])) != len(doc["excluded"])):
         raise supervisor.SupervisorError("invalid exclusion journal")
-    seen = set()
+    seen, dispatches, packages = set(), set(), {}
+    previous_resolution = None
+    finished = set()
     for row in doc["history"]:
         if package_bound:
             supervisor_intent.validate_row(row, cycle=True, terminal=True, package_bound=True)
             if row["request_id"] in seen:
                 raise supervisor.SupervisorError("duplicate package settlement history")
             seen.add(row["request_id"])
+            identity = _package_identity(row)
+            task = row["task_id"]
+            if (task in finished or (task in packages and packages[task] != identity)
+                    or (previous_resolution is not None and _stamp(row["created_at"]) < previous_resolution)):
+                raise supervisor.SupervisorError("package attempt history identity or chronology changed")
+            packages[task] = identity
+            previous_resolution = _stamp(row["resolved_at"])
+            if row["status"] == "settled_no_live_worker":
+                dispatch = (row["runtime_id"], row["dispatch_id"])
+                if dispatch in dispatches or task not in doc["excluded"]:
+                    raise supervisor.SupervisorError("duplicate dispatch or missing settled task exclusion")
+                dispatches.add(dispatch)
+                finished.add(task)
             continue
         if (not isinstance(row, dict) or set(row) != {"task_id", "agent", "status", "request_id"}
                 or not isinstance(row.get("task_id"), str) or not supervisor.SAFE_ID.fullmatch(row["task_id"])
@@ -78,6 +108,13 @@ def validate(doc):
         seen.add(row["request_id"])
     if doc["pending"] is not None and doc["pending"]["request_id"] in seen:
         raise supervisor.SupervisorError("pending request already settled")
+    if package_bound and doc["pending"] is not None:
+        row = doc["pending"]
+        task = row["task_id"]
+        if (task in doc["excluded"] or (task in packages and packages[task] != _package_identity(row))
+                or (previous_resolution is not None and _stamp(row["created_at"]) < previous_resolution)
+                or (row.get("status") == "accepted" and (row["runtime_id"], row["dispatch_id"]) in dispatches)):
+            raise supervisor.SupervisorError("pending package contradicts settled attempt history")
     if bool(doc["history"]) != (doc["last"] is not None):
         raise supervisor.SupervisorError("cycle settlement checkpoint missing")
     if doc["last"] is not None:
@@ -295,9 +332,11 @@ def tick(path, snapshot, *, receipt=None, now=None):
         master = observed.get("master")
         if isinstance(master, dict) and isinstance(master.get("excluded"), list):
             master["excluded"] = master["excluded"] + doc["excluded"]
-        decision = supervisor.evaluate(observed, now=now, quota_holds=doc["quota_holds"])
+        decision = supervisor.evaluate(observed, now=now, quota_holds=doc["quota_holds"],
+                                       retry_bindings=_retry_bindings(doc))
         if decision["decision"] != "propose_coordinator":
-            return _output(decision["decision"], reason=decision["reason"])
+            return _output(decision["decision"], reason=decision["reason"],
+                           task_withheld=decision.get("task_withheld", {}), withheld=decision.get("withheld", {}))
         selected = next(p for p in observed["providers"] if p["agent"] == decision["coordinator"])
         row = supervisor_intent.reserve_document(doc, decision, now=now, package_bound=version == 2)
         row["quota_group"] = selected["quota_group"]

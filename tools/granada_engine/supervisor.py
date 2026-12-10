@@ -58,7 +58,7 @@ def _result(decision, reason, **details):
             "decision": decision, "reason": reason, **details}
 
 
-def evaluate(snapshot: dict, *, now: datetime | None = None, quota_holds=()) -> dict:
+def evaluate(snapshot: dict, *, now: datetime | None = None, quota_holds=(), retry_bindings=None) -> dict:
     """Propose at most one coordinator wake; never start or retry a worker.
 
     All inventory, entitlement and authority observations must be supplied
@@ -142,7 +142,8 @@ def evaluate(snapshot: dict, *, now: datetime | None = None, quota_holds=()) -> 
     if schema == 2:
         from . import supervisor_authority
         try:
-            tasks, task_withheld = supervisor_authority.select(master, now, snapshot_at=s["observed_at"])
+            tasks, task_withheld = supervisor_authority.select(master, now, snapshot_at=s["observed_at"],
+                                                              retry_bindings=retry_bindings)
         except (ValueError, TypeError, KeyError, RecursionError) as exc:
             raise SupervisorError("invalid package-bound authority observation") from exc
         if not tasks:

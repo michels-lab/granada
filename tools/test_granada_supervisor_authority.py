@@ -188,6 +188,42 @@ class PackageCycleTests(unittest.TestCase):
         self.assertEqual(second["coordinator"],"antigravity")
         self.assertFalse(self.tick()["dispatch_allowed"])
 
+    def test_quota_retry_cannot_change_package_scope_or_starve_independent_work(self):
+        first=self.tick()["intent"]
+        self.tick(self.receipt(first,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted"))
+        self.s["master"]["reviewed_packages"][0]=package(self.s,"fixture-a",first["repository"],base="f"*40)
+        following=self.tick()["intent"]
+        self.assertEqual(following["task_id"],"fixture-b")
+        self.assertEqual(following["coordinator"],"antigravity")
+
+    def test_retry_history_rejects_changed_contract_and_reused_dispatch(self):
+        first=self.tick()["intent"]
+        self.tick(self.receipt(first,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted"))
+        retry=self.tick()["intent"]
+        raw=self.path.read_bytes()
+        journal=json.loads(raw)
+        journal["pending"]["contract_sha256"]="f"*64
+        with self.assertRaises(supervisor.SupervisorError):
+            supervisor_cycle.validate(journal)
+        self.assertEqual(self.path.read_bytes(),raw)
+        self.tick(self.receipt(retry,"accepted",dispatch_id="fixture-dispatch"))
+        self.tick(self.settle(retry))
+        following=self.tick()["intent"]
+        raw=self.path.read_bytes()
+        with self.assertRaises(supervisor.SupervisorError):
+            self.tick(self.receipt(following,"accepted",dispatch_id="fixture-dispatch"))
+        self.assertEqual(self.path.read_bytes(),raw)
+
+    def test_attempt_history_rejects_reordered_chronology(self):
+        from datetime import timedelta
+        first=self.tick()["intent"]
+        self.tick(self.receipt(first,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted"))
+        self.tick()
+        doc=json.loads(self.path.read_bytes())
+        doc["pending"]["created_at"]=(NOW-timedelta(seconds=1)).isoformat()
+        with self.assertRaises(supervisor.SupervisorError):
+            supervisor_cycle.validate(doc)
+
     def test_renamed_held_agent_blocks_new_account_alias(self):
         first=self.tick()["intent"]
         self.tick(self.receipt(first,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted"))
