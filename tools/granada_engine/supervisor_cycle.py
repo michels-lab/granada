@@ -293,12 +293,55 @@ def _receipt(doc, snapshot, receipt, now):
     return _output("reconciled", reason=status)
 
 
-def tick(path, snapshot, *, receipt=None, now=None):
-    """One restart-safe transition; an ambiguous request cannot be retried.
+def _propose(path, doc, raw, snapshot, now):
+    """Plan from one fresh observation and commit at most one proposal."""
+    version = doc["version"]
+    if (not isinstance(snapshot, dict) or snapshot.get("source") != "verified_fixture"
+            or type(snapshot.get("schema")) is not int or snapshot["schema"] != version):
+        raise supervisor.SupervisorError("development fixture adapter/version required")
+    if doc["pending"] is not None:
+        return _output("hold", reason="outstanding intent; no duplicate proposal",
+                       request_id=doc["pending"]["request_id"])
 
-    Input is explicitly synthetic. A real adapter must not be allowed to use
-    fixture labels as authority. Persistent quota holds require a future
-    explicit verified reset; no timer or changed group name clears them.
+    observed = copy.deepcopy(snapshot)
+    master = observed.get("master")
+    last = doc["last"]
+    if version == 2 and last is not None:
+        # A new proposal must not be driven by an observation preceding the
+        # durable resolution, even if the old observation is still TTL-fresh.
+        boundary = _stamp(last["resolved_at"])
+        if (not supervisor._fresh(observed.get("observed_at"), now)
+                or _stamp(observed["observed_at"]) < boundary
+                or not isinstance(master, dict)
+                or not supervisor._fresh(master.get("observed_at"), now)
+                or _stamp(master["observed_at"]) < boundary):
+            return _output("hold", reason="fresh observation after durable resolution required")
+        if (last["status"] == "settled_no_live_worker"
+                and master.get("sha") == last["master_sha"]):
+            return _output("hold", reason="master observation precedes settled handoff")
+    if isinstance(master, dict) and isinstance(master.get("excluded"), list):
+        master["excluded"] = master["excluded"] + doc["excluded"]
+    decision = supervisor.evaluate(observed, now=now, quota_holds=doc["quota_holds"],
+                                   retry_bindings=_retry_bindings(doc))
+    if decision["decision"] != "propose_coordinator":
+        return _output(decision["decision"], reason=decision["reason"],
+                       task_withheld=decision.get("task_withheld", {}), withheld=decision.get("withheld", {}))
+    selected = next(p for p in observed["providers"] if p["agent"] == decision["coordinator"])
+    row = supervisor_intent.reserve_document(doc, decision, now=now, package_bound=version == 2)
+    row["quota_group"] = selected["quota_group"]
+    validate(doc)
+    save_json(path, doc, expected_raw=raw)
+    return _output("proposal_recorded", intent=copy.deepcopy(row))
+
+
+def tick(path, snapshot, *, receipt=None, now=None, next_snapshot=None):
+    """One restart-safe transition, optionally continuing a resolved schema-2 fixture.
+
+    Two durable commits under the same writer guard: first settle the exact
+    outstanding receipt, then plan at most one successor from a separately
+    supplied observation. A failed or interrupted second commit must never
+    erase a successful settlement. Accepted/ambiguous receipts never advance.
+    No real adapter invocation or execution permission is provided.
     """
     if not isinstance(snapshot, dict) or snapshot.get("source") != "verified_fixture":
         raise supervisor.SupervisorError("development fixture adapter required")
@@ -308,41 +351,40 @@ def tick(path, snapshot, *, receipt=None, now=None):
     version = snapshot.get("schema")
     if type(version) is not int or version not in (1, 2):
         raise supervisor.SupervisorError("unsupported fixture cycle schema")
+    if next_snapshot is not None and (version != 2 or receipt is None):
+        raise supervisor.SupervisorError("continuation requires a schema-2 receipt")
     path = Path(path)
     from .runtime_journals import require_writable
     require_writable(path)
     with file_lock(path.with_suffix(".lock")):
         doc, raw = _load(path, version, with_raw=True)
-        # The last durable resolution is a lower time bound for new proposals.
-        # Clock rollback must never resurrect an older provider observation.
         if doc["last"] is not None and now < _stamp(doc["last"]["resolved_at"]):
             raise supervisor.SupervisorError("cycle clock precedes durable settlement")
         if doc["pending"] is not None and now < _stamp(doc["pending"]["created_at"]):
             raise supervisor.SupervisorError("cycle clock precedes durable intent")
-        if receipt is not None:
-            result = _receipt(doc, snapshot, receipt, now)
-            validate(doc)
-            save_json(path, doc, expected_raw=raw)
-            return result
-        if doc["pending"] is not None:
-            return _output("hold", reason="outstanding intent; no duplicate proposal",
-                           request_id=doc["pending"].get("request_id"))
-
-        observed = copy.deepcopy(snapshot)
-        master = observed.get("master")
-        if isinstance(master, dict) and isinstance(master.get("excluded"), list):
-            master["excluded"] = master["excluded"] + doc["excluded"]
-        decision = supervisor.evaluate(observed, now=now, quota_holds=doc["quota_holds"],
-                                       retry_bindings=_retry_bindings(doc))
-        if decision["decision"] != "propose_coordinator":
-            return _output(decision["decision"], reason=decision["reason"],
-                           task_withheld=decision.get("task_withheld", {}), withheld=decision.get("withheld", {}))
-        selected = next(p for p in observed["providers"] if p["agent"] == decision["coordinator"])
-        row = supervisor_intent.reserve_document(doc, decision, now=now, package_bound=version == 2)
-        row["quota_group"] = selected["quota_group"]
+        if receipt is None:
+            return _propose(path, doc, raw, snapshot, now)
+        result = _receipt(doc, snapshot, receipt, now)
         validate(doc)
         save_json(path, doc, expected_raw=raw)
-        return _output("proposal_recorded", intent=copy.deepcopy(row))
+        if next_snapshot is None:
+            return result
+        if doc["pending"] is not None:
+            return _output("preserve", settlement=result,
+                           continuation=_output("hold", reason="accepted request remains outstanding"))
+        committed, new_raw = _load(path, version, with_raw=True)
+        from .store import _json_bytes
+        if committed != doc or new_raw != _json_bytes(doc):
+            raise supervisor.SupervisorError("settlement preimage changed; preserve journal")
+        # Invalid next input cannot undo the already committed settlement.
+        # Storage failures are deliberately propagated, not interpreted as
+        # absence of a new proposal. Restart from the retained journal.
+        try:
+            following = _propose(path, committed, new_raw, next_snapshot, now)
+        except supervisor.SupervisorError:
+            following = _output("hold", reason="invalid continuation observation")
+        return _output("reconciled", reason=result["reason"], settlement=result,
+                       continuation=following)
 
 
 def fixture(now, *, version=1):

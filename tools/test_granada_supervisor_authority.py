@@ -224,6 +224,84 @@ class PackageCycleTests(unittest.TestCase):
         with self.assertRaises(supervisor.SupervisorError):
             supervisor_cycle.validate(doc)
 
+    def test_one_receipt_advances_to_next_task_with_two_durable_boundaries(self):
+        row=self.accept()
+        receipt=self.settle(row)
+        result=supervisor_cycle.tick(self.path,self.s,receipt=receipt,now=NOW,
+                                     next_snapshot=copy.deepcopy(self.s))
+        self.assertEqual(result["decision"],"reconciled")
+        following=result["continuation"]["intent"]
+        self.assertEqual(following["task_id"],"fixture-b")
+        journal=json.loads(self.path.read_bytes())
+        self.assertEqual(journal["history"][0]["request_id"],row["request_id"])
+        self.assertEqual(journal["pending"],following)
+        self.assertFalse(result["dispatch_allowed"])
+        self.assertEqual(self.tick()["decision"],"hold")
+
+    def test_continuation_quota_rejection_selects_next_provider_same_package(self):
+        row=self.tick()["intent"]
+        receipt=self.receipt(row,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted")
+        result=supervisor_cycle.tick(self.path,self.s,receipt=receipt,now=NOW,
+                                    next_snapshot=copy.deepcopy(self.s))
+        following=result["continuation"]["intent"]
+        self.assertEqual(following["task_id"],row["task_id"])
+        self.assertEqual(following["contract_sha256"],row["contract_sha256"])
+        self.assertEqual(following["coordinator"],"antigravity")
+        self.assertNotEqual(following["request_id"],row["request_id"])
+
+    def test_accepted_receipt_does_not_advance_even_with_second_snapshot(self):
+        row=self.tick()["intent"]
+        receipt=self.receipt(row,"accepted",dispatch_id="fixture-dispatch")
+        result=supervisor_cycle.tick(self.path,self.s,receipt=receipt,now=NOW,
+                                    next_snapshot=copy.deepcopy(self.s))
+        self.assertEqual(result["continuation"]["decision"],"hold")
+        self.assertEqual(json.loads(self.path.read_bytes())["pending"]["request_id"],row["request_id"])
+
+    def test_invalid_continuation_cannot_erase_committed_settlement(self):
+        row=self.accept()
+        receipt=self.settle(row)
+        result=supervisor_cycle.tick(self.path,self.s,receipt=receipt,now=NOW,
+                                    next_snapshot={"source":"untrusted"})
+        self.assertEqual(result["continuation"]["decision"],"hold")
+        journal=json.loads(self.path.read_bytes())
+        self.assertIsNone(journal["pending"])
+        self.assertEqual(journal["last"]["request_id"],row["request_id"])
+        self.assertEqual(self.tick()["intent"]["task_id"],"fixture-b")
+
+    def test_interrupted_successor_write_retains_settlement_and_restarts(self):
+        from unittest.mock import patch
+        row=self.accept()
+        receipt=self.settle(row)
+        real=supervisor_cycle.save_json
+        calls=[]
+        def interrupted(*args,**kwargs):
+            calls.append(1)
+            if len(calls)==2:
+                raise OSError("fixture interruption before successor write")
+            return real(*args,**kwargs)
+        with patch.object(supervisor_cycle,"save_json",side_effect=interrupted):
+            with self.assertRaises(OSError):
+                supervisor_cycle.tick(self.path,self.s,receipt=receipt,now=NOW,
+                                      next_snapshot=copy.deepcopy(self.s))
+        journal=json.loads(self.path.read_bytes())
+        self.assertEqual(journal["last"]["request_id"],row["request_id"])
+        self.assertIsNone(journal["pending"])
+        self.assertEqual(self.tick()["intent"]["task_id"],"fixture-b")
+
+    def test_continuation_rejects_pre_settlement_master_and_observation(self):
+        from datetime import timedelta
+        row=self.accept()
+        old=copy.deepcopy(self.s)
+        receipt=self.settle(row)
+        self.tick(receipt)
+        result=supervisor_cycle.tick(self.path,old,now=NOW)
+        self.assertEqual(result["decision"],"hold")
+        self.assertIn("master observation",result["reason"])
+        stale=copy.deepcopy(self.s)
+        stale["observed_at"]=(NOW-timedelta(seconds=1)).isoformat()
+        self.assertEqual(supervisor_cycle.tick(self.path,stale,now=NOW)["decision"],"hold")
+        self.assertEqual(self.tick()["intent"]["task_id"],"fixture-b")
+
     def test_renamed_held_agent_blocks_new_account_alias(self):
         first=self.tick()["intent"]
         self.tick(self.receipt(first,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted"))
