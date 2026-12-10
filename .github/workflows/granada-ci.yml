@@ -72,6 +72,8 @@ jobs:
           python -B -m unittest discover -s tools -p "test_granada_lab_preflight.py" -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B tools/granada.py supervisor-rehearsal --schema 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B tools/granada.py supervisor-rehearsal --schema 2 --campaign-tasks 6
       - name: Local observer and public terminal binding gate (offline fixtures)
         run: |
           python -B -m unittest discover -s tools -p "test_granada_observation_scope.py" -v

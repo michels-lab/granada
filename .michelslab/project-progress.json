@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Retained Windows process chronology and monotonic Job accounting, exact Orca custody retirement/incarnation fencing, shared private input and task spec publication. Prior 1711056 exact 4/4; new integrated CI pending.",
+  "current_phase": "Durable package-pinned failover, two-commit task continuation, bounded multi-task supervisor rehearsal and persistent provider alias discovery; prior eecb157 exact 4/4; integrated successor QA pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "1711056a64365934cf9b3741a17b23346287c550",
+  "source_sha": "eecb1571b7b7d407e461029ddced1fddc11c2e21",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -59,13 +59,13 @@
       "id": 5,
       "name": "Ledger/queue crash consistency and dispatch fencing in runtime",
       "verified": false,
-      "evidence": "Deterministic exact preimage promotion, witness-first recovery and source-bound snapshot continuity implemented with crash fixtures; actual runtime dispatch fencing and physical recovery unaccepted. Retained guard identity and final archive/anchor/primary bookend before retention added in candidate; exact CI pending. Single-link state/archives, pre-replace/append snapshot comparison and exact independent export added; successor QA pending. Exact staged bytes/identity, retained recovery read, journal tail, binding and bootstrap/migration quarantine bookends added; no live/physical acceptance. Shared independent publication for schedule/promotion/cohort and exact watch preimage added; no physical recovery or actual dispatch. Campaign preimage and retained reads cover multi-slot observation/review; no real runtime acceptance. Package-bound supervisor journal exact preimage and backup continuity; no real dispatch or physical recovery. Durable capture reader/publication convergence with safe ambiguous staging, exact candidate CI pending. Private input identity and durable no-overwrite spec publication with authority bookends."
+      "evidence": "Deterministic exact preimage promotion, witness-first recovery and source-bound snapshot continuity implemented with crash fixtures; actual runtime dispatch fencing and physical recovery unaccepted. Retained guard identity and final archive/anchor/primary bookend before retention added in candidate; exact CI pending. Single-link state/archives, pre-replace/append snapshot comparison and exact independent export added; successor QA pending. Exact staged bytes/identity, retained recovery read, journal tail, binding and bootstrap/migration quarantine bookends added; no live/physical acceptance. Shared independent publication for schedule/promotion/cohort and exact watch preimage added; no physical recovery or actual dispatch. Campaign preimage and retained reads cover multi-slot observation/review; no real runtime acceptance. Package-bound supervisor journal exact preimage and backup continuity; no real dispatch or physical recovery. Durable capture reader/publication convergence with safe ambiguous staging, exact candidate CI pending. Private input identity and durable no-overwrite spec publication with authority bookends. Two-commit settlement/continuation, exact retry package history and preimage restart fencing."
     },
     {
       "id": 6,
       "name": "Authoritative master claim integration",
       "verified": false,
-      "evidence": "Owner reservation mode disabled; new read-only commit-pinned development plan and exact branch comparison, old claim/new worker/preparation fences. Actual new runtime concurrency authority contract and live integration unaccepted. Historical fixture separation and optional exact committed scope/digest added; no runtime authority. Linear multi-commit scope/history comparison and independent reservation-free advisory batch with CLI limit/exclusions; no runtime permission. Reservation-free package selection and claim-free exact handoff/QA settlement, shared master read capture and explicit source branch check; fixture-only."
+      "evidence": "Owner reservation mode disabled; new read-only commit-pinned development plan and exact branch comparison, old claim/new worker/preparation fences. Actual new runtime concurrency authority contract and live integration unaccepted. Historical fixture separation and optional exact committed scope/digest added; no runtime authority. Linear multi-commit scope/history comparison and independent reservation-free advisory batch with CLI limit/exclusions; no runtime permission. Reservation-free package selection and claim-free exact handoff/QA settlement, shared master read capture and explicit source branch check; fixture-only. Durable retry scope holds across changed package review; stale/pre-handoff master observation cannot drive successor."
     },
     {
       "id": 7,
@@ -77,13 +77,13 @@
       "id": 8,
       "name": "Quota exhaustion and multi-provider failover",
       "verified": false,
-      "evidence": "Offline supervisor/provider-wide quota fallback and shared-account admission tests PASS; live provider fallback not certified. Centralized account-group and local model resource admission; durable alias holds, synthetic quota failover only. Combined local read-only Orca/Ollama observation; no real quota/failover acceptance."
+      "evidence": "Offline supervisor/provider-wide quota fallback and shared-account admission tests PASS; live provider fallback not certified. Centralized account-group and local model resource admission; durable alias holds, synthetic quota failover only. Combined local read-only Orca/Ollama observation; no real quota/failover acceptance. Verified account alias propagation persists even while waiting; synthetic multi-provider billing/quota-to-Ollama failover."
     },
     {
       "id": 9,
       "name": "Continuous deterministic supervision with non-overlapping restart",
       "verified": false,
-      "evidence": "Fixed cadence single-shot offline backup scheduling, non-overlap/clock/replay fences and disabled Windows XML candidate; no actual OS scheduler or unattended agent supervision. Complete schema 2 synthetic quota->fallback->accepted->settled->next task rehearsal; actual unattended runtime remains unaccepted."
+      "evidence": "Fixed cadence single-shot offline backup scheduling, non-overlap/clock/replay fences and disabled Windows XML candidate; no actual OS scheduler or unattended agent supervision. Complete schema 2 synthetic quota->fallback->accepted->settled->next task rehearsal; actual unattended runtime remains unaccepted. Schema-2 bounded continuation and 3–6 task queue-drain fixture CLI; no unattended live runtime."
     },
     {
       "id": 10,
@@ -106,9 +106,9 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "922e976: 993 cases per Windows job (989 pass, 4 skips); 4/4 matrix SUCCESS. 17 new tests, successor Windows 3.12 observer and script syntax gates PASS; full exact matrix pending.",
+    "result": "Exact eecb157 full Windows-first/Linux matrix 4/4 SUCCESS. New 14 regression methods; f7a6a7b native Windows targeted supervisor gate PASS; integrated code and metadata successor QA pending.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "922e976 full matrix PASS; a0b39ee Windows 3.12 and 3.14 compile PASS.",
+    "compile_result": "eecb157 exact full matrix PASS; f7a6a7b both Windows compile PASS.",
     "kind": "Offline fixture regressions including real disposable filesystem/Git, mocked Orca observations, Windows-first hosted CI; no owner host or actual provider.",
     "total": 993
   },
@@ -244,19 +244,19 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "8b5a020e4040a600f6134eb09c7ba17e5f164289",
-    "previous_verified_sha": "1711056a64365934cf9b3741a17b23346287c550",
-    "previous_ci": "https://github.com/michels-lab/granada/actions/runs/48604460172",
-    "ci": "https://github.com/michels-lab/granada/actions/runs/48630912525",
+    "code_sha": "e46e5295e4ae355bd1defbfe09b2ff75791370a5",
+    "previous_verified_sha": "eecb1571b7b7d407e461029ddced1fddc11c2e21",
+    "previous_ci": "https://github.com/michels-lab/granada/actions/runs/48631279118",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/48650635438",
     "ci_status": "pending",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Three product code blocks; 11 new regressions. Intermediate runs cancelled after compile. Integrated CI preserves running matrices; no live/physical acceptance."
+    "qualification": "Four connected supervisor code blocks; 14 new regression methods. f7a6a7b Windows directed supervisor gates PASS. Integrated successor QA pending, all lifecycle evidence remains synthetic/offline."
   },
   "master_sync": {
-    "status": "verify_current_main",
-    "note": "Previous #229 integrated; reconcile new checkpoint against current master."
+    "status": "pending_reconciliation",
+    "note": "Existing master #230 requires current-main reconciliation; preserve unrelated projects."
   },
   "qa_policy": {
     "primary": "native Windows / PowerShell",
@@ -266,7 +266,7 @@
     ],
     "secondary": "Linux compatibility after both Windows jobs pass",
     "physical_acceptance": "pending; authorized lab host, Orca and Ollama separately",
-    "status": "1711056 exact 4/4; 6121ee4 both Windows native/observer gates passed, full run cancelled; 8b5a020 candidate CI queued; new CI preserves running matrix.",
+    "status": "Exact eecb157 full matrix 4/4 SUCCESS; f7a6a7b both native Windows supervisor lifecycle gates PASS; successor exact matrix pending.",
     "owner_decision": "2026-12-09"
   }
 }

@@ -1,5 +1,15 @@
 # Deterministic supervisor (development preview)
 
+## Durable multi-task continuation (schema 2 development fixture)
+
+The existing cycle journal retains exact task/repository/contract/base/branch/head across all attempts. Quota/billing rejection may switch providers, not the package; mismatched current scope is withheld while unrelated work remains selectable. A terminal receipt plus a distinct fresh schema-2 observation can reconcile the old intent and propose at most one successor within the same writer guard, in **two** durable commits. A failure in continuation cannot erase the first successful commit. Accepted, ambiguous or stale observations hold; no historic master snapshot may reopen a settled handoff. Fresh same-runtime verified account-alias edges persist even while waiting, with no timed reset. The bounded development-only CLI below uses temporary fixture journals and fabricated receipts/readiness, never runs actual providers or app worktrees:
+
+```text
+python -B tools/granada.py supervisor-rehearsal --schema 2 --campaign-tasks 6
+```
+
+Expected synthetic scenario: six tasks, five settled, one definitive no-effect rejection, three provider rejections, nine terminal attempts, final idle and no pending intent. No real runtime authorization, dispatch, paid call or owner acceptance. The existing single-cycle CLI remains supported.
+
 The lab is the only execution host; the EliteBook remains a remote client
 and reserve. Orca is the intended runtime. This candidate does not start
 providers, create schedules, mutate master claims or launch workers.
