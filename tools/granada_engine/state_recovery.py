@@ -683,18 +683,22 @@ def export_generation(root, config, generation, destination):
     directory = vault(root, config)
     if not isinstance(generation, str) or not NAME.fullmatch(generation):
         raise RecoveryError("invalid generation selector")
-    payload = _raw(directory / generation, MAX_ARCHIVE)
     profile = _profile(config)
-    records = _decode_bytes(payload, generation, profile)
+    source = directory / generation
     dest = _external(root, config, destination)
     if _overlaps(dest, directory) or not dest.is_dir():
         raise RecoveryError("independent existing export directory required")
     if os.name != "nt" and dest.stat().st_mode & 0o077:
         raise RecoveryError("export directory must be owner-private (0700)")
-    with try_file_lock(dest / ".vault.lock"):
-        _publish(dest, generation, payload, records, profile)
+    with try_file_lock(directory / ".vault.lock"), try_file_lock(dest / ".vault.lock"):
+        before = _archive_snapshot(source, profile)
+        payload, records, digest = before
+        target = _publish(dest, generation, payload, records, profile)
+        if (_archive_snapshot(source, profile, digest) != before
+                or _archive_snapshot(target, profile, digest) != before):
+            raise RecoveryError("export changed during publication; preserve both records")
     return {"status": "export_verified", "generation": generation, "files": len(records),
-            "archive_sha256": _hash(payload), "dispatch_allowed": False, "overwrite_allowed": False}
+            "archive_sha256": digest, "dispatch_allowed": False, "overwrite_allowed": False}
 
 
 def import_review(root, config, archive, destination, *, archive_sha256=None):
@@ -731,7 +735,7 @@ def preview(root, config, generation):
             try:
                 if "/" in name and path.parent.is_symlink():
                     raise RecoveryError("unsafe session directory")
-                actual = _raw(path, MAX_STATE_BYTES)
+                actual = _independent_raw(path, MAX_STATE_BYTES)
                 if name != "progress.jsonl":
                     _json(actual)
                 counts["matching" if actual == expected else "changed"] += 1

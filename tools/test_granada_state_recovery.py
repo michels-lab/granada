@@ -147,6 +147,33 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(alias.read_bytes(), before)
         self.assertEqual(len(list(self.vault.glob("generation-*.json"))),1)
 
+    def test_export_rejects_aliased_source_before_publication(self):
+        name = self.checkpoint()
+        source = self.vault / name
+        dest = self.base / "export"
+        dest.mkdir(mode=0o700)
+        os.link(source, self.base / "aliased-generation.json")
+        with self.assertRaises(ValueError):
+            recovery.export_generation(self.root, self.config, name, dest)
+        self.assertFalse((dest / name).exists())
+
+    def test_export_preserves_both_copies_when_source_changes_after_copy(self):
+        name = self.checkpoint()
+        source = self.vault / name
+        dest = self.base / "export"
+        dest.mkdir(mode=0o700)
+        before = source.read_bytes()
+        publish = recovery._publish
+        def change(*args, **kwargs):
+            target = publish(*args, **kwargs)
+            source.write_bytes(before + b" ")
+            return target
+        with patch.object(recovery, "_publish", side_effect=change):
+            with self.assertRaises(ValueError):
+                recovery.export_generation(self.root, self.config, name, dest)
+        self.assertEqual((dest / name).read_bytes(), before)
+        self.assertEqual(source.read_bytes(), before + b" ")
+
     def test_published_generation_has_no_staging_alias(self):
         name = self.checkpoint()
         target = self.vault / name
