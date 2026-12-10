@@ -160,7 +160,8 @@ class CustodyTests(unittest.TestCase):
         self.assertEqual(orca_custody.fleet_conflicts([fleet,other],fleet),
                          ["fleet_terminal_custody_conflict","fleet_worktree_custody_conflict"])
         other["projection"]={"resource":{"state":"released"}}
-        self.assertEqual(orca_custody.fleet_conflicts([fleet,other],fleet),[])
+        self.assertEqual(orca_custody.fleet_conflicts([fleet,other],fleet),
+                         ["fleet_terminal_custody_conflict","fleet_worktree_custody_conflict"])
 
     def test_disjoint_active_rows_never_create_false_collision(self):
         _,fleet,_=complete()
@@ -189,7 +190,44 @@ class CustodyTests(unittest.TestCase):
         self.assertEqual(report["status"], "contradictory")
         other["projection"]["liveness"]["verdict"] = "exited"
         self.assertEqual(orca_custody.compare_fleet([fleet, other], fleet, direct, DISPATCH)["status"],
+                         "contradictory")
+        other["projection"].update(dispatchId="other",host={"kind":"local","id":"local"})
+        other["projection"]["resource"].update(releaseState="released",ownerDispatchId="other")
+        self.assertEqual(orca_custody.compare_fleet([fleet, other], fleet, direct, DISPATCH)["status"],
                          "public_pty_matched")
+        for state in ("unknown","lost","unverifiable",None):
+            other["projection"]["liveness"]["verdict"]=state
+            self.assertIn("fleet_terminal_custody_conflict",
+                          orca_custody.compare_fleet([fleet,other],fleet,direct,DISPATCH)["findings"])
+
+    def test_retired_projection_cannot_override_remote_or_transferred_custody(self):
+        _,fleet,direct=complete()
+        other={"dispatchId":"other","agentTerminalHandle":"private-handle",
+               "projection":{"dispatchId":"other","host":{"kind":"local","id":"local"},
+                             "resource":{"state":"released","releaseState":"released","ownerDispatchId":"other"},
+                             "liveness":{"verdict":"exited"}}}
+        for field in ("server","coordinatedFrom","handedOnTo"):
+            other[field]="private-remote"
+            self.assertIn("fleet_terminal_custody_conflict",
+                          orca_custody.fleet_conflicts([fleet,other],fleet,direct))
+            del other[field]
+        for state in ("absent","transferred"):
+            other["projection"]["resource"]["state"]=state
+            self.assertIn("fleet_terminal_custody_conflict",
+                          orca_custody.fleet_conflicts([fleet,other],fleet,direct))
+
+    def test_incarnation_collision_survives_different_handles_and_worktrees(self):
+        _,fleet,direct=complete()
+        inc=direct["dispatch"]["processIncarnation"]
+        other={"dispatchId":"other","agentTerminalHandle":"different",
+               "worktreeId":"different","projection":{"processIncarnation":inc}}
+        result=orca_custody.compare_fleet([fleet,other],fleet,direct,DISPATCH)
+        self.assertIn("fleet_incarnation_custody_conflict",result["findings"])
+        self.assertTrue(orca_custody.valid_report(result))
+        self.assertNotIn(inc,json.dumps(result))
+        fleet["processIncarnation"]="different"
+        self.assertIn("custody_incarnation_mismatch_or_legacy",
+                      orca_custody.compare(fleet,direct,DISPATCH)["findings"])
 
     def test_optional_selected_fleet_fields_cannot_contradict_direct_identity(self):
         _, fleet, direct = complete()

@@ -21,6 +21,7 @@ FINDINGS = frozenset({
 FLEET_FINDINGS = frozenset({
     "fleet_custody_inventory_invalid", "fleet_resource_custody_conflict",
     "fleet_terminal_custody_conflict", "fleet_worktree_custody_conflict",
+    "fleet_incarnation_custody_conflict",
 })
 FINDINGS = FINDINGS | FLEET_FINDINGS
 
@@ -103,6 +104,9 @@ def compare(fleet, direct, dispatch):
     same("custody_worktree_mismatch", fleet.get("worktreeId"), _row(fleet.get("resource")).get("worktreeId"),
          dw.get("worktreeId"), tr.get("worktreeId"))
     incarnation = dp.get("processIncarnation")
+    same("custody_incarnation_mismatch_or_legacy", incarnation,
+         fleet.get("processIncarnation"), fp.get("processIncarnation"),
+         dw.get("processIncarnation"), sp.get("processIncarnation"))
     pty, generation = terminal.get("ptyId"), terminal.get("incarnationId")
     exact = (_identity(incarnation) and MINTED.fullmatch(incarnation) is not None
              and _identity(pty) and _identity(generation) and incarnation == pty + ":" + generation)
@@ -140,6 +144,9 @@ def _identities(row, direct=None):
                  dw.get("agentTerminalHandle"), tr.get("terminalHandle"), terminal.get("handle")),
         observed(row.get("worktreeId"), _row(row.get("resource")).get("worktreeId"),
                  dw.get("worktreeId"), tr.get("worktreeId"), terminal.get("worktreeId")),
+        observed(row.get("processIncarnation"), projection.get("processIncarnation"),
+                 dp.get("processIncarnation"), dw.get("processIncarnation"),
+                 _row(direct.get("projection")).get("processIncarnation")),
     )
 
 
@@ -166,8 +173,20 @@ def fleet_conflicts(rows, selected, direct=None):
             continue
         p = _row(row.get("projection"))
         resource = _row(p.get("resource"))
-        live = _row(p.get("liveness")).get("verdict") == "live"
-        if resource.get("state") in ("released", "transferred", "absent") and not live:
+        # Unknown or omitted liveness cannot retire custody. A historical
+        # collision may be ignored only when the same native projection
+        # explicitly reports local exit AND resource release; transferred
+        # ownership or an absent row is not proof of free capacity.
+        host = _row(p.get("host"))
+        retired = (resource.get("state") == "released"
+                   and resource.get("releaseState") == "released"
+                   and _row(p.get("liveness")).get("verdict") == "exited"
+                   and host.get("kind") == host.get("id") == "local"
+                   and p.get("dispatchId") == row["dispatchId"]
+                   and resource.get("ownerDispatchId") == row["dispatchId"]
+                   and row.get("server") is None and not row.get("coordinatedFrom")
+                   and not row.get("handedOnTo"))
+        if retired:
             continue
         other = _identities(row)
         if target[0] & other[0] or target[1] & other[1]:
@@ -176,6 +195,8 @@ def fleet_conflicts(rows, selected, direct=None):
             claims.append("fleet_terminal_custody_conflict")
         if target[3] & other[3]:
             claims.append("fleet_worktree_custody_conflict")
+        if target[4] & other[4]:
+            claims.append("fleet_incarnation_custody_conflict")
     return sorted(set(claims))
 
 
