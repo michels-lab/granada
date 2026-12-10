@@ -50,13 +50,16 @@ def _run(doc,repository,branch,candidate,run_id,workflow):
     if (type(doc.get("id")) is not int or doc["id"]!=run_id
             or type(doc.get("run_attempt")) is not int or doc["run_attempt"]<1
             or type(doc.get("workflow_id")) is not int or doc["workflow_id"]<1
+            or not isinstance(doc.get("updated_at"),str)
             or doc.get("head_sha")!=candidate or doc.get("head_branch")!=branch
             or doc.get("path")!=workflow or doc.get("event")!="push"
             or doc.get("status")!="completed" or doc.get("conclusion")!="success"
             or any(not isinstance(doc.get(key),dict) or doc[key].get("full_name")!=repository
                    for key in ("repository","head_repository"))):
         raise SupervisorError("exact successful same-repository push workflow required")
-    return (doc["id"],doc["run_attempt"],doc["workflow_id"],doc.get("updated_at"))
+    from .supervisor_intent import stamp
+    stamp(doc["updated_at"])
+    return (doc["id"],doc["run_attempt"],doc["workflow_id"],doc["updated_at"])
 
 
 def _jobs(doc,required_jobs,required_steps,run_id,candidate):
@@ -105,8 +108,7 @@ def review(authority,source,destination,envelope,*,expected_digest,candidate_sha
             expected_digest=expected_digest,candidate_sha=candidate_sha,published=True)
         root=Path(destination).resolve(strict=True)
         for revision in (out["base_sha"],candidate_sha):
-            if (git._text(root,"rev-parse","--verify",revision+":"+workflow)!=workflow_blob
-                    or git._text(root,"cat-file","-t",workflow_blob)!="blob"):
+            if git._entry(root,revision,workflow)!=workflow_blob:
                 raise SupervisorError("reviewed workflow blob changed")
         return out
 
@@ -121,7 +123,8 @@ def review(authority,source,destination,envelope,*,expected_digest,candidate_sha
     closing=_run(_get(prefix,runner),first["repository"],first["branch"],candidate_sha,run_id,workflow)
     if opening!=closing or jobs_before!=jobs_after:
         raise SupervisorError("GitHub run attempt or QA matrix changed")
-    proof=hashlib.sha256(json.dumps([opening,jobs_before,workflow_blob],sort_keys=True,
+    proof=hashlib.sha256(json.dumps([first["repository"],first["branch"],candidate_sha,
+                          expected_digest,first["scope_sha256"],opening,jobs_before,workflow_blob],sort_keys=True,
                           separators=(",",":"),ensure_ascii=False).encode("utf-8")).hexdigest()
     return {**first,"mode":"published_candidate_qa_observation",
             "status":"exact_workflow_jobs_and_steps_observed","workflow_blob_sha":workflow_blob,

@@ -317,6 +317,6 @@ def worktree_path_matches(direct, expected):
     if terminal is None:
         # Orca can lose a terminal after exit. The durable exact worktree ID
         # still names its historical checkout, but no current terminal path.
-        return True
+        return _row(_row(direct.get("projection")).get("liveness")).get("verdict")=="exited"
     return (isinstance(terminal,dict) and terminal.get("worktreeId")==ident
             and matches(terminal.get("worktreePath")))

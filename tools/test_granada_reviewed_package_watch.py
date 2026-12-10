@@ -25,6 +25,9 @@ class PackageWatchTests(unittest.TestCase):
             for row in (direct["worker"],direct["terminalResource"],direct["terminal"]):
                 row["worktreeId"]=ident
             direct["terminal"]["worktreePath"]=str(self.fx.dest)
+            state="succeeded" if exited else "ready"
+            fleet["projection"]["stage"]={"worker":state}
+            direct["worker"]["state"]=state
             if exited:
                 for p in (fleet["projection"],direct["projection"]):
                     p["liveness"]["verdict"]="exited"
@@ -175,6 +178,8 @@ class PackageWatchTests(unittest.TestCase):
             for row in (direct["worker"],direct["terminalResource"],direct["terminal"]):
                 row["worktreeId"]=ident
             direct["terminal"]["worktreePath"]=str(f.app.root)
+            fleet["projection"]["stage"]={"worker":"ready"}
+            direct["worker"]["state"]="ready"
             data.insert(4,fx.env({"runId":fx.SEL["run_id"],"count":1,"tasks":[
                 {"id":fx.SEL["task_id"],"spec":expected_spec,"dispatch_id":fx.DISPATCH}]}))
             return native.observe(selector,hostname=hostname,_private=_private,
@@ -196,6 +201,8 @@ class PackageWatchTests(unittest.TestCase):
             direct["terminal"]["worktreePath"]=value
             self.assertFalse(custody.orca_custody.worktree_path_matches(direct,f.dest))
         direct["terminal"]=None
+        self.assertFalse(custody.orca_custody.worktree_path_matches(direct,f.dest))
+        direct["projection"]["liveness"]["verdict"]="exited"
         self.assertTrue(custody.orca_custody.worktree_path_matches(direct,f.dest))
         direct["worker"]["worktreeId"]=ident+"::workspace:"+"a"*36
         direct["terminalResource"]["worktreeId"]=direct["worker"]["worktreeId"]
@@ -256,3 +263,22 @@ class PackageWatchTests(unittest.TestCase):
         inputs["process_reference"].write_bytes(raw+b" ")
         with self.assertRaises(ValueError):
             self.review(sha,self.observer(exited=True),process_reader=Reader({},{}),**inputs)
+
+
+    def test_known_transition_skips_worker_show_and_never_binds(self):
+        f=self.fx
+        for state in ("starting","stopping","start_unknown","stop_unknown",None):
+            data,fleet,direct=custody.complete()
+            fleet["projection"]["stage"]={"worker":state}
+            # No worker-show response supplied: only task-list and final
+            # request/status bookends after the fleet census.
+            task=fx.env({"runId":fx.SEL["run_id"],"count":1,"tasks":[
+                {"id":fx.SEL["task_id"],"spec":"spec","dispatch_id":fx.DISPATCH}]})
+            runner=fx.run_payloads([*data[:3],task,*data[4:]])
+            report,dispatch=native.observe(fx.SEL,hostname=LAB,_private=True,expected_spec="spec",
+                                            expected_worktree=f.dest,runner=runner)
+            self.assertIsNone(dispatch)
+            self.assertIn("native_worker_transition_or_stage_unverified",report["findings"])
+            self.assertFalse(report["native_worktree_path_correlated"])
+            self.assertFalse(report["native_internal_reconciliation_excluded"])
+            self.assertTrue(all("worker-show" not in call.args[0] for call in runner.call_args_list))
