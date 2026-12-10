@@ -298,3 +298,72 @@ class PackageWatchTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.review(sha,obs,qa_options=policy)
         obs.assert_not_called()
+
+
+    def test_retained_result_recovers_without_native_or_authority_and_never_overwrites(self):
+        from unittest.mock import patch
+        f=self.fx
+        self.run_watch(self.observer(exited=True))
+        sha=f.candidate()
+        output=f.private/"package-result.json"
+        report=self.review(sha,self.observer(exited=True),result_output=output)
+        self.assertTrue(report["historical_result_retained"])
+        self.assertEqual(output.stat().st_nlink,1)
+        raw=output.read_bytes()
+        digest=report["result_file_sha256"]
+        def status():
+            return watch.inspect(f.authority,f.app.root,f.dest,f.envelope,
+                expected_digest=f.digest,selector=fx.SEL,watch_path=self.journal,
+                result_file=output,expected_result_digest=digest)
+        with patch.object(watch.package,"_authority",side_effect=AssertionError("must not fetch")), \
+             patch.object(native,"observe",side_effect=AssertionError("must not observe")):
+            recovered=status()
+        self.assertTrue(recovered["historical_result_retained"])
+        self.assertEqual(recovered["historical_candidate_sha"],sha)
+        self.assertEqual(recovered["result_evidence_sha256"],report["result_evidence_sha256"])
+        for key in ("current_process_evidence_revalidated","current_workflow_evidence_revalidated",
+                    "result_authenticity_verified","exit_confirmed","worker_exit_verified","dispatch_allowed"):
+            self.assertIs(recovered[key],False)
+        obs=self.observer(exited=True)
+        with self.assertRaises(FileExistsError):
+            self.review(sha,obs,result_output=output)
+        obs.assert_not_called()
+        self.assertEqual(output.read_bytes(),raw)
+        output.write_bytes(raw+b" ")
+        with self.assertRaises(ValueError):
+            status()
+
+    def test_historical_result_rejects_different_watch_even_with_valid_file_digest(self):
+        import hashlib
+        from granada_engine import package_result_evidence as e
+        f=self.fx
+        self.run_watch(self.observer(exited=True))
+        sha=f.candidate()
+        output=f.private/e.NAME
+        self.review(sha,self.observer(exited=True),result_output=output)
+        doc=json.loads(output.read_bytes())
+        doc["commitment"]["watch"]="f"*64
+        altered=e._encoded(e._document(doc["commitment"]))
+        output.write_bytes(altered)
+        with self.assertRaisesRegex(ValueError,"does not match"):
+            watch.inspect(f.authority,f.app.root,f.dest,f.envelope,expected_digest=f.digest,
+                selector=fx.SEL,watch_path=self.journal,result_file=output,
+                expected_result_digest=hashlib.sha256(altered).hexdigest())
+
+    def test_result_retention_failure_preserves_original_watch(self):
+        from unittest.mock import patch
+        f=self.fx
+        self.run_watch(self.observer(exited=True))
+        sha=f.candidate()
+        output=f.private/"package-result.json"
+        before=self.journal.read_bytes()
+        original=watch.store.publish_new_bytes
+        def publish(path,raw,**kwargs):
+            def fail():
+                raise ValueError("changed before publication")
+            return original(path,raw,prefix=kwargs["prefix"],before_link=fail)
+        with patch.object(watch.store,"publish_new_bytes",side_effect=publish):
+            with self.assertRaisesRegex(ValueError,"changed before publication"):
+                self.review(sha,self.observer(exited=True),result_output=output)
+        self.assertFalse(output.exists())
+        self.assertEqual(self.journal.read_bytes(),before)

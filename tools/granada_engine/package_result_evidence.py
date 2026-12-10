@@ -1,0 +1,115 @@
+"""Immutable historical result evidence, never an executable supervisor receipt.
+
+Use the same commitment produced by the native/Git/QA review. The owner
+must retain the returned file digest independently. Offline recovery only
+checks retained bytes and context; it cannot attest live process exit or QA.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+
+from . import store, strict_json
+from .supervisor import SupervisorError
+
+NAME = "package-result.json"
+MAX_BYTES = 8192
+KIND = "granada-historical-package-result"
+KEYS = frozenset(("envelope","candidate","scope","master","watch",
+                  "process_inventory","process_reference","qa","handoff"))
+SHA = re.compile(r"[0-9a-f]{40}")
+HASH = re.compile(r"[0-9a-f]{64}")
+
+
+def _matches(value, pattern):
+    return isinstance(value,str) and pattern.fullmatch(value) is not None
+
+
+def _hash(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _canonical(doc):
+    return json.dumps(doc,sort_keys=True,separators=(",",":"),ensure_ascii=True,
+                      allow_nan=False).encode("ascii")
+
+
+def commitment_digest(value):
+    if (not isinstance(value,dict) or set(value)!=KEYS
+            or any(not _matches(value[k],SHA) for k in ("candidate","master"))
+            or any(not _matches(value[k],HASH) for k in ("envelope","scope","watch"))
+            or any(value[k] is not None and not _matches(value[k],HASH)
+                   for k in ("process_inventory","process_reference","qa","handoff"))
+            or (value["process_inventory"] is None)!=(value["process_reference"] is None)
+            or (value["handoff"] is not None and value["qa"] is None)):
+        raise SupervisorError("invalid retained result evidence commitment")
+    return _hash(_canonical(value))
+
+
+def _document(commitment):
+    digest=commitment_digest(commitment)
+    return {"schema":1,"kind":KIND,"commitment":dict(commitment),
+            "result_evidence_sha256":digest,"historical_only":True,
+            "functional_qa_verified":False,"worker_exit_verified":False,
+            "dispatch_allowed":False,"release_allowed":False,"production_hold":True}
+
+
+def _encoded(doc):
+    raw=_canonical(doc)+b"\n"
+    if len(raw)>MAX_BYTES:
+        raise SupervisorError("result evidence exceeds bound")
+    return raw
+
+
+def _path(path):
+    if path.name!=NAME:
+        raise SupervisorError("dedicated package-result.json required")
+    return path
+
+
+def retain(path,commitment,*,recheck):
+    path=_path(path)
+    doc=_document(commitment)
+    raw=_encoded(doc)
+    store.publish_new_bytes(path,raw,prefix=".granada-result-",before_link=recheck)
+    # An ambiguous post-publication failure preserves the new file for
+    # independent review, never rewrites or deletes it.
+    recheck()
+    if store.read_existing_bytes(path,MAX_BYTES)!=raw:
+        raise SupervisorError("retained result changed; preserve evidence")
+    return _hash(raw)
+
+
+def recover(path,expected_digest,*,envelope_digest,watch_digest,base_sha):
+    path=_path(path)
+    if not _matches(expected_digest,HASH):
+        raise SupervisorError("independently retained result file digest required")
+    raw=store.read_existing_bytes(path,MAX_BYTES)
+    if _hash(raw)!=expected_digest:
+        raise SupervisorError("result file digest differs from retained evidence")
+    doc=strict_json.loads(raw.decode("ascii"))
+    if not isinstance(doc,dict):
+        raise SupervisorError("invalid historical result")
+    proof=doc.get("commitment")
+    expected=_document(proof)
+    if (raw!=_encoded(expected) or doc!=expected
+            or proof["envelope"]!=envelope_digest or proof["watch"]!=watch_digest
+            or proof["candidate"]==base_sha):
+        raise SupervisorError("historical result does not match retained package/watch")
+    if store.read_existing_bytes(path,MAX_BYTES)!=raw:
+        raise SupervisorError("result file changed during recovery")
+    return {"historical_result_retained":True,"result_file_sha256":expected_digest,
+            "result_evidence_sha256":expected["result_evidence_sha256"],
+            "historical_candidate_sha":proof["candidate"],
+            "historical_reviewed_master_sha":proof["master"],
+            "historical_scope_sha256":proof["scope"],
+            "historical_process_reference_sha256":proof["process_reference"],
+            "historical_qa_evidence_sha256":proof["qa"],
+            "historical_handoff_sha256":proof["handoff"],
+            "current_process_evidence_revalidated":False,
+            "current_workflow_evidence_revalidated":False,
+            "current_handoff_revalidated":False,
+            "result_authenticity_verified":False,
+            "functional_qa_verified":False,"worker_exit_verified":False,
+            "dispatch_allowed":False,"release_allowed":False,"production_hold":True}

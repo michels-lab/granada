@@ -939,7 +939,8 @@ def cmd_reviewed_package(args) -> int:
                 report = reviewed_package_watch.watch(authority,args.source,args.worktree,args.envelope,
                         ticks=args.ticks,interval=args.interval,**opts)
             elif args.package_action == "status":
-                report = reviewed_package_watch.inspect(authority,args.source,args.worktree,args.envelope,**opts)
+                report = reviewed_package_watch.inspect(authority,args.source,args.worktree,args.envelope,
+                        result_file=args.result_file,expected_result_digest=args.expected_result_sha256,**opts)
             else:
                 from . import process_cohort
                 process_selector = process_cohort.read_selector(args.process_selector) if args.process_selector else None
@@ -954,7 +955,8 @@ def cmd_reviewed_package(args) -> int:
                 report = reviewed_package_watch.review_result(authority,args.source,args.worktree,args.envelope,
                         candidate_sha=args.candidate_sha,process_selector=process_selector,
                         process_journal=args.process_journal,process_reference=args.process_reference,
-                        process_reference_sha256=args.process_reference_sha256,qa_options=qa_options,completed_handoff=args.completed_handoff,**opts)
+                        process_reference_sha256=args.process_reference_sha256,qa_options=qa_options,completed_handoff=args.completed_handoff,
+                        result_output=args.result_output,**opts)
     except (OSError,ValueError,TypeError,RecursionError,RuntimeError):
         raise CliError("package review held; preserve worktree and envelope") from None
     print(json.dumps(report,indent=2,ensure_ascii=False))
@@ -1403,7 +1405,11 @@ def build_parser() -> argparse.ArgumentParser:
             action.add_argument("--qa-job",action="append")
             action.add_argument("--qa-step",action="append")
             action.add_argument("--qa-job-step",action="append",nargs=2,metavar=("JOB","STEP"))
+        if name=="status":
+            action.add_argument("--result-file")
+            action.add_argument("--expected-result-sha256")
         if name=="result":
+            action.add_argument("--result-output")
             for option in ("process-selector","process-journal","process-reference","process-reference-sha256"):
                 action.add_argument("--"+option)
         if name=="spec":

@@ -16,7 +16,7 @@ from . import process_cohort as cohort, cohort_recovery, cohort_bundle
 from pathlib import Path
 
 from . import reviewed_package as package, orca_request_receipt as native
-from . import orca_request_watch as journal, orca_custody, store
+from . import orca_request_watch as journal, orca_custody, store, package_result_evidence as evidence
 from .orca_bound_watch import _hold
 from .supervisor import LAB, SupervisorError
 
@@ -109,7 +109,7 @@ def watch(authority,source,destination,envelope,*,expected_digest,selector,watch
 def review_result(authority,source,destination,envelope,*,expected_digest,selector,watch_path,
                   candidate_sha,hostname=None,observer=None,process_selector=None,
                   process_journal=None,process_reference=None,process_reference_sha256=None,
-                  process_reader=None,qa_options=None,qa_runner=None,completed_handoff=False):
+                  process_reader=None,qa_options=None,qa_runner=None,completed_handoff=False,result_output=None):
     """Combine historical exit-report anchor, fresh observations and Git result.
 
     No lock/lease clearance, journal mutation, acceptance, or worker replay.
@@ -144,16 +144,21 @@ def review_result(authority,source,destination,envelope,*,expected_digest,select
         for value in (process_journal,process_reference):
             package._private(value,authority,ctx.root,ctx.common)
         cohort_bundle._separate(process_journal,process_reference)
+    target=None
+    if result_output is not None:
+        target=evidence._path(package._private(result_output,authority,ctx.root,ctx.common))
+        if os.path.lexists(target):
+            raise FileExistsError("result already retained; recover it instead")
     guard=cohort.review_guard(process_journal) if process_journal is not None else nullcontext()
     from .runtime_journals import require_writable
     require_writable(ctx.watch_path)
     with store.EngineLock(ctx.watch_path.with_name(ctx.watch_path.name+".owner")),guard:
         return _review_result(ctx,candidate_sha,host,observer,process_selector,process_journal,
-                              process_reference,process_reference_sha256,process_reader,qa_options,qa_runner,completed_handoff)
+                              process_reference,process_reference_sha256,process_reader,qa_options,qa_runner,completed_handoff,target)
 
 
 def _review_result(ctx,candidate_sha,host,observer,process_selector,process_journal,
-                   process_reference,process_reference_sha256,process_reader,qa_options,qa_runner,completed_handoff):
+                   process_reference,process_reference_sha256,process_reader,qa_options,qa_runner,completed_handoff,target):
     identity={"selector":ctx.selector,"binding":ctx.fingerprint}
     doc,raw=journal._read(ctx.watch_path,identity,with_raw=True)
     if (raw is None or not doc["exit_seen"] or doc["quarantined"]
@@ -212,9 +217,20 @@ def _review_result(ctx,candidate_sha,host,observer,process_selector,process_jour
                 "process_inventory":cohort_recovery.digest(process_snapshot[0]) if process_snapshot else None,
                 "process_reference":process_reference_sha256,
                 "qa":candidate.get("qa_evidence_sha256"),"handoff":candidate.get("handoff_sha256")}
-    evidence_sha=hashlib.sha256(json.dumps(commitment,sort_keys=True,separators=(",",":"),
-                                          ensure_ascii=True).encode("ascii")).hexdigest()
-    return {**candidate,"mode":"reservation_free_package_result_review",
+    evidence_sha=evidence.commitment_digest(commitment)
+    retained=None
+    if target is not None:
+        def recheck():
+            if (package._private(target,ctx.authority,ctx.root,ctx.common)!=target
+                    or store.read_existing_bytes(ctx.watch_path,journal.MAX_JOURNAL)!=raw
+                    or ctx.check(published_head=published_head,completed_handoff=completed_handoff)!=before):
+                raise SupervisorError("result context changed during retention")
+            if process_snapshot is not None and (
+                    cohort_recovery.snapshot(process_journal,process_selector)!=process_snapshot
+                    or cohort_bundle._read(process_reference,process_reference_sha256,process_selector)!=reference):
+                raise SupervisorError("process evidence changed during result retention")
+        retained=evidence.retain(target,commitment,recheck=recheck)
+    return {**candidate,"result_file_sha256":retained,"historical_result_retained":retained is not None,"mode":"reservation_free_package_result_review",
             "result_evidence_sha256":evidence_sha,"evidence_authenticity_verified":False,
             "status":("native_exit_report_candidate_and_workflow_correlated" if qa_options is not None
                       else "native_exit_report_and_candidate_correlated"),
@@ -229,7 +245,8 @@ def _review_result(ctx,candidate_sha,host,observer,process_selector,process_jour
             "exit_confirmed":False,"retry_allowed":False}
 
 
-def inspect(authority,source,destination,envelope,*,expected_digest,selector,watch_path):
+def inspect(authority,source,destination,envelope,*,expected_digest,selector,watch_path,
+            result_file=None,expected_result_digest=None):
     """Read the exact private context and journal, even from a reserve host.
 
     No native request, live authority fetch, journal creation or state change.
@@ -241,13 +258,29 @@ def inspect(authority,source,destination,envelope,*,expected_digest,selector,wat
     identity={"selector":ctx.selector,"binding":ctx.fingerprint}
     doc,raw=journal._read(ctx.watch_path,identity,with_raw=True)
     report=coordination_status.request_watch(doc if raw is not None else None)
+    historical={}
+    if (result_file is None)!=(expected_result_digest is None):
+        raise SupervisorError("result file and independently retained digest required together")
+    if result_file is not None:
+        if (raw is None or not doc["exit_seen"] or doc["quarantined"] or not doc["completed_seen"]
+                or not journal._hash(doc.get("custody_digest"))):
+            raise SupervisorError("retained terminal watch anchor required for result recovery")
+        path=package._private(result_file,authority,ctx.root,ctx.common)
+        historical=evidence.recover(path,expected_result_digest,envelope_digest=expected_digest,
+                            watch_digest=hashlib.sha256(raw).hexdigest(),base_sha=ctx.contract.base_sha)
+        if package._private(result_file,authority,ctx.root,ctx.common)!=path:
+            raise SupervisorError("result evidence location changed")
     if (package._context(source,destination)!=(ctx.root,ctx.dest,ctx.common)
             or package._private(envelope,authority,ctx.root,ctx.common)!=ctx.path
             or package._private(watch_path,authority,ctx.root,ctx.common)!=ctx.watch_path
             or store.read_existing_bytes(ctx.path,package.MAX_ENVELOPE)!=ctx.raw
             or store._read_state_bytes(ctx.watch_path,journal.MAX_JOURNAL)!=raw):
         raise SupervisorError("historical package/watch snapshot changed")
-    return {**report,"mode":"reservation_free_package_watch_status",
+    if result_file is not None and evidence.recover(path,expected_result_digest,
+            envelope_digest=expected_digest,watch_digest=hashlib.sha256(raw).hexdigest(),
+            base_sha=ctx.contract.base_sha)!=historical:
+        raise SupervisorError("result evidence changed during status review")
+    return {**report,**historical,"mode":"reservation_free_package_watch_status",
             "contract_sha256":ctx.contract.digest,"envelope_sha256":expected_digest,
             "retained_package_context_matched":raw is not None,
             "native_worktree_attribution_verified":False,"authenticity_verified":False,

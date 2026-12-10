@@ -253,3 +253,22 @@ class PublishedQATests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.observe(completed_handoff=True)
             handoff[key]=old
+
+
+    def test_published_result_retains_all_evidence_and_recovers_historical_state(self):
+        from test_granada_process_cohort import Reader
+        from granada_engine import reviewed_package_watch as watch
+        import test_granada_orca_request_receipt as native_fixture
+        helper=self._native_result_fixture()
+        f=self.fx
+        inputs=helper.process_fixture()
+        output=f.private/"package-result.json"
+        result=helper.review(self.sha,helper.observer(exited=True),qa_options=self._qa_options(),
+                       qa_runner=self._runner(),process_reader=Reader({},{}),result_output=output,**inputs)
+        status=watch.inspect(f.authority,f.app.root,f.dest,f.envelope,expected_digest=f.digest,
+                 selector=native_fixture.SEL,watch_path=helper.journal,result_file=output,
+                 expected_result_digest=result["result_file_sha256"])
+        self.assertEqual(status["historical_qa_evidence_sha256"],result["qa_evidence_sha256"])
+        self.assertEqual(status["historical_process_reference_sha256"],inputs["process_reference_sha256"])
+        self.assertFalse(status["functional_qa_verified"])
+        self.assertFalse(status["current_workflow_evidence_revalidated"])
