@@ -1,6 +1,7 @@
 """Campaign watch: real durable per-request journals, fixture Orca/authority."""
 import copy
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -52,6 +53,58 @@ class CampaignTests(unittest.TestCase):
             return campaign.run(self.authority,campaign.decode(doc or self.doc),self.state,
                          samples=samples,interval=15,hostname=host,
                          watcher=watcher or self.watcher,sleep=Mock())
+
+    def test_campaign_summary_change_during_native_sample_preserved(self):
+        path = self.state / "request-campaign.json"
+        def competing(*args, **kwargs):
+            result = self.watcher(*args, **kwargs)
+            path.write_bytes(b"competing campaign update")
+            return result
+        with self.assertRaises(ValueError):
+            self.run_campaign(samples=2, watcher=competing)
+        self.assertEqual(path.read_bytes(), b"competing campaign update")
+        self.assertEqual(self.calls, ["task-photo"])
+        self.assertTrue((self.state / "request-slot-1.json").exists())
+
+    def test_campaign_alias_is_rejected_before_polling(self):
+        self.run_campaign()
+        path = self.state / "request-campaign.json"
+        alias = self.state / "foreign-alias.json"
+        os.link(path, alias)
+        before = path.read_bytes()
+        observer = Mock()
+        with self.assertRaises(ValueError):
+            self.run_campaign(watcher=observer)
+        observer.assert_not_called()
+        self.assertEqual(alias.read_bytes(), before)
+
+    def test_manifest_alias_is_not_independent_input(self):
+        path = self.state / "manifest.json"
+        path.write_text(json.dumps(self.doc), encoding="utf-8")
+        os.link(path, self.state / "manifest-alias.json")
+        with self.assertRaises(ValueError):
+            campaign.read_manifest(path)
+
+    def test_offline_review_holds_when_slot_is_aliased(self):
+        self.run_campaign()
+        path = self.state / "request-slot-1.json"
+        alias = self.state / "foreign-alias.json"
+        os.link(path, alias)
+        report = campaign.review(campaign.decode(self.doc), self.state)
+        self.assertEqual(report["slots"][0]["status"], "journal_review")
+        self.assertEqual(report["status"], "review_required")
+        self.assertEqual(path.read_bytes(), alias.read_bytes())
+
+    def test_campaign_preimage_checked_between_samples(self):
+        path = self.state / "request-campaign.json"
+        def sleep(_):
+            path.write_bytes(b"foreign update")
+        with patch.object(bound.binding,"_authority_check",return_value="c"*40):
+            with self.assertRaises(ValueError):
+                campaign.run(self.authority, campaign.decode(self.doc), self.state,
+                             samples=2, interval=15, hostname=LAB, watcher=self.watcher, sleep=sleep)
+        self.assertEqual(self.calls, ["task-photo"])
+        self.assertEqual(path.read_bytes(), b"foreign update")
 
     def test_round_robin_cursor_persists_across_restarts(self):
         one=self.run_campaign()
