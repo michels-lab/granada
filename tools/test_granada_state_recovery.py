@@ -124,6 +124,36 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(len(names), 4)
         self.assertTrue({first, second, third}.issubset(names))
 
+    def test_aliased_primary_cannot_be_checkpointed(self):
+        source = self.state / "ledger.json"
+        alias = self.base / "ledger-alias.json"
+        os.link(source, alias)
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        self.assertEqual(list(self.vault.glob("generation-*.json")), [])
+        self.assertEqual(source.read_bytes(), alias.read_bytes())
+
+    def test_aliased_archive_cannot_be_independent_or_rotated(self):
+        first = self.checkpoint()
+        source = self.vault / first
+        alias = self.base / "archive-alias.json"
+        os.link(source, alias)
+        before = source.read_bytes()
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        with self.assertRaises(ValueError):
+            recovery.restore_review(self.root, self.config, first, self.base / "review")
+        self.assertEqual(source.read_bytes(), before)
+        self.assertEqual(alias.read_bytes(), before)
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),1)
+
+    def test_published_generation_has_no_staging_alias(self):
+        name = self.checkpoint()
+        target = self.vault / name
+        self.assertEqual(target.stat().st_nlink, 1)
+        self.assertEqual(list(self.vault.glob(".generation-*.tmp")), [])
+        self.assertEqual(self.checkpoint(), name)
+
     def test_wrong_product_traversal_duplicate_digest_or_schema_refused(self):
         name = self.checkpoint()
         path = self.vault / name

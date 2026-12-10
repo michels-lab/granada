@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import config as cfg, control, ledger, queue, sessions, strict_json, runtime_journals, external_journals
-from .store import MAX_STATE_BYTES, save_json, try_file_lock
+from .store import MAX_STATE_BYTES, save_json, try_file_lock, _state_stat, _same_snapshot
 from .util import iso, redact
 
 PRODUCT = "michels-lab/granada"
@@ -90,6 +90,20 @@ def _raw(path, limit):
     if len(data) > limit:
         raise RecoveryError("recovery record exceeds bound")
     return data
+
+
+def _independent_raw(path, limit):
+    """Reject aliased or changing records before treating them as independent."""
+    try:
+        before = _state_stat(path)
+        if before is None:
+            raise ValueError("missing record")
+        raw = _raw(path, limit)
+        if not _same_snapshot(before, _state_stat(path)):
+            raise ValueError("record identity or metadata changed")
+        return raw
+    except (OSError, ValueError) as exc:
+        raise RecoveryError("missing, aliased or changing recovery record; preserve originals") from exc
 
 
 def _hash(data):
@@ -205,7 +219,7 @@ def _collect(state, *, legacy_queue=False):
         nonlocal total
         if len(records) >= MAX_FILES:
             raise RecoveryError("too many recovery records")
-        data = _raw(path, min(MAX_STATE_BYTES, MAX_PAYLOAD - total))
+        data = _independent_raw(path, min(MAX_STATE_BYTES, MAX_PAYLOAD - total))
         total += len(data)
         records[name] = data
 
@@ -254,7 +268,7 @@ def _archive_snapshot(path, profile, expected_sha256=None):
     if expected_sha256 is not None and (not isinstance(expected_sha256, str)
             or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256)):
         raise RecoveryError("invalid expected archive digest")
-    payload = _raw(path, MAX_ARCHIVE)
+    payload = _independent_raw(path, MAX_ARCHIVE)
     digest = _hash(payload)
     if expected_sha256 is not None and digest != expected_sha256:
         raise RecoveryError("independent archive digest mismatch; preserve source")
@@ -484,6 +498,11 @@ def _publish(directory, name, payload, records, profile):
             os.fsync(stream.fileno())
         target = directory / name
         os.link(temporary, target)  # atomic no-overwrite publication
+        # The staging name is our only legitimate alias. Retire it before
+        # verifying the published record as independently retained. A crash
+        # between link/unlink leaves two names and must hold, not certify.
+        temporary.unlink()
+        temporary = None
         actual = _archive_snapshot(target, profile)
         if actual[0] != payload or actual[1] != records:
             raise RecoveryError("published generation verification failed; preserve it")
