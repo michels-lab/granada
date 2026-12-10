@@ -540,7 +540,7 @@ def rehearsal_campaign(*, tasks=4):
         master["reviewed_packages"].append({
             "contract":contract, "source_proof":decode(contract).source_proof(),
             "observed_at":now.isoformat(), "master_sha":master["sha"],
-            "branch":"granada/"+row["id"], "expected_head":"b"*40", "git_conflict_state":"clear"})
+            "branch":"granada/"+row["id"], "expected_head":"b"*40, "git_conflict_state":"clear"})
     snapshot["providers"].append({
         "agent":"ollama", "quota_group":"local", "state":"ready",
         "checked_at":now.isoformat(), "no_extra_cost":True,
