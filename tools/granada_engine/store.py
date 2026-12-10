@@ -108,13 +108,19 @@ def _state_stat(path):
         raise ValueError("unsafe state file") from exc
 
 
-def _same_snapshot(before, after):
+def _same_file(before, after):
     return (before is not None and after is not None
             and os.path.samestat(before, after)
-            and before.st_size == after.st_size
+            and before.st_nlink == after.st_nlink == 1
+            and before.st_size == after.st_size)
+
+
+def _same_snapshot(before, after):
+    # Compare metadata only within the same observation source. Windows
+    # pathname and fd stat APIs may expose different timestamp precision.
+    return (_same_file(before, after)
             and before.st_mtime_ns == after.st_mtime_ns
-            and before.st_ctime_ns == after.st_ctime_ns
-            and before.st_nlink == after.st_nlink == 1)
+            and before.st_ctime_ns == after.st_ctime_ns)
 
 
 def _read_state_bytes(path, limit):
@@ -125,11 +131,11 @@ def _read_state_bytes(path, limit):
     try:
         with path.open("rb") as stream:
             opened = os.fstat(stream.fileno())
-            if not _same_snapshot(before, opened):
+            if not _same_file(before, opened) or not _same_snapshot(before, _state_stat(path)):
                 raise ValueError("state changed during open")
             raw = stream.read(limit + 1)
             if (not _same_snapshot(opened, os.fstat(stream.fileno()))
-                    or not _same_snapshot(opened, _state_stat(path))):
+                    or not _same_snapshot(before, _state_stat(path))):
                 raise ValueError("state changed during read")
     except FileNotFoundError as exc:
         raise ValueError("state disappeared during read; preserve for review") from exc
@@ -185,7 +191,8 @@ def append_jsonl(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with _open_guard(path) as handle:
         opened = os.fstat(handle.fileno())
-        if ((before is not None and not _same_snapshot(before, opened))
+        if ((before is not None and (not _same_file(before, opened)
+                                    or not _same_snapshot(before, _state_stat(path))))
                 or (before is None and opened.st_size != 0)):
             raise ValueError("progress journal changed before append")
         if len(raw) + opened.st_size > MAX_STATE_BYTES:

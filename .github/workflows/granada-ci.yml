@@ -39,6 +39,11 @@ jobs:
         run: python -B tools/granada.py ledger summary
       - name: Progress metadata smoke (read-only)
         run: python -B -c "import json,pathlib; json.loads(pathlib.Path('.michelslab/project-progress.json').read_text(encoding='utf-8'))"
+      - name: Durable lock identity gate (offline fixtures)
+        run: |
+          python -B -m unittest discover -s tools -p "test_granada_guard_identity.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s tools -p "test_granada_snapshot_identity.py" -v
       - name: Native Windows containment gate (disposable fixtures)
         run: python -B -m unittest discover -s tools -p "test_granada_windows*.py" -v
       - name: Historical native review gate (offline fixtures)
@@ -73,11 +78,6 @@ jobs:
         run: python -B -m unittest discover -s tools -p "test_granada_ledger.py" -v
       - name: Promotion transaction gate (offline fixtures)
         run: python -B -m unittest discover -s tools -p "test_granada_promotion_tx.py" -v
-      - name: Durable lock identity gate (offline fixtures)
-        run: |
-          python -B -m unittest discover -s tools -p "test_granada_guard_identity.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_snapshot_identity.py" -v
       - name: Durable state recovery gate (offline fixtures)
         run: |
           python -B -m unittest discover -s tools -p "test_granada_state_recovery.py" -v

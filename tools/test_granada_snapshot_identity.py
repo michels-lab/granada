@@ -72,6 +72,18 @@ class SnapshotIdentityTests(unittest.TestCase):
                 store.append_jsonl(self.path, {"v":2})
         self.assertEqual(self.path.read_bytes(), b'{"v":100}\n')
 
+    def test_path_and_handle_timestamp_precision_are_not_cross_compared(self):
+        store.save_json(self.path, {"v":1})
+        real = os.fstat
+        from types import SimpleNamespace
+        def different_precision(fd):
+            stat = real(fd)
+            return SimpleNamespace(st_ino=stat.st_ino,st_dev=stat.st_dev,
+                st_nlink=stat.st_nlink,st_mode=stat.st_mode,st_size=stat.st_size,
+                st_mtime_ns=stat.st_mtime_ns+1,st_ctime_ns=stat.st_ctime_ns+1)
+        with patch.object(store.os, "fstat", side_effect=different_precision):
+            self.assertEqual(store.load_json(self.path, {}), {"v":1})
+
     def test_normal_snapshot_and_append(self):
         store.save_json(self.path, {"v":1})
         self.assertEqual(store.load_json(self.path, {}), {"v":1})
