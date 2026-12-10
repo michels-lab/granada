@@ -1,0 +1,92 @@
+"""Disposable published Git candidate, synthetic read-only GitHub API."""
+import copy
+import json
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock,patch
+from granada_engine import published_qa as qa, reviewed_package as package
+from granada_engine import campaign_preflight as campaign
+import test_granada_reviewed_package as fixtures
+
+
+class PublishedQATests(unittest.TestCase):
+    def setUp(self):
+        self.fx=fixtures.ReviewedPackageTests(methodName="test_prepares_and_rechecks_existing_worktree_without_claim_or_edits")
+        self.addCleanup(self.fx.doCleanups)
+        self.fx.setUp()
+        f=self.fx
+        # The reviewed base includes the independent workflow before preparing.
+        f.app.git("worktree","remove",str(f.dest))
+        f.app.git("branch","-D",f.branch)
+        workflow=f.app.root/".github"/"workflows"/"qa.yml"
+        workflow.parent.mkdir(parents=True,exist_ok=True)
+        workflow.write_text("name: Fixture QA\n",encoding="utf-8")
+        f.app.git("add",".github/workflows/qa.yml")
+        f.app.git("commit","-m","trusted fixture workflow")
+        base=f.app.git("rev-parse","HEAD").strip()
+        from granada_engine import source_contract as scope
+        f.contract=scope.PackageContract(f.contract.task_id,f.contract.repository,base,
+                        f.contract.changes,f.contract.brief)
+        f.app.git("worktree","add","-b",f.branch,str(f.dest),base)
+        self.workflow=".github/workflows/qa.yml"
+        self.blob=package.git._text(f.dest,"rev-parse",base+":"+self.workflow)
+        with patch.object(campaign,"_remote",return_value=base),patch.object(campaign.development_ref,"_remote",return_value=base):
+            f.prepare()
+        self.sha=f.candidate()
+        for mod,return_value in ((campaign,base),(campaign.development_ref,self.sha)):
+            p=patch.object(mod,"_remote",return_value=return_value)
+            p.start()
+            self.addCleanup(p.stop)
+        repo=f.contract.repository
+        self.run={"id":123,"run_attempt":1,"workflow_id":456,"head_sha":self.sha,
+                  "head_branch":f.branch,"path":self.workflow,"event":"push",
+                  "status":"completed","conclusion":"success","updated_at":"2026-12-10T20:00:00Z",
+                  "repository":{"full_name":repo},"head_repository":{"full_name":repo}}
+        self.matrix={"total_count":1,"jobs":[{"id":789,"name":"Windows QA","run_id":123,
+            "head_sha":self.sha,"status":"completed","conclusion":"success",
+            "steps":[{"name":"Functional tests","number":2,"status":"completed","conclusion":"success"}]}]}
+
+    def observe(self,rows=None,**kwargs):
+        f=self.fx
+        rows=rows or [self.run,self.matrix,self.matrix,self.run]
+        runner=Mock(side_effect=[SimpleNamespace(returncode=0,stdout=json.dumps(x)) for x in rows])
+        opts=dict(expected_digest=f.digest,candidate_sha=self.sha,run_id=123,workflow=self.workflow,
+                  workflow_blob=self.blob,jobs=["Windows QA"],steps=["Functional tests"],runner=runner)
+        opts.update(kwargs)
+        result=qa.review(f.authority,f.app.root,f.dest,f.envelope,**opts)
+        for call in runner.call_args_list:
+            self.assertIn("GET",call.args[0])
+        return result
+
+    def test_exact_published_candidate_and_ci_metadata(self):
+        report=self.observe()
+        self.assertTrue(report["remote_branch_at_candidate_observed"])
+        self.assertTrue(report["workflow_metadata_verified"])
+        self.assertFalse(report["functional_qa_verified"])
+        self.assertFalse(report["dispatch_allowed"])
+
+    def test_wrong_sha_fork_pr_and_rerun_never_succeed(self):
+        for change in ({"head_sha":"a"*40},{"head_repository":{"full_name":"other/fork"}},
+                       {"event":"pull_request"},{"run_attempt":2}):
+            changed={**self.run,**change}
+            with self.assertRaises(ValueError):
+                self.observe([self.run,self.matrix,self.matrix,changed])
+
+    def test_missing_matrix_and_skipped_functional_step_refused(self):
+        for key in ("partial","skipped","wrong_sha"):
+            matrix=copy.deepcopy(self.matrix)
+            if key=="partial":
+                matrix["total_count"]=2
+            elif key=="skipped":
+                matrix["jobs"][0]["steps"][0]["conclusion"]="skipped"
+            else:
+                matrix["jobs"][0]["head_sha"]="b"*40
+            with self.assertRaises(ValueError):
+                self.observe([self.run,matrix,matrix,self.run])
+
+    def test_wrong_workflow_blob_or_changed_remote_ref_prevents_observation(self):
+        with self.assertRaises(ValueError):
+            self.observe(workflow_blob="a"*40)
+        with patch.object(campaign.development_ref,"_remote",return_value="c"*40):
+            with self.assertRaises(ValueError):
+                self.observe()

@@ -34,8 +34,12 @@ def _binding(contract, branch):
     return value
 
 
-def _authority(authority, root, contract, binding):
-    report = campaign.plan(authority, [(root,contract,binding)])
+def _authority(authority, root, contract, binding, *, published_head=None):
+    opts={}
+    if published_head is not None:
+        opts["branch_check"]=lambda root,contract,binding: campaign.check_branch(
+            root,contract,binding,published_head=published_head)
+    report = campaign.plan(authority, [(root,contract,binding)],**opts)
     rows = report.get("tasks")
     if (report.get("authority_mode")!="reservation_free"
             or report.get("master_bookends_match") is not True
@@ -180,7 +184,7 @@ def verify(authority,source,destination,envelope,*,expected_digest):
     return _report(doc,raw,"private_package_verified",worktree_clean=True)
 
 
-def review_candidate(authority,source,destination,envelope,*,expected_digest,candidate_sha):
+def review_candidate(authority,source,destination,envelope,*,expected_digest,candidate_sha,published=False):
     """Join one retained private package to an independently reviewed Git result.
 
     An existing local candidate must be an exact direct child, with reviewed
@@ -195,8 +199,12 @@ def review_candidate(authority,source,destination,envelope,*,expected_digest,can
     if (not isinstance(candidate_sha,str) or not source_contract.SHA.fullmatch(candidate_sha)
             or candidate_sha==contract.base_sha):
         raise SupervisorError("exact changed candidate SHA required")
+    if type(published) is not bool:
+        raise SupervisorError("explicit candidate review mode required")
     branch = binding["branch"]
-    master_sha = _authority(authority,root,contract,binding)
+    def authority_check():
+        return _authority(authority,root,contract,binding,published_head=candidate_sha if published else None)
+    master_sha = authority_check()
 
     def check_candidate():
         if _context(source,destination)!=(root,dest,common):
@@ -205,8 +213,8 @@ def review_candidate(authority,source,destination,envelope,*,expected_digest,can
         if git._git(dest,"status","--porcelain","-z","--ignored","--untracked-files=all"):
             raise SupervisorError("candidate worktree contains unreviewed local files")
         scope = development_ref.compare(dest,contract.repository,branch,binding["expected_head"],
-                 candidate_sha,expected_paths=[change.path for change in contract.changes])
-        if (scope.get("status")!="observed_exact_successor" or scope.get("scope_matches") is not True
+                 candidate_sha,expected_paths=[change.path for change in contract.changes],remote_at_candidate=published)
+        if (scope.get("status")!=("observed_published_successor" if published else "observed_exact_successor") or scope.get("scope_matches") is not True
                 or scope.get("observations_match") is not True
                 or scope.get("changed_path_count")!=len(contract.changes)
                 or scope.get("commit_count")!=1
@@ -220,19 +228,20 @@ def review_candidate(authority,source,destination,envelope,*,expected_digest,can
         return scope["committed_scope_sha256"],reviewed
 
     first = check_candidate()
-    if _authority(authority,root,contract,binding)!=master_sha:
+    if authority_check()!=master_sha:
         raise SupervisorError("master changed during candidate review")
     second = check_candidate()
     if (first!=second or _private(envelope,authority,root,common)!=path
             or store.read_existing_bytes(path,MAX_ENVELOPE)!=raw
-            or _authority(authority,root,contract,binding)!=master_sha):
+            or authority_check()!=master_sha):
         raise SupervisorError("candidate or envelope changed during review")
     # This is Git/syntax evidence, not functional QA or a worker exit receipt.
-    return _report(doc,raw,"candidate_scope_and_syntax_observed",
+    return _report(doc,raw,"published_candidate_scope_and_syntax_observed" if published else "candidate_scope_and_syntax_observed",
                    reviewed_master_sha=master_sha,candidate_sha=candidate_sha,
                    scope_sha256=first[0],file_count=len(contract.changes),
                    source_bytes=first[1]["source_bytes"],worktree_clean=True,
-                   syntax_verified=True,remote_branch_at_base_observed=True)
+                   syntax_verified=True,remote_branch_at_base_observed=not published,
+                   remote_branch_at_candidate_observed=published)
 
 
 def native_spec(doc, raw):

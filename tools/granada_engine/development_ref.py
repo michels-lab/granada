@@ -163,9 +163,12 @@ def _report(expected_head, candidate_sha):
             "dispatch_allowed":False,"claim_mutation_allowed":False,"production_hold":True}
 
 
-def compare(checkout, repository, branch, expected_head, candidate_sha, *, expected_paths=None, max_commits=1):
+def compare(checkout, repository, branch, expected_head, candidate_sha, *, expected_paths=None, max_commits=1,
+            remote_at_candidate=False):
     _inputs(repository, branch, expected_head, candidate_sha)
     expected = _scope_paths(expected_paths)
+    if type(remote_at_candidate) is not bool or (remote_at_candidate and (expected is None or max_commits!=1)):
+        raise RefError("published candidate requires exact single-commit scope")
     if type(max_commits) is not int or not 1 <= max_commits <= 16 or (max_commits > 1 and expected is None):
         raise RefError("bounded multi-commit review requires exact expected paths")
     report = _report(expected_head,candidate_sha)
@@ -180,7 +183,7 @@ def compare(checkout, repository, branch, expected_head, candidate_sha, *, expec
         origin = _origin(root, repository)
         opening = _remote(root,ref)
         local = _local(root,ref)
-        if opening != expected_head:
+        if opening != (candidate_sha if remote_at_candidate else expected_head):
             raise RefError("remote_head_changed")
         if local != candidate_sha:
             raise RefError("local_candidate_ref_changed")
@@ -210,7 +213,8 @@ def compare(checkout, repository, branch, expected_head, candidate_sha, *, expec
             report.update(commit_count=history[0], commit_chain_sha256=history[1], history_scope_verified=True)
         else:
             report.update(commit_count=1)
-        report.update(status="observed_exact_chain" if history is not None else "observed_exact_successor",
+        report.update(status=("observed_published_successor" if remote_at_candidate else
+                              "observed_exact_chain" if history is not None else "observed_exact_successor"),
                       observations_match=True)
     except RefError as exc:
         report["findings"].append(str(exc))

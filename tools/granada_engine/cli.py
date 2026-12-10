@@ -921,6 +921,12 @@ def cmd_reviewed_package(args) -> int:
         elif args.package_action == "candidate":
             report = reviewed_package.review_candidate(authority,args.source,args.worktree,args.envelope,
                     expected_digest=args.expected_envelope_sha256,candidate_sha=args.candidate_sha)
+        elif args.package_action == "published-qa":
+            from . import published_qa
+            report = published_qa.review(authority,args.source,args.worktree,args.envelope,
+                    expected_digest=args.expected_envelope_sha256,candidate_sha=args.candidate_sha,
+                    run_id=args.qa_run,workflow=args.qa_workflow,workflow_blob=args.qa_workflow_blob,
+                    jobs=args.qa_job,steps=args.qa_step)
         elif args.package_action == "spec":
             report = reviewed_package.prepare_native_spec(authority,args.source,args.worktree,args.envelope,
                     args.spec_output,expected_digest=args.expected_envelope_sha256)
@@ -1366,7 +1372,7 @@ def build_parser() -> argparse.ArgumentParser:
     package = sub.add_parser("reviewed-package", parents=[common],
                              help="reservation-free private package review; never dispatch")
     actions = package.add_subparsers(dest="package_action",required=True)
-    for name in ("prepare","verify","candidate","spec","watch","result","status"):
+    for name in ("prepare","verify","candidate","spec","watch","result","status","published-qa"):
         action = actions.add_parser(name)
         action.add_argument("--master-checkout",required=True)
         action.add_argument("--source",required=True)
@@ -1377,8 +1383,14 @@ def build_parser() -> argparse.ArgumentParser:
             action.add_argument("--branch",required=True)
         else:
             action.add_argument("--expected-envelope-sha256",required=True)
-        if name in ("candidate","result"):
+        if name in ("candidate","result","published-qa"):
             action.add_argument("--candidate-sha",required=True)
+        if name=="published-qa":
+            action.add_argument("--qa-run",type=int,required=True)
+            action.add_argument("--qa-workflow",required=True)
+            action.add_argument("--qa-workflow-blob",required=True)
+            action.add_argument("--qa-job",action="append",required=True)
+            action.add_argument("--qa-step",action="append",required=True)
         if name=="result":
             for option in ("process-selector","process-journal","process-reference","process-reference-sha256"):
                 action.add_argument("--"+option)

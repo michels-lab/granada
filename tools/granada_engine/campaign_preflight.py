@@ -86,7 +86,7 @@ def check_source(checkout, contract):
     return contract.source_proof()
 
 
-def check_branch(checkout, contract, binding):
+def check_branch(checkout, contract, binding, *, published_head=None):
     """Read the exact base, reviewed blobs and existing branch, twice.
 
     A matching ref is not proof that no writer is working. Do not turn
@@ -101,7 +101,11 @@ def check_branch(checkout, contract, binding):
     ref = "refs/heads/" + binding["branch"]
     origin = development_ref._origin(root, contract.repository)
     opening = development_ref._remote(root, ref)
-    if opening != binding["expected_head"]:
+    if published_head is not None and (not isinstance(published_head,str)
+            or not source_contract.SHA.fullmatch(published_head) or published_head==contract.base_sha):
+        raise CampaignError("invalid published candidate identity")
+    expected = binding["expected_head"] if published_head is None else published_head
+    if opening != expected:
         raise CampaignError("candidate_branch_moved")
     proof = check_source(root, contract)
     if development_ref._origin(root, contract.repository) != origin or development_ref._remote(root, ref) != opening:
