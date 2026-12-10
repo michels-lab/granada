@@ -71,6 +71,27 @@ class LabPreflightTests(unittest.TestCase):
         self.assertNotIn("checkout", [c.args[0] for c in obj.git.call_args_list])
         obj.claim.assert_not_called()
 
+    def test_development_capture_preserves_invalid_legacy_records_without_blocking_read(self):
+        data=docs()
+        data[bridge.CLAIMS]["reservation_mode"]="disabled"
+        data[bridge.CLAIMS]["claims"]["private-task"]=None
+        data[bridge.HANDOFFS]["history"]=[]
+        obj=checkout_fixture(documents=data)
+        obj.pending_transaction.side_effect=bridge.BridgeError("invalid legacy intent")
+        snap=preflight.authority_snapshot(obj,development=True)
+        self.assertEqual(snap["sha"],SHA)
+        self.assertEqual(snap["pending_legacy_transaction"],"review_required")
+        self.assertIsNone(snap["claims"]["claims"]["private-task"])
+        obj.reconcile_pending.assert_not_called()
+        obj.claim.assert_not_called()
+        self.assertNotIn("checkout",[call.args[0] for call in obj.git.call_args_list])
+
+    def test_development_capture_reports_legacy_transaction_created_during_read(self):
+        obj=checkout_fixture()
+        obj.pending_transaction.side_effect=[None,{"commit":SHA}]
+        self.assertEqual(preflight.authority_snapshot(obj,development=True)["pending_legacy_transaction"],"present")
+        obj.reconcile_pending.assert_not_called()
+
     def test_changed_remote_or_fetch(self):
         for params in ({"remote_end": "b"*40}, {"fetched": "b"*40}):
             with self.assertRaises(preflight.PreflightError):

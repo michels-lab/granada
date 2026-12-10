@@ -214,6 +214,25 @@ class PackageCycleTests(unittest.TestCase):
             self.tick()
         self.assertEqual(self.path.read_bytes(),raw)
 
+    def test_backup_continuity_retains_exact_package_identity(self):
+        from granada_engine import runtime_journals, state_recovery
+        row=self.accept()
+        before=json.loads(self.path.read_bytes())
+        receipt=self.settle(row)
+        self.tick(receipt)
+        after=json.loads(self.path.read_bytes())
+        old={runtime_journals.SUPERVISOR:before}
+        new={runtime_journals.SUPERVISOR:after}
+        runtime_journals.guard_continuity(old,new,lambda value:value)
+        altered=copy.deepcopy(after)
+        altered["last"]["contract_sha256"]="e"*64
+        altered["history"][-1]["contract_sha256"]="e"*64
+        with self.assertRaises(state_recovery.RecoveryError):
+            runtime_journals.guard_continuity(old,{runtime_journals.SUPERVISOR:altered},lambda value:value)
+        legacy=supervisor_cycle._empty()
+        with self.assertRaises(state_recovery.RecoveryError):
+            runtime_journals.guard_continuity(old,{runtime_journals.SUPERVISOR:legacy},lambda value:value)
+
     def test_settlement_requires_exact_git_qa_and_branch(self):
         row=self.accept()
         receipt=self.settle(row)

@@ -4,6 +4,42 @@ The lab is the only execution host; the EliteBook remains a remote client
 and reserve. Orca is the intended runtime. This candidate does not start
 providers, create schedules, mutate master claims or launch workers.
 
+## Reservation-free package lifecycle (schema 2 development fixture)
+
+The new planner uses the master reservation-free policy and an explicit reviewed
+package rather than a legacy claim. The journal pins task, repository, master
+SHA, contract SHA-256, source base, branch, expected branch head, request,
+provider account and runtime. Version 1 journals stay historical; do not migrate
+an outstanding request by changing its schema. No real adapter is authorized.
+
+`python -B tools/granada.py supervisor-rehearsal --schema 2` exercises a temporary
+synthetic journal: proposal, quota rejection with no effect, next provider,
+accepted intent, independent exit and source/QA handoff, next task. It never
+starts Orca or a provider. `supervisor-preview --snapshot FILE` accepts schema 2
+normalized evidence. Master `reviewed_packages` rows contain the complete schema
+2 contract, exact source proof, offset-aware observation time, pinned master SHA,
+branch, expected head and explicit Git conflict state. Unknown/active conflicts
+hold the affected package. The authority and runtime observation times bound the
+source proof. Old claims are historical only. No actual concurrency clearance
+is inferred from a matching remote ref.
+
+`campaign-preflight` accepts manifest schema 2 with each entry's absolute
+checkout, contract, branch and expected_head (must equal the reviewed base).
+It returns sanitized source evidence and deliberately reports Git conflict
+state unknown. Shared master acquisition uses one commit-pinned capture and
+reports old transaction state without resetting it. For local Ollama admission,
+require fresh same-runtime resource evidence, stable inventory, reviewed model
+qwen3.5:4b, no loaded models and at least 6144 MB available; this still does not
+prove entitlement, tool capability or an authenticated host. Account-wide quota
+holds are durable; no timer, alias rename or unknown rejection clears them.
+
+Settlement needs matching request and package identity, independently observed
+stopped worker, later master handoff and exact independently reviewed candidate
+head plus QA; a blocked handoff with changed source requires separate review.
+Fixture source fields are not a cryptographic authentication mechanism. The
+real provider-owned Job/PTY adapter, lab acceptance and owner cutover remain
+mandatory.
+
 ## Decision protocol
 
 Run `python -B tools/granada.py supervisor-preview --snapshot snapshot.json`.

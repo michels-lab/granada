@@ -1,5 +1,18 @@
 # Granada - Project Progress
 
+## 2026-12-10 — GRANADA GRANDE: package-bound supervisor lifecycle and provider admission
+
+**33% → 33% (4/12).** [PR #1](https://github.com/michels-lab/granada/pull/1), P0 [#4](https://github.com/michels-lab/granada/issues/4). Previous exact [5543220 CI 48586190643](https://github.com/michels-lab/granada/actions/runs/48586190643) **4/4 SUCCESS**, Windows full suites 973 each (969 passed, 4 skipped), Linux compatibility passed. New schema 2 is a development-only fixture lifecycle; schema 1 remains historical.
+
+- [9090bee](https://github.com/michels-lab/granada/commit/9090bee2ef8b45ef0dc58d49ce3f44bbceed2ddf): canonical reservation-free reviewed package selection, exact contract digest/base/branch/expected head, authoritative handoff/priority reuse, Git conflict holds scoped to the affected task.
+- [43ed332](https://github.com/michels-lab/granada/commit/43ed332e014c3a4bee9465b25efd09469bf70df7): durable package-bound intent, exact receipt identities, later independent stopped-worker + master handoff + Git/QA settlement, full terminal history and recovery continuity; legacy/version switch refused; retained journal read and exact preimage publication.
+- [ce9bd78](https://github.com/michels-lab/granada/commit/ce9bd78d33d0243f26c7bc328b2aeba4d9c473b3): campaign preflight uses reservation-free policy, schema 2 exact branch source observation, no inferred writer clearance; CLI synthetic lifecycle rehearsal and Windows-first early gate. Initial CI 48592822117/48593317171 failed compile due to one malformed test literal, corrected in [f5d9377](https://github.com/michels-lab/granada/commit/f5d9377b33ed5e412daea988f83257eb08b041b0). Windows 3.14 early package lifecycle gate passed on corrected candidate [48593502380](https://github.com/michels-lab/granada/actions/runs/48593502380), successor cancelled remaining tests.
+- [db2a345](https://github.com/michels-lab/granada/commit/db2a3453fc7b675d87d7ee6a050352c0f8abba90): shared provider policy for preview/cycle/account rejection, durable alias and group holds without mutating observations, schema 2 local model/memory/inventory gate, coherent provider freshness. Both Windows early package lifecycle gates passed [48593825617](https://github.com/michels-lab/granada/actions/runs/48593825617) at observation.
+- Integrated successor: shared commit-pinned master document acquisition for both planning and preflight, advisory legacy transaction status in development, strict legacy runtime boundary retained, generation continuity regression and compact docs.
+
+20 new regression methods (15 authority/lifecycle/provider/backup, 3 campaign, 2 capture). No actual provider invocation or real worker, no physical lab, no release or activation. Exact final candidate CI pending. Normalized fixture evidence is not authenticated runtime/Git ownership; actual Orca provider-owned Job/PTY correlation remains P0. No persistent reservation, no new automatic launch, no extra cost. Central admin reconciliation must preserve concurrent master changes.
+
+
 ## 2026-12-10 — GRANADA GRANDE: multi-agent continuity and independent development batches
 
 **33% → 33% (4/12).** [PR #1](https://github.com/michels-lab/granada/pull/1), no runtime activation. Exact previous [12c71fb CI 48577124146](https://github.com/michels-lab/granada/actions/runs/48577124146) **4/4 SUCCESS**: both Windows full suites 959 tests (955 passed, 4 skipped), Linux 3.12/3.14 success. Previous schedule metadata regressions closed in this verified baseline.

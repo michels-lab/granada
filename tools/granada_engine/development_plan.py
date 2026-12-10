@@ -123,29 +123,17 @@ def project(queue, claims, registry, handoffs, *, excluded=(), batch_limit=3):
 
 def observe_locked(checkout, *, fetch=False, excluded=(), batch_limit=3):
     """Pin all four documents to one ref; never reset/checkout or clear intent."""
-    from .lab_preflight import _remote_head, _read_doc, PreflightError, REF
+    from .lab_preflight import _capture_documents_locked, _pending_status, PreflightError
     try:
-        # A previous uncertain mutation is reported, not cleared and not
-        # allowed to prevent read-only human planning from committed Git.
-        try:
-            pending = "present" if checkout.pending_transaction() is not None else "none"
-        except bridge.BridgeError:
-            pending = "review_required"
-        if fetch:
-            base = _remote_head(checkout)
-            checkout.git("fetch", "--no-tags", "--no-recurse-submodules", "origin", REF)
-            if checkout.git("rev-parse", "--verify", "FETCH_HEAD") != base:
-                raise bridge.BridgeError("master changed during development plan fetch")
-        else:
-            base = checkout.git("rev-parse", "--verify", "refs/remotes/origin/main")
-        if not SHA.fullmatch(base):
-            raise bridge.BridgeError("invalid master snapshot")
-        queue, claims, registry, handoffs = (_read_doc(checkout, base, p) for p in
-                                             (bridge.QUEUE, bridge.CLAIMS, bridge.APPS, bridge.HANDOFFS))
-        result = project(queue, claims, registry, handoffs, excluded=excluded, batch_limit=batch_limit)
-        if fetch and _remote_head(checkout) != base:
-            raise bridge.BridgeError("master changed during development plan capture")
-        result.update(master_sha=base, fetched=fetch, observation="fresh" if fetch else "cached",
+        before = _pending_status(checkout)
+        snapshot = _capture_documents_locked(checkout, fetch=fetch)
+        after = _pending_status(checkout)
+        states = {before, after}
+        pending = ("review_required" if "review_required" in states
+                   else "present" if "present" in states else "none")
+        result = project(snapshot["queue"], snapshot["claims"], snapshot["registry"], snapshot["handoffs"],
+                         excluded=excluded, batch_limit=batch_limit)
+        result.update(master_sha=snapshot["sha"], fetched=fetch, observation="fresh" if fetch else "cached",
                       pending_legacy_transaction=pending, actual_concurrent_writes_verified=False)
         return result
     except (PreflightError, ValueError, RecursionError, TypeError, AttributeError) as exc:

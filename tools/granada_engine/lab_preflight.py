@@ -47,44 +47,72 @@ def _read_doc(checkout, sha, path):
     return result
 
 
-def authority_snapshot(checkout):
-    """Read four authority documents from one stable remote revision.
+def _pending_status(checkout):
+    try:
+        return "present" if checkout.pending_transaction() is not None else "none"
+    except master_bridge.BridgeError:
+        return "review_required"
 
-    Never reset, check out, reconcile a pending transaction, or change claims.
-    An independent trusted checkout and valid Git credentials are prerequisites.
+
+def _capture_documents_locked(checkout, *, fetch=True):
+    """Single revision-pinned document acquisition for all authority readers.
+
+    Caller owns the short local Git transaction lock. This never resets,
+    checks out, reconciles or publishes a mutation.
     """
-    # FETCH_HEAD and transaction markers are shared mutable clone state.
-    # Use the same OS lock as the authority writer for the entire observation.
-    with checkout.transaction():
-        return _authority_snapshot_locked(checkout)
-
-
-def _authority_snapshot_locked(checkout):
-    if checkout.pending_transaction() is not None:
-        raise PreflightError("master_transaction_unresolved")
-    start = _remote_head(checkout)
-    checkout.git("fetch", "--no-tags", "--no-recurse-submodules", "origin", REF)
-    fetched = checkout.git("rev-parse", "--verify", "FETCH_HEAD")
-    if fetched != start:
-        raise PreflightError("master_changed_during_fetch")
+    if fetch:
+        start = _remote_head(checkout)
+        checkout.git("fetch", "--no-tags", "--no-recurse-submodules", "origin", REF)
+        if checkout.git("rev-parse", "--verify", "FETCH_HEAD") != start:
+            raise PreflightError("master_changed_during_fetch")
+    else:
+        start = checkout.git("rev-parse", "--verify", "refs/remotes/origin/main")
+    if not isinstance(start, str) or not SHA.fullmatch(start):
+        raise PreflightError("master_head_unverified")
     queue, claims, registry, handoffs = (
         _read_doc(checkout, start, path) for path in
         (master_bridge.QUEUE, master_bridge.CLAIMS, master_bridge.APPS, master_bridge.HANDOFFS))
-    if _remote_head(checkout) != start:
+    if fetch and _remote_head(checkout) != start:
         raise PreflightError("master_changed_during_capture")
-    if checkout.pending_transaction() is not None:
+    return dict(authority=master_bridge.MASTER, ref=REF, fresh_fetch=fetch,
+                observed_at=datetime.now(timezone.utc).isoformat(), sha=start,
+                queue=queue, claims=claims, registry=registry, handoffs=handoffs)
+
+
+def authority_snapshot(checkout, *, development=False):
+    """Read one authority revision; historical mutation journals are advisory
+    only for development inspection, never for legacy runtime reconciliation.
+    """
+    with checkout.transaction():
+        return _authority_snapshot_locked(checkout, development=development)
+
+
+def _authority_snapshot_locked(checkout, *, development=False):
+    if development:
+        before = _pending_status(checkout)
+    else:
+        if checkout.pending_transaction() is not None:
+            raise PreflightError("master_transaction_unresolved")
+        before = "none"
+    snap = _capture_documents_locked(checkout)
+    if development:
+        after = _pending_status(checkout)
+        states = {before, after}
+        snap["pending_legacy_transaction"] = ("review_required" if "review_required" in states
+                                               else "present" if "present" in states else "none")
+    elif checkout.pending_transaction() is not None:
         raise PreflightError("master_transaction_unresolved")
+    queue, claims, registry, handoffs = (snap[k] for k in ("queue","claims","registry","handoffs"))
     master_bridge.index_items(queue)
-    master_bridge.validate_claims(claims)
+    if not development or claims.get("reservation_mode") != "disabled":
+        master_bridge.validate_claims(claims)
     if (registry.get("version") != 2 or
             registry.get("authority_repository") != master_bridge.MASTER or
             not isinstance(registry.get("projects"), list) or
             handoffs.get("version") != 1 or
             not isinstance(handoffs.get("latest"), dict)):
         raise PreflightError("master_document_invalid")
-    return dict(authority=master_bridge.MASTER, ref=REF, fresh_fetch=True,
-                observed_at=datetime.now(timezone.utc).isoformat(), sha=start,
-                queue=queue, claims=claims, registry=registry, handoffs=handoffs)
+    return snap
 
 
 def read_expected(path):

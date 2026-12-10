@@ -117,7 +117,7 @@ def plan(authority, entries, *, source_check=None, branch_check=None):
         raise CampaignError("duplicate campaign task")
     # Source observations are bounded and independently reported; blocked
     # work does not starve another explicitly reviewed task.
-    snap = lab_preflight.authority_snapshot(authority)
+    snap = lab_preflight.authority_snapshot(authority, development=True)
     reservation_free = snap["claims"].get("reservation_mode") == "disabled"
     if reservation_free:
         projected = development_plan.project(snap["queue"], snap["claims"], snap["registry"], snap["handoffs"])
@@ -163,7 +163,7 @@ def plan(authority, entries, *, source_check=None, branch_check=None):
         result.append(entry)
     # Re-read authority at the end: a concurrent queue/claim change
     # invalidates all prior eligibility observations, even for another repo.
-    final = lab_preflight.authority_snapshot(authority)
+    final = lab_preflight.authority_snapshot(authority, development=True)
     stable = final["sha"] == snap["sha"]
     if not stable:
         for entry in result:
@@ -184,6 +184,8 @@ def plan(authority, entries, *, source_check=None, branch_check=None):
             "master_sha": snap["sha"], "master_bookends_match": stable,
             "authority_mode": "reservation_free" if reservation_free else "historical_fixture",
             "actual_concurrent_writes_verified": False,
+            "master_observed_at": snap.get("observed_at"),
+            "pending_legacy_transaction": final.get("pending_legacy_transaction","unknown"),
             "tasks": result, "reviewed_count": sum(r["status"] == "source_reviewed" for r in result),
             "dispatch_allowed": False, "claim_mutation_allowed": False,
             "production_hold": True, "release_allowed": False}
