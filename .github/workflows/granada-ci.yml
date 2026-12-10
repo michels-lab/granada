@@ -2,7 +2,7 @@ name: Granada CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, "granada/local-observer-*"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -59,6 +59,15 @@ jobs:
           python -B -m unittest discover -s tools -p "test_granada_lab_preflight.py" -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B tools/granada.py supervisor-rehearsal --schema 2
+      - name: Local observer and public terminal binding gate (offline fixtures)
+        run: |
+          python -B -m unittest discover -s tools -p "test_granada_observation_scope.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s tools -p "test_granada_local_diagnostics.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s tools -p "test_granada_orca_terminal_inventory.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s tools -p "test_granada_orca_observe.py" -v
       - name: Reservation-free development gate (offline fixtures)
         run: |
           python -B -m unittest discover -s tools -p "test_granada_development_plan.py" -v
