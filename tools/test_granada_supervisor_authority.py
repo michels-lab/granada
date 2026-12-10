@@ -126,7 +126,7 @@ class PackageCycleTests(unittest.TestCase):
         for package in self.s["master"]["reviewed_packages"]:
             package["master_sha"] = "c"*40
         return self.receipt(row,"settled_no_live_worker",dispatch_id="fixture-dispatch",
-            exit_confirmed=True,master_reconciled=True,settled_master_sha="c"*40",
+            exit_confirmed=True,master_reconciled=True,settled_master_sha="c"*40,
             settled_handoff_id=handoff["handoff_id"])
 
     def test_public_rehearsal_runs_new_authority_lifecycle(self):
