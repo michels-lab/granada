@@ -74,6 +74,10 @@ def select(master, now, *, snapshot_at, retry_bindings=None):
             raise SupervisorError("invalid Git conflict observation")
         if row is None or row["repository"] != contract.repository:
             withheld[task] = "task or repository not in authority"
+        elif task in excluded:
+            # Explicitly settled/excluded work is not a blocked remaining
+            # package; otherwise a fully drained queue can never report idle.
+            continue
         elif not row["human_candidate"] or product_policy.blocked_reason(contract.repository, master["registry"]):
             withheld[task] = "task not eligible for reviewed work"
         elif row["existing_evidence_review"]:

@@ -153,6 +153,32 @@ class PackageCycleTests(unittest.TestCase):
             exit_confirmed=True,master_reconciled=True,settled_master_sha="c"*40,
             settled_handoff_id=handoff["handoff_id"])
 
+    def test_bounded_campaign_drains_queue_with_local_fallback_and_definite_rejection(self):
+        for count in (3,6):
+            report=supervisor_cycle.rehearsal_campaign(tasks=count)
+            self.assertEqual(report["completed"],count-1)
+            self.assertEqual(report["definite_rejections"],1)
+            self.assertEqual(report["provider_rejections"],3)
+            self.assertEqual(report["attempts"],count+3)
+            self.assertEqual(report["final_decision"],"idle")
+            self.assertFalse(report["pending"])
+            self.assertFalse(report["dispatch_allowed"])
+            self.assertEqual(report["held_providers"],["antigravity","codex","grok"])
+        for invalid in (2,7,True):
+            with self.assertRaises(supervisor.SupervisorError):
+                supervisor_cycle.rehearsal_campaign(tasks=invalid)
+
+    def test_campaign_cli_reports_synthetic_scope(self):
+        import io
+        from contextlib import redirect_stdout
+        from granada_engine import cli
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.main(["supervisor-rehearsal","--schema","2","--campaign-tasks","4"]),0)
+        report=json.loads(out.getvalue())
+        self.assertEqual(report["evidence"],"synthetic_only")
+        self.assertEqual(report["attempts"],7)
+        self.assertFalse(report["dispatch_allowed"])
+
     def test_public_rehearsal_runs_new_authority_lifecycle(self):
         import io
         from contextlib import redirect_stdout

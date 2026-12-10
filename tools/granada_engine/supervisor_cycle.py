@@ -494,3 +494,128 @@ def rehearsal(*, version=1):
         events.append({"decision": "next_task", "agent": following["coordinator"],
                        "different_task": following["task_id"] != row["task_id"]})
     return _output("rehearsal_complete", evidence="synthetic_only", authority_schema=version, events=events)
+
+
+def rehearsal_campaign(*, tasks=4):
+    """Bounded multi-task fixture, including provider exhaustion and local fallback.
+
+    No commands, external repository, host probe, real agent, or network.
+    Uses the same durable tick and authority code as the single-cycle fixture.
+    Synthetic readiness and receipts must never be used for live admission.
+    """
+    import hashlib
+    from datetime import timedelta
+    from .source_contract import decode
+    from .lab_provider_probe import MODEL, MIN_AVAILABLE_MB
+
+    if type(tasks) is not int or not 3 <= tasks <= 6:
+        raise supervisor.SupervisorError("campaign requires 3 to 6 fixture tasks")
+    now = datetime.now(timezone.utc)
+    snapshot = fixture(now, version=2)
+    master = snapshot["master"]
+    repos = tuple(row["repository"] for row in master["queue"]["items"])
+    master["queue"]["items"] = [
+        {"id":f"fixture-{index:02d}", "repository":repos[(index-1)%len(repos)],
+         "priority":"P0" if index==1 else "P1", "execution":"ready", "capability":"qa"}
+        for index in range(1,tasks+1)]
+    master["reviewed_packages"] = []
+    for row in master["queue"]["items"]:
+        contract = {"schema":2, "task_id":row["id"], "repository":row["repository"],
+                    "base_sha":"b"*40, "brief":"Synthetic bounded campaign task",
+                    "changes":[{"path":"fixture.py","action":"add","syntax":"python","previous_blob":None}]}
+        master["reviewed_packages"].append({
+            "contract":contract, "source_proof":decode(contract).source_proof(),
+            "observed_at":now.isoformat(), "master_sha":master["sha"],
+            "branch":"granada/"+row["id"], "expected_head":"b"*40", "git_conflict_state":"clear"})
+    snapshot["providers"].append({
+        "agent":"ollama", "quota_group":"local", "state":"ready",
+        "checked_at":now.isoformat(), "no_extra_cost":True,
+        "coordinator_verified":True, "runtime_id":snapshot["runtime_id"],
+        "local_resources":{"runtime_id":snapshot["runtime_id"],"observed_at":now.isoformat(),
+                           "inventory_stable":True,"model":MODEL,"model_present":True,
+                           "running_models":0,"available_mb":MIN_AVAILABLE_MB,"total_mb":16384}})
+
+    def refresh():
+        nonlocal now
+        now += timedelta(seconds=1)
+        stamp = now.isoformat()
+        snapshot["observed_at"] = master["observed_at"] = stamp
+        for package in master["reviewed_packages"]:
+            package.update(master_sha=master["sha"], observed_at=stamp)
+        for provider in snapshot["providers"]:
+            provider["checked_at"] = stamp
+            if "local_resources" in provider:
+                provider["local_resources"]["observed_at"] = stamp
+        for worker in snapshot["workers"]:
+            worker["observed_at"] = stamp
+        return stamp
+
+    def receipt(row, status, **fields):
+        return {**row,"source":"verified_fixture","status":status,
+                "observed_at":now.isoformat(),**fields}
+
+    completed, rejected, failures, events = 0, 0, 0, []
+    with tempfile.TemporaryDirectory(prefix="granada-campaign-fixture-") as tmp:
+        path = Path(tmp) / "supervisor-cycle.json"
+        result = tick(path,snapshot,now=now)
+        # Exactly tasks + three provider rejections; no unbounded loop.
+        for attempt in range(tasks+3):
+            if result["decision"] != "proposal_recorded":
+                raise supervisor.SupervisorError("fixture campaign stopped before expected queue drain")
+            row = result["intent"]
+            events.append({"task":row["task_id"],"provider":row["coordinator"],"event":"proposal"})
+            stamp = refresh()
+            if row["coordinator"] in ("grok","antigravity","codex"):
+                reason = "billing_required" if row["coordinator"]=="antigravity" else "quota_exhausted"
+                terminal = receipt(row,"rejected_no_effect",no_effect_confirmed=True,reason=reason)
+                failures += 1
+                events.append({"task":row["task_id"],"provider":row["coordinator"],"event":reason})
+            elif row["task_id"]=="fixture-02":
+                terminal = receipt(row,"rejected_no_effect",no_effect_confirmed=True,reason="rejected")
+                rejected += 1
+                events.append({"task":row["task_id"],"provider":row["coordinator"],"event":"definite_rejection"})
+            else:
+                dispatch = f"fixture-dispatch-{attempt}"
+                tick(path,snapshot,receipt=receipt(row,"accepted",dispatch_id=dispatch),now=now)
+                if tick(path,snapshot,now=now)["decision"]!="hold":
+                    raise supervisor.SupervisorError("accepted fixture lost outstanding intent")
+                stamp = refresh()
+                master["sha"] = hashlib.sha1(("fixture-master-"+str(attempt)).encode("ascii")).hexdigest()
+                candidate = hashlib.sha1(("fixture-candidate-"+str(attempt)).encode("ascii")).hexdigest()
+                handoff = {"handoff_id":"fixture-handoff-"+row["request_id"],
+                           "task_id":row["task_id"],"repository":row["repository"],"branch":row["branch"],
+                           "from_owner":"fixture-maintainer","from_role":"app-maintainer",
+                           "status":"completed","evidence_status":"verified","created_at":stamp,
+                           "commits":[candidate],"validations":["synthetic QA"],"blockers":[],"remaining_work":[]}
+                master["handoffs"]["latest"][row["task_id"]]=handoff
+                master["handoffs"]["history"].append(copy.deepcopy(handoff))
+                snapshot["workers"].append(fixture_worker(row,dispatch,now))
+                snapshot["settlement_evidence"]={key:row[key] for key in
+                    ("request_id","task_id","repository","branch","contract_sha256","base_sha")}
+                snapshot["settlement_evidence"].update(candidate_sha=candidate,master_sha=master["sha"],
+                    observed_at=stamp,scope_verified=True,qa_verified=True)
+                terminal = receipt(row,"settled_no_live_worker",dispatch_id=dispatch,
+                                   exit_confirmed=True,master_reconciled=True,
+                                   settled_master_sha=master["sha"],settled_handoff_id=handoff["handoff_id"])
+                completed += 1
+                events.append({"task":row["task_id"],"provider":row["coordinator"],"event":"settled"})
+            # Next observation is independent of the receipt envelope. It
+            # reflects the current authority and provider census, not a
+            # replay of the old decision. Equal fixture timestamps are valid.
+            following = copy.deepcopy(snapshot)
+            for package in following["master"]["reviewed_packages"]:
+                package.update(master_sha=master["sha"],observed_at=stamp)
+            transition = tick(path,snapshot,receipt=terminal,now=now,next_snapshot=following)
+            snapshot = following
+            master = snapshot["master"]
+            result = transition["continuation"]
+        journal = _load(path,2)
+        if (result["decision"]!="idle" or journal["pending"] is not None
+                or len(journal["excluded"])!=tasks or completed+rejected!=tasks
+                or failures!=3 or len(journal["history"])!=tasks+3):
+            raise supervisor.SupervisorError("fixture campaign did not drain exactly")
+        return _output("rehearsal_campaign_complete",evidence="synthetic_only",
+                       authority_schema=2,tasks=tasks,completed=completed,
+                       definite_rejections=rejected,provider_rejections=failures,
+                       attempts=len(journal["history"]),held_providers=sorted({h["agent"] for h in journal["quota_holds"]}),
+                       final_decision=result["decision"],pending=False,events=events)

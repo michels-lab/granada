@@ -908,7 +908,13 @@ def cmd_campaign_preflight(args) -> int:
 
 
 def cmd_supervisor_rehearsal(args) -> int:
-    print(json.dumps(supervisor_cycle.rehearsal(version=args.schema), indent=2, ensure_ascii=False))
+    if args.campaign_tasks is not None:
+        if args.schema != 2:
+            raise CliError("campaign rehearsal requires --schema 2")
+        result = supervisor_cycle.rehearsal_campaign(tasks=args.campaign_tasks)
+    else:
+        result = supervisor_cycle.rehearsal(version=args.schema)
+    print(json.dumps(result, indent=2, ensure_ascii=False))
     return 0
 
 
@@ -1322,6 +1328,8 @@ def build_parser() -> argparse.ArgumentParser:
                                help="temporary synthetic lifecycle rehearsal; no dispatch")
     rehearsal.add_argument("--schema", type=int, choices=(1,2), default=1,
                            help="2: reservation-free package-bound lifecycle")
+    rehearsal.add_argument("--campaign-tasks", type=int, choices=range(3,7),
+                           help="drain a bounded synthetic multi-task campaign (schema 2 only)")
     rehearsal.set_defaults(func=cmd_supervisor_rehearsal)
 
     cycle_review = sub.add_parser("supervisor-cycle-review", parents=[common],
