@@ -91,3 +91,73 @@ def select(master, now, *, snapshot_at):
             withheld[row["id"]] = "missing reviewed bounded package"
     candidates.sort(key=lambda row: (master_bridge.PRIORITY[row["priority"]], row["id"]))
     return candidates, withheld
+
+
+
+def settlement(snapshot, row, receipt, observed, now):
+    """Correlate independent exit/authority/Git fixture evidence, not claims.
+
+    An actual adapter must authenticate all three evidence sources. This
+    pure contract rejects mismatched packages and does not authorize replay.
+    """
+    import hashlib
+    import json
+    from .supervisor import SupervisorError, _fresh, SHA, SAFE_ID
+    from .supervisor_intent import stamp
+
+    def fail():
+        raise SupervisorError("exact reservation-free package settlement required")
+
+    master = snapshot.get("master")
+    if (not isinstance(master, dict) or master.get("fresh_fetch") is not True
+            or not _fresh(master.get("observed_at"), now)
+            or not isinstance(master.get("sha"), str) or not SHA.fullmatch(master["sha"])
+            or master["sha"] == row["master_sha"] or receipt.get("settled_master_sha") != master["sha"]
+            or not isinstance(master.get("claims"), dict)
+            or master["claims"].get("reservation_mode") != "disabled"
+            or row.get("status") != "accepted"
+            or not stamp(row["accepted_at"]) <= stamp(master["observed_at"]) <= stamp(snapshot["observed_at"])):
+        fail()
+    handoffs = master.get("handoffs")
+    if not isinstance(handoffs, dict) or not isinstance(handoffs.get("latest"), dict) or not isinstance(handoffs.get("history"), list):
+        fail()
+    handoff = handoffs["latest"].get(row["task_id"])
+    ident = receipt.get("settled_handoff_id")
+    if (not isinstance(ident, str) or not SAFE_ID.fullmatch(ident)
+            or not isinstance(handoff, dict) or handoff.get("handoff_id") != ident
+            or [h for h in handoffs["history"] if isinstance(h, dict) and h.get("handoff_id") == ident] != [handoff]
+            or any(handoff.get(k) != row[k] for k in ("task_id", "repository", "branch"))
+            or handoff.get("from_role") != "app-maintainer"
+            or not isinstance(handoff.get("from_owner"), str) or not handoff["from_owner"]
+            or not stamp(row["accepted_at"]) <= stamp(handoff.get("created_at")) <= stamp(master["observed_at"])):
+        fail()
+    evidence = snapshot.get("settlement_evidence")
+    if (not isinstance(evidence, dict) or set(evidence) != {
+            "request_id", "task_id", "repository", "branch", "contract_sha256", "base_sha",
+            "candidate_sha", "master_sha", "observed_at", "scope_verified", "qa_verified"}
+            or any(evidence[k] != row[k] for k in ("request_id", "task_id", "repository", "branch", "contract_sha256", "base_sha"))
+            or evidence["master_sha"] != master["sha"]
+            or not _fresh(evidence["observed_at"], now)
+            or not observed <= stamp(evidence["observed_at"]) <= stamp(snapshot["observed_at"])
+            or not isinstance(evidence["candidate_sha"], str) or not SHA.fullmatch(evidence["candidate_sha"])
+            or evidence["scope_verified"] is not True or type(evidence["qa_verified"]) is not bool):
+        fail()
+    candidate = evidence["candidate_sha"]
+    status = (handoff.get("status"), handoff.get("evidence_status"))
+    if status == ("completed", "verified"):
+        commits = handoff.get("commits")
+        if (candidate == row["base_sha"] or not isinstance(commits, list)
+                or not commits or any(not isinstance(c, str) or not SHA.fullmatch(c) for c in commits)
+                or commits[-1] != candidate or evidence["qa_verified"] is not True
+                or not isinstance(handoff.get("validations"), list) or not handoff["validations"]
+                or handoff.get("blockers") or handoff.get("remaining_work")):
+            fail()
+    elif status == ("released", "blocked"):
+        if candidate != row["base_sha"] or handoff.get("commits") not in (None, []):
+            fail()  # partial changed branch needs independent reconciliation
+    else:
+        fail()
+    digest = hashlib.sha256(json.dumps(evidence, sort_keys=True, separators=(",", ":"),
+                                      ensure_ascii=True).encode("ascii")).hexdigest()
+    return {"handoff_id": ident, "master_sha": master["sha"], "candidate_sha": candidate,
+            "evidence_sha256": digest}

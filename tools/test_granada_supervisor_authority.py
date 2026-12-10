@@ -1,6 +1,9 @@
 """Reservation-free authority and exact package decision, synthetic observations only."""
 import copy
 import unittest
+import tempfile
+import json
+from pathlib import Path
 from datetime import datetime, timezone
 
 from granada_engine import supervisor, supervisor_cycle, source_contract
@@ -85,6 +88,93 @@ class AuthorityTests(unittest.TestCase):
         result = self.evaluate()
         self.assertEqual((result["task_id"], result["coordinator"]), ("fixture-b","antigravity"))
         self.assertFalse(result["dispatch_allowed"])
+
+
+class PackageCycleTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "supervisor-cycle.json"
+        self.s = fixture()
+
+    def tick(self, receipt=None):
+        return supervisor_cycle.tick(self.path, self.s, receipt=receipt, now=NOW)
+
+    def receipt(self, row, status, **extra):
+        return {**row, "source":"verified_fixture", "status":status,
+                "observed_at":NOW.isoformat(), **extra}
+
+    def accept(self):
+        row = self.tick()["intent"]
+        self.tick(self.receipt(row, "accepted", dispatch_id="fixture-dispatch"))
+        return row
+
+    def settle(self, row):
+        self.s["master"]["sha"] = "c"*40
+        handoff = {"handoff_id":"fixture-package-handoff", "task_id":row["task_id"],
+                   "repository":row["repository"], "branch":row["branch"],
+                   "from_owner":"fixture", "from_role":"app-maintainer",
+                   "status":"completed","evidence_status":"verified",
+                   "created_at":NOW.isoformat(), "commits":["d"*40],
+                   "validations":["fixture QA"],"blockers":[],"remaining_work":[]}
+        self.s["master"]["handoffs"] = {"version":1,"latest":{row["task_id"]:handoff},"history":[handoff]}
+        self.s["workers"] = [supervisor_cycle.fixture_worker(row, "fixture-dispatch", NOW)]
+        self.s["settlement_evidence"] = {k:row[k] for k in
+            ("request_id","task_id","repository","branch","contract_sha256","base_sha")}
+        self.s["settlement_evidence"].update(candidate_sha="d"*40, master_sha="c"*40,
+            observed_at=NOW.isoformat(), scope_verified=True, qa_verified=True)
+        for package in self.s["master"]["reviewed_packages"]:
+            package["master_sha"] = "c"*40
+        return self.receipt(row,"settled_no_live_worker",dispatch_id="fixture-dispatch",
+            exit_confirmed=True,master_reconciled=True,settled_master_sha="c"*40",
+            settled_handoff_id=handoff["handoff_id"])
+
+    def test_complete_package_cycle_continues_without_archived_claim(self):
+        row = self.accept()
+        self.assertEqual(self.tick()["decision"], "hold")
+        receipt = self.settle(row)
+        self.assertEqual(self.tick(receipt)["decision"], "reconciled")
+        journal=json.loads(self.path.read_bytes())
+        self.assertEqual(journal["version"],2)
+        self.assertEqual(journal["history"][0], journal["last"])
+        self.assertEqual(journal["last"]["settlement_proof"]["candidate_sha"],"d"*40)
+        self.assertFalse(self.s["master"]["claims"]["history"])
+        next_row=self.tick()["intent"]
+        self.assertEqual(next_row["task_id"],"fixture-b")
+
+    def test_quota_failover_preserves_exact_package_and_request_identity(self):
+        first=self.tick()["intent"]
+        self.tick(self.receipt(first,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted"))
+        second=self.tick()["intent"]
+        self.assertEqual(second["contract_sha256"],first["contract_sha256"])
+        self.assertNotEqual(second["request_id"],first["request_id"])
+        self.assertEqual(second["coordinator"],"antigravity")
+        self.assertFalse(self.tick()["dispatch_allowed"])
+
+    def test_changed_contract_receipt_and_version_switch_preserve_bytes(self):
+        row=self.tick()["intent"]
+        raw=self.path.read_bytes()
+        with self.assertRaises(supervisor.SupervisorError):
+            self.tick(self.receipt(row,"accepted",dispatch_id="fixture-dispatch",contract_sha256="f"*64))
+        self.assertEqual(self.path.read_bytes(),raw)
+        self.s["schema"]=1
+        with self.assertRaises(supervisor.SupervisorError):
+            self.tick()
+        self.assertEqual(self.path.read_bytes(),raw)
+
+    def test_settlement_requires_exact_git_qa_and_branch(self):
+        row=self.accept()
+        receipt=self.settle(row)
+        raw=self.path.read_bytes()
+        original=copy.deepcopy(self.s["settlement_evidence"])
+        for changes in ({"qa_verified":False},{"branch":"granada/other"},{"contract_sha256":"e"*64},
+                        {"candidate_sha":"e"*40}):
+            self.s["settlement_evidence"]={**original,**changes}
+            with self.assertRaises(supervisor.SupervisorError):
+                self.tick(receipt)
+            self.assertEqual(self.path.read_bytes(),raw)
+        self.s["settlement_evidence"]=original
+        self.assertEqual(self.tick(receipt)["decision"],"reconciled")
 
 
 if __name__ == "__main__":

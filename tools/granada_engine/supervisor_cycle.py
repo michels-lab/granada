@@ -12,25 +12,29 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import supervisor, supervisor_intent, master_bridge
+from . import supervisor, supervisor_intent, master_bridge, supervisor_authority
 from .store import file_lock, save_json
 
 MODE = "development_supervisor_cycle"
 LIMIT = 1000
 
 
-def _empty():
-    return {"version": 1, "mode": MODE, "pending": None, "last": None,
+def _empty(version=1):
+    return {"version": version, "mode": MODE, "pending": None, "last": None,
             "quota_holds": [], "excluded": [], "history": []}
 
 
-def _load(path):
-    return validate(supervisor_intent.read_journal(path, _empty()))
+def _load(path, version=1, *, with_raw=False):
+    doc, raw = supervisor_intent.read_journal(path, _empty(version), with_raw=True)
+    doc = validate(doc)
+    if doc["version"] != version:
+        raise supervisor.SupervisorError("cycle authority version changed; preserve original journal")
+    return (doc, raw) if with_raw else doc
 
 
 def validate(doc):
     """Shared structural validation; no writes and no authority inference."""
-    if (not isinstance(doc, dict) or type(doc.get("version")) is not int or doc.get("version") != 1 or doc.get("mode") != MODE
+    if (not isinstance(doc, dict) or type(doc.get("version")) is not int or doc.get("version") not in (1, 2) or doc.get("mode") != MODE
             or "pending" not in doc or "last" not in doc
             or (doc["pending"] is not None and not isinstance(doc["pending"], dict))
             or any(not isinstance(doc.get(k), list) for k in ("quota_holds", "excluded", "history"))
@@ -38,10 +42,11 @@ def validate(doc):
         raise supervisor.SupervisorError("invalid cycle journal; preserve for review")
     if set(doc) != set(_empty()):
         raise supervisor.SupervisorError("invalid cycle journal fields")
+    package_bound = doc["version"] == 2
     if doc["pending"] is not None:
-        supervisor_intent.validate_row(doc["pending"], cycle=True)
+        supervisor_intent.validate_row(doc["pending"], cycle=True, package_bound=package_bound)
     if doc["last"] is not None:
-        supervisor_intent.validate_row(doc["last"], cycle=True, terminal=True)
+        supervisor_intent.validate_row(doc["last"], cycle=True, terminal=True, package_bound=package_bound)
     held = set()
     for r in doc["quota_holds"]:
         if (not isinstance(r, dict) or set(r) != {"agent", "group", "reason"}
@@ -56,6 +61,12 @@ def validate(doc):
         raise supervisor.SupervisorError("invalid exclusion journal")
     seen = set()
     for row in doc["history"]:
+        if package_bound:
+            supervisor_intent.validate_row(row, cycle=True, terminal=True, package_bound=True)
+            if row["request_id"] in seen:
+                raise supervisor.SupervisorError("duplicate package settlement history")
+            seen.add(row["request_id"])
+            continue
         if (not isinstance(row, dict) or set(row) != {"task_id", "agent", "status", "request_id"}
                 or not isinstance(row.get("task_id"), str) or not supervisor.SAFE_ID.fullmatch(row["task_id"])
                 or row.get("agent") not in supervisor.ORDER
@@ -71,8 +82,9 @@ def validate(doc):
         raise supervisor.SupervisorError("cycle settlement checkpoint missing")
     if doc["last"] is not None:
         last = doc["last"]
-        if doc["history"][-1] != {"task_id": last["task_id"], "agent": last["coordinator"],
-                                  "status": last["status"], "request_id": last["request_id"]}:
+        expected = last if package_bound else {"task_id": last["task_id"], "agent": last["coordinator"],
+                                  "status": last["status"], "request_id": last["request_id"]}
+        if doc["history"][-1] != expected:
             raise supervisor.SupervisorError("cycle settlement checkpoint mismatch")
     return doc
 
@@ -178,8 +190,11 @@ def _receipt(doc, snapshot, receipt, now):
     row = doc["pending"]
     if not isinstance(receipt, dict) or row is None:
         raise supervisor.SupervisorError("no matching outstanding request")
-    for key in ("request_id", "runtime_id", "task_id", "repository", "coordinator",
-                "master_sha", "quota_group"):
+    package_bound = doc["version"] == 2
+    fields = ("request_id", "runtime_id", "task_id", "repository", "coordinator", "master_sha", "quota_group")
+    if package_bound:
+        fields += supervisor_authority.FIELDS
+    for key in fields:
         if receipt.get(key) != row.get(key) or not isinstance(row.get(key), str):
             raise supervisor.SupervisorError("receipt identity mismatch")
     if (receipt.get("source") != "verified_fixture"
@@ -204,11 +219,16 @@ def _receipt(doc, snapshot, receipt, now):
             raise supervisor.SupervisorError("unknown rejection reason")
     elif status == "settled_no_live_worker":
         _settlement_worker(snapshot, row, observed, now)
-        _settlement_authority(snapshot,row,receipt,observed,now)
+        if package_bound:
+            proof = supervisor_authority.settlement(snapshot, row, receipt, observed, now)
+        else:
+            _settlement_authority(snapshot,row,receipt,observed,now)
     elif status != "accepted":
         raise supervisor.SupervisorError("uncertain receipt; preserve intent")
 
     supervisor_intent.reconcile_document(doc, receipt, now=now)
+    if package_bound and status == "settled_no_live_worker":
+        doc["last"]["settlement_proof"] = proof
     if status == "accepted":
         # Preserve the first acceptance time; repeated same-dispatch receipt
         # cannot move the original acceptance boundary forward.
@@ -242,8 +262,9 @@ def _receipt(doc, snapshot, receipt, now):
         if len(doc["excluded"]) >= LIMIT:
             raise supervisor.SupervisorError("exclusion history full")
         doc["excluded"].append(row["task_id"])
-    doc["history"].append({"task_id": row["task_id"], "agent": row["coordinator"],
-                           "status": status, "request_id": row["request_id"]})
+    doc["history"].append(copy.deepcopy(doc["last"]) if package_bound else
+                           {"task_id": row["task_id"], "agent": row["coordinator"],
+                            "status": status, "request_id": row["request_id"]})
     return _output("reconciled", reason=status)
 
 
@@ -259,11 +280,14 @@ def tick(path, snapshot, *, receipt=None, now=None):
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
         raise supervisor.SupervisorError("clock must be timezone aware")
+    version = snapshot.get("schema")
+    if type(version) is not int or version not in (1, 2):
+        raise supervisor.SupervisorError("unsupported fixture cycle schema")
     path = Path(path)
     from .runtime_journals import require_writable
     require_writable(path)
     with file_lock(path.with_suffix(".lock")):
-        doc = _load(path)
+        doc, raw = _load(path, version, with_raw=True)
         # The last durable resolution is a lower time bound for new proposals.
         # Clock rollback must never resurrect an older provider observation.
         if doc["last"] is not None and now < _stamp(doc["last"]["resolved_at"]):
@@ -273,7 +297,7 @@ def tick(path, snapshot, *, receipt=None, now=None):
         if receipt is not None:
             result = _receipt(doc, snapshot, receipt, now)
             validate(doc)
-            save_json(path, doc)
+            save_json(path, doc, expected_raw=raw)
             return result
         if doc["pending"] is not None:
             return _output("hold", reason="outstanding intent; no duplicate proposal",
@@ -296,10 +320,10 @@ def tick(path, snapshot, *, receipt=None, now=None):
         if decision["decision"] != "propose_coordinator":
             return _output(decision["decision"], reason=decision["reason"])
         selected = next(p for p in providers if p["agent"] == decision["coordinator"])
-        row = supervisor_intent.reserve_document(doc, decision, now=now)
+        row = supervisor_intent.reserve_document(doc, decision, now=now, package_bound=version == 2)
         row["quota_group"] = selected["quota_group"]
         validate(doc)
-        save_json(path, doc)
+        save_json(path, doc, expected_raw=raw)
         return _output("proposal_recorded", intent=copy.deepcopy(row))
 
 

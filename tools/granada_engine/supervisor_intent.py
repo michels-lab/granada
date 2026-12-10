@@ -10,7 +10,7 @@ import uuid
 import re
 from datetime import datetime
 from pathlib import Path
-from .store import file_lock, save_json
+from .store import file_lock, save_json, _read_state_bytes
 from . import strict_json
 from .util import iso
 from .supervisor import SupervisorError, SAFE_ID, SHA, ORDER
@@ -20,24 +20,16 @@ MAX_JOURNAL_BYTES = 2_000_000
 REQUEST = re.compile(r"[0-9a-f]{32}")
 
 
-def read_journal(path, default):
-    """Do not replace malformed or ambiguous durable evidence."""
+def read_journal(path, default, *, with_raw=False):
+    """Read the exact retained preimage; absent and changed are distinct."""
     try:
-        path=Path(path)
-        if path.is_symlink() or (path.exists() and not path.is_file()):
-            raise ValueError("unsafe journal path")
-        with path.open("rb") as stream:
-            raw = stream.read(MAX_JOURNAL_BYTES + 1)
-        if len(raw) > MAX_JOURNAL_BYTES:
-            raise ValueError("journal too large")
-        doc = strict_json.loads(raw.decode("utf-8"))
-    except FileNotFoundError:
-        return default
+        raw = _read_state_bytes(Path(path), MAX_JOURNAL_BYTES)
+        doc = default if raw is None else strict_json.loads(raw.decode("utf-8"))
     except (OSError, ValueError, RecursionError) as exc:
         raise SupervisorError("journal unreadable; preserve for review") from exc
-    if not isinstance(doc, dict):
+    if raw is not None and not isinstance(doc, dict):
         raise SupervisorError("invalid journal; preserve for review")
-    return doc
+    return (doc, raw) if with_raw else doc
 
 
 def stamp(value):
@@ -52,7 +44,7 @@ def stamp(value):
     return dt
 
 
-def validate_row(row, *, cycle=False, terminal=False):
+def validate_row(row, *, cycle=False, terminal=False, package_bound=False):
     if not isinstance(row, dict):
         raise SupervisorError("invalid intent record")
     for key in ("task_id", "repository", "coordinator", "runtime_id", "master_sha"):
@@ -61,6 +53,12 @@ def validate_row(row, *, cycle=False, terminal=False):
     if (not SHA.fullmatch(row["master_sha"]) or row["coordinator"] not in ORDER
             or not isinstance(row.get("request_id"), str) or not REQUEST.fullmatch(row["request_id"])):
         raise SupervisorError("invalid durable request identity")
+    from . import supervisor_authority
+    if package_bound:
+        if not cycle or not supervisor_authority.valid_binding(row):
+            raise SupervisorError("invalid durable package binding")
+    elif any(key in row for key in supervisor_authority.FIELDS):
+        raise SupervisorError("package binding requires version 2 cycle")
     created = stamp(row.get("created_at"))
     if cycle and (not isinstance(row.get("quota_group"), str) or not SAFE_ID.fullmatch(row["quota_group"])):
         raise SupervisorError("invalid durable quota group")
@@ -81,11 +79,23 @@ def validate_row(row, *, cycle=False, terminal=False):
             raise SupervisorError("invalid durable acceptance chronology")
     elif dispatch is not None or row.get("accepted_at") is not None:
         raise SupervisorError("contradictory durable intent")
+    if package_bound:
+        proof = row.get("settlement_proof")
+        if status == "settled_no_live_worker":
+            if (not isinstance(proof, dict) or set(proof) != {"handoff_id", "master_sha", "candidate_sha", "evidence_sha256"}
+                    or not isinstance(proof["handoff_id"], str) or not SAFE_ID.fullmatch(proof["handoff_id"])
+                    or not isinstance(proof["master_sha"], str) or not SHA.fullmatch(proof["master_sha"])
+                    or proof["master_sha"] == row["master_sha"]
+                    or not isinstance(proof["candidate_sha"], str) or not SHA.fullmatch(proof["candidate_sha"])
+                    or not isinstance(proof["evidence_sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", proof["evidence_sha256"])):
+                raise SupervisorError("missing exact package settlement proof")
+        elif "settlement_proof" in row:
+            raise SupervisorError("unexpected package settlement proof")
     return row
 
 
-def _load(path):
-    doc = read_journal(path, {"version": 1, "pending": None, "last": None})
+def _load(path, *, with_raw=False):
+    doc, raw = read_journal(path, {"version": 1, "pending": None, "last": None}, with_raw=True)
     if set(doc) != {"version", "pending", "last"} or type(doc["version"]) is not int or doc["version"] != 1:
         raise SupervisorError("invalid intent journal")
     if doc["pending"] is not None:
@@ -94,10 +104,10 @@ def _load(path):
         validate_row(doc["last"], terminal=True)
     if doc["pending"] is not None and doc["last"] is not None and doc["pending"]["request_id"] == doc["last"]["request_id"]:
         raise SupervisorError("duplicate outstanding request")
-    return doc
+    return (doc, raw) if with_raw else doc
 
 
-def reserve_document(doc: dict, decision: dict, *, now=None) -> dict:
+def reserve_document(doc: dict, decision: dict, *, now=None, package_bound=False) -> dict:
     """Build one intent inside a caller-owned transaction."""
     if decision.get("mode") != "development_preview" or decision.get("dispatch_allowed") is not False:
         raise SupervisorError("expected development preview")
@@ -111,6 +121,13 @@ def reserve_document(doc: dict, decision: dict, *, now=None) -> dict:
         raise SupervisorError("invalid authority SHA or coordinator")
     if doc["pending"] is not None:
         raise SupervisorError("unresolved intent; inspect authoritative receipt")
+    from . import supervisor_authority
+    if package_bound:
+        if not supervisor_authority.valid_binding(decision):
+            raise SupervisorError("invalid package-bound proposal")
+        fields += supervisor_authority.FIELDS
+    elif any(key in decision for key in supervisor_authority.FIELDS):
+        raise SupervisorError("package proposal requires version 2 cycle")
     row = {k: decision[k] for k in fields}
     row.update(request_id=uuid.uuid4().hex, created_at=now.isoformat() if now is not None else iso())
     doc["pending"] = row
@@ -122,9 +139,9 @@ def reserve(path: Path, decision: dict) -> dict:
     from .runtime_journals import require_writable
     require_writable(path)
     with file_lock(path.with_suffix(".lock")):
-        doc = _load(path)
+        doc, raw = _load(path, with_raw=True)
         row = reserve_document(doc, decision)
-        save_json(path, doc)
+        save_json(path, doc, expected_raw=raw)
         return row
 
 
@@ -177,6 +194,6 @@ def reconcile(path: Path, receipt: dict) -> None:
     from .runtime_journals import require_writable
     require_writable(path)
     with file_lock(path.with_suffix(".lock")):
-        doc = _load(path)
+        doc, raw = _load(path, with_raw=True)
         reconcile_document(doc, receipt)
-        save_json(path, doc)
+        save_json(path, doc, expected_raw=raw)

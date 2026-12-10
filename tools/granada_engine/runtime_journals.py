@@ -454,6 +454,8 @@ def guard_continuity(previous, current, decode):
                     if key in active and active[key] != successor.get(key):
                         _fail("cluster intent evidence regressed")
         elif name == SUPERVISOR:
+            if old["version"] != new["version"]:
+                _fail("supervisor authority version changed")
             _prefix(old["history"], new["history"], "supervisor settlement")
             for field in ("quota_holds", "excluded"):
                 if any(row not in new[field] for row in old[field]):
@@ -462,9 +464,24 @@ def guard_continuity(previous, current, decode):
             if pending is not None:
                 successor = new["pending"]
                 if successor is not None and successor["request_id"] == pending["request_id"]:
-                    _identity(pending, successor, ("request_id", "task_id", "repository", "coordinator", "runtime_id", "master_sha", "created_at", "quota_group"))
+                    fields = ("request_id", "task_id", "repository", "coordinator", "runtime_id", "master_sha", "created_at", "quota_group")
+                    if old["version"] == 2:
+                        from .supervisor_authority import FIELDS
+                        fields += FIELDS
+                    _identity(pending, successor, fields)
                     if pending.get("status") == "accepted":
                         _identity(pending, successor, ("status", "dispatch_id", "accepted_at"))
+                elif old["version"] == 2:
+                    from .supervisor_authority import FIELDS
+                    rows = [row for row in new["history"][len(old["history"]):]
+                            if row["request_id"] == pending["request_id"]]
+                    if len(rows) != 1:
+                        _fail("supervisor pending package disappeared")
+                    terminal = rows[0]
+                    _identity(pending, terminal, ("request_id", "task_id", "repository", "coordinator",
+                              "runtime_id", "master_sha", "created_at", "quota_group") + FIELDS)
+                    if pending.get("status") == "accepted":
+                        _identity(pending, terminal, ("dispatch_id", "accepted_at"))
                 elif not any(row["request_id"] == pending["request_id"] and row["task_id"] == pending["task_id"]
                              and row["agent"] == pending["coordinator"] for row in new["history"][len(old["history"]):]):
                     _fail("supervisor pending intent disappeared")
