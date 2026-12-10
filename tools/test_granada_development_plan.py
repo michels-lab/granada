@@ -34,6 +34,46 @@ class DevelopmentPlanTests(unittest.TestCase):
     def report(self):
         return plan.project(self.queue,self.claims,self.registry,self.handoffs)
 
+    def test_independent_batch_uses_priority_and_never_duplicates_repository(self):
+        self.queue["items"] += [
+            {"id":"other-photo","repository":REPO,"priority":"P2","execution":"ready","capability":"implementation"},
+            {"id":"shift","repository":"michels-lab/ShiftMe","priority":"P1","execution":"ready","capability":"implementation"}]
+        self.registry["projects"].append({"repository":"michels-lab/ShiftMe","role":"application"})
+        result = self.report()
+        batch = result["development_batch"]
+        self.assertEqual([r["id"] for r in batch["selected"]], ["engine","photo","shift"])
+        self.assertEqual(batch["deferred"][0]["id"], "other-photo")
+        self.assertEqual(batch["deferred"][0]["reason"], "same_repository_serialization")
+        self.assertTrue(all(not r["dispatch_allowed"] and not r["write_authorization"] for r in batch["selected"]))
+        from granada_engine import product_policy
+        self.assertNotIn("michels-lab/ShiftMe", product_policy.SOURCE_APPS)
+        self.assertIsNotNone(product_policy.blocked_reason("michels-lab/ShiftMe", self.registry))
+
+    def test_batch_capacity_and_exclusions_do_not_block_independent_work(self):
+        result = plan.project(self.queue,self.claims,self.registry,self.handoffs,batch_limit=1)
+        self.assertEqual([r["id"] for r in result["development_batch"]["selected"]], ["engine"])
+        self.assertEqual(result["development_batch"]["deferred"][0]["reason"], "batch_capacity")
+        result = plan.project(self.queue,self.claims,self.registry,self.handoffs,excluded=["engine"],batch_limit=1)
+        self.assertEqual([r["id"] for r in result["development_batch"]["selected"]], ["photo"])
+        for limit in (0,7,True):
+            with self.assertRaises(bridge.BridgeError):
+                plan.project(self.queue,self.claims,self.registry,self.handoffs,batch_limit=limit)
+
+    def test_existing_evidence_selects_review_instead_of_duplicate_implementation(self):
+        row = {"handoff_id":"proof","task_id":"photo","repository":REPO,"status":"completed","evidence_status":"verified"}
+        self.handoffs = {"version":1,"history":[row],"latest":{"photo":row}}
+        batch = self.report()["development_batch"]
+        self.assertEqual(batch["selected"][1]["next_action"], "review_existing_evidence")
+        self.assertFalse(batch["dispatch_allowed"])
+
+    def test_standby_or_unregistered_shiftme_never_enters_batch(self):
+        self.queue["items"].append({"id":"shift","repository":"michels-lab/ShiftMe","priority":"P0","execution":"ready","capability":"implementation"})
+        for admitted in (False, True):
+            if admitted:
+                self.registry["projects"].append({"repository":"michels-lab/ShiftMe","role":"application","development_admission":"standby"})
+            batch=self.report()["development_batch"]
+            self.assertNotIn("shift", [r["id"] for r in batch["selected"]])
+
     def test_history_does_not_block_human_development_and_never_dispatches(self):
         before=copy.deepcopy((self.queue,self.claims,self.registry,self.handoffs))
         out=self.report()

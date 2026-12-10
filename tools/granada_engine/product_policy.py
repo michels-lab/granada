@@ -5,6 +5,9 @@ MASTER = "michels-lab/Michel-Software-Standards"
 # Source contract universe; fresh registry membership is checked separately.
 SOURCE_APPS = frozenset(("michels-lab/FoamLens", "michels-lab/michel-s-life",
                          "michels-lab/IG-Cleaner-Pro", "michels-lab/LouderMe"))
+# Human/chat development review includes the registered ShiftMe app and the
+# engine itself. This does NOT expand the runtime/source-contract allowlist.
+HUMAN_SOURCE_APPS = SOURCE_APPS | {"michels-lab/ShiftMe", "michels-lab/granada"}
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
 

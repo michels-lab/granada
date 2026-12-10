@@ -31,7 +31,7 @@ def _expected_urls(repository):
 
 def _inputs(repository, branch, expected_head, candidate_sha):
     if (not isinstance(repository, str)
-            or repository not in product_policy.SOURCE_APPS | {GRANADA}
+            or repository not in product_policy.HUMAN_SOURCE_APPS
             or not isinstance(branch, str) or len(branch) > 180 or not BRANCH.fullmatch(branch)
             or ".." in branch or any(part.endswith((".", ".lock")) for part in branch.split("/"))
             or any(not isinstance(value, str) or not SHA.fullmatch(value)

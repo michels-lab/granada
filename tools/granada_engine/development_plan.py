@@ -14,7 +14,36 @@ TASK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,179}$")
 GRANADA = "michels-lab/granada"
 
 
-def project(queue, claims, registry, handoffs, *, excluded=()):
+def independent_batch(rows, *, limit=3):
+    """Pick one highest-priority advisory task per repository.
+
+    This is a bounded development review batch, not a scheduler, lease, or
+    assignment to any live agent. Existing evidence is reviewed rather than
+    silently starting duplicate work. All candidates still require live Git.
+    """
+    if type(limit) is not int or not 1 <= limit <= 6:
+        raise bridge.BridgeError("invalid development batch limit")
+    selected, deferred, seen = [], [], set()
+    for row in sorted(rows, key=lambda item: (bridge.PRIORITY.get(item["priority"], 9), item["id"])):
+        if not row["human_candidate"]:
+            continue
+        repo = row["repository"].casefold()
+        item = {"id": row["id"], "repository": row["repository"], "priority": row["priority"],
+                "next_action": "review_existing_evidence" if row["existing_evidence_review"] else "inspect_live_git",
+                "dispatch_allowed": False, "write_authorization": False}
+        if repo in seen:
+            deferred.append({**item, "reason": "same_repository_serialization"})
+        elif len(selected) == limit:
+            deferred.append({**item, "reason": "batch_capacity"})
+        else:
+            selected.append(item)
+            seen.add(repo)
+    return {"limit": limit, "selected": selected, "deferred": deferred,
+            "actual_concurrent_writes_verified": False, "reservation_required": False,
+            "dispatch_allowed": False, "write_authorization": False}
+
+
+def project(queue, claims, registry, handoffs, *, excluded=(), batch_limit=3):
     items = bridge.index_items(queue)
     apps = product_policy.registry_index(registry)
     if not isinstance(claims, dict):
@@ -51,7 +80,7 @@ def project(queue, claims, registry, handoffs, *, excluded=()):
         repo = item.get("repository")
         if not isinstance(repo, str) or not product_policy.REPO.fullmatch(repo) or not TASK.fullmatch(ident):
             raise bridge.BridgeError("invalid task identity")
-        if repo not in product_policy.SOURCE_APPS and repo != GRANADA:
+        if repo not in product_policy.HUMAN_SOURCE_APPS:
             continue
         app = apps.get(repo.casefold())
         admitted = (app is not None and app["repository"] == repo and
@@ -86,12 +115,13 @@ def project(queue, claims, registry, handoffs, *, excluded=()):
     return {"policy": policy, "historical_records_status": history_status,
             "historical_records_count": len(advisory) if history_status == "observed" else None,
             "tasks": sorted(rows, key=lambda row: (bridge.PRIORITY.get(row["priority"], 9), row["id"])),
+            "development_batch": independent_batch(rows, limit=batch_limit),
             "reservation_required": False, "reservation_creation_allowed": False,
             "dispatch_allowed": False, "claim_mutation_allowed": False,
             "production_hold": True, "write_authorization": False}
 
 
-def observe_locked(checkout, *, fetch=False, excluded=()):
+def observe_locked(checkout, *, fetch=False, excluded=(), batch_limit=3):
     """Pin all four documents to one ref; never reset/checkout or clear intent."""
     from .lab_preflight import _remote_head, _read_doc, PreflightError, REF
     try:
@@ -112,7 +142,7 @@ def observe_locked(checkout, *, fetch=False, excluded=()):
             raise bridge.BridgeError("invalid master snapshot")
         queue, claims, registry, handoffs = (_read_doc(checkout, base, p) for p in
                                              (bridge.QUEUE, bridge.CLAIMS, bridge.APPS, bridge.HANDOFFS))
-        result = project(queue, claims, registry, handoffs, excluded=excluded)
+        result = project(queue, claims, registry, handoffs, excluded=excluded, batch_limit=batch_limit)
         if fetch and _remote_head(checkout) != base:
             raise bridge.BridgeError("master changed during development plan capture")
         result.update(master_sha=base, fetched=fetch, observation="fresh" if fetch else "cached",
