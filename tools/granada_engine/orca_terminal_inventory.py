@@ -119,3 +119,51 @@ def _report(workers,terminals,findings,observed):
             "workers":workers,"terminals":terminals,"findings":findings,
             "scope_complete":False,"provider_root_verified":False,
             "worker_exit_verified":False,"dispatch_allowed":False}
+
+
+FINDINGS = frozenset(("cross_census_unavailable_or_runtime_changed",
+    "cross_census_scope_partial", "local_terminal_scope_unverified",
+    "cross_census_identity_ambiguous", "worker_terminal_not_observed",
+    "unassociated_local_terminal_preserve", "remote_or_unverifiable_resource_preserve"))
+NEGATIVE = ("scope_complete","provider_root_verified","worker_exit_verified","dispatch_allowed")
+
+
+def review(value, *, terminal_count, worker_count, source_stable):
+    """Review a sanitized public summary; do not echo arbitrary report strings."""
+    blank = _report(dict.fromkeys(BUCKETS,0),dict.fromkeys(TERMINAL_BUCKETS,0),
+                    ["cross_census_summary_invalid"],False)
+    if (not isinstance(value,dict) or set(value)!=set(blank)
+            or value.get("mode")!="public_cross_census_diagnostic"
+            or type(value.get("observed")) is not bool
+            or any(value.get(k) is not False for k in NEGATIVE)):
+        return blank
+    wc,tc=value.get("workers"),value.get("terminals")
+    reasons=value.get("findings")
+    if (not isinstance(wc,dict) or set(wc)!=set(BUCKETS)
+            or not isinstance(tc,dict) or set(tc)!=set(TERMINAL_BUCKETS)
+            or any(type(n) is not int or not 0<=n<=MAX_ROWS for n in (*wc.values(),*tc.values()))
+            or not isinstance(reasons,list) or len(reasons)>len(FINDINGS)
+            or any(not isinstance(x,str) or x not in FINDINGS for x in reasons)
+            or len(set(reasons))!=len(reasons)):
+        return blank
+    if value["observed"]:
+        if (source_stable is not True or type(terminal_count) is not int or type(worker_count) is not int
+                or sum(wc.values())!=worker_count or sum(tc.values())!=terminal_count
+                or wc["tracked_unique_local_pty"]!=tc["tracked_local_terminal"]
+                or "cross_census_unavailable_or_runtime_changed" in reasons):
+            return blank
+    elif (sum(wc.values()) or sum(tc.values())
+          or reasons!=["cross_census_unavailable_or_runtime_changed"]):
+        return blank
+    required = set()
+    if wc["ambiguous_worker"] or tc["ambiguous_local_terminal"]:
+        required.add("cross_census_identity_ambiguous")
+    if wc["unmatched_worker"]:
+        required.add("worker_terminal_not_observed")
+    if tc["unassociated_local_terminal"]:
+        required.add("unassociated_local_terminal_preserve")
+    if wc["remote_or_unverifiable_worker"] or tc["remote_or_unverifiable_terminal"]:
+        required.add("remote_or_unverifiable_resource_preserve")
+    if not required.issubset(reasons):
+        return blank
+    return _report(dict(wc),dict(tc),list(reasons),value["observed"])
