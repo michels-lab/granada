@@ -34,6 +34,17 @@ class DevelopmentPlanTests(unittest.TestCase):
     def report(self):
         return plan.project(self.queue,self.claims,self.registry,self.handoffs)
 
+    def test_public_master_plan_cli_accepts_capacity_and_excluded_tasks(self):
+        import contextlib
+        import io
+        import granada_master_plan as cli
+        with patch.object(cli, "MasterCheckout") as checkout:
+            checkout.return_value.read_plan.return_value = {"dispatch_allowed": False}
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(cli.main(["fixture", "--batch-limit", "2", "--exclude-task", "photo"]), 0)
+            checkout.return_value.read_plan.assert_called_once_with(fetch=False, excluded=["photo"], batch_limit=2)
+            self.assertFalse(json.loads(output.getvalue())["dispatch_allowed"])
+
     def test_independent_batch_uses_priority_and_never_duplicates_repository(self):
         self.queue["items"] += [
             {"id":"other-photo","repository":REPO,"priority":"P2","execution":"ready","capability":"implementation"},

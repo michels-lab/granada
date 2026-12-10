@@ -1,5 +1,17 @@
 # Granada - Project Audit Log
 
+## 2026-12-10 — GRANADA GRANDE: multi-agent continuity and independent development batches
+
+**33% → 33% (4/12).** [PR #1](https://github.com/michels-lab/granada/pull/1), no runtime activation. Exact previous [12c71fb CI 48577124146](https://github.com/michels-lab/granada/actions/runs/48577124146) **4/4 SUCCESS**: both Windows full suites 959 tests (955 passed, 4 skipped), Linux 3.12/3.14 success. Previous schedule metadata regressions closed in this verified baseline.
+
+- [0364356](https://github.com/michels-lab/granada/commit/0364356f8ba44b73d2d7acc7af6abe9b2b5ab7e9): exact campaign preimage across individual observations and between polls, retained single-link summary/manifest/slot reads and review bookends; concurrent updates preserved.
+- [c4d0ba5](https://github.com/michels-lab/granada/commit/c4d0ba5e7acab7e5db6d5f5b1af53a6d6d4d4135): bounded review of linear multi-commit Git campaigns, exact cumulative scope, each intermediate delta, chain digest and repeated bookends; no push or worktree mutation.
+- [9ae3a88](https://github.com/michels-lab/granada/commit/9ae3a882174323c5fff969988caa75b2768cb23a): deterministic independent development batch, one task per repo, priority/capacity, existing evidence review, ShiftMe human/chat scope only (runtime allowlist unchanged).
+- Integrated successor: CLI batch limit 1–6 and repeated task exclusions via master read-plan, plus regression and compact checkpoint.
+
+14 new regression methods (5 campaign, 4 Git history, 4 batch, 1 CLI). Intermediate [48585117133](https://github.com/michels-lab/granada/actions/runs/48585117133) cancelled; [48585438020](https://github.com/michels-lab/granada/actions/runs/48585438020) and [48585731004](https://github.com/michels-lab/granada/actions/runs/48585731004) superseded by integration; final exact CI pending. No actual worker, external provider, lab device, release or production. Local Git DNS unavailable; connector intermittent internal errors recovered, non-force commits confirmed. New batch is human/chat advisory, not permission to execute; chain comparison proves scoped Git history, not functional acceptance or absence of concurrent writers. Next: exact Windows-first and Linux QA, then real provider-owned Job/PTY evidence and independent lab acceptance. No new persistent reservation or administrative gate on app development.
+
+
 ## 2026-12-10 — GRANADA GRANDE: independent metadata publication, transaction and Orca custody convergence
 
 **33% → 33% (4/12).** Existing draft [PR #1](https://github.com/michels-lab/granada/pull/1), P0 [#4](https://github.com/michels-lab/granada/issues/4). Exact previous candidate [4f77999 run 48567004019](https://github.com/michels-lab/granada/actions/runs/48567004019): both Windows Python 3.12/3.14 full suites ran 942 tests (930 passed, 1 failure, 7 errors, 4 skipped); Linux skipped. All eight failing cases involved schedule metadata export/recovery reading a legitimate staging hardlink before retiring it. Strict single-link validation remains.

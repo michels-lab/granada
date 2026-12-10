@@ -354,9 +354,9 @@ class MasterCheckout:
         return queue
 
     @serialized
-    def read_plan(self, approved=(), excluded=(), *, fetch=False):
+    def read_plan(self, approved=(), excluded=(), *, fetch=False, batch_limit=3):
         from .development_plan import observe_locked
-        return observe_locked(self, fetch=fetch, excluded=excluded)
+        return observe_locked(self, fetch=fetch, excluded=excluded, batch_limit=batch_limit)
 
     @serialized
     def claim(self, task_id, owner, branch, *, approved, node=None, contract=None):

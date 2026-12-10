@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "P0 #4: schedule metadata regression correction, common no-overwrite publication, promotion/cohort evidence fencing, direct Orca fleet collision and watch exact preimage; integrated Windows-first CI pending.",
+  "current_phase": "Multi-agent campaign state continuity, bounded exact multi-commit Git review and reservation-free independent task batch; previous 12c71fb 4/4 PASS, new integrated CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "62b4fe6d234c1a21a5c964b8a09a605448668bca",
+  "source_sha": "12c71fb7007734c52ad5376bdc30841ad452f15f",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,10 +25,10 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48469506424",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48577124146",
     "successful_jobs": 4,
     "total_jobs": 4,
-    "qualification": "Prior exact 62b4fe6 4/4 SUCCESS; 4f77999 942 cases per Windows job, 930 pass, 1 failure, 7 errors, 4 skipped; Linux skipped. b6e822d both Windows early schedule metadata/identity/native/review gates succeeded; final integrated CI pending."
+    "qualification": "Exact verified baseline 12c71fb 4/4 SUCCESS; Windows 959 tests each (955 pass, 4 skips). New integrated candidate pending."
   },
   "milestones": [
     {
@@ -59,13 +59,13 @@
       "id": 5,
       "name": "Ledger/queue crash consistency and dispatch fencing in runtime",
       "verified": false,
-      "evidence": "Deterministic exact preimage promotion, witness-first recovery and source-bound snapshot continuity implemented with crash fixtures; actual runtime dispatch fencing and physical recovery unaccepted. Retained guard identity and final archive/anchor/primary bookend before retention added in candidate; exact CI pending. Single-link state/archives, pre-replace/append snapshot comparison and exact independent export added; successor QA pending. Exact staged bytes/identity, retained recovery read, journal tail, binding and bootstrap/migration quarantine bookends added; no live/physical acceptance. Shared independent publication for schedule/promotion/cohort and exact watch preimage added; no physical recovery or actual dispatch."
+      "evidence": "Deterministic exact preimage promotion, witness-first recovery and source-bound snapshot continuity implemented with crash fixtures; actual runtime dispatch fencing and physical recovery unaccepted. Retained guard identity and final archive/anchor/primary bookend before retention added in candidate; exact CI pending. Single-link state/archives, pre-replace/append snapshot comparison and exact independent export added; successor QA pending. Exact staged bytes/identity, retained recovery read, journal tail, binding and bootstrap/migration quarantine bookends added; no live/physical acceptance. Shared independent publication for schedule/promotion/cohort and exact watch preimage added; no physical recovery or actual dispatch. Campaign preimage and retained reads cover multi-slot observation/review; no real runtime acceptance."
     },
     {
       "id": 6,
       "name": "Authoritative master claim integration",
       "verified": false,
-      "evidence": "Owner reservation mode disabled; new read-only commit-pinned development plan and exact branch comparison, old claim/new worker/preparation fences. Actual new runtime concurrency authority contract and live integration unaccepted. Historical fixture separation and optional exact committed scope/digest added; no runtime authority."
+      "evidence": "Owner reservation mode disabled; new read-only commit-pinned development plan and exact branch comparison, old claim/new worker/preparation fences. Actual new runtime concurrency authority contract and live integration unaccepted. Historical fixture separation and optional exact committed scope/digest added; no runtime authority. Linear multi-commit scope/history comparison and independent reservation-free advisory batch with CLI limit/exclusions; no runtime permission."
     },
     {
       "id": 7,
@@ -106,11 +106,11 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Last completed 4f77999 Windows full suites 942 each (930 pass, 1 failure, 7 errors, 4 skipped). 17 new methods since that SHA; b6e822d both Windows early schedule/identity/native/review gates PASS. Final integrated exact matrix pending.",
+    "result": "12c71fb both Windows 959 cases (955 passed, 4 skipped), Linux compatibility success. 14 new methods in campaign/Git/batch/CLI; integrated exact CI pending.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "b6e822d both Windows compile PASS; integrated successor pending.",
+    "compile_result": "Verified baseline 12c71fb compile and full matrix success; new successor pending.",
     "kind": "Offline fixture regressions including real disposable filesystem/Git, mocked Orca observations, Windows-first hosted CI; no owner host or actual provider.",
-    "total": 942
+    "total": 959
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
