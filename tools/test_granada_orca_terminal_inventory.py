@@ -1,0 +1,113 @@
+"""Public terminal/worker identity correlation, never process-tree proof."""
+import copy
+import json
+import unittest
+from unittest.mock import Mock,patch
+from granada_engine import orca_terminal_inventory as inventory
+from granada_engine import orca_observe as orca, observation_scope
+import test_granada_orca_observe as ofx
+
+RUNTIME="private-runtime"
+TERMINAL={"executionHostId":"local","handle":"private-handle","ptyId":"private-pty",
+          "incarnationId":"private-incarnation","worktreeId":"private-worktree",
+          "verdict":"live","connected":True,"writable":True}
+WORKER={"dispatchId":"private-dispatch","agentTerminalHandle":"private-handle",
+        "projection":{"host":{"kind":"local","id":"local"},
+                      "workspace":{"id":"private-worktree"},"liveness":{"verdict":"live"}},
+        "resource":{"worktreeId":"private-worktree"}}
+
+
+def receipts(trows=None,wrows=None):
+    trows=copy.deepcopy([TERMINAL] if trows is None else trows)
+    wrows=copy.deepcopy([WORKER] if wrows is None else wrows)
+    def env(result):
+        return {"ok":True,"_meta":{"runtimeId":RUNTIME},"result":result}
+    return (env({"terminals":trows,"totalCount":len(trows),"truncated":False,
+                 "hostScope":{"hostIds":["local"],"omittedHostIds":[]}}),
+            env({"workers":wrows,"scope":{"source":"all"},"page":{"hasMore":False,
+                "nextCursor":None,"total":len(wrows)}}))
+
+
+class InventoryTests(unittest.TestCase):
+    def test_unique_public_match_never_grants_root_or_exit(self):
+        t,w=receipts()
+        out=inventory.correlate(t,w,RUNTIME,stable=True)
+        self.assertEqual(out["workers"]["tracked_unique_local_pty"],1)
+        self.assertEqual(out["terminals"]["tracked_local_terminal"],1)
+        self.assertEqual(out["findings"],[])
+        self.assertTrue(all(out[k] is False for k in inventory.NEGATIVE))
+        self.assertNotIn("private-",json.dumps(out))
+        self.assertEqual(inventory.review(out,terminal_count=1,worker_count=1,source_stable=True),out)
+
+    def test_unassociated_terminal_and_missing_worker_are_not_idle(self):
+        extra=dict(TERMINAL,handle="manual-handle",ptyId="manual-pty")
+        t,w=receipts([extra],[WORKER])
+        out=inventory.correlate(t,w,RUNTIME,stable=True)
+        self.assertEqual(out["workers"]["unmatched_worker"],1)
+        self.assertEqual(out["terminals"]["unassociated_local_terminal"],1)
+        self.assertIn("unassociated_local_terminal_preserve",out["findings"])
+        self.assertFalse(out["scope_complete"])
+
+    def test_duplicate_handle_dispatch_incarnation_and_worktree_hold(self):
+        for trows,wrows in (
+            ([TERMINAL,dict(TERMINAL,ptyId="other")],[WORKER]),
+            ([TERMINAL,dict(TERMINAL,handle="other")],[WORKER]),
+            ([TERMINAL],[WORKER,dict(WORKER,dispatchId="other")]),
+            ([dict(TERMINAL,worktreeId="other")],[WORKER]),
+            ([dict(TERMINAL,incarnationId=None)],[WORKER])):
+            t,w=receipts(trows,wrows)
+            out=inventory.correlate(t,w,RUNTIME,stable=True)
+            self.assertEqual(out["workers"]["tracked_unique_local_pty"],0)
+            self.assertIn("cross_census_identity_ambiguous",out["findings"])
+
+    def test_remote_and_partial_scope_preserve(self):
+        t,w=receipts([dict(TERMINAL,executionHostId="remote")],
+                     [dict(WORKER,server={"name":"private-peer"})])
+        t["result"]["truncated"]=True
+        out=inventory.correlate(t,w,RUNTIME,stable=True)
+        self.assertEqual(out["workers"]["remote_or_unverifiable_worker"],1)
+        self.assertEqual(out["terminals"]["remote_or_unverifiable_terminal"],1)
+        self.assertIn("cross_census_scope_partial",out["findings"])
+        self.assertNotIn("private-peer",json.dumps(out))
+
+    def test_runtime_restart_or_wrong_receipt_is_unavailable(self):
+        t,w=receipts()
+        for runtime,stable in ((RUNTIME,False),("different",True)):
+            out=inventory.correlate(t,w,runtime,stable=stable)
+            self.assertFalse(out["observed"])
+            self.assertEqual(sum(out["workers"].values()),0)
+            self.assertIn("cross_census_unavailable_or_runtime_changed",out["findings"])
+
+    def test_saved_counts_and_flags_are_independently_validated(self):
+        t,w=receipts()
+        report=inventory.correlate(t,w,RUNTIME,stable=True)
+        for change in ("counts","permission","reason","clock"):
+            out=copy.deepcopy(report)
+            stable=True
+            if change=="counts":
+                out["workers"]["tracked_unique_local_pty"]=2
+            elif change=="permission":
+                out["provider_root_verified"]=True
+            elif change=="reason":
+                out["findings"]=["private-secret"]
+            else:
+                stable=False
+            reviewed=inventory.review(out,terminal_count=1,worker_count=1,source_stable=stable)
+            self.assertEqual(reviewed["findings"],["cross_census_summary_invalid"])
+            self.assertNotIn("private-secret",json.dumps(reviewed))
+
+    def test_live_readonly_collector_wires_exact_source_bookends(self):
+        t,w=receipts()
+        status=ofx.ready_status(runtime=RUNTIME)
+        def invoke(args,**kwargs):
+            if args[1:3]==["terminal","list"]:
+                return ofx.output(t)
+            if args[1:3]==["orchestration","worker-list"]:
+                return ofx.output(w)
+            return ofx.output(status)
+        with patch.object(orca,"resolve_command",side_effect=lambda a:a):
+            result=orca.inspect(hostname="not-lab",scope=observation_scope.LOCAL_OBSERVER,
+                                runner=Mock(side_effect=invoke))
+        self.assertEqual(result["terminal_binding"]["workers"]["tracked_unique_local_pty"],1)
+        self.assertFalse(result["terminal_binding"]["worker_exit_verified"])
+        self.assertNotIn("private-handle",json.dumps(result))
