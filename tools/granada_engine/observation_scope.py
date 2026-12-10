@@ -19,7 +19,7 @@ def admit(hostname, scope):
 
 
 def local_args(args, scope):
-    """Observer reads always target this machine, never a paired host."""
-    if scope == LOCAL_OBSERVER:
-        return [*args, "--environment", "local"]
-    return list(args)
+    """All diagnostic scopes target this machine, never an ambient peer."""
+    if scope not in (LAB_ONLY, LOCAL_OBSERVER):
+        raise SupervisorError("unknown diagnostic scope")
+    return [*args, "--environment", "local"]

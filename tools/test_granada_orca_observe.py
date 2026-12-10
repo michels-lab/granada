@@ -35,13 +35,13 @@ class ObserveTests(unittest.TestCase):
         self.assertEqual(runner.call_count, 11)  # No verified Run; no unscoped task-list.
         self.assertTrue(result["runtime_bookends_match"])
         self.assertTrue(result["source_contract"]["observed_version_matches"])
-        self.assertEqual(runner.call_args_list[0].args[0], ["orca","status","--json"])
+        self.assertEqual(runner.call_args_list[0].args[0], ["orca","status","--json","--environment","local"])
         self.assertEqual(runner.call_args_list[-2].args[0],
-            ["orca","orchestration","worker-show","--dispatch","dispatch_abc","--full","--json"])
-        self.assertEqual(runner.call_args_list[-1].args[0], ["orca","status","--json"])
+            ["orca","orchestration","worker-show","--dispatch","dispatch_abc","--full","--json","--environment","local"])
+        self.assertEqual(runner.call_args_list[-1].args[0], ["orca","status","--json","--environment","local"])
         for command in (["orca","agent","list","--json"], ["orca","agent","installed","--json"],
                         ["orca","terminal","list","--json"], ["orca","automations","list","--json"]):
-            self.assertIn(command, [call.args[0] for call in runner.call_args_list])
+            self.assertIn(command + ["--environment","local"], [call.args[0] for call in runner.call_args_list])
         self.assertNotIn("secret", json.dumps(result))
         self.assertFalse(result["scope_complete"])
         self.assertFalse(result["dispatch_allowed"])
@@ -258,7 +258,7 @@ class ScopedTaskTests(unittest.TestCase):
         self.assertEqual(row["status"], "json_observed")
         self.assertEqual(row["task_run_coverage"]["observed"], 2)
         self.assertEqual([c.args[0] for c in runner.call_args_list],
-            [["orca", "orchestration", "task-list", "--run", ident, "--full", "--brief", "--json"]
+            [["orca", "orchestration", "task-list", "--run", ident, "--full", "--brief", "--json", "--environment", "local"]
              for ident in ("run_one", "run_two")])
         for secret in ("private-task", "private-prompt", "run_one", "run_two"):
             self.assertNotIn(secret, json.dumps(row))
@@ -309,7 +309,7 @@ class ScopedTaskTests(unittest.TestCase):
         self.assertFalse(report["dispatch_allowed"])
         self.assertFalse(report["scope_complete"])
         self.assertEqual([a for a in calls if a[1:3] == ["orchestration", "task-list"]],
-                         [["orca", "orchestration", "task-list", "--run", "run_one", "--full", "--brief", "--json"]])
+                         [["orca", "orchestration", "task-list", "--run", "run_one", "--full", "--brief", "--json", "--environment", "local"]])
 
 
 class CaptureBudgetAndParsingTests(unittest.TestCase):

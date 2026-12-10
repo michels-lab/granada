@@ -214,7 +214,7 @@ def observe(*,hostname=None,runner=None,get=None,memory=None,expected_runtime=_U
         remaining=MAX_SECONDS-(time.monotonic()-clock)
         if remaining<=0:
             raise TimeoutError("provider observation budget exhausted")
-        proc=runner(resolve_command(["orca",*args,"--environment","local","--json"]),
+        proc=runner(resolve_command(observation_scope.local_args(["orca",*args,"--json"],scope)),
                     capture_output=True, text=True,encoding="utf-8",errors="strict",
                     stdin=subprocess.DEVNULL,timeout=min(20,remaining))
         if proc.returncode!=0:
