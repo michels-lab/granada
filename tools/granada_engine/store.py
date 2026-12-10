@@ -181,9 +181,21 @@ def _stage_bytes(directory, prefix, raw):
                                          suffix=".tmp", delete=False) as handle:
             temporary = Path(handle.name)
             initial = os.fstat(handle.fileno())
-            handle.write(raw)
-            handle.flush()
-            os.fsync(handle.fileno())
+            try:
+                handle.write(raw)
+                handle.flush()
+                os.fsync(handle.fileno())
+            except BaseException:
+                # A failed flush/write is not a publication. Retire only our
+                # still-independent staging inode, never a replacement name.
+                try:
+                    opened = os.fstat(handle.fileno())
+                    named = _state_stat(temporary)
+                    if os.path.samestat(initial, opened) and _same_file(opened, named):
+                        verified = named
+                except (OSError, ValueError):
+                    pass
+                raise
             opened = os.fstat(handle.fileno())
             if (not os.path.samestat(initial, opened)
                     or not _same_file(opened, _state_stat(temporary))):

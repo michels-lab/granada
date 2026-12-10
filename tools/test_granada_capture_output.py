@@ -47,11 +47,58 @@ class CaptureOutputTests(unittest.TestCase):
     def test_write_failure_does_not_publish_or_leave_temp(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "report.json"
-            with patch.object(lab_preflight.os, "fsync", side_effect=OSError("fixture failure")):
+            with patch.object(store.os, "fsync", side_effect=OSError("fixture failure")):
                 with self.assertRaises(OSError):
                     lab_preflight.save_capture(path, REPORT)
             self.assertFalse(path.exists())
             self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_capture_publication_retires_alias_and_refuses_collapsed_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "capture.json"
+            with self.assertRaises(ValueError):
+                lab_preflight.save_capture(path, {"dispatch_allowed": False, 1: 1, "1": 2})
+            self.assertFalse(path.exists())
+            lab_preflight.save_capture(path, REPORT)
+            self.assertEqual(path.stat().st_nlink, 1)
+            self.assertEqual(list(Path(tmp).iterdir()), [path])
+
+    def test_capture_publication_preserves_replaced_staging_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "capture.json"
+            original = root / "original-stage"
+            actual_link = os.link
+            def swapped(src, dst):
+                src = Path(src)
+                src.rename(original)
+                src.write_bytes(b"foreign")
+                actual_link(src, dst)
+            with patch.object(store.os, "link", side_effect=swapped):
+                with self.assertRaises(ValueError):
+                    lab_preflight.save_capture(path, REPORT)
+            self.assertEqual(json.loads(original.read_bytes()), REPORT)
+            self.assertEqual(path.read_bytes(), b"foreign")
+            self.assertEqual(path.stat().st_nlink, 2)
+            self.assertEqual(len(list(root.glob(".granada-capture-*.tmp"))), 1)
+
+    def test_capture_failure_never_cleans_replaced_staging_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "capture.json"
+            original = root / "original-stage"
+            # On Windows an open file may not be renameable; an extra link
+            # reproduces the ambiguous ownership without renaming the handle.
+            def ambiguous_failure(fd):
+                stage = next(root.glob(".granada-capture-*.tmp"))
+                os.link(stage, original)
+                raise OSError("synthetic flush failure with alias")
+            with patch.object(store.os, "fsync", side_effect=ambiguous_failure):
+                with self.assertRaises(OSError):
+                    lab_preflight.save_capture(path, REPORT)
+            self.assertFalse(path.exists())
+            self.assertEqual(original.stat().st_nlink, 2)
+            self.assertEqual(len(list(root.glob(".granada-capture-*.tmp"))), 1)
 
     def test_cli_stores_capture_and_returns_hold(self):
         with tempfile.TemporaryDirectory() as tmp:

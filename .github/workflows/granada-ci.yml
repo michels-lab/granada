@@ -63,6 +63,8 @@ jobs:
         run: |
           python -B -m unittest discover -s tools -p "test_granada_observation_scope.py" -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s tools -p "test_granada_capture_output.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -m unittest discover -s tools -p "test_granada_local_diagnostics.py" -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -m unittest discover -s tools -p "test_granada_orca_terminal_inventory.py" -v

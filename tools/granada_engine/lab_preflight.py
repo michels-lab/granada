@@ -8,15 +8,13 @@ A successful report is still not permission to dispatch.
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 import re
 import socket
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import authority_review, master_bridge, orca_capture_review, orca_observe, strict_json
+from . import authority_review, master_bridge, orca_capture_review, orca_observe, strict_json, store
 from .supervisor import LAB
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -131,23 +129,10 @@ def save_capture(path, report):
     if not isinstance(report, dict) or report.get("dispatch_allowed") is not False:
         raise PreflightError("unsafe_capture_report")
     encoded = json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
-    target = Path(path)
-    temporary = None
-    try:
-        # Write and flush in the destination directory, then publish the
-        # complete inode with no-clobber semantics. Never expose a partial
-        # report or replace an existing operator file, even on a race.
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n",
-                                         dir=target.parent, prefix=".granada-capture-",
-                                         suffix=".tmp", delete=False) as stream:
-            temporary = Path(stream.name)
-            stream.write(encoded)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.link(temporary, target)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    # Refuse keys which JSON serialization would collapse, before publication.
+    strict_json.loads(encoded)
+    store.publish_new_bytes(Path(path), encoded.encode("utf-8"),
+                            prefix=".granada-capture-")
 
 
 def run(*, master_checkout=None, expected=None, dispatch_ids=(), include_capture=False,
