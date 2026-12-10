@@ -61,6 +61,17 @@ class WorkerReceiptTests(unittest.TestCase):
         report, _ = self.run_observation()
         self.assertIn("fleet_scope_incomplete", report["findings"])
 
+    def test_conflicting_fleet_terminal_blocks_direct_consistency(self):
+        self.fleet["result"]["workers"][0]["agentTerminalHandle"]="private-terminal"
+        other=copy.deepcopy(self.fleet["result"]["workers"][0])
+        other["dispatchId"]="other-dispatch"
+        self.fleet["result"]["workers"].append(other)
+        self.fleet["result"]["page"]["total"]=2
+        report,_=self.run_observation()
+        self.assertEqual(report["status"],"review_required")
+        self.assertIn("fleet_terminal_custody_conflict",report["findings"])
+        self.assertFalse(report["exit_confirmed"])
+
     def test_runtime_restart_or_wrong_direct_identity(self):
         changed = ready_status()
         changed["result"]["app"]["pid"] = 99

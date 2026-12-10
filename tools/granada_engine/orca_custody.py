@@ -112,6 +112,46 @@ def compare(fleet, direct, dispatch):
             "dispatch_allowed": False, "claim_mutation_allowed": False}
 
 
+def fleet_conflicts(rows, selected):
+    """Check exclusive current custody across a complete, already read fleet.
+
+    Historical released/transferred rows do not establish simultaneous
+    ownership. Unknown/malformed competing ownership is held, not treated
+    as free. Only fixed diagnostic codes leave this function.
+    """
+    if not isinstance(rows, list) or not isinstance(selected, dict):
+        return ["fleet_custody_inventory_invalid"]
+    target = _row(selected.get("projection"))
+    target_resource = _row(target.get("resource"))
+    selected_id = selected.get("dispatchId")
+    fields = ("id", "ownerDispatchId")
+    claims = []
+    for row in rows:
+        if not isinstance(row, dict):
+            return ["fleet_custody_inventory_invalid"]
+        if row.get("dispatchId") == selected_id:
+            continue
+        p = _row(row.get("projection"))
+        resource = _row(p.get("resource"))
+        if resource.get("state") in ("released", "transferred", "absent"):
+            continue
+        shared = (
+            any(_identity(target_resource.get(k)) and target_resource[k] == resource.get(k)
+                for k in fields),
+            _identity(selected.get("agentTerminalHandle")) and
+                selected["agentTerminalHandle"] == row.get("agentTerminalHandle"),
+            _identity(_row(selected.get("resource")).get("worktreeId")) and
+                _row(selected.get("resource"))["worktreeId"] == _row(row.get("resource")).get("worktreeId"),
+        )
+        if shared[0]:
+            claims.append("fleet_resource_custody_conflict")
+        if shared[1]:
+            claims.append("fleet_terminal_custody_conflict")
+        if shared[2]:
+            claims.append("fleet_worktree_custody_conflict")
+    return sorted(set(claims))
+
+
 def private_identity(fleet, direct, dispatch):
     """Digest the durable exact native custody, excluding mutable lifecycle.
 

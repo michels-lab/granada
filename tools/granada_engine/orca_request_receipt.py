@@ -148,6 +148,7 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
                     row = rows[ids.index(dispatch)]
                     if row.get("taskId") == expected["task_id"] and row.get("runId") == expected["run_id"]:
                         fleet_row = row
+                        findings.extend(orca_custody.fleet_conflicts(rows, fleet_row))
                         fleet_state = orca.worker_observation(row)
                     else:
                         findings.append("fleet_task_run_mismatch")

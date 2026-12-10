@@ -113,6 +113,7 @@ def observe(selector, *, runner=None, hostname=None):
                         findings.append("fleet_dispatch_not_unique")
                     else:
                         fleet_row = matches[0]
+                        findings.extend(orca_custody.fleet_conflicts(rows, fleet_row))
                         fleet_state = contract.worker_observation(fleet_row)
         direct = call("worker", "orchestration", "worker-show", "--dispatch", dispatch, "--full")
         if direct is not None:

@@ -138,6 +138,36 @@ class CustodyTests(unittest.TestCase):
         direct["observation"]["exactWorker"]="true"
         self.assertIn("custody_terminal_observation_invalid",orca_custody.compare(fleet,direct,DISPATCH)["findings"])
 
+    def test_complete_fleet_conflicting_active_resource_holds_request(self):
+        data,fleet,direct=complete()
+        other=copy.deepcopy(fleet)
+        other["dispatchId"]="other-dispatch"
+        other["projection"]["dispatchId"]="other-dispatch"
+        other["projection"]["resource"]["ownerDispatchId"]="other-dispatch"
+        data[2]["result"]["workers"].append(other)
+        data[2]["result"]["page"]["total"]=2
+        report=orca_request_receipt.observe(SEL,runner=run_payloads(data),hostname=LAB)
+        self.assertIn("fleet_resource_custody_conflict",report["findings"])
+        self.assertFalse(report["request_binding_observed"])
+        self.assertNotIn("other-dispatch",json.dumps(report))
+
+    def test_shared_terminal_and_worktree_with_unknown_owner_are_held(self):
+        _,fleet,_=complete()
+        fleet["agentTerminalHandle"]="private-handle"
+        fleet["resource"]={"worktreeId":"private-tree"}
+        other={"dispatchId":"other","agentTerminalHandle":"private-handle",
+               "resource":{"worktreeId":"private-tree"}}
+        self.assertEqual(orca_custody.fleet_conflicts([fleet,other],fleet),
+                         ["fleet_terminal_custody_conflict","fleet_worktree_custody_conflict"])
+        other["projection"]={"resource":{"state":"released"}}
+        self.assertEqual(orca_custody.fleet_conflicts([fleet,other],fleet),[])
+
+    def test_disjoint_active_rows_never_create_false_collision(self):
+        _,fleet,_=complete()
+        other={"dispatchId":"other","projection":{"resource":{"id":"other-resource",
+                "ownerDispatchId":"other","state":"owned"}}}
+        self.assertEqual(orca_custody.fleet_conflicts([fleet,other],fleet),[])
+
     def test_unrecognized_finding_cannot_be_exported_as_valid_diagnostic(self):
         _,fleet,direct=complete()
         direct["terminalResource"]["id"]="other"
