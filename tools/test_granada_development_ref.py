@@ -134,6 +134,55 @@ class DevelopmentRefTests(unittest.TestCase):
         self.assertIn("committed_scope_unsupported_change",report["findings"])
         self.assertFalse(report["push_allowed"])
 
+    def test_linear_multi_commit_campaign_is_reviewable_without_push(self):
+        self.commit("second")
+        final = self.git(self.repo, "rev-parse", "HEAD")
+        report = review.compare(self.repo, REPO, BRANCH, self.base, final,
+                                expected_paths=["file.txt"], max_commits=4)
+        self.assertEqual(report["status"], "observed_exact_chain", report)
+        self.assertEqual(report["commit_count"], 2)
+        self.assertTrue(report["history_scope_verified"])
+        self.assertRegex(report["commit_chain_sha256"], r"^[0-9a-f]{64}$")
+        self.assertFalse(report["push_allowed"])
+        self.assertEqual(self.git(self.remote,"rev-parse","refs/heads/"+BRANCH),self.base)
+
+    def test_hidden_transient_out_of_scope_file_is_rejected(self):
+        secret = self.repo / "transient.txt"
+        secret.write_text("fixture", encoding="utf-8")
+        self.git(self.repo, "add", "transient.txt")
+        self.git(self.repo, "commit", "-m", "temporary extra")
+        self.git(self.repo, "rm", "transient.txt")
+        self.git(self.repo, "commit", "-m", "remove extra")
+        final = self.git(self.repo, "rev-parse", "HEAD")
+        report = review.compare(self.repo, REPO, BRANCH, self.base, final,
+                                expected_paths=["file.txt"], max_commits=4)
+        self.assertIn("intermediate_committed_scope_mismatch", report["findings"])
+        self.assertFalse(report["observations_match"])
+
+    def test_batch_review_requires_scope_and_enforces_commit_limit(self):
+        self.commit("second")
+        self.commit("third")
+        final = self.git(self.repo, "rev-parse", "HEAD")
+        with self.assertRaises(review.RefError):
+            review.compare(self.repo, REPO, BRANCH, self.base, final, max_commits=4)
+        report = review.compare(self.repo, REPO, BRANCH, self.base, final,
+                                expected_paths=["file.txt"], max_commits=2)
+        self.assertIn("candidate_chain_exceeds_bound", report["findings"])
+        self.assertFalse(report["push_allowed"])
+
+    def test_merge_in_candidate_chain_is_not_linear(self):
+        self.git(self.repo, "checkout", "-b", "fixture-side", self.base)
+        (self.repo / "side.txt").write_text("fixture", encoding="utf-8")
+        self.git(self.repo, "add", "side.txt")
+        self.git(self.repo, "commit", "-m", "side")
+        self.git(self.repo, "checkout", BRANCH)
+        self.git(self.repo, "merge", "--no-ff", "fixture-side", "-m", "merge")
+        final = self.git(self.repo, "rev-parse", "HEAD")
+        report = review.compare(self.repo, REPO, BRANCH, self.base, final,
+                                expected_paths=["file.txt","side.txt"], max_commits=4)
+        self.assertIn("candidate_chain_not_linear", report["findings"])
+        self.assertFalse(report["observations_match"])
+
     def test_public_cli_reports_no_permission(self):
         argv=["--checkout",str(self.repo),"--repository",REPO,"--branch",BRANCH,
               "--expected-head",self.base,"--candidate-sha",self.candidate]

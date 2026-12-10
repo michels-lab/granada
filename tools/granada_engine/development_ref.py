@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import hashlib
+import json
 from pathlib import Path
 from . import candidate_review as git, product_policy
 
@@ -84,7 +85,7 @@ def _scope_paths(paths):
     return frozenset(paths)
 
 
-def _committed_scope(root, base, candidate, expected):
+def _committed_delta(root, base, candidate):
     raw = git._git(root, "diff-tree", "--no-commit-id", "--no-renames",
                    "--no-ext-diff", "--no-textconv", "--ignore-submodules=none",
                    "--raw", "-z", "--no-abbrev", "-r", base, candidate, "--")
@@ -112,9 +113,42 @@ def _committed_scope(root, base, candidate, expected):
                     and old_sha != zero and new_sha != zero)):
             raise RefError("committed_scope_unsupported_change")
         paths.append(path)
-    if not paths or _scope_paths(paths) != expected:
+    if not paths:
         raise RefError("committed_scope_mismatch")
-    return len(paths), hashlib.sha256(raw).hexdigest()
+    return _scope_paths(paths), hashlib.sha256(raw).hexdigest()
+
+
+def _committed_scope(root, base, candidate, expected):
+    paths, digest = _committed_delta(root, base, candidate)
+    if paths != expected:
+        raise RefError("committed_scope_mismatch")
+    return len(paths), digest
+
+
+def _history(root, base, candidate, expected, limit):
+    """Prove bounded linear ancestry and every intermediate changed path.
+
+    Looking only at the final diff can hide an unapproved file that was
+    committed and subsequently removed. No historical side effects are run.
+    """
+    current = candidate
+    chain = []
+    while current != base:
+        if len(chain) >= limit:
+            raise RefError("candidate_chain_exceeds_bound")
+        parent = git._text(root, "show", "-s", "--format=%P", current)
+        if not SHA.fullmatch(parent):
+            raise RefError("candidate_chain_not_linear")
+        paths, digest = _committed_delta(root, parent, current)
+        if not paths.issubset(expected):
+            raise RefError("intermediate_committed_scope_mismatch")
+        chain.append([parent, current, digest])
+        current = parent
+    if not chain:
+        raise RefError("empty_candidate_chain")
+    chain.reverse()
+    payload = json.dumps(chain, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+    return len(chain), hashlib.sha256(payload).hexdigest()
 
 
 def _report(expected_head, candidate_sha):
@@ -124,13 +158,16 @@ def _report(expected_head, candidate_sha):
             "reservation_created":False,"actual_concurrent_writes_verified":False,
             "worktree_checked":False,"scope_requested":False,"scope_matches":False,
             "committed_scope_sha256":None,"changed_path_count":None,
+            "commit_count":None,"commit_chain_sha256":None,"history_scope_verified":False,
             "write_authorization":False,"push_allowed":False,
             "dispatch_allowed":False,"claim_mutation_allowed":False,"production_hold":True}
 
 
-def compare(checkout, repository, branch, expected_head, candidate_sha, *, expected_paths=None):
+def compare(checkout, repository, branch, expected_head, candidate_sha, *, expected_paths=None, max_commits=1):
     _inputs(repository, branch, expected_head, candidate_sha)
     expected = _scope_paths(expected_paths)
+    if type(max_commits) is not int or not 1 <= max_commits <= 16 or (max_commits > 1 and expected is None):
+        raise RefError("bounded multi-commit review requires exact expected paths")
     report = _report(expected_head,candidate_sha)
     report['scope_requested'] = expected is not None
     try:
@@ -150,8 +187,12 @@ def compare(checkout, repository, branch, expected_head, candidate_sha, *, expec
         if (git._text(root,"cat-file","-t",expected_head) != "commit"
                 or git._text(root,"cat-file","-t",candidate_sha) != "commit"):
             raise RefError("non_commit_identity")
-        if git._text(root,"show","-s","--format=%P",candidate_sha) != expected_head:
-            raise RefError("candidate_not_exact_single_parent_successor")
+        history = None
+        if max_commits == 1:
+            if git._text(root,"show","-s","--format=%P",candidate_sha) != expected_head:
+                raise RefError("candidate_not_exact_single_parent_successor")
+        else:
+            history = _history(root, expected_head, candidate_sha, expected, max_commits)
         scope = _committed_scope(root, expected_head, candidate_sha, expected) if expected is not None else None
         if _origin(root,repository) != origin:
             raise RefError("repository_origin_changed")
@@ -163,7 +204,14 @@ def compare(checkout, repository, branch, expected_head, candidate_sha, *, expec
             if _committed_scope(root, expected_head, candidate_sha, expected) != scope:
                 raise RefError("committed_scope_changed_during_observation")
             report.update(scope_matches=True, changed_path_count=scope[0], committed_scope_sha256=scope[1])
-        report.update(status="observed_exact_successor",observations_match=True)
+        if history is not None:
+            if _history(root, expected_head, candidate_sha, expected, max_commits) != history:
+                raise RefError("candidate_chain_changed_during_observation")
+            report.update(commit_count=history[0], commit_chain_sha256=history[1], history_scope_verified=True)
+        else:
+            report.update(commit_count=1)
+        report.update(status="observed_exact_chain" if history is not None else "observed_exact_successor",
+                      observations_match=True)
     except RefError as exc:
         report["findings"].append(str(exc))
     except (git.CandidateError,OSError,ValueError,RecursionError):

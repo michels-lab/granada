@@ -14,10 +14,13 @@ def main(argv=None):
     parser.add_argument("--expected-head",required=True)
     parser.add_argument("--candidate-sha",required=True)
     parser.add_argument("--expect-path",action="append",help="Exact committed path; repeat for every changed file")
+    parser.add_argument("--max-commits", type=int, default=1,
+                        help="Allow at most 16 linear commits; exact --expect-path scope required for batches")
     args=parser.parse_args(argv)
     try:
         result=development_ref.compare(args.checkout,args.repository,args.branch,
-                                       args.expected_head,args.candidate_sha,expected_paths=args.expect_path)
+                                       args.expected_head,args.candidate_sha,expected_paths=args.expect_path,
+                                       max_commits=args.max_commits)
     except development_ref.RefError:
         result={"status":"review_required","findings":["invalid_development_ref_identity"],
                 "observations_match":False,"push_allowed":False,"write_authorization":False,
