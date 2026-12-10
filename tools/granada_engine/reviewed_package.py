@@ -233,3 +233,46 @@ def review_candidate(authority,source,destination,envelope,*,expected_digest,can
                    scope_sha256=first[0],file_count=len(contract.changes),
                    source_bytes=first[1]["source_bytes"],worktree_clean=True,
                    syntax_verified=True,remote_branch_at_base_observed=True)
+
+
+def native_spec(doc, raw):
+    """Exact, inert native task description derived from the retained envelope.
+
+    No command, submission, or authorization. The digest ties the full
+    private package (including original authority revision) to the text.
+    """
+    if _encoded(doc)!=raw:
+        raise SupervisorError("native spec envelope mismatch")
+    body = ("Granada reviewed package v2; development hold. "
+            "This description is not execution or publication authority.\n"
+            "envelope_sha256="+hashlib.sha256(raw).hexdigest()+"\n"
+            +raw.decode("utf-8").rstrip("\n"))
+    if len(body.encode("utf-8"))>16000:
+        raise SupervisorError("native package spec exceeds bound")
+    return body
+
+
+def prepare_native_spec(authority,source,destination,envelope,output,*,expected_digest):
+    """Create a private exact text for comparison with an existing Orca task."""
+    root,dest,common = _context(source,destination)
+    path = _private(envelope,authority,root,common)
+    target = _private(output,authority,root,common)
+    if target==path:
+        raise SupervisorError("separate private native spec required")
+    doc,contract,binding,raw = _read(path,expected_digest)
+    spec = native_spec(doc,raw).encode("utf-8")
+
+    def recheck():
+        if (_private(output,authority,root,common)!=target
+                or _private(envelope,authority,root,common)!=path):
+            raise SupervisorError("private package/spec location changed")
+        verify(authority,source,destination,envelope,expected_digest=expected_digest)
+
+    recheck()
+    store.publish_new_bytes(target,spec,prefix=".granada-native-spec-",before_link=recheck)
+    recheck()
+    if store.read_existing_bytes(target,16000)!=spec:
+        raise SupervisorError("native spec changed; preserve file")
+    return _report(doc,raw,"private_native_spec_prepared",
+                   native_spec_sha256=hashlib.sha256(spec).hexdigest(),
+                   native_spec_bytes=len(spec))

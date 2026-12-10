@@ -1,0 +1,107 @@
+"""Real disposable Git result and durable journal; synthetic native receipts."""
+import copy
+import json
+import unittest
+from unittest.mock import Mock
+from granada_engine import reviewed_package_watch as watch, orca_request_receipt as native
+from granada_engine.supervisor import LAB
+import test_granada_reviewed_package as base
+import test_granada_orca_custody as custody
+import test_granada_orca_request_receipt as fx
+
+
+class PackageWatchTests(unittest.TestCase):
+    def setUp(self):
+        self.fx=base.ReviewedPackageTests(methodName="test_prepares_and_rechecks_existing_worktree_without_claim_or_edits")
+        self.addCleanup(self.fx.doCleanups)
+        self.fx.setUp()
+        self.fx.prepare()
+        self.journal=self.fx.private/"request-watch.json"
+
+    def observer(self,*,exited=False,changed=False,wrong_spec=False):
+        def observe(selector,*,hostname,_private,expected_spec):
+            data,fleet,direct=custody.complete()
+            if exited:
+                for p in (fleet["projection"],direct["projection"]):
+                    p["liveness"]["verdict"]="exited"
+                direct["observation"]["status"]="exit_reported_not_authorized"
+            if changed:
+                direct["dispatch"]["processIncarnation"]="pty:private:ffffffff-ffff-ffff-ffff-ffffffffffff"
+                direct["terminal"]["incarnationId"]="ffffffff-ffff-ffff-ffff-ffffffffffff"
+            task=fx.env({"runId":fx.SEL["run_id"],"count":1,"tasks":[
+                {"id":fx.SEL["task_id"],"spec":"wrong" if wrong_spec else expected_spec,"dispatch_id":fx.DISPATCH}]})
+            data.insert(4,task)
+            return native.observe(selector,hostname=hostname,_private=_private,
+                                  expected_spec=expected_spec,runner=fx.run_payloads(data))
+        return Mock(side_effect=observe)
+
+    def run_watch(self,observer,*,ticks=1):
+        f=self.fx
+        return watch.watch(f.authority,f.app.root,f.dest,f.envelope,expected_digest=f.digest,
+                           selector=fx.SEL,watch_path=self.journal,hostname=LAB,
+                           observer=observer,ticks=ticks,sleep=Mock())
+
+    def review(self,sha,observer):
+        f=self.fx
+        return watch.review_result(f.authority,f.app.root,f.dest,f.envelope,expected_digest=f.digest,
+                          selector=fx.SEL,watch_path=self.journal,candidate_sha=sha,
+                          hostname=LAB,observer=observer)
+
+    def test_watch_restart_and_exit_candidate_correlation_never_authorize(self):
+        self.assertEqual(self.run_watch(self.observer())["last"]["status"],"correlated")
+        out=self.run_watch(self.observer(exited=True))
+        self.assertTrue(out["exit_review_required"])
+        self.assertTrue(out["public_custody_anchor_present"])
+        sha=self.fx.candidate()
+        raw=self.journal.read_bytes()
+        obs=self.observer(exited=True)
+        result=self.review(sha,obs)
+        self.assertEqual(obs.call_count,2)
+        self.assertEqual(result["status"],"native_exit_report_and_candidate_correlated")
+        self.assertEqual(result["candidate_sha"],sha)
+        for key in ("exit_confirmed","dispatch_allowed","functional_qa_verified",
+                    "worker_exit_verified","native_worktree_attribution_verified","merge_allowed"):
+            self.assertIs(result[key],False)
+        self.assertEqual(self.journal.read_bytes(),raw)
+        for secret in (*fx.SEL.values(),fx.DISPATCH,"private reviewed brief"):
+            self.assertNotIn(secret,json.dumps(result))
+            self.assertNotIn(secret,raw.decode("utf-8"))
+
+    def test_wrong_spec_and_changed_incarnation_quarantine(self):
+        self.assertEqual(self.run_watch(self.observer())["last"]["status"],"correlated")
+        out=self.run_watch(self.observer(changed=True))
+        self.assertTrue(out["identity_quarantined"])
+        obs=self.observer()
+        self.assertEqual(self.run_watch(obs)["ticks_this_run"],0)
+        obs.assert_not_called()
+
+    def test_exact_spec_mismatch_never_establishes_binding(self):
+        out=self.run_watch(self.observer(wrong_spec=True))
+        self.assertTrue(out["identity_quarantined"])
+        self.assertFalse(out["public_custody_anchor_present"])
+
+    def test_result_requires_exit_anchor_and_fresh_same_identity(self):
+        self.run_watch(self.observer())
+        sha=self.fx.candidate()
+        obs=self.observer(exited=True)
+        with self.assertRaises(ValueError):
+            self.review(sha,obs)
+        obs.assert_not_called()
+        self.run_watch(self.observer(exited=True))
+        raw=self.journal.read_bytes()
+        for observer in (self.observer(),self.observer(exited=True,changed=True)):
+            with self.assertRaises(ValueError):
+                self.review(sha,observer)
+        self.assertEqual(self.journal.read_bytes(),raw)
+
+    def test_changed_envelope_and_wrong_host_do_not_poll(self):
+        f=self.fx
+        obs=self.observer()
+        with self.assertRaises(ValueError):
+            watch.watch(f.authority,f.app.root,f.dest,f.envelope,expected_digest=f.digest,
+                        selector=fx.SEL,watch_path=self.journal,hostname="other",observer=obs)
+        f.envelope.write_bytes(f.envelope.read_bytes()+b" ")
+        with self.assertRaises(ValueError):
+            self.run_watch(obs)
+        obs.assert_not_called()
+        self.assertFalse(self.journal.exists())

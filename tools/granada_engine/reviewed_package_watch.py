@@ -1,0 +1,140 @@
+"""Reservation-free observation of an existing Orca request, not a launcher.
+
+Use the retained reviewed package and the existing durable watch journal.
+Public native custody is not proof of Windows process/Job ownership or exit.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import socket
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import reviewed_package as package, orca_request_receipt as native
+from . import orca_request_watch as journal, orca_custody, store
+from .orca_bound_watch import _hold
+from .supervisor import LAB, SupervisorError
+
+
+def _host(hostname):
+    host=(hostname or socket.gethostname()).casefold()
+    if host!=LAB:
+        raise SupervisorError("package request observation must run on lab")
+    return host
+
+
+class Context:
+    """Private immutable identity for each observation and later review."""
+    def __init__(self,authority,source,destination,envelope,expected_digest,selector,watch_path):
+        self.authority=authority
+        self.source,self.destination,self.envelope=source,destination,envelope
+        self.expected_digest=expected_digest
+        self.selector=native.validate_selector(selector)
+        self.root,self.dest,self.common=package._context(source,destination)
+        self.path=package._private(envelope,authority,self.root,self.common)
+        self.watch_path=package._private(watch_path,authority,self.root,self.common)
+        if self.watch_path==self.path or self.watch_path.name!= "request-watch.json":
+            raise SupervisorError("separate recoverable request-watch.json required")
+        self.doc,self.contract,self.binding,self.raw=package._read(self.path,expected_digest)
+        self.spec=package.native_spec(self.doc,self.raw)
+        # Local workspace identity is private, not evidence of Orca's actual
+        # native worktree path. The journal stores only a keyed selector hash.
+        locations=[os.path.normcase(str(p)) for p in (self.root,self.dest,self.common)]
+        payload=[expected_digest,hashlib.sha256(self.spec.encode("utf-8")).hexdigest(),locations]
+        self.fingerprint=hashlib.sha256(json.dumps(payload,separators=(",",":"),ensure_ascii=False).encode("utf-8")).hexdigest()
+
+    def check(self):
+        if (package._context(self.source,self.destination)!=(self.root,self.dest,self.common)
+                or package._private(self.envelope,self.authority,self.root,self.common)!=self.path
+                or package._private(self.watch_path,self.authority,self.root,self.common)!=self.watch_path
+                or store.read_existing_bytes(self.path,package.MAX_ENVELOPE)!=self.raw):
+            raise SupervisorError("package or private observation context changed")
+        # Do not require a clean base while an existing worker is being
+        # observed. Never treat Git identity as native worktree attribution.
+        rows=package.workspace._worktrees(self.root)
+        if len([r for r in rows if r["path"]==self.dest
+                and r.get("branch")=="refs/heads/"+self.binding["branch"]])!=1:
+            raise SupervisorError("reviewed local worktree branch changed")
+        return package._authority(self.authority,self.root,self.contract,self.binding)
+
+    def observe(self,host,observer):
+        before=self.check()
+        opening=datetime.now(timezone.utc).replace(microsecond=0)
+        report,dispatch=observer(self.selector,hostname=host,_private=True,expected_spec=self.spec)
+        closing=datetime.now(timezone.utc)
+        if self.check()!=before or not isinstance(report,dict):
+            raise SupervisorError("authority changed during request observation")
+        if report.get("request_binding_observed") is True or report.get("request_state") in ("completed","pending_accepted"):
+            if not native.fresh_bound_projection(report,opening,closing):
+                raise SupervisorError("exact native package projection unavailable")
+            if (not isinstance(dispatch,str) or not native.orca.DISPATCH_ID.fullmatch(dispatch)
+                    or not orca_custody.valid_report(report.get("custody"))
+                    or not journal._hash(report.get("_custody_identity"))):
+                raise SupervisorError("native custody identity unavailable")
+        return report,dispatch,before
+
+
+def watch(authority,source,destination,envelope,*,expected_digest,selector,watch_path,
+          ticks=6,interval=30,hostname=None,observer=None,sleep=None):
+    host=_host(hostname)
+    ctx=Context(authority,source,destination,envelope,expected_digest,selector,watch_path)
+    observer=observer or native.observe
+
+    def observe(_selected):
+        try:
+            report,dispatch,_=ctx.observe(host,observer)
+            return report,dispatch
+        except (OSError,ValueError,TypeError,RuntimeError,RecursionError,subprocess.SubprocessError):
+            return _hold()
+
+    result=journal.watch(ctx.selector,ctx.watch_path,ticks=ticks,interval=interval,
+                         hostname=host,observer=observe,sleep=sleep,binding_context=ctx.fingerprint)
+    return {**result,"mode":"reservation_free_package_watch",
+            "contract_sha256":ctx.contract.digest,"envelope_sha256":expected_digest,
+            "authenticity_verified":False,"native_worktree_attribution_verified":False,
+            "contract_authority_required_each_tick":True}
+
+
+def review_result(authority,source,destination,envelope,*,expected_digest,selector,watch_path,
+                  candidate_sha,hostname=None,observer=None):
+    """Combine historical exit-report anchor, fresh observations and Git result.
+
+    No lock/lease clearance, journal mutation, acceptance, or worker replay.
+    This remains a diagnostic; an OS-owned root/Job and functional QA are
+    independent missing evidence. Never feed this as a verified fixture.
+    """
+    host=_host(hostname)
+    ctx=Context(authority,source,destination,envelope,expected_digest,selector,watch_path)
+    identity={"selector":ctx.selector,"binding":ctx.fingerprint}
+    doc,raw=journal._read(ctx.watch_path,identity,with_raw=True)
+    if (raw is None or not doc["exit_seen"] or doc["quarantined"]
+            or not doc["completed_seen"] or not journal._hash(doc.get("custody_digest"))):
+        raise SupervisorError("durable bound exit review anchor required")
+    observer=observer or native.observe
+
+    def bookend():
+        report,dispatch,sha=ctx.observe(host,observer)
+        if (report.get("request_state")!="completed"
+                or report.get("direct_liveness")!="exit_reported_not_authorized"
+                or not report.get("request_binding_observed")
+                or journal.digest(doc["salt"],dispatch)!=doc["dispatch_digest"]
+                or journal.digest(doc["salt"],report["_custody_identity"])!=doc["custody_digest"]
+                or store.read_existing_bytes(ctx.watch_path,journal.MAX_JOURNAL)!=raw):
+            raise SupervisorError("fresh native exit observation differs from retained watch")
+        return sha
+
+    before=bookend()
+    candidate=package.review_candidate(authority,source,destination,envelope,
+                 expected_digest=expected_digest,candidate_sha=candidate_sha)
+    if candidate["reviewed_master_sha"]!=before or bookend()!=before:
+        raise SupervisorError("authority changed across result review")
+    return {**candidate,"mode":"reservation_free_package_result_review",
+            "status":"native_exit_report_and_candidate_correlated",
+            "watch_sha256":hashlib.sha256(raw).hexdigest(),
+            "native_exit_report_observed":True,"public_custody_continuity_observed":True,
+            "authenticity_verified":False,"native_worktree_attribution_verified":False,
+            "provider_root_verified":False,"os_identity_verified":False,
+            "exit_confirmed":False,"retry_allowed":False}

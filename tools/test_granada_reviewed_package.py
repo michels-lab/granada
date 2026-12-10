@@ -180,3 +180,31 @@ class ReviewedPackageTests(unittest.TestCase):
         self.assertEqual(result["status"],"candidate_scope_and_syntax_observed")
         self.assertFalse(result["dispatch_allowed"])
         self.assertFalse(result["functional_qa_verified"])
+
+
+    def test_exact_native_spec_no_overwrite_and_private_digest(self):
+        self.prepare()
+        output=self.private/"native.txt"
+        report=package.prepare_native_spec(self.authority,self.app.root,self.dest,self.envelope,output,
+                                           expected_digest=self.digest)
+        body=output.read_bytes()
+        self.assertIn(self.digest.encode("ascii"),body)
+        self.assertEqual(report["native_spec_sha256"],hashlib.sha256(body).hexdigest())
+        self.assertNotIn("private reviewed brief",json.dumps(report))
+        with self.assertRaises(FileExistsError):
+            package.prepare_native_spec(self.authority,self.app.root,self.dest,self.envelope,output,
+                                        expected_digest=self.digest)
+        self.assertEqual(output.read_bytes(),body)
+
+    def test_native_spec_rejects_authority_move_and_envelope_alias(self):
+        self.prepare()
+        output=self.private/"native.txt"
+        self.snapshot["sha"]="f"*40
+        with self.assertRaises(ValueError):
+            package.prepare_native_spec(self.authority,self.app.root,self.dest,self.envelope,output,
+                                        expected_digest=self.digest)
+        self.assertFalse(output.exists())
+        self.snapshot["sha"]=campaign_fixture.SHA
+        with self.assertRaises(ValueError):
+            package.prepare_native_spec(self.authority,self.app.root,self.dest,self.envelope,self.envelope,
+                                        expected_digest=self.digest)

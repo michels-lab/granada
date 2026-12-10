@@ -918,9 +918,22 @@ def cmd_reviewed_package(args) -> int:
         elif args.package_action == "verify":
             report = reviewed_package.verify(authority,args.source,args.worktree,args.envelope,
                                               expected_digest=args.expected_envelope_sha256)
-        else:
+        elif args.package_action == "candidate":
             report = reviewed_package.review_candidate(authority,args.source,args.worktree,args.envelope,
                     expected_digest=args.expected_envelope_sha256,candidate_sha=args.candidate_sha)
+        elif args.package_action == "spec":
+            report = reviewed_package.prepare_native_spec(authority,args.source,args.worktree,args.envelope,
+                    args.spec_output,expected_digest=args.expected_envelope_sha256)
+        else:
+            from . import reviewed_package_watch, orca_request_receipt
+            selector = orca_request_receipt.read_selector(args.selector)
+            opts = dict(expected_digest=args.expected_envelope_sha256,selector=selector,watch_path=args.journal)
+            if args.package_action == "watch":
+                report = reviewed_package_watch.watch(authority,args.source,args.worktree,args.envelope,
+                        ticks=args.ticks,interval=args.interval,**opts)
+            else:
+                report = reviewed_package_watch.review_result(authority,args.source,args.worktree,args.envelope,
+                        candidate_sha=args.candidate_sha,**opts)
     except (OSError,ValueError,TypeError,RecursionError,RuntimeError):
         raise CliError("package review held; preserve worktree and envelope") from None
     print(json.dumps(report,indent=2,ensure_ascii=False))
@@ -1347,7 +1360,7 @@ def build_parser() -> argparse.ArgumentParser:
     package = sub.add_parser("reviewed-package", parents=[common],
                              help="reservation-free private package review; never dispatch")
     actions = package.add_subparsers(dest="package_action",required=True)
-    for name in ("prepare","verify","candidate"):
+    for name in ("prepare","verify","candidate","spec","watch","result"):
         action = actions.add_parser(name)
         action.add_argument("--master-checkout",required=True)
         action.add_argument("--source",required=True)
@@ -1358,8 +1371,16 @@ def build_parser() -> argparse.ArgumentParser:
             action.add_argument("--branch",required=True)
         else:
             action.add_argument("--expected-envelope-sha256",required=True)
-        if name=="candidate":
+        if name in ("candidate","result"):
             action.add_argument("--candidate-sha",required=True)
+        if name=="spec":
+            action.add_argument("--spec-output",required=True)
+        if name in ("watch","result"):
+            action.add_argument("--selector",required=True)
+            action.add_argument("--journal",required=True)
+        if name=="watch":
+            action.add_argument("--ticks",type=int,default=6)
+            action.add_argument("--interval",type=int,default=30)
         action.set_defaults(func=cmd_reviewed_package)
 
     rehearsal = sub.add_parser("supervisor-rehearsal", parents=[common],
