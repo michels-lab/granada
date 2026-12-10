@@ -88,12 +88,15 @@ def request_result(payload, expected):
     return "completed", dispatch
 
 
-def observe(selector, *, runner=None, hostname=None, _private=False, expected_spec=None):
+def observe(selector, *, runner=None, hostname=None, _private=False, expected_spec=None,
+            expected_worktree=None):
     expected = validate_selector(selector)
     if (hostname or socket.gethostname()).casefold() != LAB:
         raise SupervisorError("request observation must run on lab host")
     if expected_spec is not None and (not isinstance(expected_spec,str) or not 0 < len(expected_spec) <= 16000):
         raise ValueError("invalid expected native task specification")
+    if expected_worktree is not None and (not _private or expected_spec is None):
+        raise ValueError("worktree correlation requires private bound observation")
     runner = runner or quiet_process.run
     start = time.monotonic()
     findings, observations = [], []
@@ -132,6 +135,7 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
     custody = None
     binding = False
     spec_observed = False
+    path_observed = False
     if opening is None or opening[1] != orca.SOURCE_VERSION:
         findings.append("runtime_not_source_pinned")
     else:
@@ -167,6 +171,10 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
             if fleet_row is not None and direct_row is not None:
                 custody = orca_custody.compare_fleet(rows, fleet_row, direct_row, dispatch)
                 findings.extend(custody["findings"])
+                if expected_worktree is not None:
+                    path_observed = orca_custody.worktree_path_matches(direct_row,expected_worktree)
+                    if not path_observed:
+                        findings.append("native_worktree_path_mismatch_or_missing")
             if fleet_state != direct_state or direct_state not in ("live", "exit_reported_not_authorized"):
                 findings.append("worker_liveness_unverified")
             if expected_spec is not None:
@@ -204,6 +212,8 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
     # Private in-process correlation for the watcher's monotonic identity check.
     # Never include raw selectors or dispatch IDs in exported reports.
     if _private:
+        if expected_worktree is not None:
+            report["native_worktree_path_correlated"] = binding and path_observed
         if binding and fleet_row is not None and direct_row is not None:
             report["_custody_identity"] = orca_custody.private_identity(fleet_row, direct_row, dispatch)
         return report, dispatch if binding else None

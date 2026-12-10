@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import re
 import hashlib
+import os
+import stat
+from pathlib import Path
 import json
 
 RELEASE_STATES = ("not_requested","retained","requested","releasing","released","unknown")
@@ -261,3 +264,59 @@ def valid_report(value):
             and bool(value["findings"]) == (value["status"] == "contradictory")
             and all(value[k] is False for k in ("provider_root_verified","os_identity_verified",
                                                 "exit_confirmed","dispatch_allowed","claim_mutation_allowed")))
+
+
+def worktree_path_matches(direct, expected):
+    """Compare the pinned Orca repoId::path and exact terminal path to local Git.
+
+    This is structural path correlation, not cwd, process or repo ownership.
+    Folder-workspace instance suffixes, UNC/device paths and aliases are
+    deliberately not accepted as native isolated Git checkout identity.
+    """
+    if not isinstance(direct,dict):
+        return False
+    worker = _row(direct.get("worker"))
+    resource = _row(direct.get("terminalResource"))
+    ident = worker.get("worktreeId")
+    if (not _identity(ident) or ident!=resource.get("worktreeId")
+            or "::" not in ident):
+        return False
+    repo_id,raw = ident.split("::",1)
+    if not _identity(repo_id) or "::" in raw:
+        return False
+    def matches(value):
+        if not _identity(value) or "\\" in value and os.name!="nt":
+            return False
+        if value.startswith(("//","\\\\")) or any(ord(ch)<32 for ch in value):
+            return False
+        # Reject traversal before pathlib can normalize away ".".
+        parts=value.replace("\\","/").split("/")
+        if any(part in (".","..") or part.endswith((" ",".")) for part in parts):
+            return False
+        try:
+            path=Path(value)
+            target=Path(expected)
+            if not path.is_absolute() or not target.is_absolute():
+                return False
+            if os.name=="nt" and (len(path.drive)!=2 or path.drive[1]!=":"
+                    or any(":" in part for part in path.parts[1:])):
+                return False
+            if os.path.normcase(str(path))!=os.path.normcase(str(target)):
+                return False
+            for member in (path,*path.parents,target,*target.parents):
+                info=member.lstat()
+                if (stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode)
+                        or getattr(info,"st_file_attributes",0)&getattr(stat,"FILE_ATTRIBUTE_REPARSE_POINT",0x400)):
+                    return False
+            return path.samefile(target)
+        except (OSError,ValueError,TypeError):
+            return False
+    if not matches(raw):
+        return False
+    terminal=direct.get("terminal")
+    if terminal is None:
+        # Orca can lose a terminal after exit. The durable exact worktree ID
+        # still names its historical checkout, but no current terminal path.
+        return True
+    return (isinstance(terminal,dict) and terminal.get("worktreeId")==ident
+            and matches(terminal.get("worktreePath")))

@@ -63,7 +63,8 @@ class Context:
     def observe(self,host,observer):
         before=self.check()
         opening=datetime.now(timezone.utc).replace(microsecond=0)
-        report,dispatch=observer(self.selector,hostname=host,_private=True,expected_spec=self.spec)
+        report,dispatch=observer(self.selector,hostname=host,_private=True,expected_spec=self.spec,
+                                 expected_worktree=self.dest)
         closing=datetime.now(timezone.utc)
         if self.check()!=before or not isinstance(report,dict):
             raise SupervisorError("authority changed during request observation")
@@ -72,6 +73,7 @@ class Context:
                 raise SupervisorError("exact native package projection unavailable")
             if (not isinstance(dispatch,str) or not native.orca.DISPATCH_ID.fullmatch(dispatch)
                     or not orca_custody.valid_report(report.get("custody"))
+                    or report.get("native_worktree_path_correlated") is not True
                     or not journal._hash(report.get("_custody_identity"))):
                 raise SupervisorError("native custody identity unavailable")
         return report,dispatch,before
@@ -135,6 +137,7 @@ def review_result(authority,source,destination,envelope,*,expected_digest,select
             "status":"native_exit_report_and_candidate_correlated",
             "watch_sha256":hashlib.sha256(raw).hexdigest(),
             "native_exit_report_observed":True,"public_custody_continuity_observed":True,
+            "native_worktree_path_correlated":True,
             "authenticity_verified":False,"native_worktree_attribution_verified":False,
             "provider_root_verified":False,"os_identity_verified":False,
             "exit_confirmed":False,"retry_allowed":False}

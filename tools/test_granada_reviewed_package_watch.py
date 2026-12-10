@@ -19,8 +19,12 @@ class PackageWatchTests(unittest.TestCase):
         self.journal=self.fx.private/"request-watch.json"
 
     def observer(self,*,exited=False,changed=False,wrong_spec=False):
-        def observe(selector,*,hostname,_private,expected_spec):
+        def observe(selector,*,hostname,_private,expected_spec,expected_worktree):
             data,fleet,direct=custody.complete()
+            ident="fixture-repo::"+str(self.fx.dest)
+            for row in (direct["worker"],direct["terminalResource"],direct["terminal"]):
+                row["worktreeId"]=ident
+            direct["terminal"]["worktreePath"]=str(self.fx.dest)
             if exited:
                 for p in (fleet["projection"],direct["projection"]):
                     p["liveness"]["verdict"]="exited"
@@ -32,7 +36,8 @@ class PackageWatchTests(unittest.TestCase):
                 {"id":fx.SEL["task_id"],"spec":"wrong" if wrong_spec else expected_spec,"dispatch_id":fx.DISPATCH}]})
             data.insert(4,task)
             return native.observe(selector,hostname=hostname,_private=_private,
-                                  expected_spec=expected_spec,runner=fx.run_payloads(data))
+                                  expected_spec=expected_spec,expected_worktree=expected_worktree,
+                                  runner=fx.run_payloads(data))
         return Mock(side_effect=observe)
 
     def run_watch(self,observer,*,ticks=1):
@@ -59,6 +64,7 @@ class PackageWatchTests(unittest.TestCase):
         self.assertEqual(obs.call_count,2)
         self.assertEqual(result["status"],"native_exit_report_and_candidate_correlated")
         self.assertEqual(result["candidate_sha"],sha)
+        self.assertTrue(result["native_worktree_path_correlated"])
         for key in ("exit_confirmed","dispatch_allowed","functional_qa_verified",
                     "worker_exit_verified","native_worktree_attribution_verified","merge_allowed"):
             self.assertIs(result[key],False)
@@ -159,3 +165,38 @@ class PackageWatchTests(unittest.TestCase):
         self.assertEqual(report["state"],"watch_exit_review")
         self.assertFalse(report["dispatch_allowed"])
         self.assertEqual(self.journal.read_bytes(),before)
+
+
+    def test_worktree_id_path_mismatch_refuses_exact_spec_and_custody(self):
+        f=self.fx
+        def observe(selector,*,hostname,_private,expected_spec,expected_worktree):
+            data,fleet,direct=custody.complete()
+            ident="fixture-repo::"+str(f.app.root)
+            for row in (direct["worker"],direct["terminalResource"],direct["terminal"]):
+                row["worktreeId"]=ident
+            direct["terminal"]["worktreePath"]=str(f.app.root)
+            data.insert(4,fx.env({"runId":fx.SEL["run_id"],"count":1,"tasks":[
+                {"id":fx.SEL["task_id"],"spec":expected_spec,"dispatch_id":fx.DISPATCH}]}))
+            return native.observe(selector,hostname=hostname,_private=_private,
+                                  expected_spec=expected_spec,expected_worktree=expected_worktree,
+                                  runner=fx.run_payloads(data))
+        result=self.run_watch(observe)
+        self.assertTrue(result["identity_quarantined"])
+        self.assertFalse(result["public_custody_anchor_present"])
+
+    def test_worktree_path_contract_rejects_alias_and_folder_instance(self):
+        f=self.fx
+        _,_,direct=custody.complete()
+        ident="fixture-repo::"+str(f.dest)
+        for row in (direct["worker"],direct["terminalResource"],direct["terminal"]):
+            row["worktreeId"]=ident
+        direct["terminal"]["worktreePath"]=str(f.dest)
+        self.assertTrue(custody.orca_custody.worktree_path_matches(direct,f.dest))
+        for value in (str(f.app.root),str(f.dest)+"/..",str(f.dest)+"::workspace:"+"a"*36,"relative"):
+            direct["terminal"]["worktreePath"]=value
+            self.assertFalse(custody.orca_custody.worktree_path_matches(direct,f.dest))
+        direct["terminal"]=None
+        self.assertTrue(custody.orca_custody.worktree_path_matches(direct,f.dest))
+        direct["worker"]["worktreeId"]=ident+"::workspace:"+"a"*36
+        direct["terminalResource"]["worktreeId"]=direct["worker"]["worktreeId"]
+        self.assertFalse(custody.orca_custody.worktree_path_matches(direct,f.dest))
