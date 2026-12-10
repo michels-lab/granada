@@ -16,6 +16,7 @@ import time
 from . import quiet_process, strict_json
 from .config import resolve_command
 from .supervisor import LAB, SupervisorError
+from . import observation_scope
 from .util import iso
 
 COMMANDS = (
@@ -318,7 +319,8 @@ def task_run_scope(payload, runtime_id):
     return ids[:MAX_TASK_RUNS], flags
 
 
-def observe_scoped_tasks(runner, run_payload, runtime_id, salt, *, deadline=None):
+def observe_scoped_tasks(runner, run_payload, runtime_id, salt, *, deadline=None,
+                         scope=observation_scope.LAB_ONLY):
     """Never use caller-bound task-list; preserve bounded per-Run evidence."""
     ids, flags = task_run_scope(run_payload, runtime_id)
     responses = []
@@ -329,8 +331,8 @@ def observe_scoped_tasks(runner, run_payload, runtime_id, salt, *, deadline=None
             flags.append("task_capture_budget_exhausted")
             break
         try:
-            proc = runner(resolve_command(["orca", "orchestration", "task-list",
-                                           "--run", ident, "--full", "--brief", "--json"]),
+            proc = runner(resolve_command(observation_scope.local_args(
+                ["orca", "orchestration", "task-list", "--run", ident, "--full", "--brief", "--json"], scope)),
                           capture_output=True, text=True, encoding="utf-8", errors="strict",
                           timeout=remaining, stdin=subprocess.DEVNULL)
             if proc.returncode != 0:
@@ -369,10 +371,11 @@ def observe_scoped_tasks(runner, run_payload, runtime_id, salt, *, deadline=None
                                   "observed_aliases": [identity_alias(r["runId"], salt) for r in responses]}}
 
 
-def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False):
-    host = (hostname or socket.gethostname()).casefold()
-    if host != LAB:
-        raise SupervisorError("Orca diagnostics must run on the lab host")
+def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
+            scope=observation_scope.LAB_ONLY):
+    host = observation_scope.admit(hostname, scope)
+    if scope == observation_scope.LOCAL_OBSERVER and dispatch_ids:
+        raise SupervisorError("local observer does not accept dispatch selectors")
     if len(dispatch_ids) > 8 or len(set(dispatch_ids)) != len(dispatch_ids):
         raise SupervisorError("invalid dispatch inspection count")
     for value in dispatch_ids:
@@ -401,14 +404,14 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False):
         row = {"command": label, "started_at": iso()}
         if label == "task_list":
             row.update(observe_scoped_tasks(runner, run_payload,
-                        opening_identity[0] if opening_identity else None, salt, deadline=deadline))
+                        opening_identity[0] if opening_identity else None, salt, deadline=deadline, scope=scope))
             if opening_identity and row["status"] == "json_observed":
                 row["runtime_alias"] = identity_alias(opening_identity[0], salt)
             row["finished_at"] = iso()
             observations.append(row)
             continue
         try:
-            proc = runner(resolve_command(["orca", *args]), capture_output=True,
+            proc = runner(resolve_command(observation_scope.local_args(["orca", *args], scope)), capture_output=True,
                           text=True, encoding="utf-8", errors="strict", timeout=remaining,
                           stdin=subprocess.DEVNULL)
             row["returncode"] = proc.returncode
@@ -466,7 +469,8 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False):
             break
     if time.monotonic() > deadline:
         runtime_stable = False
-    report = {"mode": "development_diagnostics", "host": host,
+    report = {"mode": ("development_local_diagnostics" if scope == observation_scope.LOCAL_OBSERVER
+                       else "development_diagnostics"), "host": host,
             "observed_at": iso(), "scope_complete": False,
             "dispatch_allowed": False, "observations": observations,
             "diagnostic_only": True,

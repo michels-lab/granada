@@ -101,7 +101,7 @@ def _worker_count(row):
     return len(sample) if sample is not None else None
 
 
-def review(report):
+def review(report, *, local_observer=False):
     """Return bounded codes only; never echo raw report values or paths."""
     problems = []
     def flag(code):
@@ -111,7 +111,8 @@ def review(report):
     if not isinstance(report, dict):
         report = {}
         flag("invalid_report")
-    if (report.get("mode") != "development_diagnostics"
+    if (report.get("mode") != ("development_local_diagnostics" if local_observer else "development_diagnostics")
+            or (local_observer and report.get("host") != "local_observer")
             or report.get("diagnostic_only") is not True
             or report.get("scope_complete") is not False
             or report.get("dispatch_allowed") is not False):
@@ -237,7 +238,7 @@ def review(report):
         flag("capture_window_invalid")
 
     return {
-        "mode": "offline_evidence_review",
+        "mode": "offline_local_evidence_review" if local_observer else "offline_evidence_review",
         "status": "review_required" if problems else "structural_checks_passed",
         "findings": problems,
         "observation_count": len(rows),

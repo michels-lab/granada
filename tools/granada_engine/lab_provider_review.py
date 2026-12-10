@@ -36,7 +36,7 @@ def _count(value):
     return type(value) is int and 0<=value<=probe.MAX_ROWS
 
 
-def review(doc, *, now=None):
+def review(doc, *, now=None, local_observer=False):
     now=now or datetime.now(timezone.utc)
     findings=[]
     def add(reason):
@@ -45,7 +45,8 @@ def review(doc, *, now=None):
     if not isinstance(doc,dict):
         doc={}
     if (set(doc)!=TOP or type(doc.get("schema")) is not int or doc.get("schema")!=1
-            or doc.get("mode")!="development_provider_observation"
+            or doc.get("mode")!=("development_local_provider_observation" if local_observer
+                                  else "development_provider_observation")
             or doc.get("orca_source_version")!=probe.orca.SOURCE_VERSION
             or doc.get("production_hold") is not True
             or any(doc.get(k) is not False for k in ("entitlement_verified",
@@ -114,7 +115,8 @@ def review(doc, *, now=None):
     elif local["state"]!="local_prerequisites_observed":
         add(local["state"])
 
-    return {"schema":1,"mode":"offline_provider_observation_review",
+    return {"schema":1,"mode":("offline_local_provider_observation_review" if local_observer
+                               else "offline_provider_observation_review"),
             "status":"structural_checks_passed" if not findings else "review_required",
             "freshness":freshness,"findings":findings,
             "capture_runtime_correlation":correlation if isinstance(correlation,str) and correlation in ("matched","not_requested","unverified") else "unverified",

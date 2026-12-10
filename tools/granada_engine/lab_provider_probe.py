@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from . import orca_observe as orca, resources, quiet_process, strict_json
 from .config import resolve_command
 from .supervisor import LAB, ORDER, SupervisorError
+from . import observation_scope
 
 PORT = 11434
 MODEL = "qwen3.5:4b"
@@ -200,9 +201,9 @@ def _local_state(local):
     return "local_prerequisites_observed"
 
 
-def observe(*,hostname=None,runner=None,get=None,memory=None,expected_runtime=_UNSET):
-    if (hostname or socket.gethostname()).casefold()!=LAB:
-        raise SupervisorError("provider observation must run on lab")
+def observe(*,hostname=None,runner=None,get=None,memory=None,expected_runtime=_UNSET,
+            scope=observation_scope.LAB_ONLY):
+    observation_scope.admit(hostname,scope)
     runner=runner or quiet_process.run
     get=get or loopback_get
     memory=memory or resources.memory
@@ -282,7 +283,8 @@ def observe(*,hostname=None,runner=None,get=None,memory=None,expected_runtime=_U
     correlation=("not_requested" if expected_runtime is _UNSET else
                  "matched" if native_stable and expected_runtime is not None and opening==expected_runtime
                  else "unverified")
-    return {"schema":1,"mode":"development_provider_observation",
+    return {"schema":1,"mode":("development_local_provider_observation"
+                               if scope==observation_scope.LOCAL_OBSERVER else "development_provider_observation"),
             "started_at":started.isoformat(),"completed_at":completed.isoformat(),
             "orca_source_version":orca.SOURCE_VERSION,
             "native_inventory_stable":native_stable,"native_agent_count":native_count,
