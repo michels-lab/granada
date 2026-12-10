@@ -134,3 +134,8 @@ python -B tools/granada.py supervisor-process-cohort verify-owned-job-review --r
 ```
 
 Successful structural verification still returns exit code 2 (production hold) and an explicit JSON receipt; invalid input emits no success receipt. The command has no export, restore, restart, release, process or authority mutation capability. The adjacent commit marker is required. The Windows-first workflow runs the dedicated historical review suite before the full suite, including a real CLI subprocess on a synthetic historical pair, missing-marker rejection and verification after source loss.
+
+
+### Pinned Orca Windows ownership distinction (2026-12-09)
+
+Upstream [windows-pty-job.ts](https://github.com/stablyai/orca/blob/761f5274edab678710c2a97e797de6f827b9e301/src/main/windows/windows-pty-job.ts) documents non-kill-on-close per-PTY jobs that preserve background children on clean shell exit; the daemon-wide kill-on-close job has different scope. [Native spawn](https://github.com/stablyai/orca/blob/761f5274edab678710c2a97e797de6f827b9e301/src/main/daemon/pty-subprocess/native-pty-spawn.ts) attempts host enrollment before spawning, but the public receipt does not authenticate enrollment or supply a retained per-PTY handle. [Physical owner](https://github.com/stablyai/orca/blob/761f5274edab678710c2a97e797de6f827b9e301/src/main/daemon/pty-subprocess/daemon-pty-physical-owner.ts) distinguishes termination requests from observed exit. A null owned process list is unverifiable, never an empty census. Do not substitute the daemon job for a worker's ownership or treat the local disposable KILL_ON_CLOSE fixture as an authenticated upstream provider receipt. No private upstream API invoked.

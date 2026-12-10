@@ -1,5 +1,7 @@
 # Granada
 
+> **Development convergence (2026-12-09):** cross-worker Orca custody and durable quarantine, single-link state/archive identity, exact independent export. Prior 105a188 full matrix PASS; new integrated CI pending. No live provider or production authority. See [progress](docs/PROJECT_PROGRESS.md), [supervisor](docs/SUPERVISOR.md), [recovery](docs/STATE_RECOVERY.md).
+
 > **Development convergence (2026-12-09):** historical fixture isolation, retained OS lock identity, post-publication recovery bookends and optional exact committed path scope. Prior Windows full suite failed; exact integrated successor QA pending. No production, provider or publication authority. See [progress](docs/PROJECT_PROGRESS.md), [ledger](docs/LEDGER.md) and [recovery](docs/STATE_RECOVERY.md).
 
 > **Ledger regression correction:** both prior full Windows suites caught a stale-snapshot diagnostic compatibility assertion; the original diagnostic prefix is restored and the complete ledger suite now runs before the full regression. Historical Orca binding is read-only; new spec/worktree preparation remains held under the reservation-free migration.
