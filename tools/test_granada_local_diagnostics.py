@@ -22,6 +22,12 @@ def fixture():
     cap=cfx.fixture()
     cap.update(mode="development_local_diagnostics",host="local_observer")
     cap["observations"]=[r for r in cap["observations"] if r["command"]!="worker_show_1"]
+    terminal=next(r for r in cap["observations"] if r["command"]=="terminal_list")
+    terminal["shape"]["fields"]["result"]={"type":"object","fields":{
+        "terminals":{"type":"array","count":0,"sample":[],"truncated":False}}}
+    from granada_engine import orca_terminal_inventory as inventory
+    cap["terminal_binding"]=inventory._report(dict.fromkeys(inventory.BUCKETS,0),
+        dict.fromkeys(inventory.TERMINAL_BUCKETS,0),[],True)
     providers,_,_=pfx.observe()
     providers.update(mode="development_local_provider_observation",
         capture_runtime_correlation="matched",started_at="2026-12-08T18:00:01Z",
