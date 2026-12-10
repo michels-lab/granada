@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Explicit local observer, same-runtime Orca/Ollama capture, public terminal cross-census, local target pinning and Windows single entrypoint. 922e976 verified 4/4; successor full CI pending.",
+  "current_phase": "Durable capture read/publication convergence and independently recomputable pseudonymous terminal census; previous 1711056 exact 4/4; new integrated CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "922e9765dd9fef96cc8d3b57f0475a580c11870e",
+  "source_sha": "1711056a64365934cf9b3741a17b23346287c550",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,10 +25,10 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48594504712",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48604460172",
     "successful_jobs": 4,
     "total_jobs": 4,
-    "qualification": "Exact baseline 922e976 4/4 SUCCESS; Windows 993 each (989 pass, 4 skips). a0b39ee Windows 3.12 observer and PowerShell parse gates PASS; full successor CI pending."
+    "qualification": "Exact 1711056 4/4 SUCCESS (Windows first, then Linux); 7a28f63 both Windows early observer/capture gates PASS, full successor CI pending."
   },
   "milestones": [
     {
@@ -59,7 +59,7 @@
       "id": 5,
       "name": "Ledger/queue crash consistency and dispatch fencing in runtime",
       "verified": false,
-      "evidence": "Deterministic exact preimage promotion, witness-first recovery and source-bound snapshot continuity implemented with crash fixtures; actual runtime dispatch fencing and physical recovery unaccepted. Retained guard identity and final archive/anchor/primary bookend before retention added in candidate; exact CI pending. Single-link state/archives, pre-replace/append snapshot comparison and exact independent export added; successor QA pending. Exact staged bytes/identity, retained recovery read, journal tail, binding and bootstrap/migration quarantine bookends added; no live/physical acceptance. Shared independent publication for schedule/promotion/cohort and exact watch preimage added; no physical recovery or actual dispatch. Campaign preimage and retained reads cover multi-slot observation/review; no real runtime acceptance. Package-bound supervisor journal exact preimage and backup continuity; no real dispatch or physical recovery."
+      "evidence": "Deterministic exact preimage promotion, witness-first recovery and source-bound snapshot continuity implemented with crash fixtures; actual runtime dispatch fencing and physical recovery unaccepted. Retained guard identity and final archive/anchor/primary bookend before retention added in candidate; exact CI pending. Single-link state/archives, pre-replace/append snapshot comparison and exact independent export added; successor QA pending. Exact staged bytes/identity, retained recovery read, journal tail, binding and bootstrap/migration quarantine bookends added; no live/physical acceptance. Shared independent publication for schedule/promotion/cohort and exact watch preimage added; no physical recovery or actual dispatch. Campaign preimage and retained reads cover multi-slot observation/review; no real runtime acceptance. Package-bound supervisor journal exact preimage and backup continuity; no real dispatch or physical recovery. Durable capture reader/publication convergence with safe ambiguous staging, exact candidate CI pending."
     },
     {
       "id": 6,
@@ -71,7 +71,7 @@
       "id": 7,
       "name": "Live Orca worker dispatch, isolated edits and verified tests",
       "verified": false,
-      "evidence": "Source-pinned Orca public projection lacks authenticated provider-owned root/Job association; new retained native membership/exit chronology is scoped to caller-owned disposable job. Actual provider dispatch and full containment unaccepted. Source-pinned per-PTY versus daemon job distinction, cross-worker custody collisions and restart quarantine; actual provider ownership still absent. Direct handle/worktree participates in fleet collision detection, optional identity contradictions and live released conflicts held; watch preserves competing state. No native ownership proof. Public terminal/worker cross-census implemented with ambiguous/remote/unassociated preservation; no actual provider-owned root or exit proof."
+      "evidence": "Source-pinned Orca public projection lacks authenticated provider-owned root/Job association; new retained native membership/exit chronology is scoped to caller-owned disposable job. Actual provider dispatch and full containment unaccepted. Source-pinned per-PTY versus daemon job distinction, cross-worker custody collisions and restart quarantine; actual provider ownership still absent. Direct handle/worktree participates in fleet collision detection, optional identity contradictions and live released conflicts held; watch preserves competing state. No native ownership proof. Public terminal/worker cross-census implemented with ambiguous/remote/unassociated preservation; no actual provider-owned root or exit proof. Report-local pseudonymous census recomputation; no native provider-owned root/Job/exit proof."
     },
     {
       "id": 8,
@@ -244,19 +244,19 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "a0b39eeb12f5566f2a9796b1a50f82dc69445db9",
-    "previous_verified_sha": "922e9765dd9fef96cc8d3b57f0475a580c11870e",
-    "previous_ci": "https://github.com/michels-lab/granada/actions/runs/48594504712",
-    "ci": "https://github.com/michels-lab/granada/actions/runs/48603570424",
+    "code_sha": "b0131a73475728c5f1d07e149984bed391dc052f",
+    "previous_verified_sha": "1711056a64365934cf9b3741a17b23346287c550",
+    "previous_ci": "https://github.com/michels-lab/granada/actions/runs/48604460172",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/48629168615",
     "ci_status": "pending",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Four functional blocks; 17 tests; Windows 3.12 early observer and script syntax gates PASS; no owner host/runtime launch or production."
+    "qualification": "Three related code blocks, 12 new regression methods; both Windows early capture gates PASS on 7a28f63; no physical lab, live runtime, release or acceptance."
   },
   "master_sync": {
     "status": "verify_current_main",
-    "note": "Reconcile child checkpoint and central report without overwriting concurrent changes."
+    "note": "Reconcile existing central PR #229 against current main; no overwrites."
   },
   "qa_policy": {
     "primary": "native Windows / PowerShell",
@@ -266,7 +266,7 @@
     ],
     "secondary": "Linux compatibility after both Windows jobs pass",
     "physical_acceptance": "pending; authorized lab host, Orca and Ollama separately",
-    "status": "Prior 3ab9b77 exact 4/4; 47c2054 regression diagnosed, corrected ledger gate PASS on both Windows; 7cac579 development gate PASS on both Windows; integrated successor full CI pending.",
+    "status": "Exact 1711056 4/4 SUCCESS; 7a28f63 Windows early capture gates passed; b0131a7 full CI pending.",
     "owner_decision": "2026-12-09"
   }
 }

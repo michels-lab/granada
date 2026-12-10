@@ -1,5 +1,9 @@
 # State persistence and recovery — development candidate
 
+## Capture evidence continuity (2026-12-10)
+
+Capture publication now shares the exact independent no-overwrite primitive with recovery exports. The writer verifies staging identity and bytes; ambiguous or aliased residues are retained for review, and flush-failure cleanup only removes the confirmed unchanged staging name. Local/provider/lab/Orca offline readers share the bounded retained-handle single-link snapshot read. An unreadable, missing, aliased or substituted file never receives a review digest. This is a cooperative filesystem identity check, not protection against arbitrary post-observation changes or operational acceptance.
+
 Owner issue [#4](https://github.com/michels-lab/granada/issues/4) adopts the master [Data persistence and recovery standard](https://github.com/michels-lab/Michel-Software-Standards/blob/main/standards/DATA_PERSISTENCE_AND_RECOVERY_STANDARD.md). This is offline recovery tooling; the standalone production hold remains absolute. No backup operation starts an engine, worker, provider, release or master claim mutation.
 
 ## Storage inventory

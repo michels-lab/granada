@@ -1,5 +1,15 @@
 # Granada - Project Progress
 
+## 2026-12-10 — GRANADA GRANDE: durable evidence pipeline and independent terminal census
+
+**33% → 33% (4/12).** [PR #1](https://github.com/michels-lab/granada/pull/1), [P0 #4](https://github.com/michels-lab/granada/issues/4). Exact baseline [1711056 run 48604460172](https://github.com/michels-lab/granada/actions/runs/48604460172) verified all four jobs SUCCESS, native Windows 3.12/3.14 then Linux compatibility.
+
+- [3c5dd1e](https://github.com/michels-lab/granada/commit/3c5dd1ed08c0bae9830471afa0409b857c89163e): four offline evidence readers converge on the durable single-link, bounded, retained-handle snapshot reader. Missing files, aliases, changed open identities and duplicate JSON keys are not evidence.
+- [7a28f63](https://github.com/michels-lab/granada/commit/7a28f63939e74f6b604ca95378ac2e7f9877cc7c): capture writer uses the same exact independent publication primitive as recovery; flush-failure cleanup is identity-checked, ambiguous staging preserved; serialized duplicate keys rejected before publication. Both native Windows early observer/capture gates PASS on [48628619370](https://github.com/michels-lab/granada/actions/runs/48628619370); successor cancelled the remaining matrix.
+- [b0131a7](https://github.com/michels-lab/granada/commit/b0131a73475728c5f1d07e149984bed391dc052f): report-local pseudonymous terminal and worker identity rows enable offline recomputation of the same cross-census classifier, independently of the stored bucket totals. Reject missing/invalid projections or contradictory scope/counts. Legacy local reports without the projection remain historical and require review; no raw IDs, root/Job membership or exit proof.
+
+12 new regression methods (6 readers, 3 publication, 3 census). [Integrated code CI](https://github.com/michels-lab/granada/actions/runs/48629168615) pending at checkpoint; both native Windows compile steps succeeded. First intermediate CI 48628447109 cancelled; no transfer of earlier evidence to new SHA. Local Git DNS unavailable; actual implementation published non-force to existing candidate via GitHub. Analyst BITACORA_CLAUDE_ES.md unavailable (404 at baseline); no independent agent invocation. No physical lab, live provider, production dispatch, extra-cost service, release or activation. No persistent reservation under current master mandate. Master PR #229 exists and requires reconciliation against current main; preserve unrelated changes. Reentry: exact native Windows and dependent Linux, actual Orca provider-owned Job/PTY custody, lab persistence and acceptance. 
+
 ## 2026-12-10 — GRANADA GRANDE: local observer, native terminal census and Windows entrypoint
 
 **33% → 33% (4/12).** [PR #1](https://github.com/michels-lab/granada/pull/1), P0 [#4](https://github.com/michels-lab/granada/issues/4). Verified baseline [922e976](https://github.com/michels-lab/granada/actions/runs/48594504712): 4/4 matrix PASS, Windows 993 cases per job (989 passed, 4 skipped). Owner laptop's former lab-only diagnostic rejection was an admission-boundary issue; schema 2 rehearsal remained synthetic.

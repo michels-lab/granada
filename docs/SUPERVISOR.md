@@ -6,6 +6,8 @@ providers, create schedules, mutate master claims or launch workers.
 
 ## Local observer (read-only)
 
+New local captures include a narrow report-local pseudonymous terminal/worker census projection. Offline review recomputes the existing classifier from these rows, checks scope and counts against the observed inventory, and compares exact bucket totals and findings. Older reports lacking the projection require review rather than silent adoption. This is structural consistency only, not authentication or native process ownership. All four observation file readers require independent single-link snapshots; capture publication uses verified exact bytes without overwrite.
+
 Use the development CLI `supervisor-local-diagnostics --output NEW.json` on the laptop or lab for a same-runtime Orca/Ollama diagnostic. `supervisor-review-local REPORT.json` independently checks scope, chronology, correlation and negative authority. Exit 2 is intentional for both: observations do not authorize execution. The existing lab-only commands retain their gate. Both scopes pin Orca CLI `--environment local` (including when a remote environment was selected previously). No real provider generation or worker launch. Public worker/terminal census counts remain advisory; no root PID/Job ownership or exit proof.
 
 On Windows, the checked-in `tools/granada_local_diagnostics.ps1` resolves its own CLI path and saves a new redacted report under the local app-data directory, then performs offline review. This is not a production installer or scheduled task.
