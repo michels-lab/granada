@@ -174,3 +174,22 @@ class SourceTests(unittest.TestCase):
         with patch.object(campaign, "_remote", side_effect=[app.base,"b"*40]):
             with self.assertRaisesRegex(campaign.CampaignError,"changed_during_review"):
                 campaign.check_source(app.root,app.contract)
+
+
+    def test_complete_origin_set_and_source_binding_checked(self):
+        app = package_fixture.PackageTests(methodName="test_three_files_and_dirty_worktree_preserved")
+        self.addCleanup(app.doCleanups)
+        app.setUp()
+        c = app.contract
+        app.app.git("remote", "set-url", "--add", "--push", "origin", "https://github.com/other/other.git")
+        with patch.object(campaign, "_remote") as remote:
+            with self.assertRaisesRegex(campaign.CampaignError, "origin_mismatch"):
+                campaign.check_source(app.root, c)
+            remote.assert_not_called()
+        binding = {"authority_mode":campaign.supervisor_authority.MODE,
+                   "repository":c.repository, "contract_sha256":c.digest,
+                   "base_sha":"f"*40, "expected_head":"f"*40, "branch":"granada/fixture"}
+        with patch.object(campaign.development_ref, "_remote") as remote:
+            with self.assertRaisesRegex(campaign.CampaignError, "branch contract"):
+                campaign.check_branch(app.root, c, binding)
+            remote.assert_not_called()

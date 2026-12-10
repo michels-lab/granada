@@ -68,10 +68,12 @@ def check_source(checkout, contract):
     root = Path(checkout).resolve(strict=True)
     if not root.is_dir() or Path(review._text(root, "rev-parse", "--show-toplevel")).resolve() != root:
         raise CampaignError("source_checkout_root_required")
-    origin = review._text(root, "remote", "get-url", "origin").rstrip("/")
-    expected = "https://github.com/" + contract.repository
-    if origin not in (expected, expected + ".git"):
-        raise CampaignError("source_origin_mismatch")
+    # The full fetch/push URL sets must describe exactly the reviewed repo.
+    # A valid first URL can hide an additional destination.
+    try:
+        origin = development_ref._origin(root, contract.repository)
+    except development_ref.RefError as exc:
+        raise CampaignError("source_origin_mismatch") from exc
     if _remote(root) != contract.base_sha:
         raise CampaignError("source_main_moved")
     if review._text(root, "cat-file", "-t", contract.base_sha) != "commit":
@@ -79,6 +81,8 @@ def check_source(checkout, contract):
     review.verify_package_base(root, contract)
     if _remote(root) != contract.base_sha:
         raise CampaignError("source_main_changed_during_review")
+    if development_ref._origin(root, contract.repository) != origin:
+        raise CampaignError("source_origin_changed_during_review")
     return contract.source_proof()
 
 
@@ -89,7 +93,10 @@ def check_branch(checkout, contract, binding):
     this evidence into a 'clear' conflict observation or create a branch.
     """
     root = Path(checkout).resolve(strict=True)
-    if not supervisor_authority.valid_binding(binding) or binding["contract_sha256"] != contract.digest or binding["repository"] != contract.repository:
+    if (not supervisor_authority.valid_binding(binding)
+            or binding["contract_sha256"] != contract.digest
+            or binding["repository"] != contract.repository
+            or binding["base_sha"] != contract.base_sha):
         raise CampaignError("invalid branch contract identity")
     ref = "refs/heads/" + binding["branch"]
     origin = development_ref._origin(root, contract.repository)
@@ -140,7 +147,8 @@ def plan(authority, entries, *, source_check=None, branch_check=None):
                  "contract_sha256": contract.digest, "base_sha": contract.base_sha,
                  "file_count": len(contract.changes), "status": "blocked"}
         if binding is not None and (not reservation_free or not supervisor_authority.valid_binding(binding)
-                                    or binding["repository"] != contract.repository or binding["contract_sha256"] != contract.digest):
+                                    or binding["repository"] != contract.repository or binding["contract_sha256"] != contract.digest
+                                    or binding["base_sha"] != contract.base_sha):
             entry["reason"] = "package_authority_not_verified"
         elif row is None or row["repository"] != contract.repository:
             entry["reason"] = "task_or_repository_not_in_authority"
