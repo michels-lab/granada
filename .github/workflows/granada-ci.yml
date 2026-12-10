@@ -8,7 +8,9 @@ permissions:
   contents: read
 concurrency:
   group: granada-ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Finish the running matrix; GitHub coalesces pending revisions in this group.
+  # Never transfer a previous SHA's result to a successor.
+  cancel-in-progress: false
 env:
   PYTHONUTF8: '1'
   PYTHONDONTWRITEBYTECODE: '1'
@@ -50,6 +52,17 @@ jobs:
         run: python -B -m unittest discover -s tools -p "test_granada_windows*.py" -v
       - name: Historical native review gate (offline fixtures)
         run: python -B -m unittest discover -s tools -p "test_granada_owned_job_review.py" -v
+      - name: Orca custody and durable observation gate (offline fixtures)
+        run: |
+          python -B -m unittest discover -s tools -p "test_granada_orca_custody.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s tools -p "test_granada_orca_worker_receipt.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s tools -p "test_granada_orca_request_receipt.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s tools -p "test_granada_orca_request_watch.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s tools -p "test_granada_orca_task_binding.py" -v
       - name: Package-bound supervisor lifecycle gate (offline fixtures)
         run: |
           python -B -m unittest discover -s tools -p "test_granada_supervisor_authority.py" -v
@@ -92,16 +105,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -m unittest discover -s tools -p "test_granada_cluster_cycle.py" -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_orca_task_binding.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -m unittest discover -s tools -p "test_granada_workspace_preparation.py" -v
-      - name: Orca custody and durable observation gate (offline fixtures)
-        run: |
-          python -B -m unittest discover -s tools -p "test_granada_orca_custody.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_orca_worker_receipt.py" -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -m unittest discover -s tools -p "test_granada_orca_request_watch.py" -v
       - name: Ledger persistence and concurrency gate (offline fixtures)
         run: python -B -m unittest discover -s tools -p "test_granada_ledger.py" -v
       - name: Promotion transaction gate (offline fixtures)

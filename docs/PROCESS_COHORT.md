@@ -1,5 +1,9 @@
 # Windows process continuity — development evidence, not activation
 
+## Retained lifecycle and custody invariants (2026-12-10)
+
+Every valid retained-process bookend updates the monotonic witness immediately. A transient read after an observed exit cannot erase that exit chronology. An apparent root signal while its retained PID remains in the active Job list is a changing sample, not a drain. Total completed members cannot regress, and limit-terminated members are bounded by completed accounting. Fleet collision retirement needs explicit local same-dispatch exit and resource release, not an unknown or missing liveness value; optional process-incarnation collisions are preserved. Private worker/request/claim/contract files use the bounded single-link snapshot reader; legacy private task spec publication checks authority on both sides of the no-overwrite commit. These invariants are structural diagnostics, never proof of actual Orca containment or authorization to release a worker.
+
 Owner hold remains in force. This guide describes the candidate's offline/review-only workflow. It is not a request to launch an experiment on the owner's equipment, run a worker, or clear a claim. Use disposable fixtures for development; actual lab acceptance is a separate approved gate.
 
 ## Why an independent process identity is needed
