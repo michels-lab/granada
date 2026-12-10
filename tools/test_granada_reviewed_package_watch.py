@@ -282,3 +282,15 @@ class PackageWatchTests(unittest.TestCase):
             self.assertFalse(report["native_worktree_path_correlated"])
             self.assertFalse(report["native_internal_reconciliation_excluded"])
             self.assertTrue(all("worker-show" not in call.args[0] for call in runner.call_args_list))
+
+
+    def test_result_rejects_incomplete_or_mixed_published_policy_before_native_poll(self):
+        self.run_watch(self.observer(exited=True))
+        sha=self.fx.candidate()
+        obs=self.observer(exited=True)
+        for policy in ({"run_id":123},
+                       {"run_id":123,"workflow":".github/workflows/qa.yml","workflow_blob":"a"*40,
+                        "jobs":["Windows"],"steps":["Tests"],"job_steps":{"Windows":["Tests"]}}):
+            with self.assertRaises(ValueError):
+                self.review(sha,obs,qa_options=policy)
+        obs.assert_not_called()

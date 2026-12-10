@@ -90,3 +90,29 @@ class PublishedQATests(unittest.TestCase):
         with patch.object(campaign.development_ref,"_remote",return_value="c"*40):
             with self.assertRaises(ValueError):
                 self.observe()
+
+
+    def test_distinct_windows_and_linux_required_steps(self):
+        matrix=copy.deepcopy(self.matrix)
+        matrix["jobs"].append({"id":790,"name":"Linux compatibility","run_id":123,
+            "head_sha":self.sha,"status":"completed","conclusion":"success",
+            "steps":[{"name":"Compatibility tests","number":2,"status":"completed","conclusion":"success"}]})
+        matrix["total_count"]=2
+        opts=dict(jobs=None,steps=None,job_steps={"Windows QA":["Functional tests"],
+                                                "Linux compatibility":["Compatibility tests"]})
+        report=self.observe([self.run,matrix,matrix,self.run],**opts)
+        self.assertEqual(report["required_job_count"],2)
+        self.assertEqual(report["required_job_step_count"],2)
+        matrix["jobs"][1]["steps"][0]["conclusion"]="skipped"
+        with self.assertRaises(ValueError):
+            self.observe([self.run,matrix,matrix,self.run],**opts)
+
+    def test_policy_rejects_mixed_modes_duplicate_steps_and_numbers(self):
+        for opts in ({"jobs":["Windows QA"],"steps":["Functional tests"],"job_steps":{"Windows QA":["Functional tests"]}},
+                     {"jobs":None,"steps":None,"job_steps":{"Windows QA":["Functional tests","Functional tests"]}}):
+            with self.assertRaises(ValueError):
+                self.observe(**opts)
+        matrix=copy.deepcopy(self.matrix)
+        matrix["jobs"][0]["steps"].append({"name":"Other","number":2,"status":"completed","conclusion":"success"})
+        with self.assertRaises(ValueError):
+            self.observe([self.run,matrix,matrix,self.run])

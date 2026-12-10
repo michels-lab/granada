@@ -48,7 +48,7 @@ class Context:
         payload=[expected_digest,hashlib.sha256(self.spec.encode("utf-8")).hexdigest(),locations]
         self.fingerprint=hashlib.sha256(json.dumps(payload,separators=(",",":"),ensure_ascii=False).encode("utf-8")).hexdigest()
 
-    def check(self):
+    def check(self,*,published_head=None):
         if (package._context(self.source,self.destination)!=(self.root,self.dest,self.common)
                 or package._private(self.envelope,self.authority,self.root,self.common)!=self.path
                 or package._private(self.watch_path,self.authority,self.root,self.common)!=self.watch_path
@@ -58,20 +58,21 @@ class Context:
         # observed. Never treat Git identity as native worktree attribution.
         rows=package.workspace._worktrees(self.root)
         if len([r for r in rows if r["path"]==self.dest
-                and r.get("branch")=="refs/heads/"+self.binding["branch"]])!=1:
+                and r.get("branch")=="refs/heads/"+self.binding["branch"]
+                and (published_head is None or r.get("head")==published_head)])!=1:
             raise SupervisorError("reviewed local worktree branch changed")
-        return package._authority(self.authority,self.root,self.contract,self.binding)
+        return package._authority(self.authority,self.root,self.contract,self.binding,published_head=published_head)
 
-    def observe(self,host,observer):
-        before=self.check()
+    def observe(self,host,observer,*,published_head=None,not_before=None):
+        before=self.check(published_head=published_head)
         opening=datetime.now(timezone.utc).replace(microsecond=0)
         report,dispatch=observer(self.selector,hostname=host,_private=True,expected_spec=self.spec,
                                  expected_worktree=self.dest)
         closing=datetime.now(timezone.utc)
-        if self.check()!=before or not isinstance(report,dict):
+        if self.check(published_head=published_head)!=before or not isinstance(report,dict):
             raise SupervisorError("authority changed during request observation")
         if report.get("request_binding_observed") is True or report.get("request_state") in ("completed","pending_accepted"):
-            if not native.fresh_bound_projection(report,opening,closing):
+            if not native.fresh_bound_projection(report,max(opening,not_before) if not_before else opening,closing):
                 raise SupervisorError("exact native package projection unavailable")
             if (not isinstance(dispatch,str) or not native.orca.DISPATCH_ID.fullmatch(dispatch)
                     or not orca_custody.valid_report(report.get("custody"))
@@ -105,7 +106,7 @@ def watch(authority,source,destination,envelope,*,expected_digest,selector,watch
 def review_result(authority,source,destination,envelope,*,expected_digest,selector,watch_path,
                   candidate_sha,hostname=None,observer=None,process_selector=None,
                   process_journal=None,process_reference=None,process_reference_sha256=None,
-                  process_reader=None):
+                  process_reader=None,qa_options=None,qa_runner=None):
     """Combine historical exit-report anchor, fresh observations and Git result.
 
     No lock/lease clearance, journal mutation, acceptance, or worker replay.
@@ -117,6 +118,15 @@ def review_result(authority,source,destination,envelope,*,expected_digest,select
     inputs=(process_selector,process_journal,process_reference,process_reference_sha256)
     if any(v is not None for v in inputs) and not all(v is not None for v in inputs):
         raise SupervisorError("complete independently retained process reference inputs required")
+    if qa_options is not None:
+        from . import published_qa
+        if (not isinstance(qa_options,dict)
+                or not {"run_id","workflow","workflow_blob"}.issubset(qa_options)
+                or not set(qa_options).issubset({"run_id","workflow","workflow_blob","jobs","steps","job_steps"})):
+            raise SupervisorError("explicit published QA policy required")
+        published_qa.matrix_policy(qa_options.get("jobs"),qa_options.get("steps"),qa_options.get("job_steps"))
+        if not isinstance(candidate_sha,str) or not package.source_contract.SHA.fullmatch(candidate_sha):
+            raise SupervisorError("exact published candidate required")
     observer=observer or native.observe
     if process_journal is not None:
         process_selector=cohort.validate_selector(process_selector)
@@ -130,11 +140,11 @@ def review_result(authority,source,destination,envelope,*,expected_digest,select
     require_writable(ctx.watch_path)
     with store.EngineLock(ctx.watch_path.with_name(ctx.watch_path.name+".owner")),guard:
         return _review_result(ctx,candidate_sha,host,observer,process_selector,process_journal,
-                              process_reference,process_reference_sha256,process_reader)
+                              process_reference,process_reference_sha256,process_reader,qa_options,qa_runner)
 
 
 def _review_result(ctx,candidate_sha,host,observer,process_selector,process_journal,
-                   process_reference,process_reference_sha256,process_reader):
+                   process_reference,process_reference_sha256,process_reader,qa_options,qa_runner):
     identity={"selector":ctx.selector,"binding":ctx.fingerprint}
     doc,raw=journal._read(ctx.watch_path,identity,with_raw=True)
     if (raw is None or not doc["exit_seen"] or doc["quarantined"]
@@ -150,8 +160,10 @@ def _review_result(ctx,candidate_sha,host,observer,process_selector,process_jour
                 or cohort_bundle.compare_records(process_snapshot[1],reference[1][1])!="reference_history_retained"):
             raise SupervisorError("independent process reference not retained")
 
+    published_head=candidate_sha if qa_options is not None else None
+    last_at=journal._timestamp(doc["history"][-1]["at"])
     def bookend():
-        report,dispatch,sha=ctx.observe(host,observer)
+        report,dispatch,sha=ctx.observe(host,observer,published_head=published_head,not_before=last_at)
         if (report.get("request_state")!="completed"
                 or report.get("direct_liveness")!="exit_reported_not_authorized"
                 or not report.get("request_binding_observed")
@@ -169,12 +181,19 @@ def _review_result(ctx,candidate_sha,host,observer,process_selector,process_jour
         return sha,process_report
 
     before,process_report=bookend()
-    candidate=package.review_candidate(ctx.authority,ctx.source,ctx.destination,ctx.envelope,
-                 expected_digest=ctx.expected_digest,candidate_sha=candidate_sha)
+    if qa_options is None:
+        candidate=package.review_candidate(ctx.authority,ctx.source,ctx.destination,ctx.envelope,
+                     expected_digest=ctx.expected_digest,candidate_sha=candidate_sha)
+    else:
+        from . import published_qa
+        candidate=published_qa.review(ctx.authority,ctx.source,ctx.destination,ctx.envelope,
+                     expected_digest=ctx.expected_digest,candidate_sha=candidate_sha,
+                     runner=qa_runner,**qa_options)
     if candidate["reviewed_master_sha"]!=before or bookend()!=(before,process_report):
         raise SupervisorError("authority or process evidence changed across result review")
     return {**candidate,"mode":"reservation_free_package_result_review",
-            "status":"native_exit_report_and_candidate_correlated",
+            "status":("native_exit_report_candidate_and_workflow_correlated" if qa_options is not None
+                      else "native_exit_report_and_candidate_correlated"),
             "watch_sha256":hashlib.sha256(raw).hexdigest(),
             "native_exit_report_observed":True,"public_custody_continuity_observed":True,
             "native_worktree_path_correlated":True,

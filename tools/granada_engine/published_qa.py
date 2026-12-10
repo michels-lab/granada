@@ -30,6 +30,31 @@ def _names(values,limit):
     return frozenset(values)
 
 
+def matrix_policy(jobs=None,steps=None,job_steps=None):
+    """Normalize explicit job-specific QA obligations; never infer a pass."""
+    if job_steps is not None:
+        if jobs is not None or steps is not None or not isinstance(job_steps,dict):
+            raise SupervisorError("choose global or per-job QA requirements, not both")
+        names=_names(list(job_steps),64)
+        return {name:_names(job_steps[name],32) for name in sorted(names)}
+    names=_names(jobs,64)
+    common=_names(steps,32)
+    return {name:common for name in sorted(names)}
+
+
+def cli_matrix(jobs,steps,pairs):
+    if pairs is None:
+        matrix_policy(jobs,steps)
+        return {"jobs":jobs,"steps":steps}
+    if jobs is not None or steps is not None:
+        raise SupervisorError("choose global or per-job QA requirements, not both")
+    mapping={}
+    for name,step in pairs:
+        mapping.setdefault(name,[]).append(step)
+    matrix_policy(job_steps=mapping)
+    return {"job_steps":mapping}
+
+
 def _get(endpoint,runner):
     try:
         result=runner(resolve_command(["gh","api","--hostname","github.com","--method","GET",endpoint]),
@@ -62,7 +87,8 @@ def _run(doc,repository,branch,candidate,run_id,workflow):
     return (doc["id"],doc["run_attempt"],doc["workflow_id"],doc["updated_at"])
 
 
-def _jobs(doc,required_jobs,required_steps,run_id,candidate):
+def _jobs(doc,policy,run_id,candidate):
+    required_jobs=frozenset(policy)
     rows=doc.get("jobs")
     if (not isinstance(rows,list) or type(doc.get("total_count")) is not int
             or doc["total_count"]!=len(rows) or len(rows)!=len(required_jobs)
@@ -82,8 +108,12 @@ def _jobs(doc,required_jobs,required_steps,run_id,candidate):
                 or not isinstance(steps,list) or not 1<=len(steps)<=200
                 or any(not isinstance(step,dict) for step in steps)):
             raise SupervisorError("QA job incomplete or not exact candidate")
+        numbers=[step.get("number") for step in steps]
+        if (any(type(number) is not int or number<1 for number in numbers)
+                or len(set(numbers))!=len(numbers)):
+            raise SupervisorError("QA job incomplete or not exact candidate")
         selected=[]
-        for name in sorted(required_steps):
+        for name in sorted(policy[row["name"]]):
             matches=[step for step in steps if step.get("name")==name]
             if (len(matches)!=1 or matches[0].get("status")!="completed"
                     or matches[0].get("conclusion")!="success"
@@ -95,12 +125,12 @@ def _jobs(doc,required_jobs,required_steps,run_id,candidate):
 
 
 def review(authority,source,destination,envelope,*,expected_digest,candidate_sha,run_id,
-           workflow,workflow_blob,jobs,steps,runner=None):
+           workflow,workflow_blob,jobs=None,steps=None,job_steps=None,runner=None):
     if (type(run_id) is not int or not 1<=run_id<10**18
             or not isinstance(workflow,str) or not WORKFLOW.fullmatch(workflow)
             or not isinstance(workflow_blob,str) or not SHA.fullmatch(workflow_blob)):
         raise SupervisorError("explicit reviewed workflow identity required")
-    required_jobs,required_steps=_names(jobs,64),_names(steps,32)
+    policy=matrix_policy(jobs,steps,job_steps)
     runner=runner or quiet_process.run
 
     def candidate():
@@ -116,10 +146,10 @@ def review(authority,source,destination,envelope,*,expected_digest,candidate_sha
     prefix="repos/"+first["repository"]+"/actions/runs/"+str(run_id)
     opening=_run(_get(prefix,runner),first["repository"],first["branch"],candidate_sha,run_id,workflow)
     endpoint=prefix+"/attempts/"+str(opening[1])+"/jobs?per_page=100"
-    jobs_before=_jobs(_get(endpoint,runner),required_jobs,required_steps,run_id,candidate_sha)
+    jobs_before=_jobs(_get(endpoint,runner),policy,run_id,candidate_sha)
     if candidate()!=first:
         raise SupervisorError("published candidate or authority changed during QA review")
-    jobs_after=_jobs(_get(endpoint,runner),required_jobs,required_steps,run_id,candidate_sha)
+    jobs_after=_jobs(_get(endpoint,runner),policy,run_id,candidate_sha)
     closing=_run(_get(prefix,runner),first["repository"],first["branch"],candidate_sha,run_id,workflow)
     if opening!=closing or jobs_before!=jobs_after:
         raise SupervisorError("GitHub run attempt or QA matrix changed")
@@ -129,7 +159,9 @@ def review(authority,source,destination,envelope,*,expected_digest,candidate_sha
     return {**first,"mode":"published_candidate_qa_observation",
             "status":"exact_workflow_jobs_and_steps_observed","workflow_blob_sha":workflow_blob,
             "workflow_run_id":run_id,"workflow_run_attempt":opening[1],
-            "required_job_count":len(required_jobs),"required_step_count":len(required_steps),
+            "required_job_count":len(policy),
+            "required_step_count":len(set().union(*policy.values())),
+            "required_job_step_count":sum(map(len,policy.values())),
             "qa_evidence_sha256":proof,"workflow_metadata_verified":True,
             "functional_qa_verified":False,"workflow_semantics_verified":False,
             "worker_exit_verified":False,"dispatch_allowed":False,"release_allowed":False,

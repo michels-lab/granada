@@ -926,7 +926,7 @@ def cmd_reviewed_package(args) -> int:
             report = published_qa.review(authority,args.source,args.worktree,args.envelope,
                     expected_digest=args.expected_envelope_sha256,candidate_sha=args.candidate_sha,
                     run_id=args.qa_run,workflow=args.qa_workflow,workflow_blob=args.qa_workflow_blob,
-                    jobs=args.qa_job,steps=args.qa_step)
+                    **published_qa.cli_matrix(args.qa_job,args.qa_step,args.qa_job_step))
         elif args.package_action == "spec":
             report = reviewed_package.prepare_native_spec(authority,args.source,args.worktree,args.envelope,
                     args.spec_output,expected_digest=args.expected_envelope_sha256)
@@ -942,10 +942,18 @@ def cmd_reviewed_package(args) -> int:
             else:
                 from . import process_cohort
                 process_selector = process_cohort.read_selector(args.process_selector) if args.process_selector else None
+                qa_values=(args.qa_run,args.qa_workflow,args.qa_workflow_blob,args.qa_job,args.qa_step,args.qa_job_step)
+                qa_options=None
+                if any(value is not None for value in qa_values):
+                    from . import published_qa
+                    if any(value is None for value in qa_values[:3]):
+                        raise CliError("complete published QA run and workflow identity required")
+                    qa_options=dict(run_id=args.qa_run,workflow=args.qa_workflow,workflow_blob=args.qa_workflow_blob,
+                                    **published_qa.cli_matrix(args.qa_job,args.qa_step,args.qa_job_step))
                 report = reviewed_package_watch.review_result(authority,args.source,args.worktree,args.envelope,
                         candidate_sha=args.candidate_sha,process_selector=process_selector,
                         process_journal=args.process_journal,process_reference=args.process_reference,
-                        process_reference_sha256=args.process_reference_sha256,**opts)
+                        process_reference_sha256=args.process_reference_sha256,qa_options=qa_options,**opts)
     except (OSError,ValueError,TypeError,RecursionError,RuntimeError):
         raise CliError("package review held; preserve worktree and envelope") from None
     print(json.dumps(report,indent=2,ensure_ascii=False))
@@ -1385,12 +1393,14 @@ def build_parser() -> argparse.ArgumentParser:
             action.add_argument("--expected-envelope-sha256",required=True)
         if name in ("candidate","result","published-qa"):
             action.add_argument("--candidate-sha",required=True)
-        if name=="published-qa":
-            action.add_argument("--qa-run",type=int,required=True)
-            action.add_argument("--qa-workflow",required=True)
-            action.add_argument("--qa-workflow-blob",required=True)
-            action.add_argument("--qa-job",action="append",required=True)
-            action.add_argument("--qa-step",action="append",required=True)
+        if name in ("published-qa","result"):
+            required=name=="published-qa"
+            action.add_argument("--qa-run",type=int,required=required)
+            action.add_argument("--qa-workflow",required=required)
+            action.add_argument("--qa-workflow-blob",required=required)
+            action.add_argument("--qa-job",action="append")
+            action.add_argument("--qa-step",action="append")
+            action.add_argument("--qa-job-step",action="append",nargs=2,metavar=("JOB","STEP"))
         if name=="result":
             for option in ("process-selector","process-journal","process-reference","process-reference-sha256"):
                 action.add_argument("--"+option)
