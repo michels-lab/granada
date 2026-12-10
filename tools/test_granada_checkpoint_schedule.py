@@ -573,6 +573,42 @@ class CheckpointScheduleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             s.metadata_export(self.root,self.cfg,ident,self.vault/"nested")
 
+    def test_metadata_export_publishes_independent_envelope(self):
+        ident = self.create()
+        dest = self.base / "export-independent"
+        report = s.metadata_export(self.root, self.cfg, ident, dest)
+        envelope = dest / s.EXPORT_RECORD
+        self.assertEqual(envelope.stat().st_nlink, 1)
+        self.assertEqual(list(dest.glob(".schedule-export-*.tmp")), [])
+        self.assertEqual(s.metadata_verify(self.root, self.cfg, dest, report["export_sha256"])["status"],
+                         "schedule_metadata_export_verified")
+
+    def test_metadata_recovery_retires_staging_before_verifying_primary(self):
+        ident = self.create()
+        original = self.record.read_bytes()
+        self.record.unlink()
+        reviewed = s.metadata_review(self.root, self.cfg, ident)
+        result = s.metadata_recover(self.root, self.cfg, ident, reviewed["generation"],
+                                    reviewed["archive_sha256"], reviewed["record_sha256"])
+        self.assertEqual(result["status"], "schedule_metadata_recovered")
+        self.assertEqual(self.record.read_bytes(), original)
+        self.assertEqual(self.record.stat().st_nlink, 1)
+        self.assertEqual(list(self.vault.glob(".schedule-recover-*.tmp")), [])
+
+    def test_metadata_export_late_source_change_cannot_return_receipt(self):
+        ident = self.create()
+        dest = self.base / "late-export"
+        verify = s.metadata_verify
+        def changed(*args, **kwargs):
+            result = verify(*args, **kwargs)
+            self.record.write_bytes(b"changed")
+            return result
+        with patch.object(s, "metadata_verify", side_effect=changed):
+            with self.assertRaises(ValueError):
+                s.metadata_export(self.root, self.cfg, ident, dest)
+        self.assertTrue((dest / s.EXPORT_RECORD).exists())
+        self.assertEqual(self.record.read_bytes(), b"changed")
+
     def test_metadata_export_corrupt_archive_and_incomplete_export_held(self):
         ident=self.create()
         dest=self.base/"incomplete"

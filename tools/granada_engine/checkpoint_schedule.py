@@ -7,7 +7,6 @@ Git publication, scheduler registration or background process is started.
 import copy
 import json
 import os
-import tempfile
 import re
 import time
 import uuid
@@ -15,7 +14,7 @@ from itertools import islice
 from pathlib import Path
 
 from . import config as cfg, recovery_profile as profile, state_recovery as r
-from .store import save_json, try_file_lock
+from .store import save_json, try_file_lock, publish_new_bytes
 
 RECORD = ".checkpoint-schedule.json"
 WITNESS = ".checkpoint-schedule-witness.json"
@@ -482,22 +481,13 @@ def metadata_recover(root, config, schedule_id, generation, archive_sha256, reco
         if evidence != {"generation": generation, "archive_sha256": archive_sha256,
                         "record_sha256": record_sha256}:
             _fail("reviewed schedule metadata changed")
-        temporary = None
-        try:
-            with tempfile.NamedTemporaryFile(mode="wb", dir=locked, prefix=".schedule-recover-",
-                                             suffix=".tmp", delete=False) as handle:
-                temporary = Path(handle.name)
-                handle.write(raw)
-                handle.flush()
-                os.fsync(handle.fileno())
-            # No-overwrite even if a foreign writer creates the file after review.
-            os.link(temporary, locked / RECORD)
-            if _read(locked, config) != doc or _archive(locked, config, schedule_doc=doc) != {
-                    "generation": generation, "archive_sha256": archive_sha256}:
-                _fail("recovered metadata requires independent review")
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
+        def recheck():
+            if _missing_primary_evidence(root, config, locked, schedule_id) != (raw, doc, evidence):
+                _fail("metadata recovery evidence changed before publication")
+        publish_new_bytes(locked / RECORD, raw, prefix=".schedule-recover-", before_link=recheck)
+        if (_read(locked, config) != doc or _archive(locked, config, schedule_doc=doc) != {
+                "generation": generation, "archive_sha256": archive_sha256}):
+            _fail("recovered metadata requires independent review")
         return {**_report("schedule_metadata_recovered", doc),
                 "pending_intent_preserved": doc["pending"] is not None,
                 "scheduled_run_proven": False}
@@ -559,20 +549,9 @@ def _export_selection(root, config, directory, doc):
 
 
 def _publish_metadata(path, payload):
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="wb", dir=path.parent, prefix=".schedule-export-",
-                                         suffix=".tmp", delete=False) as stream:
-            temporary = Path(stream.name)
-            stream.write(payload)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.link(temporary, path)
-        if r._raw(path, MAX_EXPORT_RECORD) != payload:
-            _fail("export metadata publication could not be verified")
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    if len(payload) > MAX_EXPORT_RECORD:
+        _fail("schedule export metadata exceeds bound")
+    publish_new_bytes(path, payload, prefix=".schedule-export-")
 
 
 def metadata_export(root, config, schedule_id, destination):
@@ -610,6 +589,10 @@ def metadata_export(root, config, schedule_id, destination):
             _fail("schedule export source changed before publication; preserve partial export")
         _publish_metadata(dest / EXPORT_RECORD, payload)
         result = metadata_verify(root, config, dest, r._hash(payload))
+        if (_read(locked, config) != doc or r._raw(locked / RECORD, 8192) != raw
+                or _bound(root, config) != locked
+                or _export_selection(root, config, locked, doc) != (anchor, selected)):
+            _fail("schedule export source changed after publication; preserve both copies")
         return {**result, "status": "schedule_metadata_exported", "export_sha256": r._hash(payload)}
 
 

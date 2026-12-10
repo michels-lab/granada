@@ -190,7 +190,8 @@ class RecoveryTests(unittest.TestCase):
         source = self.vault / first
         before = source.read_bytes()
         self.add_task("two")
-        original_stage = recovery._stage_bytes
+        from granada_engine import store
+        original_stage = store._stage_bytes
         residue = []
         @contextlib.contextmanager
         def replaced(*args, **kwargs):
@@ -199,7 +200,7 @@ class RecoveryTests(unittest.TestCase):
                 temporary.write_bytes(b"foreign recovery data")
                 residue.append(temporary)
                 yield temporary, identity
-        with patch.object(recovery, "_stage_bytes", replaced):
+        with patch.object(store, "_stage_bytes", replaced):
             with self.assertRaises(ValueError):
                 self.checkpoint()
         self.assertEqual(source.read_bytes(), before)

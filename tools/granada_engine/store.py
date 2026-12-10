@@ -193,6 +193,31 @@ def _stage_bytes(directory, prefix, raw):
                 pass
 
 
+def publish_new_bytes(path: Path, raw: bytes, *, prefix=".publication-", before_link=None):
+    """Publish one complete independent file without overwriting any existing name.
+
+    Both hardlink names must be our staging identity before retiring the alias.
+    Ambiguous residue is retained; successful return requires exact single-link
+    bytes. The optional callback runs before the final staging check.
+    """
+    with _stage_bytes(path.parent, prefix, raw) as (temporary, staged):
+        if before_link is not None:
+            before_link()
+        _verify_staged(temporary, staged, raw)
+        os.link(temporary, path)
+        for member in (temporary, path):
+            observed = member.lstat()
+            if (not stat.S_ISREG(observed.st_mode) or observed.st_nlink != 2
+                    or not os.path.samestat(staged, observed)
+                    or staged.st_size != observed.st_size
+                    or getattr(observed, "st_file_attributes", 0)
+                    & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)):
+                raise ValueError("publication identity changed; preserve both names")
+        temporary.unlink()
+        _verify_staged(path, staged, raw)
+        return staged
+
+
 def save_json(path: Path, payload) -> None:
     text = json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
     # Preserve the historic text-mode newline format, including native Windows.

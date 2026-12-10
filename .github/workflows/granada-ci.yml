@@ -44,6 +44,8 @@ jobs:
           python -B -m unittest discover -s tools -p "test_granada_guard_identity.py" -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -m unittest discover -s tools -p "test_granada_snapshot_identity.py" -v
+      - name: Schedule metadata publication gate (offline fixtures)
+        run: python -B -m unittest discover -s tools -p "test_granada_checkpoint_schedule.py" -v
       - name: Native Windows containment gate (disposable fixtures)
         run: python -B -m unittest discover -s tools -p "test_granada_windows*.py" -v
       - name: Historical native review gate (offline fixtures)
