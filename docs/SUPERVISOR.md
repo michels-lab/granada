@@ -1,5 +1,13 @@
 # Deterministic supervisor (development preview)
 
+## Fixture supervisor restart continuity (2026-12-10)
+
+Schema-2 supervisor fixture campaigns now model active master queue regeneration by removing completed tasks while retaining their reviewed package/handoff. Excluded tasks may disappear from active queue; an unknown nonexcluded task or conflicting repository identity is still held. Settlement requires canonical latest and one exact candidate commit. Each new terminal receipt retains a canonical semantic digest; repeated identical receipt after a lost acknowledgment is acknowledged historically, without any journal write or continuation. A changed receipt or old record without digest cannot be acknowledged as an exact replay.
+
+Each new settled record pins the complete canonical historical handoff digest. Before a subsequent fixture proposal, all prior settled records must still exist unchanged in a current canonical history; later appended records are allowed. New no-effect rejection records preserve disposition: generic rejection excludes the task, quota/billing rejection requires the direct durable provider/account hold and leaves task available for another eligible provider. Validation rejects unsupported exclusions or lost direct holds. Older fixture journals with missing handoff digest/disposition remain readable and are held for independent review; do not rewrite history or infer missing reasons from the final exclusion inventory.
+
+These are development-only fixture paths. Neither historical acknowledgment nor canonical hash authenticates a live worker, enables real receipt settlement, clears provider billing holds, or grants dispatch, QA or release authority.
+
 ## Durable historical result recovery and completed master handoff
 
 `reviewed-package result --result-output <private>/package-result.json` optionally retains the exact result commitment using the existing no-overwrite durable publication primitive. Output path is private outside all Git storage; candidate local revision and cleanliness, retained watch, current authority and optional cohort/reference are rechecked around publication. Retain the returned `result_file_sha256` independently. An ambiguous post-publication failure preserves evidence for review, never deletes it. No new ledger or dispatch permission.

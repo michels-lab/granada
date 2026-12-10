@@ -99,9 +99,10 @@ def validate(doc):
                 finished.add(task)
                 expected_excluded.add(task)
             elif "rejection_reason" not in row:
+                # An earlier legacy quota rejection can precede a later
+                # terminal completion of the same task. Its missing reason
+                # cannot be inferred from the final exclusion inventory.
                 legacy_rejected.add(task)
-                if task in doc["excluded"]:
-                    finished.add(task)
             elif row["rejection_reason"]=="rejected":
                 expected_excluded.add(task)
                 finished.add(task)

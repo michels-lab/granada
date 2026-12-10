@@ -1,5 +1,7 @@
 # Granada
 
+> **Supervisor recovery convergence (2026-12-10):** fixture-only queue regeneration, exact retained handoff history, idempotent terminal receipt acknowledgments and disposition-backed task exclusions/provider holds. Previous exact 464d1af CI 4/4 SUCCESS; new candidate QA pending. No real runtime or production dispatch. See [supervisor](docs/SUPERVISOR.md) and [progress](docs/PROJECT_PROGRESS.md).
+
 > **Local observer (2026-12-10):** separate laptop read-only diagnostics from lab execution authority; same-runtime Orca/Ollama observation, public terminal cross-census and Windows single entrypoint. See [supervisor](docs/SUPERVISOR.md#local-observer-read-only). Production remains held.
 
 > **Development convergence (2026-12-09):** cross-worker Orca custody and durable quarantine, single-link state/archive identity, exact independent export. Prior 105a188 full matrix PASS; new integrated CI pending. No live provider or production authority. See [progress](docs/PROJECT_PROGRESS.md), [supervisor](docs/SUPERVISOR.md), [recovery](docs/STATE_RECOVERY.md).

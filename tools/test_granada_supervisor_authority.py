@@ -396,6 +396,21 @@ class PackageCycleTests(unittest.TestCase):
         self.assertEqual(self.tick()["decision"],"hold")
         self.assertEqual(raw,self.path.read_bytes())
 
+    def test_legacy_quota_attempt_before_later_completion_remains_readable(self):
+        first=self.tick()["intent"]
+        self.tick(self.receipt(first,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted"))
+        retry=self.tick()["intent"]
+        self.tick(self.receipt(retry,"accepted",dispatch_id="fixture-dispatch"))
+        self.tick(self.settle(retry))
+        doc=json.loads(self.path.read_bytes())
+        doc["history"][0].pop("rejection_reason")
+        doc["history"][0].pop("receipt_sha256")
+        supervisor_cycle.validate(doc)
+        self.path.write_text(json.dumps(doc),encoding="utf-8")
+        raw=self.path.read_bytes()
+        self.assertEqual(self.tick()["decision"],"hold")
+        self.assertEqual(raw,self.path.read_bytes())
+
     def test_quota_failover_preserves_exact_package_and_request_identity(self):
         first=self.tick()["intent"]
         self.tick(self.receipt(first,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted"))
