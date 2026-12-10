@@ -1,5 +1,9 @@
 # Windows process continuity — development evidence, not activation
 
+## Reservation-free result integration (2026-12-10)
+
+The package-bound result reviewer optionally checks the exact existing process-cohort journal and independently retained reference bundle while holding the existing watch and cohort writer domains. It requires native same-runtime and same-dispatch correlation, paired primary/witness, retained reference history and two fresh targeted all-missing censuses bracketing the exact Git candidate. Neither file is repaired or rewritten. The operator-supplied root remains unauthenticated; missing known members cannot prove that every descendant exited or that Orca owns the root/Job. Source-pinned worktree path correlation does not change that limit.
+
 ## Retained lifecycle and custody invariants (2026-12-10)
 
 Every valid retained-process bookend updates the monotonic witness immediately. A transient read after an observed exit cannot erase that exit chronology. An apparent root signal while its retained PID remains in the active Job list is a changing sample, not a drain. Total completed members cannot regress, and limit-terminated members are bounded by completed accounting. Fleet collision retirement needs explicit local same-dispatch exit and resource release, not an unknown or missing liveness value; optional process-incarnation collisions are preserved. Private worker/request/claim/contract files use the bounded single-link snapshot reader; legacy private task spec publication checks authority on both sides of the no-overwrite commit. These invariants are structural diagnostics, never proof of actual Orca containment or authorization to release a worker.
