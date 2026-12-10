@@ -87,6 +87,34 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), before)
         self.assertEqual(alias.read_bytes(), before)
 
+    def test_watch_never_overwrites_changed_journal_during_observation(self):
+        self.run_watch(Mock(return_value=obs()), ticks=1)
+        before = self.path.read_bytes()
+        changed = before + b" "
+        def observer(_selector):
+            self.path.write_bytes(changed)
+            return obs()
+        with self.assertRaisesRegex(ValueError, "preimage changed"):
+            self.run_watch(observer, ticks=1)
+        self.assertEqual(self.path.read_bytes(), changed)
+
+    def test_watch_first_sample_never_overwrites_competing_creation(self):
+        def observer(_selector):
+            self.path.write_bytes(b"foreign journal")
+            return obs()
+        with self.assertRaisesRegex(ValueError, "preimage changed"):
+            self.run_watch(observer, ticks=1)
+        self.assertEqual(self.path.read_bytes(), b"foreign journal")
+
+    def test_watch_checks_preimage_before_next_poll(self):
+        observer = Mock(return_value=obs())
+        def sleep(_interval):
+            self.path.write_bytes(b"competing update")
+        with self.assertRaises(ValueError):
+            watch.watch(fx.SEL, self.path, ticks=2, interval=15, observer=observer, sleep=sleep, hostname=LAB)
+        observer.assert_called_once()
+        self.assertEqual(self.path.read_bytes(), b"competing update")
+
     def test_changed_selector_and_corrupt_journal_preserve_bytes(self):
         self.run_watch(Mock(return_value=obs()),ticks=1)
         old = self.path.read_bytes()

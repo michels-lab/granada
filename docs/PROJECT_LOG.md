@@ -1,5 +1,19 @@
 # Granada - Project Audit Log
 
+## 2026-12-10 — GRANADA GRANDE: independent metadata publication, transaction and Orca custody convergence
+
+**33% → 33% (4/12).** Existing draft [PR #1](https://github.com/michels-lab/granada/pull/1), P0 [#4](https://github.com/michels-lab/granada/issues/4). Exact previous candidate [4f77999 run 48567004019](https://github.com/michels-lab/granada/actions/runs/48567004019): both Windows Python 3.12/3.14 full suites ran 942 tests (930 passed, 1 failure, 7 errors, 4 skipped); Linux skipped. All eight failing cases involved schedule metadata export/recovery reading a legitimate staging hardlink before retiring it. Strict single-link validation remains.
+
+- [42e31a6](https://github.com/michels-lab/granada/commit/42e31a6f5c53c24213a4860096e73b9edc27341b): shared exact independent no-overwrite publication, schedule export envelope and explicit missing-primary repair, late source bookend; early Windows schedule gate includes original failing cases.
+- [7b4249e](https://github.com/michels-lab/granada/commit/7b4249e54201b9e603621baa7a303f635e64a1cb): reuse shared publication/retained reads for promotion intent/witness, process cohort and private selector; no replay or ownership grant.
+- [b6e822d](https://github.com/michels-lab/granada/commit/b6e822dd24ca715b18e0000b371d148f0d9be11b): direct Orca handle/worktree identities now participate in fleet collision diagnostics even when missing from selected fleet row; hold contradictory optional fields, duplicate/incomplete inventory and live allegedly released rows; single-link watch read.
+- Integrated successor: optional byte-exact preimage on atomic save, watch checks before each observation and before committing sample; do not overwrite a changed/created journal during observation or between polls. No actual worker lifecycle or scheduler mutation.
+
+17 new regression methods across these four commits. Intermediate runs 48575893921 and 48576098805 cancelled by successors. Exact [b6e822d run 48576455730](https://github.com/michels-lab/granada/actions/runs/48576455730) both Windows compile, ledger/progress smoke, durable lock identity, schedule metadata publication (including original failures), native containment and historical native review gates succeeded at observation; full integrated successor CI pending. Prior exact 62b4fe6 run 48469506424 remains 4/4 SUCCESS. No transfer of intermediate evidence to final SHA.
+
+No local full checkout: live git ls-remote DNS failed in current environment. No analyst log at BITACORA_CLAUDE_ES.md (404 at observed candidate). No persistent reservation, actual Orca provider, physical Windows lab, release or activation. Publication and preimage checks are cooperative bookends, not protection against arbitrary untrusted filesystem modification after observation, nor OS-owned PTY proof. Reentry: exact integrated Windows 3.12/3.14 full suite and dependent Linux, independent source-pinned native process ownership review, then physical lab acceptance. Master #219 previously passed governance CI but conflicts with newer central changes; reconcile bounded project row without overwriting other work.
+
+
 ## 2026-12-10 — GRANADA GRANDE: recovery publication and complete quarantine verification
 
 **33% → 33% (4/12).** P0 [#4](https://github.com/michels-lab/granada/issues/4), existing draft [PR #1](https://github.com/michels-lab/granada/pull/1). Baseline exact [62b4fe6](https://github.com/michels-lab/granada/commit/62b4fe6d234c1a21a5c964b8a09a605448668bca): actual [run 48469506424](https://github.com/michels-lab/granada/actions/runs/48469506424) 4/4 SUCCESS (Windows 3.12/3.14 then Linux 3.12/3.14). No persistent claim under the current master mandate.

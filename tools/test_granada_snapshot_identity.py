@@ -159,6 +159,18 @@ class SnapshotIdentityTests(unittest.TestCase):
             store.publish_new_bytes(self.path, b"exact", before_link=fail)
         self.assertFalse(self.path.exists())
 
+    def test_stale_preimage_refuses_existing_and_new_snapshot(self):
+        store.save_json(self.path, {"v": 1})
+        first = self.path.read_bytes()
+        store.save_json(self.path, {"v": 2})
+        newer = self.path.read_bytes()
+        for expected in (None, first):
+            with self.assertRaisesRegex(ValueError, "preimage changed"):
+                store.save_json(self.path, {"v": 3}, expected_raw=expected)
+            self.assertEqual(self.path.read_bytes(), newer)
+        store.save_json(self.path, {"v": 3}, expected_raw=newer)
+        self.assertEqual(store.load_json(self.path, {}), {"v": 3})
+
     def test_normal_snapshot_and_append(self):
         store.save_json(self.path, {"v":1})
         self.assertEqual(store.load_json(self.path, {}), {"v":1})

@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import orca_request_receipt as receipt, strict_json
-from .store import EngineLock, save_json, _read_state_bytes
+from .store import EngineLock, save_json, _read_state_bytes, _json_bytes
 from .supervisor import LAB, SupervisorError
 from .util import iso
 
@@ -63,16 +63,17 @@ def _hash(value):
     return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
 
 
-def _read(path, selector):
+def _read(path, selector, *, with_raw=False):
     try:
         raw = _read_state_bytes(path, MAX_JOURNAL)
     except (OSError, ValueError) as exc:
         raise SupervisorError("unsafe or changed watch journal; preserve for review") from exc
     if raw is None:
         salt = secrets.token_hex(32)
-        return {"schema":1,"salt":salt,"selector_digest":_selector_digest(salt,selector),
-                "dispatch_digest":None,"ticks":0,"history":[],"quarantined":False,
-                "completed_seen":False,"exit_seen":False}
+        doc = {"schema":1,"salt":salt,"selector_digest":_selector_digest(salt,selector),
+               "dispatch_digest":None,"ticks":0,"history":[],"quarantined":False,
+               "completed_seen":False,"exit_seen":False}
+        return (doc, raw) if with_raw else doc
     doc = strict_json.loads(raw.decode("utf-8"))
     # No migration of a legacy journal without the irreversible completion
     # marker; derive it from history only if the history has never truncated.
@@ -87,7 +88,8 @@ def _read(path, selector):
         history = doc.get("history")
         if isinstance(history,list) and all(isinstance(r,dict) for r in history):
             doc["exit_seen"] = any(r.get("status")=="exit_review_required" for r in history)
-    return validate(doc, selector=selector)
+    doc = validate(doc, selector=selector)
+    return (doc, raw) if with_raw else doc
 
 
 def validate(doc, *, selector=None):
@@ -261,13 +263,14 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
     # Dedicated lock file separate from atomic state file, one observer at a
     # time. Do not delete state on interrupt or after a stopped observation.
     with EngineLock(path.with_name(path.name+".owner")):
-        existed=path.exists()
-        doc = _read(path,identity)
-        if sample_token is not None and snapshot_digest(doc if existed else None)!=expected_snapshot:
+        doc, baseline = _read(path,identity,with_raw=True)
+        if sample_token is not None and snapshot_digest(doc if baseline is not None else None)!=expected_snapshot:
             raise SupervisorError("campaign sample baseline changed before observation")
         count = 0
         if not doc["quarantined"] and not doc["exit_seen"]:
             for i in range(ticks):
+                if _read_state_bytes(path, MAX_JOURNAL) != baseline:
+                    raise SupervisorError("watch preimage changed before observation; preserve journal")
                 if doc["history"] and _timestamp(iso()) < _timestamp(doc["history"][-1]["at"]):
                     raise SupervisorError("watch clock rollback; preserve journal")
                 if doc["ticks"] >= 10**9:
@@ -283,7 +286,8 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
                 if sample_token is not None:
                     seal_sample(doc,sample_token,expected_snapshot)
                 validate(doc,selector=identity)
-                save_json(path,doc)
+                save_json(path,doc,expected_raw=baseline)
+                baseline = _json_bytes(doc)
                 count += 1
                 if row["status"] in ("identity_conflict","exit_review_required","authority_review_required"):
                     break

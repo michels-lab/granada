@@ -218,7 +218,7 @@ def publish_new_bytes(path: Path, raw: bytes, *, prefix=".publication-", before_
         return staged
 
 
-def save_json(path: Path, payload) -> None:
+def _json_bytes(payload):
     text = json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
     # Preserve the historic text-mode newline format, including native Windows.
     raw = text.replace("\n", os.linesep).encode("utf-8")
@@ -227,17 +227,35 @@ def save_json(path: Path, payload) -> None:
     # json.dumps can coerce distinct Python keys to the same JSON key.
     # Never atomically replace readable state with our own unreadable output.
     strict_json.loads(text)
+    return raw
+
+
+_NO_EXPECTATION = object()
+
+
+def save_json(path: Path, payload, *, expected_raw=_NO_EXPECTATION) -> None:
+    """Atomic snapshot replacement; optionally require the caller's exact preimage.
+
+    None means an explicitly absent preimage, not an unchecked write.
+    Cooperative locking is still required; this is not a distributed CAS.
+    """
+    raw = _json_bytes(payload)
     before = _state_stat(path)
+
+    def require_preimage():
+        if expected_raw is not _NO_EXPECTATION and _read_state_bytes(path, MAX_STATE_BYTES) != expected_raw:
+            raise ValueError("state preimage changed; preserve current snapshot")
+        current = _state_stat(path)
+        if not (before is None and current is None) and not _same_snapshot(before, current):
+            raise ValueError("state changed before replacement; preserve current snapshot")
+
+    require_preimage()
     path.parent.mkdir(parents=True, exist_ok=True)
     with _stage_bytes(path.parent, path.name + ".", raw) as (temporary, staged):
-        current = _state_stat(path)
-        if not (before is None and current is None) and not _same_snapshot(before, current):
-            raise ValueError("state changed before replacement; preserve current snapshot")
+        require_preimage()
         _verify_staged(temporary, staged, raw)
-        # Recheck the destination after the final staging read.
-        current = _state_stat(path)
-        if not (before is None and current is None) and not _same_snapshot(before, current):
-            raise ValueError("state changed before replacement; preserve current snapshot")
+        # Recheck the exact expected preimage after the final staging read.
+        require_preimage()
         os.replace(temporary, path)
         # A late mismatch is ambiguous, not authorization to overwrite again.
         _verify_staged(path, staged, raw)
