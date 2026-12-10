@@ -13,13 +13,14 @@ import hashlib
 import json
 import os
 import re
-import tempfile
+import stat
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
 from . import config as cfg, control, ledger, queue, sessions, strict_json, runtime_journals, external_journals
-from .store import MAX_STATE_BYTES, save_json, try_file_lock, _state_stat, _same_snapshot
+from .store import (MAX_STATE_BYTES, save_json, try_file_lock, _state_stat,
+                    _same_snapshot, _same_file, _read_state_bytes, _stage_bytes, _verify_staged)
 from .util import iso, redact
 
 PRODUCT = "michels-lab/granada"
@@ -83,13 +84,15 @@ def vault(root, config):
 
 
 def _raw(path, limit):
-    if path.is_symlink() or not path.is_file():
-        raise RecoveryError("missing or unsafe recovery record")
-    with path.open("rb") as stream:
-        data = stream.read(limit + 1)
-    if len(data) > limit:
-        raise RecoveryError("recovery record exceeds bound")
-    return data
+    # Every recovery consumer, including profile anchors, review markers and
+    # runtime journals, must bind bytes to the actual open single-link file.
+    try:
+        data = _read_state_bytes(path, limit)
+        if data is None:
+            raise ValueError("missing record")
+        return data
+    except (OSError, ValueError) as exc:
+        raise RecoveryError("missing or unsafe recovery record; preserve originals") from exc
 
 
 def _independent_raw(path, limit):
@@ -488,28 +491,29 @@ def _publish(directory, name, payload, records, profile):
     from itertools import islice
     if len(list(islice(directory.glob(".generation-*.tmp"), MAX_INTERRUPTED_STAGING))) >= MAX_INTERRUPTED_STAGING:
         raise RecoveryError("interrupted staging inventory requires review")
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="wb", dir=directory, prefix=".generation-",
-                                         suffix=".tmp", delete=False) as stream:
-            temporary = Path(stream.name)
-            stream.write(payload)
-            stream.flush()
-            os.fsync(stream.fileno())
+    with _stage_bytes(directory, ".generation-", payload) as (temporary, staged):
+        _verify_staged(temporary, staged, payload)
         target = directory / name
         os.link(temporary, target)  # atomic no-overwrite publication
-        # The staging name is our only legitimate alias. Retire it before
-        # verifying the published record as independently retained. A crash
-        # between link/unlink leaves two names and must hold, not certify.
+        # Both names must still refer to our exact staging inode. Never
+        # unlink an unknown replacement, even when an archive is already
+        # visible. Two-name crash residue is held for independent review.
+        for path in (temporary, target):
+            observed = path.lstat()
+            if (not stat.S_ISREG(observed.st_mode) or observed.st_nlink != 2
+                    or not os.path.samestat(staged, observed)
+                    or staged.st_size != observed.st_size
+                    or getattr(observed, "st_file_attributes", 0)
+                    & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)):
+                raise RecoveryError("archive publication identity changed; preserve both names")
         temporary.unlink()
-        temporary = None
+        if not _same_file(staged, _state_stat(target)):
+            raise RecoveryError("archive identity changed after publication; preserve it")
         actual = _archive_snapshot(target, profile)
-        if actual[0] != payload or actual[1] != records:
+        if (actual[0] != payload or actual[1] != records
+                or not _same_file(staged, _state_stat(target))):
             raise RecoveryError("published generation verification failed; preserve it")
         return target
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
 
 
 @contextmanager

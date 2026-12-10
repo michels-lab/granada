@@ -141,6 +141,8 @@ def _read_state_bytes(path, limit):
         raise ValueError("state disappeared during read; preserve for review") from exc
     if len(raw) > limit:
         raise ValueError("state file exceeds size bound")
+    if len(raw) != opened.st_size:
+        raise ValueError("state read length changed; preserve for review")
     return raw
 
 
@@ -152,34 +154,68 @@ def load_json(path: Path, default):
         raise ValueError(f"cannot decode state {path}; preserve for review") from error
 
 
+def _verify_staged(path, expected, raw):
+    """Verify staged identity and exact bytes, including after the handle closes."""
+    before = _state_stat(path)
+    if (not _same_file(expected, before)
+            or _read_state_bytes(path, len(raw)) != raw
+            or not _same_snapshot(before, _state_stat(path))):
+        raise ValueError("staging identity or bytes changed; preserve for review")
+    return before
+
+
+@contextmanager
+def _stage_bytes(directory, prefix, raw):
+    """Flush private staging; never remove a replaced or aliased staging name."""
+    temporary = verified = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb", dir=directory, prefix=prefix,
+                                         suffix=".tmp", delete=False) as handle:
+            temporary = Path(handle.name)
+            initial = os.fstat(handle.fileno())
+            handle.write(raw)
+            handle.flush()
+            os.fsync(handle.fileno())
+            opened = os.fstat(handle.fileno())
+            if (not os.path.samestat(initial, opened)
+                    or not _same_file(opened, _state_stat(temporary))):
+                raise ValueError("staging identity changed during write")
+        verified = _verify_staged(temporary, opened, raw)
+        yield temporary, verified
+    finally:
+        if temporary is not None and verified is not None:
+            # Failed publication may leave a known, unchanged single-link
+            # temporary. Unknown/replaced/aliased residue is review material.
+            try:
+                if _same_snapshot(verified, _state_stat(temporary)):
+                    temporary.unlink()
+            except (OSError, ValueError):
+                pass
+
+
 def save_json(path: Path, payload) -> None:
     text = json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
-    if len(text.encode("utf-8")) > MAX_STATE_BYTES:
+    # Preserve the historic text-mode newline format, including native Windows.
+    raw = text.replace("\n", os.linesep).encode("utf-8")
+    if len(raw) > MAX_STATE_BYTES:
         raise ValueError("state exceeds size bound")
     # json.dumps can coerce distinct Python keys to the same JSON key.
     # Never atomically replace readable state with our own unreadable output.
     strict_json.loads(text)
     before = _state_stat(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = None
-    try:
-        # Unique per write, including concurrent threads in one process.
-        # Flush the new file before replacing the old atomic snapshot.
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
-                                         dir=path.parent, prefix=path.name + ".",
-                                         suffix=".tmp", delete=False) as handle:
-            tmp = Path(handle.name)
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
+    with _stage_bytes(path.parent, path.name + ".", raw) as (temporary, staged):
         current = _state_stat(path)
         if not (before is None and current is None) and not _same_snapshot(before, current):
             raise ValueError("state changed before replacement; preserve current snapshot")
-        os.replace(tmp, path)
-        tmp = None
-    finally:
-        if tmp is not None:
-            tmp.unlink(missing_ok=True)
+        _verify_staged(temporary, staged, raw)
+        # Recheck the destination after the final staging read.
+        current = _state_stat(path)
+        if not (before is None and current is None) and not _same_snapshot(before, current):
+            raise ValueError("state changed before replacement; preserve current snapshot")
+        os.replace(temporary, path)
+        # A late mismatch is ambiguous, not authorization to overwrite again.
+        _verify_staged(path, staged, raw)
 
 
 def append_jsonl(path: Path, payload: dict) -> None:
@@ -197,10 +233,19 @@ def append_jsonl(path: Path, payload: dict) -> None:
             raise ValueError("progress journal changed before append")
         if len(raw) + opened.st_size > MAX_STATE_BYTES:
             raise ValueError("progress journal exceeds bound; preserve original")
+        if opened.st_size:
+            handle.seek(-1, os.SEEK_END)
+            if handle.read(1) != b"\n":
+                raise ValueError("partial progress journal; preserve original")
+        if not _same_snapshot(opened, os.fstat(handle.fileno())):
+            raise ValueError("progress journal changed before append")
+        _verify_guard(path, handle)
         handle.write(raw)
         handle.flush()
         os.fsync(handle.fileno())
         _verify_guard(path, handle)
+        if os.fstat(handle.fileno()).st_size != opened.st_size + len(raw):
+            raise ValueError("progress append size changed; preserve for review")
 
 
 class LockHeldError(RuntimeError):

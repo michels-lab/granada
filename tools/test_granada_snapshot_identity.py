@@ -1,4 +1,5 @@
 """Snapshot and progress record identity fixtures, no real state."""
+from contextlib import contextmanager
 import os
 import tempfile
 import unittest
@@ -83,6 +84,60 @@ class SnapshotIdentityTests(unittest.TestCase):
                 st_mtime_ns=stat.st_mtime_ns+1,st_ctime_ns=stat.st_ctime_ns+1)
         with patch.object(store.os, "fstat", side_effect=different_precision):
             self.assertEqual(store.load_json(self.path, {}), {"v":1})
+
+    def test_replaced_staging_name_is_not_published_or_deleted(self):
+        store.save_json(self.path, {"v": 1})
+        before = self.path.read_bytes()
+        real_stage = store._stage_bytes
+        foreign = self.root / "foreign.bin"
+        foreign.write_bytes(b"foreign")
+        residue = []
+        @contextmanager
+        def swapped(*args, **kwargs):
+            with real_stage(*args, **kwargs) as (temporary, identity):
+                # Keep the original inode alive so reuse cannot mask replacement.
+                temporary.rename(self.root / "original-stage")
+                os.replace(foreign, temporary)
+                residue.append(temporary)
+                yield temporary, identity
+        with patch.object(store, "_stage_bytes", swapped):
+            with self.assertRaises(ValueError):
+                store.save_json(self.path, {"v": 2})
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(residue[0].read_bytes(), b"foreign")
+
+    def test_same_inode_staging_rewrite_is_not_published(self):
+        store.save_json(self.path, {"v": 1})
+        before = self.path.read_bytes()
+        real_stage = store._stage_bytes
+        @contextmanager
+        def changed(*args, **kwargs):
+            with real_stage(*args, **kwargs) as (temporary, identity):
+                raw = temporary.read_bytes()
+                temporary.write_bytes(raw.replace(b"2", b"9"))
+                yield temporary, identity
+        with patch.object(store, "_stage_bytes", changed):
+            with self.assertRaises(ValueError):
+                store.save_json(self.path, {"v": 2})
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_torn_journal_cannot_be_hidden_by_next_append(self):
+        self.path.write_bytes(b'{"event":"first"}\n{"event":')
+        before = self.path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "partial progress"):
+            store.append_jsonl(self.path, {"event": "second"})
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_reader_rejects_different_open_file_even_with_identical_bytes(self):
+        self.path.write_bytes(b'{"v":1}')
+        other = self.root / "other.json"
+        other.write_bytes(self.path.read_bytes())
+        real_open = Path.open
+        def redirected(path, *args, **kwargs):
+            return real_open(other if path == self.path else path, *args, **kwargs)
+        with patch.object(Path, "open", redirected):
+            with self.assertRaises(ValueError):
+                store.load_json(self.path, {})
 
     def test_normal_snapshot_and_append(self):
         store.save_json(self.path, {"v":1})

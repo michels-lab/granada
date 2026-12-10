@@ -35,6 +35,35 @@ class RecoveryProfileTests(unittest.TestCase):
         ledger.add_task(doc, task_id=ident, title="fixture " + ident, repository="fixture/app")
         ledger.save(self.root, cfg, doc)
 
+    def test_aliased_managed_anchor_and_binding_are_not_authority(self):
+        cfg = self.create()
+        state = config.state_dir(self.root, cfg)
+        for index, target in enumerate((self.vault / profile.ANCHOR,
+                                        state / profile.BINDING,
+                                        self.vault / profile.BINDING)):
+            alias = self.base / ("alias-" + str(index))
+            os.link(target, alias)
+            try:
+                with self.assertRaises(ValueError):
+                    profile.verify(self.root, cfg, self.vault)
+                result = profile.status(self.root, cfg)
+                self.assertEqual(result["status"], "recovery_required")
+                self.assertFalse(result["checkpoint_current"])
+                self.assertFalse(result["activation_allowed"])
+                self.assertEqual(target.read_bytes(), alias.read_bytes())
+            finally:
+                alias.unlink()
+
+    def test_anchor_does_not_bind_unvalidated_archive_bytes(self):
+        cfg = self.create()
+        target = next(self.vault.glob("generation-*.json"))
+        anchor = self.vault / profile.ANCHOR
+        before = anchor.read_bytes()
+        target.write_bytes(b'{"invalid": true}')
+        with self.assertRaises(ValueError):
+            profile.write_anchor(self.vault, target, cfg["recovery_profile_id"])
+        self.assertEqual(anchor.read_bytes(), before)
+
     def test_private_profile_relaunch_and_checkout_replacement_preserve_state(self):
         cfg = self.create()
         self.assertTrue(cfg["managed_recovery"])

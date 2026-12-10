@@ -174,6 +174,68 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual((dest / name).read_bytes(), before)
         self.assertEqual(source.read_bytes(), before + b" ")
 
+    def test_recovery_read_rejects_different_retained_file(self):
+        source = self.state / "ledger.json"
+        other = self.base / "different-ledger.json"
+        other.write_bytes(source.read_bytes())
+        real_open = Path.open
+        def redirected(path, *args, **kwargs):
+            return real_open(other if path == source else path, *args, **kwargs)
+        with patch.object(Path, "open", redirected):
+            with self.assertRaises(ValueError):
+                recovery._raw(source, recovery.MAX_STATE_BYTES)
+
+    def test_generation_staging_replacement_preserves_original_archive(self):
+        first = self.checkpoint()
+        source = self.vault / first
+        before = source.read_bytes()
+        self.add_task("two")
+        original_stage = recovery._stage_bytes
+        residue = []
+        @contextlib.contextmanager
+        def replaced(*args, **kwargs):
+            with original_stage(*args, **kwargs) as (temporary, identity):
+                temporary.rename(self.base / "original-stage")
+                temporary.write_bytes(b"foreign recovery data")
+                residue.append(temporary)
+                yield temporary, identity
+        with patch.object(recovery, "_stage_bytes", replaced):
+            with self.assertRaises(ValueError):
+                self.checkpoint()
+        self.assertEqual(source.read_bytes(), before)
+        self.assertEqual(residue[0].read_bytes(), b"foreign recovery data")
+        self.assertEqual(list(self.vault.glob("generation-*.json")), [source])
+
+    def test_generation_link_alias_conflict_is_preserved_for_review(self):
+        first = self.checkpoint()
+        source = self.vault / first
+        before = source.read_bytes()
+        self.add_task("two")
+        link = os.link
+        extra = self.base / "unexpected-alias"
+        def aliased(temporary, target):
+            link(temporary, target)
+            link(temporary, extra)
+        with patch.object(recovery.os, "link", side_effect=aliased):
+            with self.assertRaises(ValueError):
+                self.checkpoint()
+        self.assertEqual(source.read_bytes(), before)
+        self.assertTrue(extra.exists())
+        self.assertEqual(len(list(self.vault.glob(".generation-*.tmp"))), 1)
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))), 2)
+
+    def test_aliased_review_marker_cannot_certify_quarantine(self):
+        name = self.checkpoint()
+        dest = self.base / "review"
+        recovery.restore_review(self.root, self.config, name, dest)
+        marker = dest / recovery.REVIEW_MARKER
+        alias = self.base / "marker-alias"
+        os.link(marker, alias)
+        report = recovery.verify_review(self.root, self.config, dest, generation=name)
+        self.assertEqual(report["status"], "review_held")
+        self.assertEqual(marker.read_bytes(), alias.read_bytes())
+        self.assertFalse(report["activation_allowed"])
+
     def test_published_generation_has_no_staging_alias(self):
         name = self.checkpoint()
         target = self.vault / name

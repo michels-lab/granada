@@ -43,14 +43,15 @@ def _read(path):
 
 
 def _generation_anchor(path, profile):
+    # Digest and semantic archive validation must come from the same read.
+    snapshot = r._archive_snapshot(path, profile)
     return {"schema": 1, "product": r.PRODUCT, "profile": profile,
-            "generation": path.name, "archive_sha256": r._hash(r._raw(path, r.MAX_ARCHIVE))}
+            "generation": path.name, "archive_sha256": snapshot[2]}
 
 
 def write_anchor(directory, target, profile):
     # Called only after successful publication and full archive verification,
     # before any rotation. A missing anchor is never silently regenerated.
-    r._decode(target, profile)
     anchor = _generation_anchor(target, profile)
     save_json(directory / ANCHOR, anchor)
 
@@ -74,7 +75,10 @@ def verify(root, config, directory):
     anchored = directory / anchor["generation"]
     if anchored not in paths or _generation_anchor(anchored, profile) != anchor:
         raise r.RecoveryError("anchored generation missing or changed; do not initialize empty")
-    r._decode(anchored, profile)
+    if (_read(state / BINDING) != expected or _read(directory / BINDING) != expected
+            or _read(directory / ANCHOR) != anchor
+            or r._generations(directory) != paths):
+        raise r.RecoveryError("managed binding or generation inventory changed during verification")
     # A newer, already published generation may exist after an interrupted
     # checkpoint; the previous anchor must still exist until reconciliation.
     return {"status": "anchored", "generation": anchor["generation"],
