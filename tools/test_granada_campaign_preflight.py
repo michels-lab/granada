@@ -39,6 +39,33 @@ def proof(path, c):
 
 
 class CampaignTests(unittest.TestCase):
+    def test_reservation_free_intake_does_not_repeat_legacy_claim_admission(self):
+        s = snapshot()
+        s["claims"]["reservation_mode"] = "disabled"
+        s["claims"]["claims"]["one"] = {"task_id":"one","repository":REPO,"owner":"historical"}
+        s["queue"]["items"][0]["claim_status"] = "active"
+        s["handoffs"]["history"] = []
+        with patch.object(campaign.lab_preflight,"authority_snapshot",return_value=s):
+            out=campaign.plan(Mock(),[("private-path",contract("one"))],source_check=proof)
+        self.assertEqual(out["reviewed_count"],1)
+        self.assertEqual(out["authority_mode"],"reservation_free")
+        self.assertFalse(out["actual_concurrent_writes_verified"])
+
+    def test_version_two_branch_observation_is_not_concurrency_clearance(self):
+        s=snapshot()
+        s["claims"]["reservation_mode"]="disabled"
+        s["handoffs"]["history"]=[]
+        c=contract("one")
+        binding={"authority_mode":campaign.supervisor_authority.MODE,"repository":REPO,
+                 "contract_sha256":c.digest,"base_sha":c.base_sha,"branch":"granada/one","expected_head":c.base_sha}
+        check=Mock(return_value=c.source_proof())
+        with patch.object(campaign.lab_preflight,"authority_snapshot",return_value=s):
+            out=campaign.plan(Mock(),[("private-path",c,binding)],branch_check=check)
+        check.assert_called_once_with("private-path",c,binding)
+        self.assertEqual(out["tasks"][0]["git_conflict_state"],"unknown")
+        self.assertEqual(out["tasks"][0]["expected_head"],c.base_sha)
+        self.assertFalse(out["dispatch_allowed"])
+
     def test_reactivated_source_review_but_not_dispatch(self):
         s=snapshot()
         repo="michels-lab/LouderMe"
@@ -120,6 +147,21 @@ class CampaignTests(unittest.TestCase):
 
 
 class SourceTests(unittest.TestCase):
+    def test_branch_review_refuses_changed_candidate_without_mutation(self):
+        app = package_fixture.PackageTests(methodName="test_three_files_and_dirty_worktree_preserved")
+        self.addCleanup(app.doCleanups)
+        app.setUp()
+        binding={"authority_mode":campaign.supervisor_authority.MODE,
+                 "repository":app.contract.repository,"contract_sha256":app.contract.digest,
+                 "base_sha":app.base,"branch":"granada/fixture","expected_head":app.base}
+        before=app.app.git("status","--porcelain")
+        with patch.object(campaign.development_ref,"_origin",return_value=("fetch","push")), \
+             patch.object(campaign.development_ref,"_remote",side_effect=[app.base,"b"*40]), \
+             patch.object(campaign,"_remote",side_effect=[app.base,app.base]):
+            with self.assertRaisesRegex(campaign.CampaignError,"branch_changed"):
+                campaign.check_branch(app.root,app.contract,binding)
+        self.assertEqual(app.app.git("status","--porcelain"),before)
+
     def test_real_local_base_with_remote_bookends(self):
         app = package_fixture.PackageTests(methodName="test_three_files_and_dirty_worktree_preserved")
         self.addCleanup(app.doCleanups)

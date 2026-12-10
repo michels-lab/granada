@@ -908,7 +908,7 @@ def cmd_campaign_preflight(args) -> int:
 
 
 def cmd_supervisor_rehearsal(args) -> int:
-    print(json.dumps(supervisor_cycle.rehearsal(), indent=2, ensure_ascii=False))
+    print(json.dumps(supervisor_cycle.rehearsal(version=args.schema), indent=2, ensure_ascii=False))
     return 0
 
 
@@ -1302,6 +1302,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     rehearsal = sub.add_parser("supervisor-rehearsal", parents=[common],
                                help="temporary synthetic lifecycle rehearsal; no dispatch")
+    rehearsal.add_argument("--schema", type=int, choices=(1,2), default=1,
+                           help="2: reservation-free package-bound lifecycle")
     rehearsal.set_defaults(func=cmd_supervisor_rehearsal)
 
     cycle_review = sub.add_parser("supervisor-cycle-review", parents=[common],

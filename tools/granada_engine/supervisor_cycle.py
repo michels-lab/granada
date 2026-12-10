@@ -327,11 +327,11 @@ def tick(path, snapshot, *, receipt=None, now=None):
         return _output("proposal_recorded", intent=copy.deepcopy(row))
 
 
-def fixture(now):
+def fixture(now, *, version=1):
     stamp = now.isoformat()
     repo = "michels-lab/FoamLens"
     other = "michels-lab/IG-Cleaner-Pro"
-    return {"source": "verified_fixture", "schema": 1, "host": supervisor.LAB,
+    snapshot = {"source": "verified_fixture", "schema": version, "host": supervisor.LAB,
             "scope_complete": True, "observed_at": stamp, "runtime_id": "fixture-runtime",
             "workers": [], "manual_inventory_complete": True, "manual_sessions": [],
             "unresolved_intents": [],
@@ -352,6 +352,20 @@ def fixture(now):
                                     "projects": [{"repository": r, "role": "application"}
                                                  for r in (repo, other)]},
                        "handoffs": {"version": 1, "latest": {}}}}
+    if version == 2:
+        from .source_contract import decode
+        master = snapshot["master"]
+        master["claims"]["reservation_mode"] = "disabled"
+        master["handoffs"]["history"] = []
+        master["reviewed_packages"] = []
+        for row in master["queue"]["items"]:
+            contract = {"schema":2,"task_id":row["id"],"repository":row["repository"],
+                        "base_sha":"b"*40,"brief":"Synthetic bounded task",
+                        "changes":[{"path":"fixture.py","action":"add","syntax":"python","previous_blob":None}]}
+            master["reviewed_packages"].append({"contract":contract,"source_proof":decode(contract).source_proof(),
+                  "observed_at":stamp,"master_sha":master["sha"],"branch":"granada/"+row["id"],
+                  "expected_head":"b"*40,"git_conflict_state":"clear"})
+    return snapshot
 
 
 def fixture_handoff(snapshot,row,now):
@@ -377,10 +391,10 @@ def fixture_worker(row,dispatch,now):
             "exit_confirmed":True,"observed_at":now.isoformat()}
 
 
-def rehearsal():
+def rehearsal(*, version=1):
     """Run the full fixture cycle in a private temporary journal."""
     now = datetime.now(timezone.utc)
-    snapshot = fixture(now)
+    snapshot = fixture(now, version=version)
     events = []
     with tempfile.TemporaryDirectory(prefix="granada-rehearsal-") as tmp:
         path = Path(tmp) / "cycle.json"
@@ -398,11 +412,25 @@ def rehearsal():
         tick(path, snapshot, now=now, receipt=accepted)
         events.append({"decision": tick(path, snapshot, now=now)["decision"]})
         snapshot["master"]["sha"] = "b"*40
-        handoff=fixture_handoff(snapshot,row,now)
+        if version == 2:
+            handoff = "fixture-package-" + row["request_id"]
+            record={"handoff_id":handoff,"task_id":row["task_id"],"repository":row["repository"],
+                    "branch":row["branch"],"from_owner":"fixture-maintainer","from_role":"app-maintainer",
+                    "status":"completed","evidence_status":"verified","created_at":now.isoformat(),
+                    "commits":["c"*40],"validations":["synthetic QA"],"blockers":[],"remaining_work":[]}
+            snapshot["master"]["handoffs"]={"version":1,"latest":{row["task_id"]:record},"history":[record]}
+            snapshot["settlement_evidence"]={key:row[key] for key in
+                        ("request_id","task_id","repository","branch","contract_sha256","base_sha")}
+            snapshot["settlement_evidence"].update(candidate_sha="c"*40,master_sha="b"*40,
+                  observed_at=now.isoformat(),scope_verified=True,qa_verified=True)
+            for package in snapshot["master"]["reviewed_packages"]:
+                package["master_sha"]="b"*40
+        else:
+            handoff=fixture_handoff(snapshot,row,now)
         snapshot["workers"]=[fixture_worker(row,accepted["dispatch_id"],now)]
         tick(path, snapshot, now=now, receipt={**accepted, "status": "settled_no_live_worker",
              "exit_confirmed": True, "master_reconciled": True, "settled_master_sha": "b"*40,"settled_handoff_id":handoff})
         following = tick(path, snapshot, now=now)["intent"]
         events.append({"decision": "next_task", "agent": following["coordinator"],
                        "different_task": following["task_id"] != row["task_id"]})
-    return _output("rehearsal_complete", evidence="synthetic_only", events=events)
+    return _output("rehearsal_complete", evidence="synthetic_only", authority_schema=version, events=events)

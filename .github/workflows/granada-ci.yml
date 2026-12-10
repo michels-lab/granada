@@ -50,6 +50,13 @@ jobs:
         run: python -B -m unittest discover -s tools -p "test_granada_windows*.py" -v
       - name: Historical native review gate (offline fixtures)
         run: python -B -m unittest discover -s tools -p "test_granada_owned_job_review.py" -v
+      - name: Package-bound supervisor lifecycle gate (offline fixtures)
+        run: |
+          python -B -m unittest discover -s tools -p "test_granada_supervisor_authority.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s tools -p "test_granada_campaign_preflight.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B tools/granada.py supervisor-rehearsal --schema 2
       - name: Reservation-free development gate (offline fixtures)
         run: |
           python -B -m unittest discover -s tools -p "test_granada_development_plan.py" -v

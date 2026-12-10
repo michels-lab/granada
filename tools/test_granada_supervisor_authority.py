@@ -129,6 +129,19 @@ class PackageCycleTests(unittest.TestCase):
             exit_confirmed=True,master_reconciled=True,settled_master_sha="c"*40",
             settled_handoff_id=handoff["handoff_id"])
 
+    def test_public_rehearsal_runs_new_authority_lifecycle(self):
+        import io
+        from contextlib import redirect_stdout
+        from granada_engine import cli
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(cli.main(["supervisor-rehearsal","--schema","2"]),0)
+        report=json.loads(output.getvalue())
+        self.assertEqual(report["authority_schema"],2)
+        self.assertEqual(report["evidence"],"synthetic_only")
+        self.assertEqual([r.get("agent") for r in report["events"]],["grok","antigravity",None,"antigravity"])
+        self.assertTrue(report["events"][-1]["different_task"])
+        self.assertFalse(report["dispatch_allowed"])
+
     def test_complete_package_cycle_continues_without_archived_claim(self):
         row = self.accept()
         self.assertEqual(self.tick()["decision"], "hold")
