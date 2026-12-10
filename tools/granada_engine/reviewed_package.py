@@ -10,11 +10,12 @@ from dataclasses import asdict
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 
 from . import campaign_preflight as campaign, source_contract, supervisor_authority
 from . import workspace_preparation as workspace, candidate_review as git
-from . import store, strict_json
+from . import store, strict_json, development_ref
 from .recovery_profile import _private_directory
 from .supervisor import SupervisorError
 
@@ -23,10 +24,12 @@ KIND = "granada-private-package-review"
 
 
 def _binding(contract, branch):
+    if not isinstance(contract,source_contract.PackageContract):
+        raise SupervisorError("reviewed schema-2 package required")
     value = {"authority_mode":supervisor_authority.MODE,
              "repository":contract.repository,"contract_sha256":contract.digest,
              "base_sha":contract.base_sha,"branch":branch,"expected_head":contract.base_sha}
-    if not isinstance(contract,source_contract.PackageContract) or not supervisor_authority.valid_binding(value):
+    if not supervisor_authority.valid_binding(value):
         raise SupervisorError("invalid reviewed package identity")
     return value
 
@@ -98,8 +101,12 @@ def _encoded(doc):
     return raw
 
 
-def _read(path):
+def _read(path,expected_digest):
+    if not isinstance(expected_digest,str) or not re.fullmatch(r"[0-9a-f]{64}",expected_digest):
+        raise SupervisorError("independently retained envelope digest required")
     raw = store.read_existing_bytes(path,MAX_ENVELOPE)
+    if hashlib.sha256(raw).hexdigest()!=expected_digest:
+        raise SupervisorError("private envelope digest differs from reviewed handoff")
     doc = strict_json.loads(raw.decode("utf-8"))
     if (not isinstance(doc,dict) or set(doc)!={"schema","kind","master_sha","contract","binding",
             "dispatch_allowed","production_hold","actual_concurrent_writes_verified"}
@@ -156,11 +163,11 @@ def prepare(authority,contract,branch,source,destination,output):
     return _report(doc,raw,"private_package_prepared",worktree_clean=True)
 
 
-def verify(authority,source,destination,envelope):
+def verify(authority,source,destination,envelope,*,expected_digest):
     """Re-evaluate an existing envelope before any human-reviewed edits."""
     root,dest,common = _context(source,destination)
     path = _private(envelope,authority,root,common)
-    doc,contract,binding,raw = _read(path)
+    doc,contract,binding,raw = _read(path,expected_digest)
     first = _authority(authority,root,contract,binding)
     _clean(root,dest,common,contract,binding)
     if (first!=doc["master_sha"] or _authority(authority,root,contract,binding)!=first
@@ -171,3 +178,58 @@ def verify(authority,source,destination,envelope):
     if store.read_existing_bytes(path,MAX_ENVELOPE)!=raw:
         raise SupervisorError("private envelope changed during review")
     return _report(doc,raw,"private_package_verified",worktree_clean=True)
+
+
+def review_candidate(authority,source,destination,envelope,*,expected_digest,candidate_sha):
+    """Join one retained private package to an independently reviewed Git result.
+
+    An existing local candidate must be an exact direct child, with reviewed
+    changes only, a clean linked worktree, and the remote branch still at the
+    recorded base. Syntax is verified but candidate code is never executed.
+    The current master may have advanced since preparation; its fresh task
+    eligibility must still hold and remain stable throughout this review.
+    """
+    root,dest,common = _context(source,destination)
+    path = _private(envelope,authority,root,common)
+    doc,contract,binding,raw = _read(path,expected_digest)
+    if (not isinstance(candidate_sha,str) or not source_contract.SHA.fullmatch(candidate_sha)
+            or candidate_sha==contract.base_sha):
+        raise SupervisorError("exact changed candidate SHA required")
+    branch = binding["branch"]
+    master_sha = _authority(authority,root,contract,binding)
+
+    def check_candidate():
+        if _context(source,destination)!=(root,dest,common):
+            raise SupervisorError("candidate worktree identity changed")
+        workspace._check_at_revision(root,common,dest,"refs/heads/"+branch,candidate_sha)
+        if git._git(dest,"status","--porcelain","-z","--ignored","--untracked-files=all"):
+            raise SupervisorError("candidate worktree contains unreviewed local files")
+        scope = development_ref.compare(dest,contract.repository,branch,binding["expected_head"],
+                 candidate_sha,expected_paths=[change.path for change in contract.changes])
+        if (scope.get("status")!="observed_exact_successor" or scope.get("scope_matches") is not True
+                or scope.get("observations_match") is not True
+                or scope.get("changed_path_count")!=len(contract.changes)
+                or scope.get("commit_count")!=1
+                or not isinstance(scope.get("committed_scope_sha256"),str)
+                or not re.fullmatch(r"[0-9a-f]{64}",scope["committed_scope_sha256"])):
+            raise SupervisorError("candidate remote/source scope not verified")
+        reviewed = git.review(dest,contract,branch=branch,candidate_sha=candidate_sha)
+        if (reviewed.get("status")!="syntax_verified" or reviewed.get("contract_sha256")!=contract.digest
+                or reviewed.get("candidate_sha")!=candidate_sha):
+            raise SupervisorError("candidate exact source review unavailable")
+        return scope["committed_scope_sha256"],reviewed
+
+    first = check_candidate()
+    if _authority(authority,root,contract,binding)!=master_sha:
+        raise SupervisorError("master changed during candidate review")
+    second = check_candidate()
+    if (first!=second or _private(envelope,authority,root,common)!=path
+            or store.read_existing_bytes(path,MAX_ENVELOPE)!=raw
+            or _authority(authority,root,contract,binding)!=master_sha):
+        raise SupervisorError("candidate or envelope changed during review")
+    # This is Git/syntax evidence, not functional QA or a worker exit receipt.
+    return _report(doc,raw,"candidate_scope_and_syntax_observed",
+                   reviewed_master_sha=master_sha,candidate_sha=candidate_sha,
+                   scope_sha256=first[0],file_count=len(contract.changes),
+                   source_bytes=first[1]["source_bytes"],worktree_clean=True,
+                   syntax_verified=True,remote_branch_at_base_observed=True)

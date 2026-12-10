@@ -1,5 +1,5 @@
 """Real disposable Git worktree + fixture remote/master reads, no worker."""
-import copy
+import hashlib
 import json
 import tempfile
 import unittest
@@ -37,10 +37,24 @@ class ReviewedPackageTests(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def prepare(self):
-        return package.prepare(self.authority,self.contract,self.branch,self.app.root,self.dest,self.envelope)
+        report=package.prepare(self.authority,self.contract,self.branch,self.app.root,self.dest,self.envelope)
+        self.digest=report["envelope_sha256"]
+        return report
 
     def verify(self):
-        return package.verify(self.authority,self.app.root,self.dest,self.envelope)
+        return package.verify(self.authority,self.app.root,self.dest,self.envelope,expected_digest=self.digest)
+
+    def candidate(self,extra=False):
+        (self.dest/"helper.py").write_text("value = 42\n",encoding="utf-8")
+        if extra:
+            (self.dest/"base.txt").write_text("unreviewed\n",encoding="utf-8")
+        package.git._git(self.dest,"add",".")
+        package.git._git(self.dest,"-c","commit.gpgsign=false","commit","-m","candidate")
+        return package.git._text(self.dest,"rev-parse","HEAD")
+
+    def review(self,sha):
+        return package.review_candidate(self.authority,self.app.root,self.dest,self.envelope,
+                                        expected_digest=self.digest,candidate_sha=sha)
 
     def test_prepares_and_rechecks_existing_worktree_without_claim_or_edits(self):
         (self.app.root/"base.txt").write_text("operator change",encoding="utf-8")
@@ -91,3 +105,53 @@ class ReviewedPackageTests(unittest.TestCase):
             package.prepare(self.authority,self.contract,self.branch,self.app.root,self.dest,
                             self.dest/"private.json")
         self.assertFalse((self.dest/"private.json").exists())
+
+
+    def test_candidate_roundtrip_uses_real_git_and_exact_retained_digest(self):
+        self.prepare()
+        sha=self.candidate()
+        # A newer unrelated master revision may be reviewed, but must remain
+        # stable for all candidate bookends.
+        self.snapshot["sha"]="f"*40
+        report=self.review(sha)
+        self.assertEqual(report["status"],"candidate_scope_and_syntax_observed")
+        self.assertEqual(report["reviewed_master_sha"],"f"*40)
+        self.assertEqual(report["candidate_sha"],sha)
+        self.assertTrue(report["syntax_verified"])
+        for key in ("functional_qa_verified","worker_exit_verified","dispatch_allowed","merge_allowed"):
+            self.assertFalse(report[key])
+        self.assertNotIn("private reviewed brief",json.dumps(report))
+        self.assertEqual(package.git._git(self.dest,"status","--porcelain"),b"")
+
+    def test_candidate_extra_path_or_remote_move_held(self):
+        self.prepare()
+        sha=self.candidate(extra=True)
+        with self.assertRaises(ValueError):
+            self.review(sha)
+        with patch.object(campaign.development_ref,"_remote",return_value="f"*40):
+            with self.assertRaises(ValueError):
+                self.review(sha)
+
+    def test_rehashed_changed_contract_not_same_retained_handoff(self):
+        self.prepare()
+        original=self.envelope.read_bytes()
+        doc=json.loads(original)
+        doc["contract"]["brief"]="substituted review"
+        changed=scope.decode(doc["contract"])
+        doc["binding"]["contract_sha256"]=changed.digest
+        altered=package._encoded(doc)
+        self.envelope.write_bytes(altered)
+        self.assertNotEqual(hashlib.sha256(altered).hexdigest(),self.digest)
+        with self.assertRaisesRegex(ValueError,"digest differs"):
+            self.verify()
+        self.assertEqual(self.envelope.read_bytes(),altered)
+
+    def test_candidate_requires_clean_isolated_worktree_and_not_base(self):
+        self.prepare()
+        with self.assertRaises(ValueError):
+            self.review(self.app.base)
+        sha=self.candidate()
+        (self.dest/"local-only.txt").write_text("keep",encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.review(sha)
+        self.assertTrue((self.dest/"local-only.txt").exists())

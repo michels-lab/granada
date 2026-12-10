@@ -915,8 +915,12 @@ def cmd_reviewed_package(args) -> int:
             contract = candidate_review.read_contract(args.contract)
             report = reviewed_package.prepare(authority,contract,args.branch,args.source,
                                                args.worktree,args.envelope)
+        elif args.package_action == "verify":
+            report = reviewed_package.verify(authority,args.source,args.worktree,args.envelope,
+                                              expected_digest=args.expected_envelope_sha256)
         else:
-            report = reviewed_package.verify(authority,args.source,args.worktree,args.envelope)
+            report = reviewed_package.review_candidate(authority,args.source,args.worktree,args.envelope,
+                    expected_digest=args.expected_envelope_sha256,candidate_sha=args.candidate_sha)
     except (OSError,ValueError,TypeError,RecursionError,RuntimeError):
         raise CliError("package review held; preserve worktree and envelope") from None
     print(json.dumps(report,indent=2,ensure_ascii=False))
@@ -1343,7 +1347,7 @@ def build_parser() -> argparse.ArgumentParser:
     package = sub.add_parser("reviewed-package", parents=[common],
                              help="reservation-free private package review; never dispatch")
     actions = package.add_subparsers(dest="package_action",required=True)
-    for name in ("prepare","verify"):
+    for name in ("prepare","verify","candidate"):
         action = actions.add_parser(name)
         action.add_argument("--master-checkout",required=True)
         action.add_argument("--source",required=True)
@@ -1352,6 +1356,10 @@ def build_parser() -> argparse.ArgumentParser:
         if name=="prepare":
             action.add_argument("--contract",required=True)
             action.add_argument("--branch",required=True)
+        else:
+            action.add_argument("--expected-envelope-sha256",required=True)
+        if name=="candidate":
+            action.add_argument("--candidate-sha",required=True)
         action.set_defaults(func=cmd_reviewed_package)
 
     rehearsal = sub.add_parser("supervisor-rehearsal", parents=[common],

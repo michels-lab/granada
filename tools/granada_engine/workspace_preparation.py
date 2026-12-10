@@ -65,16 +65,21 @@ def _check_new(root, common, dest, branch):
             raise SupervisorError("destination inside unrelated Git checkout")
 
 
-def _check_prepared(root,common,dest,branch,contract):
+def _check_at_revision(root,common,dest,branch,revision):
+    """Check the registered, isolated worktree against one exact revision."""
     if _root(dest)!=dest or _common(dest)!=common:
         raise SupervisorError("prepared worktree identity mismatch")
     if (git._text(dest,"symbolic-ref","HEAD")!=branch
-            or git._text(dest,"rev-parse","HEAD")!=contract.base_sha
+            or git._text(dest,"rev-parse","HEAD")!=revision
             or git._git(dest,"status","--porcelain","-z","--untracked-files=all")):
-        raise SupervisorError("prepared worktree not clean at reserved base")
+        raise SupervisorError("prepared worktree not clean at expected revision")
     matches=[r for r in _worktrees(root) if r["path"]==dest]
-    if matches!=[{"path":dest,"branch":branch,"head":contract.base_sha}]:
+    if matches!=[{"path":dest,"branch":branch,"head":revision}]:
         raise SupervisorError("prepared worktree not uniquely registered")
+
+
+def _check_prepared(root,common,dest,branch,contract):
+    _check_at_revision(root,common,dest,branch,contract.base_sha)
     git.verify_package_base(dest,contract)
 
 
