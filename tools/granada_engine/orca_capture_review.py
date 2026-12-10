@@ -136,6 +136,8 @@ def review(report, *, local_observer=False):
     expected = fixed + ["worker_show_" + str(i+1) for i in range(max(0, count))] + ["status_end"]
     if count < 0 or names != expected:
         flag("missing_duplicate_or_reordered_commands")
+    if local_observer and count != 0:
+        flag("local_observer_dispatch_selector_not_allowed")
 
     first = previous = None
     runtime_alias = None
@@ -237,7 +239,25 @@ def review(report, *, local_observer=False):
             or (captured - first).total_seconds() > MAX_CAPTURE_SECONDS):
         flag("capture_window_invalid")
 
+    binding = None
+    if local_observer:
+        from . import orca_terminal_inventory
+        def observed_count(label, key):
+            selected = [r for r in rows if isinstance(r,dict) and r.get("command")==label]
+            if len(selected)!=1 or selected[0].get("status")!="json_observed":
+                return None
+            node = _field(_field(selected[0].get("shape"),"result"),key)
+            return node.get("count") if isinstance(node,dict) and node.get("type")=="array" else None
+        binding = orca_terminal_inventory.review(report.get("terminal_binding"),
+            terminal_count=observed_count("terminal_list","terminals"),
+            worker_count=observed_count("worker_list","workers"),
+            source_stable=(report.get("runtime_bookends_match") is True
+                and isinstance(source,dict) and source.get("observed_version_matches") is True))
+        if binding["findings"] or not binding["observed"]:
+            flag("local_terminal_binding_requires_review")
+
     return {
+        **({"terminal_binding":binding} if local_observer else {}),
         "mode": "offline_local_evidence_review" if local_observer else "offline_evidence_review",
         "status": "review_required" if problems else "structural_checks_passed",
         "findings": problems,
