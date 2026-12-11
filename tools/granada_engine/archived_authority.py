@@ -240,26 +240,7 @@ def _review_records(records, reader, master_sha, *, history_offset=0, history_li
 
 
 def _review_source(root, config, generation, archive):
-    if (generation is None) == (archive is None):
-        _fail()
-    if archive is None:
-        if not isinstance(generation, str) or not r.NAME.fullmatch(generation):
-            _fail()
-        return r.vault(root, config) / generation, "vault_generation"
-    from . import recovery_profile
-    path = Path(archive)
-    for component in (path, *path.parents):
-        if component.is_symlink() or getattr(component, "is_junction", lambda: False)():
-            _fail()
-    source = r._external(root, config, path)
-    location = config.get("recovery_vault")
-    if not isinstance(location, str) or r._overlaps(source, r._external(root, config, location)):
-        _fail()
-    recovery_profile._private_directory(source.parent)
-    if not r.NAME.fullmatch(source.name):
-        _fail()
-    return source, "independent_export"
-
+    return r.review_source(root,config,generation,archive)
 
 def review_generation(root, config, generation, checkout, master_sha, *,
                       archive=None, archive_sha256=None,

@@ -774,6 +774,10 @@ def cmd_state_recovery(args) -> int:
                                                   generation=args.generation,
                                                   archive=Path(args.archive) if args.archive else None,
                                                   archive_sha256=args.archive_sha256)
+        elif args.recovery_action == "result-review":
+            result=state_recovery.review_package_result(root,config,args.generation,
+                archive=Path(args.archive) if args.archive else None,
+                archive_sha256=args.archive_sha256,result_sha256=args.result_sha256)
         elif args.recovery_action == "runtime-authority-review":
             result = archived_authority.review_generation(root, config, args.generation,
                                                          Path(args.master_checkout), args.master_sha,
@@ -1278,7 +1282,7 @@ def build_parser() -> argparse.ArgumentParser:
     recovery_sub = state_recovery.add_subparsers(dest="recovery_action", required=True)
     for name in ("checkpoint", "list", "preview", "export", "restore-review", "import-review",
                  "profile-create", "profile-status", "runtime-status", "runtime-preview", "runtime-stage",
-                 "runtime-source-plan", "checkpoint-series", "runtime-authority-review", "review-verify", "compare-reference",
+                 "runtime-source-plan", "checkpoint-series", "runtime-authority-review", "review-verify", "result-review", "compare-reference",
                  "schedule-create", "schedule-status", "schedule-tick", "schedule-review", "schedule-reconcile",
                  "schedule-windows-plan", "schedule-windows-verify",
                  "schedule-metadata-review", "schedule-metadata-recover", "schedule-metadata-export", "schedule-metadata-verify",
@@ -1314,6 +1318,12 @@ def build_parser() -> argparse.ArgumentParser:
             selection.add_argument("--archive")
             command.add_argument("--archive-sha256")
             command.add_argument("--destination", required=True)
+        if name == "result-review":
+            selection=command.add_mutually_exclusive_group(required=True)
+            selection.add_argument("--generation")
+            selection.add_argument("--archive")
+            command.add_argument("--archive-sha256",required=True)
+            command.add_argument("--result-sha256",required=True)
         if name == "runtime-authority-review":
             selection = command.add_mutually_exclusive_group(required=True)
             selection.add_argument("--generation")

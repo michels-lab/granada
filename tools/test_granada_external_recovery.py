@@ -62,6 +62,59 @@ class ExternalRecoveryTests(unittest.TestCase):
         self.assertEqual(result["external_unclassified_count"],1)
         self.assertEqual(r.verify_review(self.root,self.cfg,review,generation=second)["status"],"review_bytes_verified")
 
+    def put_result_pair(self,source):
+        import hashlib
+        from granada_engine import package_result_evidence as evidence
+        doc=watch_doc()
+        doc.update(custody_digest="d"*64,completed_seen=True,exit_seen=True)
+        doc["history"][0].update(state="completed",liveness="exit_reported_not_authorized",
+                                  status="exit_review_required")
+        save_json(source/j.WATCH,doc)
+        proof={"envelope":"a"*64,"candidate":"b"*40,"scope":"c"*64,"master":"d"*40,
+               "watch":hashlib.sha256((source/j.WATCH).read_bytes()).hexdigest(),
+               "process_inventory":None,"process_reference":None,"qa":"e"*64,"handoff":None}
+        return evidence.retain(source/j.RESULT,proof,recheck=lambda:None)
+
+    def test_registered_result_archive_survives_source_loss_and_keeps_private_inputs_out(self):
+        import shutil
+        digest=self.put_result_pair(self.source)
+        (self.source/"package-envelope.json").write_text("private brief",encoding="utf-8")
+        self.register()
+        name=self.checkpoint()
+        report=profile.status(self.root,self.cfg)
+        self.assertEqual(report["historical_package_result_count"],1)
+        self.assertEqual(report["external_unclassified_count"],1)
+        export=self.base/"export"
+        export.mkdir(mode=0o700)
+        receipt=r.export_generation(self.root,self.cfg,name,export)
+        records=r._decode(export/name,self.cfg["recovery_profile_id"])
+        prefix="external/"+self.ident+"/"
+        self.assertIn(prefix+j.RESULT,records)
+        self.assertNotIn(prefix+"package-envelope.json",records)
+        shutil.rmtree(self.source)
+        shutil.rmtree(self.vault)
+        out=r.review_package_result(self.root,self.cfg,archive=export/name,
+                   archive_sha256=receipt["archive_sha256"],result_sha256=digest)
+        self.assertTrue(out["historical_qa_evidence_present"])
+        self.assertFalse(out["functional_qa_verified"])
+        review=self.base/"review"
+        r.import_review(self.root,self.cfg,export/name,review,archive_sha256=receipt["archive_sha256"])
+        self.assertEqual((review/"data"/prefix/j.RESULT).read_bytes(),records[prefix+j.RESULT])
+
+    def test_duplicate_historical_result_is_not_independently_attributed(self):
+        import hashlib
+        digest=self.put_result_pair(self.source)
+        other=self.base/"other"
+        other.mkdir(mode=0o700)
+        for name in (j.WATCH,j.RESULT):
+            (other/name).write_bytes((self.source/name).read_bytes())
+        self.register()
+        self.register(other,"b"*32)
+        name=self.checkpoint()
+        with self.assertRaisesRegex(ValueError,"missing or duplicated"):
+            r.review_package_result(self.root,self.cfg,name,
+                  archive_sha256=hashlib.sha256((self.vault/name).read_bytes()).hexdigest(),result_sha256=digest)
+
     def test_new_source_digest_must_match_before_first_generation(self):
         self.register()
         save_json(self.source/j.WATCH,watch_doc(2))

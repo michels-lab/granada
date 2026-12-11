@@ -707,6 +707,67 @@ def import_review(root, config, archive, destination, *, archive_sha256=None):
                             source_guard=lambda: _archive_snapshot(source, profile, archive_sha256) == snapshot)
 
 
+def review_source(root, config, generation, archive):
+    """Resolve a vault generation or independent private export, never both."""
+    if (generation is None)==(archive is None):
+        raise RecoveryError("select exactly one recovery archive")
+    if archive is None:
+        if not isinstance(generation,str) or not NAME.fullmatch(generation):
+            raise RecoveryError("invalid recovery generation")
+        return vault(root,config)/generation,"vault_generation"
+    from . import recovery_profile
+    path=Path(archive)
+    source=_external(root,config,path)
+    location=config.get("recovery_vault")
+    if not isinstance(location,str) or _overlaps(source,_external(root,config,location)):
+        raise RecoveryError("independent export must not overlap vault")
+    recovery_profile._private_directory(source.parent)
+    if not NAME.fullmatch(source.name):
+        raise RecoveryError("invalid recovery archive")
+    return source,"independent_export"
+
+
+def review_package_result(root,config,generation=None,*,archive=None,archive_sha256,result_sha256):
+    """Recover one exact retained result even without its original Git checkout.
+
+    Both expected digests must be independently retained by the operator.
+    Archive validation already verifies exact bytes, schema, member bounds
+    and result/watch pairs. Never write, restore, observe Orca or infer QA.
+    """
+    from . import package_result_evidence as evidence
+    if any(not isinstance(value,str) or not re.fullmatch(r"[0-9a-f]{64}",value)
+           for value in (archive_sha256,result_sha256)):
+        raise RecoveryError("independently retained archive and result digests required")
+    source,kind=review_source(root,config,generation,archive)
+    snap=_archive_snapshot(source,_profile(config),archive_sha256)
+    records=snap[1]
+    groups=[records,*external_journals.groups(records).values()]
+    matches=[group for group in groups if runtime_journals.RESULT in group
+             and _hash(group[runtime_journals.RESULT])==result_sha256]
+    if len(matches)!=1:
+        raise RecoveryError("expected historical result missing or duplicated in archive")
+    group=matches[0]
+    watch_raw=group[runtime_journals.WATCH]
+    result=evidence.validate_bytes(group[runtime_journals.RESULT],watch_raw,_json(watch_raw))
+    proof=result["commitment"]
+    if (review_source(root,config,generation,archive)!=(source,kind)
+            or _archive_snapshot(source,_profile(config),archive_sha256)!=snap):
+        raise RecoveryError("archive changed during historical result review")
+    return {"status":"historical_result_bytes_verified","source_kind":kind,
+            "archive_sha256":archive_sha256,"result_file_sha256":result_sha256,
+            "result_evidence_sha256":result["result_evidence_sha256"],
+            "historical_candidate_sha":proof["candidate"],"historical_master_sha":proof["master"],
+            "historical_envelope_sha256":proof["envelope"],"historical_watch_sha256":proof["watch"],
+            "historical_scope_sha256":proof["scope"],"historical_qa_evidence_present":proof["qa"] is not None,
+            "historical_handoff_evidence_present":proof["handoff"] is not None,
+            "historical_process_reference_present":proof["process_reference"] is not None,
+            "archive_digest_explicitly_matched":True,"result_digest_explicitly_matched":True,
+            "historical_only":True,"live_authority_verified":False,
+            "result_authenticity_verified":False,"functional_qa_verified":False,
+            "worker_exit_verified":False,"dispatch_allowed":False,"activation_allowed":False,
+            "release_allowed":False,"overwrite_allowed":False,"claim_mutation_allowed":False}
+
+
 def preview(root, config, generation):
     """Inspect without changing primary, vault or a claim. No private data returned."""
     _, records = _selected(root, config, generation)

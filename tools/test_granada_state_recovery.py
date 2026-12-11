@@ -123,6 +123,42 @@ class RecoveryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.checkpoint()
 
+    def test_independent_result_review_survives_entire_primary_and_vault_loss(self):
+        import hashlib
+        import shutil
+        j,e,proof=self.package_pair()
+        digest=hashlib.sha256((self.state/j.RESULT).read_bytes()).hexdigest()
+        name=self.checkpoint()
+        directory=self.base/"export"
+        directory.mkdir(mode=0o700)
+        export=recovery.export_generation(self.root,self.config,name,directory)
+        self.assertEqual(recovery.review_package_result(self.root,self.config,name,
+            archive_sha256=export["archive_sha256"],result_sha256=digest)["historical_candidate_sha"],proof["candidate"])
+        shutil.rmtree(self.state)
+        shutil.rmtree(self.vault)
+        report=recovery.review_package_result(self.root,self.config,archive=directory/name,
+               archive_sha256=export["archive_sha256"],result_sha256=digest)
+        self.assertEqual(report["status"],"historical_result_bytes_verified")
+        self.assertEqual(report["historical_candidate_sha"],proof["candidate"])
+        self.assertEqual(report["historical_watch_sha256"],proof["watch"])
+        for key in ("functional_qa_verified","worker_exit_verified","activation_allowed",
+                    "dispatch_allowed","result_authenticity_verified","live_authority_verified"):
+            self.assertIs(report[key],False)
+        self.assertFalse(self.state.exists())
+        self.assertFalse(self.vault.exists())
+
+    def test_result_review_requires_both_exact_digests(self):
+        import hashlib
+        j,e,proof=self.package_pair()
+        digest=hashlib.sha256((self.state/j.RESULT).read_bytes()).hexdigest()
+        name=self.checkpoint()
+        archive_digest=hashlib.sha256((self.vault/name).read_bytes()).hexdigest()
+        for changes in ({"archive_sha256":None},{"result_sha256":None},
+                        {"archive_sha256":"f"*64},{"result_sha256":"f"*64}):
+            opts={"archive_sha256":archive_digest,"result_sha256":digest,**changes}
+            with self.assertRaises(ValueError):
+                recovery.review_package_result(self.root,self.config,name,**opts)
+
     def test_missing_primary_is_not_empty_and_restore_preserves_newer(self):
         first = self.checkpoint()
         self.add_task("newer")
