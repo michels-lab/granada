@@ -444,3 +444,46 @@ class PackageWatchTests(unittest.TestCase):
         self.assertEqual(self.journal.read_bytes(),original)
         self.assertEqual(output.read_bytes(),result_bytes+b" ")
         observer.assert_not_called()
+
+
+    def test_legacy_watch_in_memory_migration_cannot_publish_unarchivable_result(self):
+        f=self.fx
+        self.run_watch(self.observer(exited=True))
+        sha=f.candidate()
+        original=self.journal.read_bytes()
+        legacy=json.loads(original)
+        del legacy["exit_seen"]
+        self.journal.write_text(json.dumps(legacy),encoding="utf-8")
+        before=self.journal.read_bytes()
+        output=f.private/"package-result.json"
+        observer=self.observer(exited=True)
+        with self.assertRaisesRegex(ValueError,"exact retained terminal watch invalid"):
+            self.review(sha,observer,result_output=output)
+        observer.assert_not_called()
+        self.assertFalse(output.exists())
+        self.assertEqual(self.journal.read_bytes(),before)
+
+    def test_local_result_status_and_vault_agree_on_exact_legacy_watch_refusal(self):
+        import hashlib
+        from granada_engine import package_result_evidence as e
+        f=self.fx
+        self.run_watch(self.observer(exited=True))
+        sha=f.candidate()
+        output=f.private/e.NAME
+        self.review(sha,self.observer(exited=True),result_output=output)
+        legacy=json.loads(self.journal.read_bytes())
+        del legacy["completed_seen"]
+        self.journal.write_text(json.dumps(legacy),encoding="utf-8")
+        before=self.journal.read_bytes()
+        proof=json.loads(output.read_bytes())["commitment"]
+        proof["watch"]=hashlib.sha256(before).hexdigest()
+        result=e._encoded(e._document(proof))
+        output.write_bytes(result)
+        with self.assertRaisesRegex(ValueError,"exact retained terminal watch invalid"):
+            e.validate_bytes(result,before)
+        with self.assertRaisesRegex(ValueError,"exact retained terminal watch invalid"):
+            watch.inspect(f.authority,f.app.root,f.dest,f.envelope,
+                expected_digest=f.digest,selector=fx.SEL,watch_path=self.journal,
+                result_file=output,expected_result_digest=hashlib.sha256(result).hexdigest())
+        self.assertEqual(output.read_bytes(),result)
+        self.assertEqual(self.journal.read_bytes(),before)

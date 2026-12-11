@@ -168,6 +168,10 @@ def _review_result(ctx,candidate_sha,host,observer,process_selector,process_jour
     if (raw is None or not doc["exit_seen"] or doc["quarantined"]
             or not doc["completed_seen"] or not journal._hash(doc.get("custody_digest"))):
         raise SupervisorError("durable bound exit review anchor required")
+    if target is not None:
+        # The vault reads exact bytes, not legacy flags inferred by _read.
+        # Refuse an unarchivable publication before any native polling.
+        evidence.validate_terminal_watch(raw)
     process_doc=process_snapshot=reference=None
     if process_journal is not None:
         process_doc=cohort.read(process_journal,process_selector)
@@ -224,6 +228,7 @@ def _review_result(ctx,candidate_sha,host,observer,process_selector,process_jour
     evidence_sha=evidence.commitment_digest(commitment)
     retained=None
     if target is not None:
+        evidence.validate_bytes(evidence._encoded(evidence._document(commitment)),raw)
         def recheck():
             if (package._private(target,ctx.authority,ctx.root,ctx.common)!=target
                     or store.read_existing_bytes(ctx.watch_path,journal.MAX_JOURNAL)!=raw
@@ -275,7 +280,7 @@ def inspect(authority,source,destination,envelope,*,expected_digest,selector,wat
             raise SupervisorError("retained terminal watch anchor required for result recovery")
         path=package._private(result_file,authority,ctx.root,ctx.common)
         historical=evidence.recover(path,expected_result_digest,envelope_digest=expected_digest,
-                            watch_digest=hashlib.sha256(raw).hexdigest(),base_sha=ctx.contract.base_sha)
+                            watch_raw=raw,base_sha=ctx.contract.base_sha)
         if package._private(result_file,authority,ctx.root,ctx.common)!=path:
             raise SupervisorError("result evidence location changed")
     if (package._context(source,destination)!=(ctx.root,ctx.dest,ctx.common)
@@ -285,7 +290,7 @@ def inspect(authority,source,destination,envelope,*,expected_digest,selector,wat
             or store._read_state_bytes(ctx.watch_path,journal.MAX_JOURNAL)!=raw):
         raise SupervisorError("historical package/watch snapshot changed")
     if result_file is not None and evidence.recover(path,expected_result_digest,
-            envelope_digest=expected_digest,watch_digest=hashlib.sha256(raw).hexdigest(),
+            envelope_digest=expected_digest,watch_raw=raw,
             base_sha=ctx.contract.base_sha)!=historical:
         raise SupervisorError("result evidence changed during status review")
     return {**report,**historical,"mode":"reservation_free_package_watch_status",

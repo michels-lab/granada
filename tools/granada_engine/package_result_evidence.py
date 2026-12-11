@@ -74,23 +74,33 @@ def validate_document(doc):
     return expected
 
 
+def validate_terminal_watch(watch_raw):
+    """Validate retained bytes directly, never an in-memory legacy migration."""
+    from . import orca_request_watch as journal
+    if not isinstance(watch_raw,bytes) or len(watch_raw)>journal.MAX_JOURNAL:
+        raise SupervisorError("retained watch exceeds bound or is missing")
+    try:
+        doc=journal.validate(strict_json.loads(watch_raw.decode("utf-8")))
+    except (ValueError,TypeError,RecursionError) as exc:
+        raise SupervisorError("exact retained terminal watch invalid; preserve legacy bytes for review") from exc
+    if (not doc["exit_seen"] or doc["quarantined"] or not doc["completed_seen"]
+            or not journal._hash(doc.get("custody_digest"))):
+        raise SupervisorError("historical result lacks exact retained terminal watch")
+    return doc
+
+
 def validate_bytes(raw,watch_raw):
-    """Exact paired evidence check used by the existing recovery inventory.
+    """Exact paired evidence check shared by publication, status and recovery.
 
     Does not resolve a worktree, authenticate a result or consume an
     independently retained digest. A vault copy is historical evidence.
     """
-    from . import orca_request_watch as journal
     if not isinstance(raw,bytes) or len(raw)>MAX_BYTES:
         raise SupervisorError("result evidence exceeds bound")
-    if not isinstance(watch_raw,bytes) or len(watch_raw)>journal.MAX_JOURNAL:
-        raise SupervisorError("retained watch exceeds bound")
     doc=validate_document(strict_json.loads(raw.decode("ascii")))
-    watch_doc=journal.validate(strict_json.loads(watch_raw.decode("utf-8")))
-    if (raw!=_encoded(doc) or doc["commitment"]["watch"]!=_hash(watch_raw)
-            or not watch_doc["exit_seen"] or watch_doc["quarantined"]
-            or not watch_doc["completed_seen"] or not journal._hash(watch_doc.get("custody_digest"))):
-        raise SupervisorError("historical result lacks exact retained terminal watch")
+    validate_terminal_watch(watch_raw)
+    if raw!=_encoded(doc) or doc["commitment"]["watch"]!=_hash(watch_raw):
+        raise SupervisorError("historical result does not match exact retained terminal watch")
     return doc
 
 
@@ -113,19 +123,16 @@ def retain(path,commitment,*,recheck):
     return _hash(raw)
 
 
-def recover(path,expected_digest,*,envelope_digest,watch_digest,base_sha):
+def recover(path,expected_digest,*,envelope_digest,watch_raw,base_sha):
     path=_path(path)
     if not _matches(expected_digest,HASH):
         raise SupervisorError("independently retained result file digest required")
     raw=store.read_existing_bytes(path,MAX_BYTES)
     if _hash(raw)!=expected_digest:
         raise SupervisorError("result file digest differs from retained evidence")
-    doc=strict_json.loads(raw.decode("ascii"))
-    expected=validate_document(doc)
+    expected=validate_bytes(raw,watch_raw)
     proof=expected["commitment"]
-    if (raw!=_encoded(expected) or doc!=expected
-            or proof["envelope"]!=envelope_digest or proof["watch"]!=watch_digest
-            or proof["candidate"]==base_sha):
+    if (proof["envelope"]!=envelope_digest or proof["candidate"]==base_sha):
         raise SupervisorError("historical result does not match retained package/watch")
     if store.read_existing_bytes(path,MAX_BYTES)!=raw:
         raise SupervisorError("result file changed during recovery")
