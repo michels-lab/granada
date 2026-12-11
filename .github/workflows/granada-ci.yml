@@ -26,7 +26,10 @@ jobs:
     defaults:
       run:
         shell: pwsh
-    timeout-minutes: 15
+    # Measured 8c26d46 package group alone: 641–692 s; both jobs reached
+    # the 15-minute cap before full coverage. Keep the same matrix and
+    # exhaustive partition, with a bounded 25-minute Windows budget.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -51,6 +54,8 @@ jobs:
         run: python -B tools/granada_ci_suite.py historical
       - name: Orca custody and durable observation gate (offline fixtures)
         run: python -B tools/granada_ci_suite.py custody
+      - name: Durable state recovery gate (offline fixtures)
+        run: python -B tools/granada_ci_suite.py recovery
       - name: Package-bound supervisor lifecycle gate (offline fixtures)
         run: |
           python -B tools/granada_ci_suite.py package
@@ -72,8 +77,6 @@ jobs:
         run: python -B tools/granada_ci_suite.py ledger
       - name: Promotion transaction gate (offline fixtures)
         run: python -B tools/granada_ci_suite.py promotion
-      - name: Durable state recovery gate (offline fixtures)
-        run: python -B tools/granada_ci_suite.py recovery
       - name: Offline regression suite
         run: python -B tools/granada_ci_suite.py remaining
       - name: Scientific photo contract self-test

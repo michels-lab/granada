@@ -33,7 +33,9 @@ GROUPS = {
                     "test_granada_cluster_cycle.py", "test_granada_workspace_preparation.py"),
     "ledger": ("test_granada_ledger.py",),
     "promotion": ("test_granada_promotion_tx.py",),
-    "recovery": ("test_granada_state_recovery.py", "test_granada_recovery_profile.py"),
+    "recovery": ("test_granada_state_recovery.py", "test_granada_recovery_profile.py",
+                 "test_granada_runtime_recovery.py", "test_granada_external_recovery.py",
+                 "test_granada_archived_authority.py"),
 }
 REMAINING = "remaining"
 
