@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Canonical watch restart fencing and exact terminal result/watch validation unified across publication, local status and vault; POSIX fixture corrected. Previous 231c69f 2/4, successor QA pending. Physical custody unaccepted.",
+  "current_phase": "Canonical watch restart fencing, exact terminal result/watch validation across publication and vault, and orphan-aware local status. Prior 231c69f Windows 2/2, Linux fixture failure; exact successor CI pending. Physical custody unaccepted.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,

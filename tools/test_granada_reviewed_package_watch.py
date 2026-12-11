@@ -487,3 +487,59 @@ class PackageWatchTests(unittest.TestCase):
                 result_file=output,expected_result_digest=hashlib.sha256(result).hexdigest())
         self.assertEqual(output.read_bytes(),result)
         self.assertEqual(self.journal.read_bytes(),before)
+
+
+    def test_status_without_result_digest_reports_pair_or_holds_orphan(self):
+        from unittest.mock import patch
+        f=self.fx
+        self.run_watch(self.observer(exited=True))
+        sha=f.candidate()
+        output=f.private/"package-result.json"
+        def status():
+            return watch.inspect(f.authority,f.app.root,f.dest,f.envelope,
+                expected_digest=f.digest,selector=fx.SEL,watch_path=self.journal)
+        self.assertFalse(status()["canonical_result_pair_present"])
+        self.review(sha,self.observer(exited=True),result_output=output)
+        original=self.journal.read_bytes()
+        result=output.read_bytes()
+        with patch.object(watch.package,"_authority",side_effect=AssertionError("must not fetch")), \
+             patch.object(native,"observe",side_effect=AssertionError("must not observe")):
+            report=status()
+            self.assertTrue(report["canonical_result_pair_present"])
+            self.assertTrue(report["canonical_result_pair_structurally_checked"])
+            self.assertFalse(report["authenticity_verified"])
+            self.assertNotIn("historical_candidate_sha",report)
+            self.journal.unlink()
+            with self.assertRaisesRegex(ValueError,"retained package result/watch pair"):
+                status()
+            self.assertFalse(self.journal.exists())
+            self.journal.write_bytes(original+b" ")
+            with self.assertRaisesRegex(ValueError,"retained package result/watch pair"):
+                status()
+        self.assertEqual(output.read_bytes(),result)
+        self.assertEqual(self.journal.read_bytes(),original+b" ")
+
+    def test_status_holds_result_appearing_between_read_only_bookends(self):
+        from unittest.mock import patch
+        f=self.fx
+        self.run_watch(self.observer(exited=True))
+        sha=f.candidate()
+        output=f.private/"package-result.json"
+        self.review(sha,self.observer(exited=True),result_output=output)
+        result=output.read_bytes()
+        output.unlink()
+        before=self.journal.read_bytes()
+        real=watch.journal._retained_result_preimage
+        calls=0
+        def changed(path,raw):
+            nonlocal calls
+            calls+=1
+            if calls==2:
+                output.write_bytes(result)
+            return real(path,raw)
+        with patch.object(watch.journal,"_retained_result_preimage",side_effect=changed):
+            with self.assertRaisesRegex(ValueError,"retained result changed during historical status"):
+                watch.inspect(f.authority,f.app.root,f.dest,f.envelope,
+                    expected_digest=f.digest,selector=fx.SEL,watch_path=self.journal)
+        self.assertEqual(self.journal.read_bytes(),before)
+        self.assertEqual(output.read_bytes(),result)

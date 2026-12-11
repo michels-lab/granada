@@ -270,6 +270,9 @@ def inspect(authority,source,destination,envelope,*,expected_digest,selector,wat
     ctx=Context(authority,source,destination,envelope,expected_digest,selector,watch_path)
     identity={"selector":ctx.selector,"binding":ctx.fingerprint}
     doc,raw=journal._read(ctx.watch_path,identity,with_raw=True)
+    # A missing watch with an existing immutable result is not an unused
+    # observer. Report a hold even if no explicit result digest was supplied.
+    result_preimage=journal._retained_result_preimage(ctx.watch_path,raw)
     report=coordination_status.request_watch(doc if raw is not None else None)
     historical={}
     if (result_file is None)!=(expected_result_digest is None):
@@ -289,6 +292,8 @@ def inspect(authority,source,destination,envelope,*,expected_digest,selector,wat
             or store.read_existing_bytes(ctx.path,package.MAX_ENVELOPE)!=ctx.raw
             or store._read_state_bytes(ctx.watch_path,journal.MAX_JOURNAL)!=raw):
         raise SupervisorError("historical package/watch snapshot changed")
+    if journal._retained_result_preimage(ctx.watch_path,raw)!=result_preimage:
+        raise SupervisorError("retained result changed during historical status review")
     if result_file is not None and evidence.recover(path,expected_result_digest,
             envelope_digest=expected_digest,watch_raw=raw,
             base_sha=ctx.contract.base_sha)!=historical:
@@ -296,6 +301,8 @@ def inspect(authority,source,destination,envelope,*,expected_digest,selector,wat
     return {**report,**historical,"mode":"reservation_free_package_watch_status",
             "contract_sha256":ctx.contract.digest,"envelope_sha256":expected_digest,
             "retained_package_context_matched":raw is not None,
+            "canonical_result_pair_present":result_preimage is not None,
+            "canonical_result_pair_structurally_checked":result_preimage is not None,
             "native_worktree_attribution_verified":False,"authenticity_verified":False,
             "functional_qa_verified":False,"provider_root_verified":False,
             "os_identity_verified":False,"retry_allowed":False,"release_allowed":False,
