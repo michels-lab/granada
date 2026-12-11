@@ -106,24 +106,14 @@ def _completed_authority(authority,root,contract,binding,*,published_head,origin
                 or handoff not in history[len(old_history):]
                 or handoff.get("repository")!=contract.repository
                 or handoff.get("branch")!=binding["branch"]
-                or handoff.get("from_role")!="app-maintainer"
-                or not isinstance(handoff.get("from_owner"),str) or not handoff["from_owner"].strip()
-                or handoff.get("status")!="completed" or handoff.get("evidence_status")!="verified"
-                or handoff.get("blockers")!=[] or handoff.get("remaining_work")!=[]
-                or not isinstance(handoff.get("outcome"),str) or not handoff["outcome"].strip()
-                or not isinstance(handoff.get("areas_changed"),list)
-                or any(not isinstance(v,str) or not v.strip() for v in handoff["areas_changed"])
-                or not isinstance(handoff.get("commits"),list) or handoff["commits"]!=[published_head]
-                or not isinstance(handoff.get("validations"),list) or not handoff["validations"]
-                or any(not isinstance(v,str) or not v.strip() for v in handoff["validations"])
+                or not development_plan.completed_handoff_matches(handoff,published_head)
                 or stamp(handoff.get("created_at"))>stamp(snap["observed_at"])):
             raise SupervisorError("exact new completed handoff not retained")
         if campaign.check_branch(root,contract,binding,published_head=published_head)!=contract.source_proof():
             raise SupervisorError("published candidate source changed during handoff review")
         if preflight._remote_head(authority)!=sha:
             raise SupervisorError("master moved during completed handoff review")
-        digest=hashlib.sha256(json.dumps(handoff,sort_keys=True,separators=(",",":"),
-                                         ensure_ascii=False,allow_nan=False).encode("utf-8")).hexdigest()
+        digest=development_plan.completed_handoff_digest(handoff)
         return sha,digest
 
 

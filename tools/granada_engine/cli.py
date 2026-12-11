@@ -777,7 +777,9 @@ def cmd_state_recovery(args) -> int:
         elif args.recovery_action == "result-review":
             result=state_recovery.review_package_result(root,config,args.generation,
                 archive=Path(args.archive) if args.archive else None,
-                archive_sha256=args.archive_sha256,result_sha256=args.result_sha256)
+                archive_sha256=args.archive_sha256,result_sha256=args.result_sha256,
+                master_checkout=Path(args.master_checkout) if args.master_checkout else None,
+                master_sha=args.master_sha)
         elif args.recovery_action == "runtime-authority-review":
             result = archived_authority.review_generation(root, config, args.generation,
                                                          Path(args.master_checkout), args.master_sha,
@@ -1324,6 +1326,8 @@ def build_parser() -> argparse.ArgumentParser:
             selection.add_argument("--archive")
             command.add_argument("--archive-sha256",required=True)
             command.add_argument("--result-sha256",required=True)
+            command.add_argument("--master-checkout")
+            command.add_argument("--master-sha")
         if name == "runtime-authority-review":
             selection = command.add_mutually_exclusive_group(required=True)
             selection.add_argument("--generation")

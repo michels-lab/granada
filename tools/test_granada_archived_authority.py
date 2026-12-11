@@ -72,6 +72,74 @@ class ArchivedAuthorityTests(unittest.TestCase):
     def review(self,sha):
         return a.review_generation(self.root,self.cfg,self.generation,self.master,sha)
 
+    def result_generation(self):
+        import hashlib
+        from granada_engine import development_plan, package_result_evidence as evidence
+        handoff={"task_id":"private-task","repository":"fixture/app","from_owner":"private-owner",
+                 "branch":"granada/fixture","from_role":"app-maintainer","handoff_id":"package-complete",
+                 "status":"completed","evidence_status":"verified","blockers":[],"remaining_work":[],
+                 "outcome":"Revisión terminada","areas_changed":["helper.py"],"validations":["QA fixture"],
+                 "commits":["b"*40],"created_at":LATER}
+        self.handoffs={"version":1,"latest":{"private-task":handoff},"history":[handoff]}
+        master=self.commit()
+        state=config.state_dir(self.root,self.cfg)
+        from test_granada_runtime_recovery import watch_doc
+        doc=watch_doc()
+        doc.update(custody_digest="d"*64,completed_seen=True,exit_seen=True)
+        doc["history"][0].update(state="completed",liveness="exit_reported_not_authorized",
+                                  status="exit_review_required")
+        save_json(state/j.WATCH,doc)
+        proof={"envelope":"a"*64,"candidate":"b"*40,"scope":"c"*64,"master":master,
+               "watch":hashlib.sha256((state/j.WATCH).read_bytes()).hexdigest(),
+               "process_inventory":None,"process_reference":None,"qa":"e"*64,
+               "handoff":development_plan.completed_handoff_digest(handoff)}
+        digest=evidence.retain(state/j.RESULT,proof,recheck=lambda:None)
+        self.generation=r.checkpoint(self.root,self.cfg)["generation"]
+        archive_sha=hashlib.sha256((self.base/"vault"/self.generation).read_bytes()).hexdigest()
+        return master,handoff,digest,archive_sha
+
+    def test_package_handoff_local_git_verification_preserves_original_after_supersession(self):
+        master,handoff,digest,archive=self.result_generation()
+        def review(sha):
+            return r.review_package_result(self.root,self.cfg,self.generation,
+                     archive_sha256=archive,result_sha256=digest,master_checkout=self.master,master_sha=sha)
+        report=review(master)
+        self.assertTrue(report["historical_handoff_retained"])
+        self.assertFalse(report["historical_handoff_superseded"])
+        self.assertFalse(report["functional_qa_verified"])
+        newer={**handoff,"handoff_id":"later","outcome":"later review"}
+        self.handoffs["history"].append(newer)
+        self.handoffs["latest"]["private-task"]=newer
+        sha=self.commit()
+        report=review(sha)
+        self.assertTrue(report["historical_handoff_superseded"])
+        self.assertFalse(report["live_authority_verified"])
+        self.assertFalse(report["dispatch_allowed"])
+        self.assertNotIn("private-task",json.dumps(report))
+        self.assertEqual(self.git("status","--porcelain"),"")
+
+    def test_package_handoff_rejects_pruned_or_rewritten_history_and_wrong_revision(self):
+        master,handoff,digest,archive=self.result_generation()
+        def review(sha):
+            return r.review_package_result(self.root,self.cfg,self.generation,
+                     archive_sha256=archive,result_sha256=digest,master_checkout=self.master,master_sha=sha)
+        with self.assertRaises(ValueError):
+            review(self.start)
+        self.handoffs["history"][0]["outcome"]="changed"
+        self.handoffs["latest"]["private-task"]=self.handoffs["history"][0]
+        changed=self.commit()
+        with self.assertRaises(ValueError):
+            review(changed)
+        self.handoffs={"version":1,"history":[],"latest":{}}
+        with self.assertRaises(ValueError):
+            review(self.commit())
+
+    def test_package_handoff_rejects_partial_historical_master_inputs(self):
+        master,handoff,digest,archive=self.result_generation()
+        with self.assertRaises(ValueError):
+            r.review_package_result(self.root,self.cfg,self.generation,
+                 archive_sha256=archive,result_sha256=digest,master_checkout=self.master)
+
     def test_historical_matching_claim_is_not_live_authority(self):
         before=self.path.read_bytes()
         result=self.review(self.start)

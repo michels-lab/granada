@@ -7,6 +7,8 @@ write or execute. Historical observations are retained as advisory counts.
 from __future__ import annotations
 
 import re
+import hashlib
+import json
 from . import master_bridge as bridge, product_policy
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -71,6 +73,27 @@ def index_handoffs(handoffs):
     if handoffs["latest"]!=latest:
         raise bridge.BridgeError("latest handoff does not match final history record")
     return latest
+
+
+def completed_handoff_matches(row,candidate):
+    """Shared exact published-candidate closure shape (not QA or authority)."""
+    return (isinstance(row,dict) and isinstance(candidate,str) and SHA.fullmatch(candidate) is not None
+            and row.get("from_role")=="app-maintainer"
+            and isinstance(row.get("from_owner"),str) and bool(row["from_owner"].strip())
+            and row.get("status")=="completed" and row.get("evidence_status")=="verified"
+            and row.get("blockers")==[] and row.get("remaining_work")==[]
+            and isinstance(row.get("outcome"),str) and bool(row["outcome"].strip())
+            and isinstance(row.get("areas_changed"),list)
+            and all(isinstance(v,str) and bool(v.strip()) for v in row["areas_changed"])
+            and row.get("commits")==[candidate]
+            and isinstance(row.get("validations"),list) and bool(row["validations"])
+            and all(isinstance(v,str) and bool(v.strip()) for v in row["validations"]))
+
+
+def completed_handoff_digest(row):
+    """Keep the published-package UTF-8 wire commitment byte-compatible."""
+    return hashlib.sha256(json.dumps(row,sort_keys=True,separators=(",",":"),
+                           ensure_ascii=False,allow_nan=False).encode("utf-8")).hexdigest()
 
 
 def project(queue, claims, registry, handoffs, *, excluded=(), batch_limit=3):

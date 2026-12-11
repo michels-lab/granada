@@ -102,6 +102,49 @@ class HistoricalGit:
         return True
 
 
+def review_package_handoff(proof,checkout,master_sha):
+    """Recheck exact retained handoff against two local immutable master SHAs.
+
+    Reservation-free closure review deliberately reads handoffs, not the
+    legacy claim archive. A local object match proves neither publication
+    nor functional QA or process ownership. No network or Git writes.
+    """
+    from . import development_plan
+    from .supervisor_intent import stamp
+    reader=HistoricalGit(checkout)
+    original_sha=proof.get("master")
+    digest=proof.get("handoff")
+    if (not isinstance(digest,str) or not re.fullmatch(r"[0-9a-f]{64}",digest)
+            or not reader.ancestor(original_sha,master_sha)):
+        _fail()
+    def archive(sha):
+        reader._commit(sha)
+        doc=reader._document(sha,bridge.HANDOFFS)
+        latest=development_plan.index_handoffs(doc)
+        if len(doc["history"])>MAX_HISTORY_ROWS:
+            _fail()
+        return doc,latest
+    try:
+        original,latest=archive(original_sha)
+        selected,selected_latest=archive(master_sha)
+        matches=[row for row in original["history"]
+                 if development_plan.completed_handoff_digest(row)==digest]
+        if (len(matches)!=1 or not development_plan.completed_handoff_matches(matches[0],proof["candidate"])
+                or latest.get(matches[0]["task_id"])!=matches[0]
+                or selected["history"][:len(original["history"])]!=original["history"]):
+            _fail()
+        stamp(matches[0]["created_at"])
+        superseded=selected_latest.get(matches[0]["task_id"])!=matches[0]
+        if archive(original_sha)!=(original,latest) or archive(master_sha)!=(selected,selected_latest):
+            _fail()
+    except (bridge.BridgeError,ValueError,KeyError,TypeError,RecursionError,AttributeError) as exc:
+        raise r.RecoveryError("exact historical package handoff unavailable or changed") from exc
+    return {"historical_handoff_retained":True,"historical_handoff_sha256":digest,
+            "historical_handoff_superseded":superseded,"historical_selected_master_sha":master_sha,
+            "historical_master_ancestry_verified":True,"fresh_fetch":False,
+            "authority_authenticity_verified":False}
+
+
 def _matching_identity(claim, row):
     return isinstance(claim, dict) and all(claim.get(k) == row.get(k)
                    for k in ("task_id", "repository", "owner", "branch"))

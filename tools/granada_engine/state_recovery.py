@@ -727,7 +727,8 @@ def review_source(root, config, generation, archive):
     return source,"independent_export"
 
 
-def review_package_result(root,config,generation=None,*,archive=None,archive_sha256,result_sha256):
+def review_package_result(root,config,generation=None,*,archive=None,archive_sha256,result_sha256,
+                          master_checkout=None,master_sha=None):
     """Recover one exact retained result even without its original Git checkout.
 
     Both expected digests must be independently retained by the operator.
@@ -735,6 +736,8 @@ def review_package_result(root,config,generation=None,*,archive=None,archive_sha
     and result/watch pairs. Never write, restore, observe Orca or infer QA.
     """
     from . import package_result_evidence as evidence
+    if (master_checkout is None)!=(master_sha is None):
+        raise RecoveryError("complete historical master checkout and SHA required")
     if any(not isinstance(value,str) or not re.fullmatch(r"[0-9a-f]{64}",value)
            for value in (archive_sha256,result_sha256)):
         raise RecoveryError("independently retained archive and result digests required")
@@ -750,10 +753,14 @@ def review_package_result(root,config,generation=None,*,archive=None,archive_sha
     watch_raw=group[runtime_journals.WATCH]
     result=evidence.validate_bytes(group[runtime_journals.RESULT],watch_raw,_json(watch_raw))
     proof=result["commitment"]
+    historical={"historical_handoff_retained":False,"historical_master_ancestry_verified":False}
+    if master_checkout is not None:
+        from . import archived_authority
+        historical=archived_authority.review_package_handoff(proof,master_checkout,master_sha)
     if (review_source(root,config,generation,archive)!=(source,kind)
             or _archive_snapshot(source,_profile(config),archive_sha256)!=snap):
         raise RecoveryError("archive changed during historical result review")
-    return {"status":"historical_result_bytes_verified","source_kind":kind,
+    return {**historical,"status":"historical_result_bytes_verified","source_kind":kind,
             "archive_sha256":archive_sha256,"result_file_sha256":result_sha256,
             "result_evidence_sha256":result["result_evidence_sha256"],
             "historical_candidate_sha":proof["candidate"],"historical_master_sha":proof["master"],
