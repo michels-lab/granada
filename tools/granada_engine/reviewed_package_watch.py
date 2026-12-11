@@ -270,9 +270,6 @@ def inspect(authority,source,destination,envelope,*,expected_digest,selector,wat
     ctx=Context(authority,source,destination,envelope,expected_digest,selector,watch_path)
     identity={"selector":ctx.selector,"binding":ctx.fingerprint}
     doc,raw=journal._read(ctx.watch_path,identity,with_raw=True)
-    # A missing watch with an existing immutable result is not an unused
-    # observer. Report a hold even if no explicit result digest was supplied.
-    result_preimage=journal._retained_result_preimage(ctx.watch_path,raw)
     report=coordination_status.request_watch(doc if raw is not None else None)
     historical={}
     if (result_file is None)!=(expected_result_digest is None):
@@ -286,6 +283,10 @@ def inspect(authority,source,destination,envelope,*,expected_digest,selector,wat
                             watch_raw=raw,base_sha=ctx.contract.base_sha)
         if package._private(result_file,authority,ctx.root,ctx.common)!=path:
             raise SupervisorError("result evidence location changed")
+    # Preserve the exact explicit-review diagnostic before checking the
+    # implicit canonical sibling. Missing watch plus retained result is
+    # never an unused observer, even without a supplied result digest.
+    result_preimage=journal._retained_result_preimage(ctx.watch_path,raw)
     if (package._context(source,destination)!=(ctx.root,ctx.dest,ctx.common)
             or package._private(envelope,authority,ctx.root,ctx.common)!=ctx.path
             or package._private(watch_path,authority,ctx.root,ctx.common)!=ctx.watch_path
