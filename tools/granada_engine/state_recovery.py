@@ -204,7 +204,7 @@ def _validate_files(records, *, legacy_queue=False):
             if sessions.capacity_reserved(row):
                 raise RecoveryError("unresolved session; preserve live journals")
     runtime_journals.validate_set(docs)
-    runtime_journals.validate_result_binding(records,docs)
+    runtime_journals.validate_result_binding(records)
     external_journals.validate_groups(records, _json)
     return records
 
@@ -760,7 +760,7 @@ def review_package_result(root,config,generation=None,*,archive=None,archive_sha
         chosen=result_source
     group=matches[chosen]
     watch_raw=group[runtime_journals.WATCH]
-    result=evidence.validate_bytes(group[runtime_journals.RESULT],watch_raw,_json(watch_raw))
+    result=evidence.validate_bytes(group[runtime_journals.RESULT],watch_raw)
     proof=result["commitment"]
     historical={"historical_handoff_retained":False,"historical_master_ancestry_verified":False}
     if master_checkout is not None:

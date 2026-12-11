@@ -113,6 +113,19 @@ class RecoveryTests(unittest.TestCase):
             self.checkpoint()
         self.assertTrue((self.vault/first).exists())
 
+    def test_result_hash_cannot_mask_nonterminal_watch_bytes(self):
+        import hashlib
+        j,e,proof=self.package_pair()
+        from test_granada_runtime_recovery import watch_doc
+        save_json(self.state/j.WATCH,watch_doc())
+        raw=(self.state/j.WATCH).read_bytes()
+        path=self.state/j.RESULT
+        path.write_bytes(e._encoded(e._document({**proof,"watch":hashlib.sha256(raw).hexdigest()})))
+        with self.assertRaisesRegex(ValueError,"terminal"):
+            e.validate_bytes(path.read_bytes(),raw)
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+
     def test_result_schema_never_allows_boolean_integer_or_dispatch(self):
         j,e,proof=self.package_pair()
         path=self.state/j.RESULT

@@ -132,12 +132,12 @@ def _slot_state(w):
     return "observed" if w["history"][-1]["status"] == "correlated" else "review_required"
 
 
-def validate_result_binding(records,docs):
+def validate_result_binding(records):
     if RESULT not in records:
         return
     from . import package_result_evidence as evidence
     try:
-        evidence.validate_bytes(records[RESULT],records[WATCH],docs[WATCH])
+        evidence.validate_bytes(records[RESULT],records[WATCH])
     except (ValueError,TypeError,KeyError,RecursionError) as exc:
         _fail("package result/watch pair invalid; preserve original")
 
@@ -240,7 +240,7 @@ def cross_inventory_conflicts(records, decode):
         if RESULT in inventory:
             doc=decode(inventory[RESULT])
             validate(RESULT,doc)
-            validate_result_binding(inventory,{WATCH:decode(inventory[WATCH])} if WATCH in inventory else {})
+            validate_result_binding(inventory)
             proof=doc["commitment"]
             identity=doc["result_evidence_sha256"]
             result_copies.setdefault(identity,set()).add(index)
@@ -328,7 +328,7 @@ def collect(state):
             r._no_secrets(secret_projection(name, doc))
             records[name], docs[name] = data, doc
     validate_set(docs)
-    validate_result_binding(records,docs)
+    validate_result_binding(records)
     return records
 
 

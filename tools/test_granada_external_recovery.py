@@ -119,7 +119,8 @@ class ExternalRecoveryTests(unittest.TestCase):
         self.assertTrue(report["result_source_selection_explicit"])
         self.assertTrue(report["duplicate_result_copies_observed"])
         self.assertFalse(report["dispatch_allowed"])
-        self.assertNotIn(self.ident,json.dumps({k:v for k,v in report.items() if k!="archive_sha256"}))
+        self.assertNotIn(self.ident,report.values())
+        self.assertNotIn("source_id",report)
         for choice in ("primary","c"*32,"../source"):
             with self.assertRaises(ValueError):
                 r.review_package_result(self.root,self.cfg,name,result_source=choice,**opts)

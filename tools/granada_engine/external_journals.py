@@ -122,7 +122,7 @@ def validate_groups(records, decode):
         locations.add(location)
         docs={name: decode(data) for name, data in values.items() if name in j.NAMES}
         j.validate_set(docs)
-        j.validate_result_binding(values,docs)
+        j.validate_result_binding(values)
 
 
 def resolve(root, config):

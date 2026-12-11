@@ -74,7 +74,7 @@ def validate_document(doc):
     return expected
 
 
-def validate_bytes(raw,watch_raw,watch_doc):
+def validate_bytes(raw,watch_raw):
     """Exact paired evidence check used by the existing recovery inventory.
 
     Does not resolve a worktree, authenticate a result or consume an
@@ -83,8 +83,10 @@ def validate_bytes(raw,watch_raw,watch_doc):
     from . import orca_request_watch as journal
     if not isinstance(raw,bytes) or len(raw)>MAX_BYTES:
         raise SupervisorError("result evidence exceeds bound")
+    if not isinstance(watch_raw,bytes) or len(watch_raw)>journal.MAX_JOURNAL:
+        raise SupervisorError("retained watch exceeds bound")
     doc=validate_document(strict_json.loads(raw.decode("ascii")))
-    journal.validate(watch_doc)
+    watch_doc=journal.validate(strict_json.loads(watch_raw.decode("utf-8")))
     if (raw!=_encoded(doc) or doc["commitment"]["watch"]!=_hash(watch_raw)
             or not watch_doc["exit_seen"] or watch_doc["quarantined"]
             or not watch_doc["completed_seen"] or not journal._hash(watch_doc.get("custody_digest"))):
