@@ -225,7 +225,7 @@ def projection(docs):
 
 
 def cross_inventory_conflicts(records, decode):
-    """Compare cluster identities across independent stored source groups.
+    """Compare task and retained result identities across stored source groups.
 
     Preserve duplicate or ambiguous evidence in backups; it is NOT independent
     proof of multiple workers or permission to pick a winning journal. Return
@@ -235,7 +235,17 @@ def cross_inventory_conflicts(records, decode):
     inventories = [records, *ext.groups(records).values()]
     task_sources, active_repos = {}, {}
     active_tasks, terminal_tasks = set(), set()
+    result_copies, result_envelopes, watch_envelopes = {}, {}, {}
     for index, inventory in enumerate(inventories):
+        if RESULT in inventory:
+            doc=decode(inventory[RESULT])
+            validate(RESULT,doc)
+            validate_result_binding(inventory,{WATCH:decode(inventory[WATCH])} if WATCH in inventory else {})
+            proof=doc["commitment"]
+            identity=doc["result_evidence_sha256"]
+            result_copies.setdefault(identity,set()).add(index)
+            result_envelopes.setdefault(proof["envelope"],set()).add(identity)
+            watch_envelopes.setdefault(proof["watch"],set()).add(proof["envelope"])
         if CLUSTER not in inventory:
             continue
         doc = decode(inventory[CLUSTER])
@@ -250,8 +260,12 @@ def cross_inventory_conflicts(records, decode):
             active_repos.setdefault(row["repository"].casefold(), set()).add(index)
     conflicts = {"duplicate_task_identities": sum(len(groups) > 1 for groups in task_sources.values()),
                  "overlapping_active_repositories": sum(len(groups) > 1 for groups in active_repos.values()),
-                 "active_terminal_overlaps": len(active_tasks & terminal_tasks)}
-    return {**conflicts, "review_required": any(conflicts.values()),
+                 "active_terminal_overlaps": len(active_tasks & terminal_tasks),
+                 "duplicated_result_identities":sum(len(v)>1 for v in result_copies.values()),
+                 "multiple_results_per_envelope":sum(len(v)>1 for v in result_envelopes.values()),
+                 "watch_envelope_overlaps":sum(len(v)>1 for v in watch_envelopes.values())}
+    return {**conflicts,"distinct_result_commitments":len(result_copies),
+            "review_required": any(conflicts.values()),
             "duplicate_workers_proven": False, "dispatch_allowed": False}
 
 

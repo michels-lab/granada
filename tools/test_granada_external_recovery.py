@@ -111,9 +111,50 @@ class ExternalRecoveryTests(unittest.TestCase):
         self.register()
         self.register(other,"b"*32)
         name=self.checkpoint()
+        opts={"archive_sha256":hashlib.sha256((self.vault/name).read_bytes()).hexdigest(),"result_sha256":digest}
         with self.assertRaisesRegex(ValueError,"missing or duplicated"):
-            r.review_package_result(self.root,self.cfg,name,
-                  archive_sha256=hashlib.sha256((self.vault/name).read_bytes()).hexdigest(),result_sha256=digest)
+            r.review_package_result(self.root,self.cfg,name,**opts)
+        report=r.review_package_result(self.root,self.cfg,name,result_source=self.ident,**opts)
+        self.assertEqual(report["matching_archive_result_copies"],2)
+        self.assertTrue(report["result_source_selection_explicit"])
+        self.assertTrue(report["duplicate_result_copies_observed"])
+        self.assertFalse(report["dispatch_allowed"])
+        self.assertNotIn(self.ident,json.dumps({k:v for k,v in report.items() if k!="archive_sha256"}))
+        for choice in ("primary","c"*32,"../source"):
+            with self.assertRaises(ValueError):
+                r.review_package_result(self.root,self.cfg,name,result_source=choice,**opts)
+        for report in (profile.status(self.root,self.cfg),j.read_projection(self.root,self.cfg)):
+            self.assertEqual(report["historical_package_result_count"],2)
+            self.assertEqual(report["cross_inventory"]["distinct_result_commitments"],1)
+            self.assertEqual(report["cross_inventory"]["duplicated_result_identities"],1)
+            self.assertTrue(report["cross_inventory"]["review_required"])
+            self.assertFalse(report["cross_inventory"]["duplicate_workers_proven"])
+
+    def test_result_variants_across_sources_are_preserved_not_collapsed(self):
+        from granada_engine import package_result_evidence as evidence
+        self.put_result_pair(self.source)
+        original=(self.source/j.RESULT).read_bytes()
+        proof=json.loads(original)["commitment"]
+        other=self.base/"other"
+        other.mkdir(mode=0o700)
+        (other/j.WATCH).write_bytes((self.source/j.WATCH).read_bytes())
+        alternate=evidence._encoded(evidence._document({**proof,"candidate":"f"*40}))
+        (other/j.RESULT).write_bytes(alternate)
+        self.register()
+        self.register(other,"b"*32)
+        name=self.checkpoint()
+        records=r._decode(self.vault/name,self.cfg["recovery_profile_id"])
+        report=j.cross_inventory_conflicts(records,r._json)
+        self.assertEqual(report["distinct_result_commitments"],2)
+        self.assertEqual(report["multiple_results_per_envelope"],1)
+        self.assertEqual(report["watch_envelope_overlaps"],0)
+        self.assertEqual(records["external/"+self.ident+"/"+j.RESULT],original)
+        self.assertEqual(records["external/"+"b"*32+"/"+j.RESULT],alternate)
+        variant=evidence._encoded(evidence._document({**proof,"envelope":"f"*64}))
+        records["external/"+"b"*32+"/"+j.RESULT]=variant
+        report=j.cross_inventory_conflicts(records,r._json)
+        self.assertEqual(report["watch_envelope_overlaps"],1)
+        self.assertTrue(report["review_required"])
 
     def test_new_source_digest_must_match_before_first_generation(self):
         self.register()

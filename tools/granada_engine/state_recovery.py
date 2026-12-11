@@ -728,7 +728,7 @@ def review_source(root, config, generation, archive):
 
 
 def review_package_result(root,config,generation=None,*,archive=None,archive_sha256,result_sha256,
-                          master_checkout=None,master_sha=None):
+                          master_checkout=None,master_sha=None,result_source=None):
     """Recover one exact retained result even without its original Git checkout.
 
     Both expected digests must be independently retained by the operator.
@@ -741,15 +741,24 @@ def review_package_result(root,config,generation=None,*,archive=None,archive_sha
     if any(not isinstance(value,str) or not re.fullmatch(r"[0-9a-f]{64}",value)
            for value in (archive_sha256,result_sha256)):
         raise RecoveryError("independently retained archive and result digests required")
+    if result_source is not None and (not isinstance(result_source,str) or
+            (result_source!="primary" and not external_journals.ID.fullmatch(result_source))):
+        raise RecoveryError("explicit primary or registered source identity required")
     source,kind=review_source(root,config,generation,archive)
     snap=_archive_snapshot(source,_profile(config),archive_sha256)
     records=snap[1]
-    groups=[records,*external_journals.groups(records).values()]
-    matches=[group for group in groups if runtime_journals.RESULT in group
-             and _hash(group[runtime_journals.RESULT])==result_sha256]
-    if len(matches)!=1:
-        raise RecoveryError("expected historical result missing or duplicated in archive")
-    group=matches[0]
+    groups={"primary":records,**external_journals.groups(records)}
+    matches={ident:group for ident,group in groups.items() if runtime_journals.RESULT in group
+             and _hash(group[runtime_journals.RESULT])==result_sha256}
+    if result_source is None:
+        if len(matches)!=1:
+            raise RecoveryError("expected historical result missing or duplicated in archive")
+        chosen=next(iter(matches))
+    else:
+        if result_source not in matches:
+            raise RecoveryError("expected result not retained in selected archive source")
+        chosen=result_source
+    group=matches[chosen]
     watch_raw=group[runtime_journals.WATCH]
     result=evidence.validate_bytes(group[runtime_journals.RESULT],watch_raw,_json(watch_raw))
     proof=result["commitment"]
@@ -761,6 +770,10 @@ def review_package_result(root,config,generation=None,*,archive=None,archive_sha
             or _archive_snapshot(source,_profile(config),archive_sha256)!=snap):
         raise RecoveryError("archive changed during historical result review")
     return {**historical,"status":"historical_result_bytes_verified","source_kind":kind,
+            "result_source_kind":"primary" if chosen=="primary" else "registered_external",
+            "result_source_selection_explicit":result_source is not None,
+            "matching_archive_result_copies":len(matches),
+            "duplicate_result_copies_observed":len(matches)>1,
             "archive_sha256":archive_sha256,"result_file_sha256":result_sha256,
             "result_evidence_sha256":result["result_evidence_sha256"],
             "historical_candidate_sha":proof["candidate"],"historical_master_sha":proof["master"],
