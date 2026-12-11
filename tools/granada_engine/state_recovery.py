@@ -204,6 +204,7 @@ def _validate_files(records, *, legacy_queue=False):
             if sessions.capacity_reserved(row):
                 raise RecoveryError("unresolved session; preserve live journals")
     runtime_journals.validate_set(docs)
+    runtime_journals.validate_result_binding(records,docs)
     external_journals.validate_groups(records, _json)
     return records
 

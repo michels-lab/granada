@@ -120,7 +120,9 @@ def validate_groups(records, decode):
         if location in locations:
             _fail("external recovery source location duplicated")
         locations.add(location)
-        j.validate_set({name: decode(data) for name, data in values.items() if name in j.NAMES})
+        docs={name: decode(data) for name, data in values.items() if name in j.NAMES}
+        j.validate_set(docs)
+        j.validate_result_binding(values,docs)
 
 
 def resolve(root, config):
@@ -220,6 +222,7 @@ def projection(records, decode):
             "process_cohort_members":sum(row.get("known_members",0) for row in cohorts),
             "journal_count": sum(row["journal_count"] for row in results),
             "process_cohort_count": sum(row["process_cohort"] is not None for row in results),
+            "historical_package_result_count":sum(row["historical_package_result_count"] for row in results),
             "excluded_count": sum(decode(values[INVENTORY])["excluded_count"] for values in inventory.values()),
             "review_required": any(row["status"] == "runtime_review_required" for row in results),
             "dispatch_allowed": False, "historical_only": True}

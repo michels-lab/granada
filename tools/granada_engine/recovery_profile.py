@@ -207,6 +207,7 @@ def status(root, config):
             runtime = runtime_journals.projection({name: r._json(records[name]) for name in runtime_journals.NAMES if name in records})
             result["runtime_journal_count"] = runtime["journal_count"] + ext["journal_count"]
             result["process_cohort"] = runtime["process_cohort"]
+            result["historical_package_result_count"] = runtime["historical_package_result_count"] + ext["historical_package_result_count"]
             result["status"] = ("runtime_review_required" if runtime["status"] == "runtime_review_required" or ext["review_required"] or conflicts["review_required"] else
                                 "external_inventory_review_required" if ext["excluded_count"] else
                                 "protected" if result["redundancy_ready"] else "baseline_only")

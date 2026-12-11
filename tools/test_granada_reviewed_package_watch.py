@@ -384,3 +384,15 @@ class PackageWatchTests(unittest.TestCase):
                 self.review(sha,self.observer(exited=True),result_output=output)
         self.assertFalse(output.exists())
         self.assertEqual((f.dest/"operator-local.txt").read_text(encoding="utf-8"),"preserve")
+
+
+    def test_new_result_must_share_watch_recovery_domain(self):
+        f=self.fx
+        self.run_watch(self.observer(exited=True))
+        sha=f.candidate()
+        other=f.private/"other"
+        other.mkdir()
+        observer=self.observer(exited=True)
+        with self.assertRaisesRegex(ValueError,"share the private watch directory"):
+            self.review(sha,observer,result_output=other/"package-result.json")
+        observer.assert_not_called()

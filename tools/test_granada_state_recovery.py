@@ -61,6 +61,68 @@ class RecoveryTests(unittest.TestCase):
             ledger.load(self.root, {**self.config, "state_dir": str(dest / "data")})
         self.assertEqual(len(ledger.load(self.root, self.config)["tasks"]), 2)
 
+    def package_pair(self):
+        from granada_engine import runtime_journals as j, package_result_evidence as e
+        from granada_engine import orca_request_watch as watch
+        import hashlib
+        doc={"schema":1,"salt":"a"*64,"selector_digest":"b"*64,"dispatch_digest":"c"*64,
+             "custody_digest":"d"*64,"ticks":1,"quarantined":False,"completed_seen":True,
+             "exit_seen":True,"history":[{"tick":1,"at":"2026-12-10T12:00:00+00:00",
+                 "state":"completed","liveness":"exit_reported_not_authorized","binding":True,
+                 "status":"exit_review_required"}]}
+        watch.validate(doc)
+        save_json(self.state/j.WATCH,doc)
+        raw=(self.state/j.WATCH).read_bytes()
+        proof={"envelope":"a"*64,"candidate":"b"*40,"scope":"c"*64,"master":"d"*40,
+               "watch":hashlib.sha256(raw).hexdigest(),"process_inventory":None,
+               "process_reference":None,"qa":None,"handoff":None}
+        e.retain(self.state/j.RESULT,proof,recheck=lambda:None)
+        return j,e,proof
+
+    def test_package_result_survives_vault_checkpoint_and_review_restore(self):
+        j,e,proof=self.package_pair()
+        original=(self.state/j.RESULT).read_bytes()
+        first=self.checkpoint()
+        self.assertEqual(j.read_projection(self.root,self.config)["historical_package_result_count"],1)
+        dest=self.base/"result-review"
+        self.assertFalse(recovery.restore_review(self.root,self.config,first,dest)["activation_allowed"])
+        self.assertEqual((dest/"data"/j.RESULT).read_bytes(),original)
+        self.assertEqual((dest/"data"/j.WATCH).read_bytes(),(self.state/j.WATCH).read_bytes())
+        (self.state/j.RESULT).unlink()
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        self.assertTrue((self.vault/first).exists())
+
+    def test_result_watch_mismatch_or_missing_refuses_first_checkpoint(self):
+        j,e,proof=self.package_pair()
+        original=(self.state/j.WATCH).read_bytes()
+        (self.state/j.WATCH).write_bytes(original+b" ")
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        (self.state/j.WATCH).unlink()
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        self.assertFalse(list(self.vault.glob("generation-*.json")))
+
+    def test_result_immutable_even_when_replacement_structurally_valid(self):
+        j,e,proof=self.package_pair()
+        first=self.checkpoint()
+        path=self.state/j.RESULT
+        path.write_bytes(e._encoded(e._document({**proof,"candidate":"f"*40})))
+        with self.assertRaises(ValueError):
+            self.checkpoint()
+        self.assertTrue((self.vault/first).exists())
+
+    def test_result_schema_never_allows_boolean_integer_or_dispatch(self):
+        j,e,proof=self.package_pair()
+        path=self.state/j.RESULT
+        good=e._document(proof)
+        for changed in ({**good,"schema":True},{**good,"dispatch_allowed":True},
+                        {**good,"functional_qa_verified":0}):
+            path.write_bytes(e._encoded(changed))
+            with self.assertRaises(ValueError):
+                self.checkpoint()
+
     def test_missing_primary_is_not_empty_and_restore_preserves_newer(self):
         first = self.checkpoint()
         self.add_task("newer")

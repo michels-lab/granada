@@ -21,7 +21,8 @@ COHORT = "process-cohort.json"
 COHORT_ORIGIN = "process-cohort-origin.json"
 COHORT_WITNESS = "process-cohort-witness.json"
 COHORT_GUARD = COHORT + ".lock"
-NAMES = (CLUSTER, SUPERVISOR, WATCH, CAMPAIGN, *SLOTS, COHORT, COHORT_ORIGIN, COHORT_WITNESS)
+RESULT = "package-result.json"
+NAMES = (CLUSTER, SUPERVISOR, WATCH, CAMPAIGN, *SLOTS, COHORT, COHORT_ORIGIN, COHORT_WITNESS, RESULT)
 GUARD_NAMES = frozenset({".granada-recovery.lock", "supervisor-cycle.lock",
                          "request-campaign.owner.guard", COHORT_GUARD,
                          *(name + ".owner.guard" for name in (WATCH, *SLOTS))})
@@ -50,6 +51,9 @@ def require_writable(path):
 
 
 def byte_limit(name):
+    if name == RESULT:
+        from .package_result_evidence import MAX_BYTES
+        return MAX_BYTES
     if name == COHORT_ORIGIN:
         return 4096
     if name in (COHORT, COHORT_WITNESS):
@@ -74,6 +78,9 @@ def validate(name, doc):
             process_cohort.validate(doc)
         elif name == COHORT_ORIGIN:
             process_cohort.validate_origin(doc)
+        elif name == RESULT:
+            from .package_result_evidence import validate_document
+            validate_document(doc)
         elif name == WATCH or name in SLOTS:
             orca_request_watch.validate(doc)
         else:
@@ -125,8 +132,26 @@ def _slot_state(w):
     return "observed" if w["history"][-1]["status"] == "correlated" else "review_required"
 
 
+def validate_result_binding(records,docs):
+    if RESULT not in records:
+        return
+    from . import package_result_evidence as evidence
+    try:
+        evidence.validate_bytes(records[RESULT],records[WATCH],docs[WATCH])
+    except (ValueError,TypeError,KeyError,RecursionError) as exc:
+        _fail("package result/watch pair invalid; preserve original")
+
+
 def validate_set(docs):
     from . import orca_campaign_watch as campaign, orca_request_watch as watch, process_cohort
+    if RESULT in docs:
+        if WATCH not in docs:
+            _fail("package result missing retained request watch")
+        from . import package_result_evidence as evidence
+        evidence.validate_document(docs[RESULT])
+        w=watch.validate(docs[WATCH])
+        if not w["exit_seen"] or w["quarantined"] or not w["completed_seen"] or not watch._hash(w.get("custody_digest")):
+            _fail("package result missing terminal custody anchor")
     # Archive even interrupted/missing-copy evidence, but never allow it to
     # become live evidence. Existing generation membership remains mandatory.
     process_cohort.inventory_projection(docs.get(COHORT),docs.get(COHORT_ORIGIN),
@@ -194,6 +219,7 @@ def projection(docs):
             "campaign_anchored_slots": sum("journal_digest" in slot for slot in campaign.get("slots",[])),
             "campaign_legacy_slots": sum(slot["ticks"]>0 and "journal_digest" not in slot for slot in campaign.get("slots",[])),
             "process_cohort": cohort,
+            "historical_package_result_count": int(RESULT in docs),
             "historical_only": True, "dispatch_allowed": False, "retry_allowed": False,
             "claim_mutation_allowed": False, "activation_allowed": False}
 
@@ -256,6 +282,7 @@ def read_projection(root, config):
         result["external_source_count"] = summary["source_count"]
         result["external_journal_count"] = summary["journal_count"]
         result["external_unclassified_count"] = summary["excluded_count"]
+        result["historical_package_result_count"] += summary["historical_package_result_count"]
         result["external_process_cohort_count"] = summary["process_cohort_count"]
         result["external_process_cohort_states"] = summary["process_cohort_states"]
         result["external_process_cohort_members"] = summary["process_cohort_members"]
@@ -287,6 +314,7 @@ def collect(state):
             r._no_secrets(secret_projection(name, doc))
             records[name], docs[name] = data, doc
     validate_set(docs)
+    validate_result_binding(records,docs)
     return records
 
 
@@ -429,6 +457,8 @@ def guard_continuity(previous, current, decode):
             continue
         if name not in current:
             _fail("previous coordination journal missing")
+        if name == RESULT and previous[name]!=current[name]:
+            _fail("immutable package result changed")
         old, new = decode(previous[name]), decode(current[name])
         validate(name, old)
         validate(name, new)
@@ -504,5 +534,7 @@ def guard_continuity(previous, current, decode):
             process_cohort.guard_continuity(old, new)
         elif name == COHORT_ORIGIN:
             _fail("immutable process cohort origin changed")
+        elif name == RESULT:
+            _fail("immutable package result changed")
         else:
             _watch_progress(old, new)

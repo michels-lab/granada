@@ -62,6 +62,36 @@ def _encoded(doc):
     return raw
 
 
+def validate_document(doc):
+    """Validate the entire closed schema, including every non-authority flag."""
+    if not isinstance(doc,dict):
+        raise SupervisorError("invalid historical result")
+    expected=_document(doc.get("commitment"))
+    if type(doc.get("schema")) is not int or doc!=expected or any(
+            type(doc.get(key)) is not bool for key in ("historical_only","functional_qa_verified",
+                "worker_exit_verified","dispatch_allowed","release_allowed","production_hold")):
+        raise SupervisorError("invalid historical result")
+    return expected
+
+
+def validate_bytes(raw,watch_raw,watch_doc):
+    """Exact paired evidence check used by the existing recovery inventory.
+
+    Does not resolve a worktree, authenticate a result or consume an
+    independently retained digest. A vault copy is historical evidence.
+    """
+    from . import orca_request_watch as journal
+    if not isinstance(raw,bytes) or len(raw)>MAX_BYTES:
+        raise SupervisorError("result evidence exceeds bound")
+    doc=validate_document(strict_json.loads(raw.decode("ascii")))
+    journal.validate(watch_doc)
+    if (raw!=_encoded(doc) or doc["commitment"]["watch"]!=_hash(watch_raw)
+            or not watch_doc["exit_seen"] or watch_doc["quarantined"]
+            or not watch_doc["completed_seen"] or not journal._hash(watch_doc.get("custody_digest"))):
+        raise SupervisorError("historical result lacks exact retained terminal watch")
+    return doc
+
+
 def _path(path):
     if path.name!=NAME:
         raise SupervisorError("dedicated package-result.json required")
@@ -89,10 +119,8 @@ def recover(path,expected_digest,*,envelope_digest,watch_digest,base_sha):
     if _hash(raw)!=expected_digest:
         raise SupervisorError("result file digest differs from retained evidence")
     doc=strict_json.loads(raw.decode("ascii"))
-    if not isinstance(doc,dict):
-        raise SupervisorError("invalid historical result")
-    proof=doc.get("commitment")
-    expected=_document(proof)
+    expected=validate_document(doc)
+    proof=expected["commitment"]
     if (raw!=_encoded(expected) or doc!=expected
             or proof["envelope"]!=envelope_digest or proof["watch"]!=watch_digest
             or proof["candidate"]==base_sha):

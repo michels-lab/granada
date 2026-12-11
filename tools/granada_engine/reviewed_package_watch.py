@@ -147,6 +147,10 @@ def review_result(authority,source,destination,envelope,*,expected_digest,select
     target=None
     if result_output is not None:
         target=evidence._path(package._private(result_output,authority,ctx.root,ctx.common))
+        # Keep new results in the watch writer domain so one existing
+        # recovery source captures both exact records under the same guard.
+        if target.parent!=ctx.watch_path.parent:
+            raise SupervisorError("new result must share the private watch directory")
         if os.path.lexists(target):
             raise FileExistsError("result already retained; recover it instead")
     guard=cohort.review_guard(process_journal) if process_journal is not None else nullcontext()
