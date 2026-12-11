@@ -172,6 +172,100 @@ class RecoveryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 recovery.review_package_result(self.root,self.config,name,**opts)
 
+    def package_job_pair(self):
+        import hashlib
+        from dataclasses import replace
+        from unittest.mock import Mock
+        from granada_engine import process_cohort as c, cohort_bundle as b, owned_job_review as job
+        from granada_engine import cohort_recovery, windows_job as win
+        from test_granada_process_cohort import Reader, SELECTOR, STAMP
+        j,e,proof=self.package_pair()
+        cohort_dir=self.base/"cohort-source"
+        cohort_dir.mkdir(mode=0o700)
+        independent=self.base/"independent-job"
+        independent.mkdir(mode=0o700)
+        journal=cohort_dir/c.NAME
+        ref=independent/"cohort-review-package.json"
+        attachment=independent/"owned-job-review-package.json"
+        from granada_engine.supervisor import LAB
+        c.initialize(SELECTOR,journal,hostname=LAB,reader=Reader({101:1},{101:1000}),now=STAMP)
+        c.sample(SELECTOR,journal,hostname=LAB,reader=Reader({},{}),now=STAMP)
+        ref_sha=b.export(journal,ref)["bundle_sha256"]
+        initial=win.Sample(101,1000,False,True,win.KILL_ON_CLOSE,1,1,0,0,(101,))
+        final=replace(initial,root_signaled=True,active=0,root_exit_time=1200,member_pids=())
+        witness=win.Witness(Mock(read=Mock(side_effect=[initial,*([final]*4)])))
+        review=job.export(journal,ref,ref_sha,SELECTOR,witness,attachment)
+        marker=job._seal_path(attachment)
+        proof.update(process_inventory=cohort_recovery.digest(cohort_recovery.snapshot(journal)[0]),
+                     process_reference=ref_sha,owned_job_review=review["review_sha256"],
+                     owned_job_marker=hashlib.sha256(marker.read_bytes()).hexdigest())
+        result=self.state/j.RESULT
+        result.write_bytes(e._encoded(e._document(proof)))
+        return proof,result,attachment,ref,marker,cohort_dir
+
+    def test_archived_owned_job_attachment_verified_after_complete_source_loss(self):
+        import hashlib
+        import shutil
+        proof,result,attachment,ref,marker,cohort_dir=self.package_job_pair()
+        digest=hashlib.sha256(result.read_bytes()).hexdigest()
+        name=self.checkpoint()
+        directory=self.base/"export"
+        directory.mkdir(mode=0o700)
+        export=recovery.export_generation(self.root,self.config,name,directory)
+        shutil.rmtree(self.state)
+        shutil.rmtree(self.vault)
+        shutil.rmtree(cohort_dir)
+        opts=dict(archive=directory/name,archive_sha256=export["archive_sha256"],result_sha256=digest)
+        report=recovery.review_package_result(self.root,self.config,**opts)
+        self.assertTrue(report["historical_owned_job_attachment_present"])
+        self.assertFalse(report["historical_owned_job_attachment_bytes_verified"])
+        report=recovery.review_package_result(self.root,self.config,job_review=attachment,job_reference=ref,**opts)
+        self.assertTrue(report["historical_owned_job_attachment_bytes_verified"])
+        for key in ("current_owned_job_attachment_revalidated","worker_exit_verified","provider_root_verified",
+                    "complete_process_tree_verified","dispatch_allowed","release_allowed"):
+            self.assertFalse(report[key])
+        self.assertEqual(report["historical_owned_job_review_sha256"],proof["owned_job_review"])
+        self.assertFalse(self.state.exists())
+        self.assertFalse(self.vault.exists())
+
+    def test_archived_job_attachment_marker_and_exact_inventory_mismatch_hold(self):
+        import hashlib
+        proof,result,attachment,ref,marker,_=self.package_job_pair()
+        name=self.checkpoint()
+        digest=hashlib.sha256(result.read_bytes()).hexdigest()
+        opts=dict(archive_sha256=hashlib.sha256((self.vault/name).read_bytes()).hexdigest(),
+                  result_sha256=digest,job_review=attachment,job_reference=ref)
+        raw=marker.read_bytes()
+        marker.write_bytes(raw+b" ")
+        with self.assertRaisesRegex(ValueError,"differs from committed"):
+            recovery.review_package_result(self.root,self.config,name,**opts)
+        marker.write_bytes(raw)
+        from granada_engine import package_result_evidence as e
+        with self.assertRaisesRegex(ValueError,"differs from committed"):
+            e.review_owned_job_attachment({**proof,"process_inventory":"f"*64},attachment,ref)
+        marker.unlink()
+        with self.assertRaises((ValueError,OSError)):
+            recovery.review_package_result(self.root,self.config,name,**opts)
+        self.assertFalse(marker.exists())
+
+    def test_archived_job_attachment_requires_both_inputs_and_schema_commitment(self):
+        import hashlib
+        proof,result,attachment,ref,marker,_=self.package_job_pair()
+        name=self.checkpoint()
+        opts=dict(archive_sha256=hashlib.sha256((self.vault/name).read_bytes()).hexdigest(),
+                  result_sha256=hashlib.sha256(result.read_bytes()).hexdigest())
+        with self.assertRaisesRegex(ValueError,"complete independent"):
+            recovery.review_package_result(self.root,self.config,name,job_review=attachment,**opts)
+        from granada_engine import package_result_evidence as e
+        old={k:v for k,v in proof.items() if k not in e.JOB_KEYS}
+        with self.assertRaisesRegex(ValueError,"no committed"):
+            e.review_owned_job_attachment(old,attachment,ref)
+        for changed in ({**old,"owned_job_review":"a"*64},
+                        {**proof,"owned_job_marker":None},
+                        {**proof,"process_inventory":None,"process_reference":None}):
+            with self.assertRaises(ValueError):
+                e.commitment_digest(changed)
+
     def test_missing_primary_is_not_empty_and_restore_preserves_newer(self):
         first = self.checkpoint()
         self.add_task("newer")

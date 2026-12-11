@@ -779,7 +779,8 @@ def cmd_state_recovery(args) -> int:
                 archive=Path(args.archive) if args.archive else None,
                 archive_sha256=args.archive_sha256,result_sha256=args.result_sha256,
                 master_checkout=Path(args.master_checkout) if args.master_checkout else None,
-                master_sha=args.master_sha,result_source=args.result_source)
+                master_sha=args.master_sha,result_source=args.result_source,
+                job_review=args.owned_job_review,job_reference=args.owned_job_bundle)
         elif args.recovery_action == "runtime-authority-review":
             result = archived_authority.review_generation(root, config, args.generation,
                                                          Path(args.master_checkout), args.master_sha,
@@ -1328,6 +1329,8 @@ def build_parser() -> argparse.ArgumentParser:
             command.add_argument("--archive-sha256",required=True)
             command.add_argument("--result-sha256",required=True)
             command.add_argument("--result-source",help="primary or private registered source ID")
+            command.add_argument("--owned-job-review")
+            command.add_argument("--owned-job-bundle")
             command.add_argument("--master-checkout")
             command.add_argument("--master-sha")
         if name == "runtime-authority-review":

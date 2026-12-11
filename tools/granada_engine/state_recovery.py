@@ -728,7 +728,8 @@ def review_source(root, config, generation, archive):
 
 
 def review_package_result(root,config,generation=None,*,archive=None,archive_sha256,result_sha256,
-                          master_checkout=None,master_sha=None,result_source=None):
+                          master_checkout=None,master_sha=None,result_source=None,
+                          job_review=None,job_reference=None):
     """Recover one exact retained result even without its original Git checkout.
 
     Both expected digests must be independently retained by the operator.
@@ -738,6 +739,8 @@ def review_package_result(root,config,generation=None,*,archive=None,archive_sha
     from . import package_result_evidence as evidence
     if (master_checkout is None)!=(master_sha is None):
         raise RecoveryError("complete historical master checkout and SHA required")
+    if (job_review is None)!=(job_reference is None):
+        raise RecoveryError("complete independent owned Job review and cohort bundle required")
     if any(not isinstance(value,str) or not re.fullmatch(r"[0-9a-f]{64}",value)
            for value in (archive_sha256,result_sha256)):
         raise RecoveryError("independently retained archive and result digests required")
@@ -763,12 +766,28 @@ def review_package_result(root,config,generation=None,*,archive=None,archive_sha
     result=evidence.validate_bytes(group[runtime_journals.RESULT],watch_raw)
     proof=result["commitment"]
     historical={"historical_handoff_retained":False,"historical_master_ancestry_verified":False}
+    job_snapshot=None
+    if job_review is not None:
+        from . import owned_job_review as job
+        def job_paths():
+            paths=tuple(_external(root,config,value) for value in
+                        (job_review,job_reference,job._seal_path(job._path(job_review))))
+            vault_location=config.get("recovery_vault")
+            if len(set(paths))!=3 or source in paths or (vault_location and any(
+                    _overlaps(path,_external(root,config,vault_location)) for path in paths)):
+                raise RecoveryError("independent historical Job artifacts required outside vault")
+            return paths
+        locations=job_paths()
+        job_snapshot=evidence.review_owned_job_attachment(proof,locations[0],locations[1])
     if master_checkout is not None:
         from . import archived_authority
         historical=archived_authority.review_package_handoff(proof,master_checkout,master_sha)
     if (review_source(root,config,generation,archive)!=(source,kind)
             or _archive_snapshot(source,_profile(config),archive_sha256)!=snap):
         raise RecoveryError("archive changed during historical result review")
+    if job_snapshot is not None and (job_paths()!=locations or
+            evidence.review_owned_job_attachment(proof,locations[0],locations[1])!=job_snapshot):
+        raise RecoveryError("owned Job artifacts changed during historical result review")
     return {**historical,"status":"historical_result_bytes_verified","source_kind":kind,
             "result_source_kind":"primary" if chosen=="primary" else "registered_external",
             "result_source_selection_explicit":result_source is not None,
@@ -784,7 +803,9 @@ def review_package_result(root,config,generation=None,*,archive=None,archive_sha
             "historical_owned_job_attachment_present":proof.get("owned_job_review") is not None,
             "historical_owned_job_review_sha256":proof.get("owned_job_review"),
             "historical_owned_job_marker_sha256":proof.get("owned_job_marker"),
+            "historical_owned_job_attachment_bytes_verified":job_snapshot is not None,
             "current_owned_job_attachment_revalidated":False,
+            "provider_root_verified":False,"complete_process_tree_verified":False,
             "archive_digest_explicitly_matched":True,"result_digest_explicitly_matched":True,
             "historical_only":True,"live_authority_verified":False,
             "result_authenticity_verified":False,"functional_qa_verified":False,

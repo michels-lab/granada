@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Exact native Job member identities and monotonic history; committed exact historical cohort coverage integrated into package result review and vault digest reporting. Prior 530a981 4/4; exact successor CI pending; actual Orca/lab acceptance unverified.",
+  "current_phase": "Exact native Job member identity, historical cohort coverage, package-result composition and independent vault verification; pinned Orca source shows per-PTY/host/shared-server Job distinction. Actual per-dispatch authenticated ownership and physical acceptance remain open. Previous 530a981 4/4; exact successor QA pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,

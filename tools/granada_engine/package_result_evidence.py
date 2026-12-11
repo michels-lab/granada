@@ -107,6 +107,27 @@ def validate_bytes(raw,watch_raw):
     return doc
 
 
+def review_owned_job_attachment(commitment,review_path,reference_path):
+    """Recheck separately retained exact historical Job artifacts.
+
+    The result commitment pins both data/marker bytes and the exact
+    process reference; a matching digest is not runtime authentication.
+    """
+    from . import owned_job_review as job, cohort_recovery
+    commitment_digest(commitment)
+    if not JOB_KEYS.issubset(commitment):
+        raise SupervisorError("result contains no committed owned Job attachment")
+    snapshot=job.review_snapshot(review_path,commitment["owned_job_review"],
+                                 reference_path,commitment["process_reference"])
+    raw,marker,reference=snapshot
+    doc=job._validate(strict_json.loads(raw.decode("utf-8")),reference,
+                      commitment["process_reference"])
+    if (doc["schema"]!=2 or _hash(marker)!=commitment["owned_job_marker"]
+            or cohort_recovery.digest(reference[1][0])!=commitment["process_inventory"]):
+        raise SupervisorError("owned Job attachment differs from committed historical coverage")
+    return snapshot
+
+
 def _path(path):
     if path.name!=NAME:
         raise SupervisorError("dedicated package-result.json required")
