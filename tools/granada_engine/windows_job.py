@@ -1,7 +1,8 @@
 """Retained Windows Job Object observation (development only).
 
-No process creation, opening by PID, job assignment, termination, CLI, or
-authority mutation. The caller must own an unnamed, non-breakaway job and
+No process creation, job assignment, termination, CLI, or authority
+mutation. The root is never reopened by PID; live listed members are
+queried with least-privilege handles and checked against the retained Job. The caller must own an unnamed, non-breakaway job and
 its root handle from creation. The observer duplicates those exact handles;
 closing its copy is not a release protocol. In particular the caller must
 keep its original job handle until the observation is complete. This is
@@ -246,7 +247,7 @@ def _types(c,w):
 
 
 class NativeJobReader:
-    """Read using duplicates of caller-owned handles, never a numeric PID."""
+    """Read caller-owned root/Job duplicates and query-only live member identities."""
     def __init__(self,job_handle,root_handle):
         if os.name!="nt":
             raise ValueError("native Windows job observation required")

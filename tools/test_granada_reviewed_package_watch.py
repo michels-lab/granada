@@ -543,3 +543,86 @@ class PackageWatchTests(unittest.TestCase):
                     expected_digest=f.digest,selector=fx.SEL,watch_path=self.journal)
         self.assertEqual(self.journal.read_bytes(),before)
         self.assertEqual(output.read_bytes(),result)
+
+
+    def job_fixture(self,inputs):
+        from dataclasses import replace
+        from granada_engine import owned_job_review as j, windows_job as win
+        root=win.Sample(101,1000,False,True,win.KILL_ON_CLOSE,1,1,0,0,(101,))
+        end=replace(root,root_signaled=True,active=0,root_exit_time=1200,member_pids=())
+        witness=win.Witness(Mock(read=Mock(side_effect=[root,*([end]*4)])))
+        target=inputs["process_reference"].with_name("owned-job-review-package.json")
+        report=j.export(inputs["process_journal"],inputs["process_reference"],
+                        inputs["process_reference_sha256"],inputs["process_selector"],witness,target)
+        return dict(job_review=target,job_review_sha256=report["review_sha256"])
+
+    def test_package_retains_exact_owned_job_attachment_without_authority(self):
+        from test_granada_process_cohort import Reader
+        from granada_engine import owned_job_review as j
+        import hashlib
+        f=self.fx
+        self.run_watch(self.observer(exited=True))
+        sha=f.candidate()
+        inputs=self.process_fixture()
+        job_inputs=self.job_fixture(inputs)
+        output=f.private/"package-result.json"
+        result=self.review(sha,self.observer(exited=True),process_reader=Reader({},{}),
+                           result_output=output,**inputs,**job_inputs)
+        self.assertTrue(result["historical_owned_job_attachment_checked"])
+        self.assertFalse(result["provider_root_verified"])
+        self.assertFalse(result["exit_confirmed"])
+        doc=json.loads(output.read_bytes())
+        self.assertEqual(doc["schema"],2)
+        self.assertEqual(doc["commitment"]["owned_job_review"],job_inputs["job_review_sha256"])
+        self.assertEqual(doc["commitment"]["owned_job_marker"],
+                         hashlib.sha256(j._seal_path(job_inputs["job_review"]).read_bytes()).hexdigest())
+        status=watch.inspect(f.authority,f.app.root,f.dest,f.envelope,expected_digest=f.digest,
+                selector=fx.SEL,watch_path=self.journal,result_file=output,
+                expected_result_digest=result["result_file_sha256"])
+        self.assertEqual(status["historical_owned_job_review_sha256"],job_inputs["job_review_sha256"])
+        self.assertFalse(status["current_owned_job_attachment_revalidated"])
+
+    def test_package_job_attachment_requires_exact_reference_and_marker_before_poll(self):
+        from datetime import datetime,timezone
+        from test_granada_process_cohort import Reader
+        from granada_engine import owned_job_review as j, process_cohort as c
+        self.run_watch(self.observer(exited=True))
+        sha=self.fx.candidate()
+        inputs=self.process_fixture()
+        job_inputs=self.job_fixture(inputs)
+        obs=self.observer(exited=True)
+        with self.assertRaises(ValueError):
+            self.review(sha,obs,job_review=job_inputs["job_review"],**inputs)
+        with self.assertRaises(ValueError):
+            self.review(sha,obs,**job_inputs)
+        marker=j._seal_path(job_inputs["job_review"])
+        raw=marker.read_bytes()
+        marker.unlink()
+        with self.assertRaises((ValueError,OSError)):
+            self.review(sha,obs,process_reader=Reader({},{}),**inputs,**job_inputs)
+        marker.write_bytes(raw)
+        c.sample(inputs["process_selector"],inputs["process_journal"],hostname=LAB,
+                 reader=Reader({},{}),now=datetime.now(timezone.utc))
+        with self.assertRaisesRegex(ValueError,"exact current cohort reference"):
+            self.review(sha,obs,process_reader=Reader({},{}),**inputs,**job_inputs)
+        obs.assert_not_called()
+
+    def test_job_marker_change_during_native_bookend_prevents_result_publication(self):
+        from test_granada_process_cohort import Reader
+        from granada_engine import owned_job_review as j
+        self.run_watch(self.observer(exited=True))
+        sha=self.fx.candidate()
+        inputs=self.process_fixture()
+        job_inputs=self.job_fixture(inputs)
+        output=self.fx.private/"package-result.json"
+        marker=j._seal_path(job_inputs["job_review"])
+        raw=marker.read_bytes()
+        observer=self.observer(exited=True)
+        def change(*args,**kwargs):
+            out=observer(*args,**kwargs)
+            marker.write_bytes(raw+b" ")
+            return out
+        with self.assertRaisesRegex(ValueError,"attachment changed"):
+            self.review(sha,change,process_reader=Reader({},{}),result_output=output,**inputs,**job_inputs)
+        self.assertFalse(output.exists())
+        self.assertEqual(marker.read_bytes(),raw+b" ")

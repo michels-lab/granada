@@ -12,7 +12,7 @@ import socket
 import subprocess
 from datetime import datetime, timezone
 from contextlib import nullcontext
-from . import process_cohort as cohort, cohort_recovery, cohort_bundle
+from . import process_cohort as cohort, cohort_recovery, cohort_bundle, owned_job_review
 from pathlib import Path
 
 from . import reviewed_package as package, orca_request_receipt as native
@@ -109,7 +109,8 @@ def watch(authority,source,destination,envelope,*,expected_digest,selector,watch
 def review_result(authority,source,destination,envelope,*,expected_digest,selector,watch_path,
                   candidate_sha,hostname=None,observer=None,process_selector=None,
                   process_journal=None,process_reference=None,process_reference_sha256=None,
-                  process_reader=None,qa_options=None,qa_runner=None,completed_handoff=False,result_output=None):
+                  process_reader=None,qa_options=None,qa_runner=None,completed_handoff=False,result_output=None,
+                  job_review=None,job_review_sha256=None):
     """Combine historical exit-report anchor, fresh observations and Git result.
 
     No lock/lease clearance, journal mutation, acceptance, or worker replay.
@@ -121,6 +122,8 @@ def review_result(authority,source,destination,envelope,*,expected_digest,select
     inputs=(process_selector,process_journal,process_reference,process_reference_sha256)
     if any(v is not None for v in inputs) and not all(v is not None for v in inputs):
         raise SupervisorError("complete independently retained process reference inputs required")
+    if (job_review is None)!=(job_review_sha256 is None) or (job_review is not None and not all(v is not None for v in inputs)):
+        raise SupervisorError("complete owned Job attachment and process reference required")
     if type(completed_handoff) is not bool or (completed_handoff and qa_options is None):
         raise SupervisorError("completed handoff review requires published QA policy")
     if qa_options is not None:
@@ -144,6 +147,11 @@ def review_result(authority,source,destination,envelope,*,expected_digest,select
         for value in (process_journal,process_reference):
             package._private(value,authority,ctx.root,ctx.common)
         cohort_bundle._separate(process_journal,process_reference)
+    if job_review is not None:
+        job_review=owned_job_review._path(job_review)
+        for value in (job_review,owned_job_review._seal_path(job_review)):
+            package._private(value,authority,ctx.root,ctx.common)
+            cohort_bundle._separate(process_journal,value)
     target=None
     if result_output is not None:
         target=evidence._path(package._private(result_output,authority,ctx.root,ctx.common))
@@ -158,11 +166,13 @@ def review_result(authority,source,destination,envelope,*,expected_digest,select
     require_writable(ctx.watch_path)
     with store.EngineLock(ctx.watch_path.with_name(ctx.watch_path.name+".owner")),guard:
         return _review_result(ctx,candidate_sha,host,observer,process_selector,process_journal,
-                              process_reference,process_reference_sha256,process_reader,qa_options,qa_runner,completed_handoff,target)
+                              process_reference,process_reference_sha256,process_reader,qa_options,qa_runner,completed_handoff,target,
+                              job_review,job_review_sha256)
 
 
 def _review_result(ctx,candidate_sha,host,observer,process_selector,process_journal,
-                   process_reference,process_reference_sha256,process_reader,qa_options,qa_runner,completed_handoff,target):
+                   process_reference,process_reference_sha256,process_reader,qa_options,qa_runner,completed_handoff,target,
+                   job_review,job_review_sha256):
     identity={"selector":ctx.selector,"binding":ctx.fingerprint}
     doc,raw=journal._read(ctx.watch_path,identity,with_raw=True)
     if (raw is None or not doc["exit_seen"] or doc["quarantined"]
@@ -172,7 +182,7 @@ def _review_result(ctx,candidate_sha,host,observer,process_selector,process_jour
         # The vault reads exact bytes, not legacy flags inferred by _read.
         # Refuse an unarchivable publication before any native polling.
         evidence.validate_terminal_watch(raw)
-    process_doc=process_snapshot=reference=None
+    process_doc=process_snapshot=reference=job_snapshot=None
     if process_journal is not None:
         process_doc=cohort.read(process_journal,process_selector)
         process_snapshot=cohort_recovery.snapshot(process_journal,process_selector)
@@ -181,6 +191,22 @@ def _review_result(ctx,candidate_sha,host,observer,process_selector,process_jour
         if (docs.get(cohort.NAME)!=process_doc or docs.get(cohort.WITNESS)!=process_doc
                 or cohort_bundle.compare_records(process_snapshot[1],reference[1][1])!="reference_history_retained"):
             raise SupervisorError("independent process reference not retained")
+    if job_review is not None:
+        # An attachment covers the exact cohort membership/reference, not a
+        # later appended history whose additional members were not checked.
+        if process_snapshot!=reference[1]:
+            raise SupervisorError("owned Job attachment requires exact current cohort reference")
+        job_snapshot=owned_job_review.review_snapshot(job_review,job_review_sha256,
+                                                      process_reference,process_reference_sha256)
+        job_doc=owned_job_review._validate(
+            owned_job_review.strict_json.loads(job_snapshot[0].decode("utf-8")),reference,process_reference_sha256)
+        if job_snapshot[2]!=reference or job_doc["schema"]!=2:
+            raise SupervisorError("owned Job attachment lacks exact cohort coverage")
+
+    def check_job():
+        if job_snapshot is not None and owned_job_review.review_snapshot(job_review,job_review_sha256,
+                 process_reference,process_reference_sha256)!=job_snapshot:
+            raise SupervisorError("owned Job attachment changed during package review")
 
     published_head=candidate_sha if qa_options is not None else None
     last_at=journal._timestamp(doc["history"][-1]["at"])
@@ -201,6 +227,7 @@ def _review_result(ctx,candidate_sha,host,observer,process_selector,process_jour
             if (cohort_recovery.snapshot(process_journal,process_selector)!=process_snapshot
                     or cohort_bundle._read(process_reference,process_reference_sha256,process_selector)!=reference):
                 raise SupervisorError("process cohort or independent reference changed")
+        check_job()
         if store.read_existing_bytes(ctx.watch_path,journal.MAX_JOURNAL)!=raw:
             raise SupervisorError("native watch history changed during process review")
         return sha,process_report
@@ -225,6 +252,9 @@ def _review_result(ctx,candidate_sha,host,observer,process_selector,process_jour
                 "process_inventory":cohort_recovery.digest(process_snapshot[0]) if process_snapshot else None,
                 "process_reference":process_reference_sha256,
                 "qa":candidate.get("qa_evidence_sha256"),"handoff":candidate.get("handoff_sha256")}
+    if job_snapshot is not None:
+        commitment.update(owned_job_review=job_review_sha256,
+                          owned_job_marker=hashlib.sha256(job_snapshot[1]).hexdigest())
     evidence_sha=evidence.commitment_digest(commitment)
     retained=None
     if target is not None:
@@ -242,6 +272,7 @@ def _review_result(ctx,candidate_sha,host,observer,process_selector,process_jour
                     cohort_recovery.snapshot(process_journal,process_selector)!=process_snapshot
                     or cohort_bundle._read(process_reference,process_reference_sha256,process_selector)!=reference):
                 raise SupervisorError("process evidence changed during result retention")
+            check_job()
         retained=evidence.retain(target,commitment,recheck=recheck)
     return {**candidate,"result_file_sha256":retained,"historical_result_retained":retained is not None,"mode":"reservation_free_package_result_review",
             "result_evidence_sha256":evidence_sha,"evidence_authenticity_verified":False,
@@ -254,6 +285,8 @@ def _review_result(ctx,candidate_sha,host,observer,process_selector,process_jour
             "provider_root_verified":False,"os_identity_verified":False,
             "process_cohort_reviewed":process_report is not None,
             "independent_process_reference_checked":reference is not None,
+            "historical_owned_job_attachment_checked":job_snapshot is not None,
+            "owned_job_exact_cohort_coverage_committed":job_snapshot is not None,
             "process_cohort":process_report,"complete_process_tree_verified":False,
             "exit_confirmed":False,"retry_allowed":False}
 

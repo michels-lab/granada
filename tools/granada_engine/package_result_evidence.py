@@ -18,6 +18,7 @@ MAX_BYTES = 8192
 KIND = "granada-historical-package-result"
 KEYS = frozenset(("envelope","candidate","scope","master","watch",
                   "process_inventory","process_reference","qa","handoff"))
+JOB_KEYS=frozenset(("owned_job_review","owned_job_marker"))
 SHA = re.compile(r"[0-9a-f]{40}")
 HASH = re.compile(r"[0-9a-f]{64}")
 
@@ -36,20 +37,22 @@ def _canonical(doc):
 
 
 def commitment_digest(value):
-    if (not isinstance(value,dict) or set(value)!=KEYS
+    if (not isinstance(value,dict) or set(value) not in (KEYS,KEYS|JOB_KEYS)
             or any(not _matches(value[k],SHA) for k in ("candidate","master"))
             or any(not _matches(value[k],HASH) for k in ("envelope","scope","watch"))
             or any(value[k] is not None and not _matches(value[k],HASH)
                    for k in ("process_inventory","process_reference","qa","handoff"))
             or (value["process_inventory"] is None)!=(value["process_reference"] is None)
-            or (value["handoff"] is not None and value["qa"] is None)):
+            or (value["handoff"] is not None and value["qa"] is None)
+            or (JOB_KEYS.issubset(value) and (value["process_reference"] is None
+                  or any(not _matches(value[k],HASH) for k in JOB_KEYS)))):
         raise SupervisorError("invalid retained result evidence commitment")
     return _hash(_canonical(value))
 
 
 def _document(commitment):
     digest=commitment_digest(commitment)
-    return {"schema":1,"kind":KIND,"commitment":dict(commitment),
+    return {"schema":2 if JOB_KEYS.issubset(commitment) else 1,"kind":KIND,"commitment":dict(commitment),
             "result_evidence_sha256":digest,"historical_only":True,
             "functional_qa_verified":False,"worker_exit_verified":False,
             "dispatch_allowed":False,"release_allowed":False,"production_hold":True}
@@ -142,6 +145,9 @@ def recover(path,expected_digest,*,envelope_digest,watch_raw,base_sha):
             "historical_reviewed_master_sha":proof["master"],
             "historical_scope_sha256":proof["scope"],
             "historical_process_reference_sha256":proof["process_reference"],
+            "historical_owned_job_review_sha256":proof.get("owned_job_review"),
+            "historical_owned_job_marker_sha256":proof.get("owned_job_marker"),
+            "current_owned_job_attachment_revalidated":False,
             "historical_qa_evidence_sha256":proof["qa"],
             "historical_handoff_sha256":proof["handoff"],
             "current_process_evidence_revalidated":False,

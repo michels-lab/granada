@@ -962,7 +962,8 @@ def cmd_reviewed_package(args) -> int:
                         candidate_sha=args.candidate_sha,process_selector=process_selector,
                         process_journal=args.process_journal,process_reference=args.process_reference,
                         process_reference_sha256=args.process_reference_sha256,qa_options=qa_options,completed_handoff=args.completed_handoff,
-                        result_output=args.result_output,**opts)
+                        result_output=args.result_output,job_review=args.owned_job_review,
+                        job_review_sha256=args.owned_job_review_sha256,**opts)
     except (OSError,ValueError,TypeError,RecursionError,RuntimeError):
         raise CliError("package review held; preserve worktree and envelope") from None
     print(json.dumps(report,indent=2,ensure_ascii=False))
@@ -1425,7 +1426,8 @@ def build_parser() -> argparse.ArgumentParser:
             action.add_argument("--expected-result-sha256")
         if name=="result":
             action.add_argument("--result-output")
-            for option in ("process-selector","process-journal","process-reference","process-reference-sha256"):
+            for option in ("process-selector","process-journal","process-reference","process-reference-sha256",
+                           "owned-job-review","owned-job-review-sha256"):
                 action.add_argument("--"+option)
         if name=="spec":
             action.add_argument("--spec-output",required=True)

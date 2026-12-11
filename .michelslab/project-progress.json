@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Exact Windows Job member incarnation sampling, monotonic observed identity history and historical exact cohort coverage; prior 530a981 full CI 4/4, successor QA pending; physical Orca custody unaccepted.",
+  "current_phase": "Exact native Job member identities and monotonic history; committed exact historical cohort coverage integrated into package result review and vault digest reporting. Prior 530a981 4/4; exact successor CI pending; actual Orca/lab acceptance unverified.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,

@@ -168,7 +168,8 @@ def export(journal,reference_bundle,reference_sha256,selector,witness,destinatio
         return _report(doc,sha)
 
 
-def verify(review,review_sha256,reference_bundle,reference_sha256):
+def review_snapshot(review,review_sha256,reference_bundle,reference_sha256):
+    """Exact private byte bookends for composition with package review."""
     path=_path(review)
     refpath=bundle._path(reference_bundle)
     ref=bundle._read(refpath,reference_sha256)
@@ -179,4 +180,10 @@ def verify(review,review_sha256,reference_bundle,reference_sha256):
             or _read(path,review_sha256,ref,reference_sha256)!=first
             or _read_seal(sealpath,review_sha256,reference_sha256)!=marker):
         cohort._fail()
-    return _report(first[1],review_sha256)
+    return first[0],marker,ref
+
+
+def verify(review,review_sha256,reference_bundle,reference_sha256):
+    raw,marker,ref=review_snapshot(review,review_sha256,reference_bundle,reference_sha256)
+    doc=_validate(strict_json.loads(raw.decode("utf-8")),ref,reference_sha256)
+    return _report(doc,review_sha256)
