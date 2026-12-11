@@ -391,8 +391,56 @@ class PackageWatchTests(unittest.TestCase):
         self.run_watch(self.observer(exited=True))
         sha=f.candidate()
         other=f.private/"other"
-        other.mkdir()
+        other.mkdir(mode=0o700)
         observer=self.observer(exited=True)
         with self.assertRaisesRegex(ValueError,"share the private watch directory"):
             self.review(sha,observer,result_output=other/"package-result.json")
+        observer.assert_not_called()
+
+
+    def test_insecure_result_directory_rejected_before_observation(self):
+        import os
+        if os.name == "nt":
+            self.skipTest("POSIX mode bits only")
+        f=self.fx
+        self.run_watch(self.observer(exited=True))
+        sha=f.candidate()
+        other=f.private/"insecure"
+        other.mkdir(mode=0o700)
+        other.chmod(0o755)
+        observer=self.observer(exited=True)
+        before=self.journal.read_bytes()
+        with self.assertRaisesRegex(ValueError,"owner-private"):
+            self.review(sha,observer,result_output=other/"package-result.json")
+        observer.assert_not_called()
+        self.assertFalse((other/"package-result.json").exists())
+        self.assertEqual(self.journal.read_bytes(),before)
+
+    def test_retained_result_fences_missing_and_changed_watch_on_restart(self):
+        f=self.fx
+        self.run_watch(self.observer(exited=True))
+        sha=f.candidate()
+        output=f.private/"package-result.json"
+        self.review(sha,self.observer(exited=True),result_output=output)
+        result_bytes=output.read_bytes()
+        original=self.journal.read_bytes()
+        observer=self.observer()
+        self.assertEqual(self.run_watch(observer)["ticks_this_run"],0)
+        observer.assert_not_called()
+        self.journal.unlink()
+        with self.assertRaisesRegex(ValueError,"retained package result/watch pair"):
+            self.run_watch(observer)
+        self.assertFalse(self.journal.exists())
+        changed=original+b" "
+        self.journal.write_bytes(changed)
+        with self.assertRaisesRegex(ValueError,"retained package result/watch pair"):
+            self.run_watch(observer)
+        self.assertEqual(self.journal.read_bytes(),changed)
+        self.assertEqual(output.read_bytes(),result_bytes)
+        self.journal.write_bytes(original)
+        output.write_bytes(result_bytes+b" ")
+        with self.assertRaisesRegex(ValueError,"retained package result/watch pair"):
+            self.run_watch(observer)
+        self.assertEqual(self.journal.read_bytes(),original)
+        self.assertEqual(output.read_bytes(),result_bytes+b" ")
         observer.assert_not_called()

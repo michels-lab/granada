@@ -1,6 +1,6 @@
 {
   "schema": "michels-lab-child-progress-v1",
-  "as_of": "2026-12-10",
+  "as_of": "2026-12-11",
   "repository": "michels-lab/granada",
   "name": "Granada",
   "state": "measured",
@@ -11,13 +11,13 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Exact immutable result/watch recovery in existing vault, independent archive review with historical master handoff proof, duplicate-source selection and dashboard; Windows CI budget corrected from measured logs. Previous 464d1af 4/4; new candidate pending.",
+  "current_phase": "P0 canonical watch/result continuity after partial cache loss; POSIX fixture privacy correction and exact result preimage fencing. Prior 231c69f Windows 2/2 success, Linux 0/2 due to fixture privacy. Successor QA pending; physical custody not accepted.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "464d1afc76c7e14622dbec10950c460553742837",
+  "source_sha": "231c69f8cb246d36cc1c5e5a21cc1c2b00f482af",
   "exact_head_ci": {
-    "status": "success",
+    "status": "failure",
     "workflow": "granada-ci",
     "matrix": [
       "windows-latest/py3.12",
@@ -25,10 +25,10 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48670340600",
-    "successful_jobs": 4,
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48838097264",
+    "successful_jobs": 2,
     "total_jobs": 4,
-    "qualification": "Exact 464d1af full 4/4 SUCCESS, 1097 discovered Windows cases. 8c26d46 both Windows package groups 116 tests PASS, both cancelled near 15-minute budget; Linux skipped. Latest successor pending."
+    "qualification": "Exact prior 231c69f: Windows both successful; Linux each 1126 discovered with 1 failure, 10 skips; successor pending."
   },
   "milestones": [
     {

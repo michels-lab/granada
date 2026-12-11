@@ -282,3 +282,18 @@ class WatchTests(unittest.TestCase):
         self.assertTrue(out["identity_quarantined"])
         self.assertEqual(out["ticks_this_run"],1)
         self.assertIsNone(json.loads(self.path.read_text())["dispatch_digest"])
+
+
+
+    def test_result_appearing_during_canonical_watch_preserves_preimage(self):
+        self.path=self.path.with_name("request-watch.json")
+        self.run_watch(Mock(return_value=obs()),ticks=1)
+        before=self.path.read_bytes()
+        result=self.path.with_name("package-result.json")
+        def conflicting_observation(_selector):
+            result.write_bytes(b'{"interrupted":true}')
+            return obs()
+        with self.assertRaisesRegex(ValueError,"retained package result/watch pair"):
+            self.run_watch(Mock(side_effect=conflicting_observation),ticks=1)
+        self.assertEqual(self.path.read_bytes(),before)
+        self.assertEqual(result.read_bytes(),b'{"interrupted":true}')

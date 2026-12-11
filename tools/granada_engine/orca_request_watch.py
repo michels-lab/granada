@@ -238,6 +238,26 @@ def _record(doc, report, dispatch):
     return row
 
 
+def _retained_result_preimage(path, watch_raw):
+    """An immutable result prevents recreation or advancement of its watch.
+
+    Run under the existing request-watch owner guard. An orphan, unsafe or
+    mismatched result is evidence to preserve, never permission to resample.
+    Non-package and campaign-slot journals keep their independent domains.
+    """
+    from .runtime_journals import WATCH, RESULT
+    if path.name != WATCH:
+        return None
+    from . import package_result_evidence as evidence
+    try:
+        raw = _read_state_bytes(path.with_name(RESULT), evidence.MAX_BYTES)
+        if raw is not None:
+            evidence.validate_bytes(raw, watch_raw)
+        return raw
+    except (OSError, ValueError, TypeError, RuntimeError, RecursionError) as exc:
+        raise SupervisorError("retained package result/watch pair unsafe or missing; preserve for review") from exc
+
+
 def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None, hostname=None, binding_context=None,
           sample_token=None, expected_snapshot=None):
     selector = receipt.validate_selector(selector)
@@ -264,13 +284,15 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
     # time. Do not delete state on interrupt or after a stopped observation.
     with EngineLock(path.with_name(path.name+".owner")):
         doc, baseline = _read(path,identity,with_raw=True)
+        result_baseline = _retained_result_preimage(path, baseline)
         if sample_token is not None and snapshot_digest(doc if baseline is not None else None)!=expected_snapshot:
             raise SupervisorError("campaign sample baseline changed before observation")
         count = 0
         if not doc["quarantined"] and not doc["exit_seen"]:
             for i in range(ticks):
-                if _read_state_bytes(path, MAX_JOURNAL) != baseline:
-                    raise SupervisorError("watch preimage changed before observation; preserve journal")
+                if (_read_state_bytes(path, MAX_JOURNAL) != baseline
+                        or _retained_result_preimage(path, baseline) != result_baseline):
+                    raise SupervisorError("watch or result preimage changed before observation; preserve journal")
                 if doc["history"] and _timestamp(iso()) < _timestamp(doc["history"][-1]["at"]):
                     raise SupervisorError("watch clock rollback; preserve journal")
                 if doc["ticks"] >= 10**9:
@@ -286,6 +308,8 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
                 if sample_token is not None:
                     seal_sample(doc,sample_token,expected_snapshot)
                 validate(doc,selector=identity)
+                if _retained_result_preimage(path, baseline) != result_baseline:
+                    raise SupervisorError("retained result changed during observation; preserve journal")
                 save_json(path,doc,expected_raw=baseline)
                 baseline = _json_bytes(doc)
                 count += 1
@@ -293,6 +317,8 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
                     break
                 if i+1 < ticks:
                     sleep(interval)
+        if _retained_result_preimage(path, baseline) != result_baseline:
+            raise SupervisorError("retained result changed during watch; preserve journal")
         return {"schema":1,"mode":"development_request_watch","ticks_this_run":count,
                 "total_ticks":doc["ticks"],"last":doc["history"][-1] if doc["history"] else None,
                 "identity_quarantined":doc["quarantined"],"exit_review_required":doc["exit_seen"],
