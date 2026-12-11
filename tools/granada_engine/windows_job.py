@@ -61,6 +61,24 @@ class Sample:
     limit_terminated: int
     root_exit_time: int
     member_pids: tuple[int, ...]
+    # Native samples carry all exact live member incarnations. None is
+    # retained for older disposable callers; it proves only the root.
+    member_identities: tuple[tuple[int,int], ...] | None = None
+
+    def exact_members(self):
+        if self.member_identities is not None:
+            return frozenset(self.member_identities)
+        return frozenset() if self.root_signaled else frozenset({(self.pid,self.created)})
+
+    def _identities_valid(self):
+        rows=self.member_identities
+        if rows is None:
+            return True
+        return (type(rows) is tuple and len(rows)==len(self.member_pids)
+                and all(type(row) is tuple and len(row)==2 and valid_pid(row[0])
+                        and valid_creation(row[1]) for row in rows)
+                and tuple(row[0] for row in rows)==self.member_pids
+                and (self.root_signaled or (self.pid,self.created) in rows))
 
     def valid(self):
         return (valid_pid(self.pid) and valid_creation(self.created)
@@ -72,6 +90,7 @@ class Sample:
                 and type(self.member_pids) is tuple and len(self.member_pids) == self.active <= MAX_MEMBERS
                 and all(valid_pid(p) for p in self.member_pids)
                 and tuple(sorted(set(self.member_pids))) == self.member_pids
+                and self._identities_valid()
                 and ((self.pid not in self.member_pids) if self.root_signaled
                      else (self.member and self.pid in self.member_pids))
                 and self.total >= 1 and bool(self.flags & KILL_ON_CLOSE)
@@ -96,6 +115,8 @@ class Witness:
             raise ValueError("fresh single-root job baseline required")
         self.previous = self.initial
         self.held = False
+        self._seen_members=self.initial.exact_members()
+        self._retired_members=frozenset()
 
     def _check(self, row, previous):
         return (isinstance(row,Sample) and row.valid()
@@ -109,6 +130,32 @@ class Witness:
                 and (row.root_signaled or (row.member and row.active>=1))
                 and (previous.active!=0 or row.active==0 and row.total==previous.total))
 
+    def _accept(self,row):
+        previous=self.previous
+        if not self._check(row,previous):
+            raise JobContradiction("job observation identity or accounting mismatch")
+        old,new=previous.exact_members(),row.exact_members()
+        if previous.member_identities is not None and row.member_identities is None:
+            raise JobContradiction("exact job member evidence regressed")
+        if row.member_identities is not None:
+            # Count replacements even when a numeric PID is reused. A
+            # process that left a non-breakaway job cannot return as the
+            # same incarnation. Incomplete legacy samples never establish
+            # descendant coverage.
+            if previous.member_identities is not None:
+                if len(new-old)>row.total-previous.total:
+                    raise JobContradiction("job incarnation changed without new enrollment")
+            if new & self._retired_members:
+                raise JobContradiction("retired job member incarnation reappeared")
+        seen=self._seen_members | new
+        if len(seen)>min(MAX_MEMBERS,row.total):
+            raise JobContradiction("job identity history exceeds accounting or bound")
+        retired=self._retired_members
+        if row.member_identities is not None:
+            retired=retired | (self._seen_members-new)
+        self._seen_members,self._retired_members=seen,retired
+        self.previous=row
+
     def observe(self):
         with self._guard:
             return self._observe_locked()
@@ -119,16 +166,11 @@ class Witness:
         # in an unbounded internal loop.
         try:
             first=self.reader.read()
-            if not self._check(first,self.previous):
-                raise JobContradiction("job observation identity or accounting mismatch")
-            # Keep each validated sample even when the second native read
-            # crosses a transition. Otherwise a later rollback could erase
-            # the first observed root exit or newly enrolled member.
-            self.previous=first
+            # Keep each validated sample and member identity even when a
+            # second native read crosses a lifecycle transition.
+            self._accept(first)
             second=self.reader.read()
-            if not self._check(second,first):
-                raise JobContradiction("job observation identity or accounting mismatch")
-            self.previous=second
+            self._accept(second)
             if first != second:
                 status="changing_review"
             else:
@@ -153,6 +195,7 @@ class Witness:
                 "total_members":self.previous.total if stable else None,
                 "limit_terminated":self.previous.limit_terminated if stable else None,
                 "member_inventory_correlated":stable,
+                "member_creation_identity_complete":stable and self.previous.member_identities is not None,
                 "root_exit_chronology_observed":stable and self.previous.root_signaled,
                 "owned_job_drained_observed":status=="owned_job_drained",
                 "provider_root_verified":False,"complete_process_tree_verified":False,
@@ -173,6 +216,12 @@ class Witness:
                     or not self._observe_locked()["owned_job_drained_observed"]):
                 raise ValueError("exact retained job drain unavailable")
             return self.initial,self.previous
+
+    def _review_identity_samples(self,pid,created):
+        """Private exact observed incarnation history, not complete containment."""
+        with self._guard:
+            initial,final=self._review_samples(pid,created)
+            return initial,final,self._seen_members
 
 
 def _types(c,w):
@@ -218,6 +267,7 @@ class NativeJobReader:
                          c.POINTER(w.DWORD)],w.BOOL)
         self._member=bind("IsProcessInJob",[w.HANDLE,w.HANDLE,c.POINTER(w.BOOL)],w.BOOL)
         self._pid=bind("GetProcessId",[w.HANDLE],w.DWORD)
+        self._open=bind("OpenProcess",[w.DWORD,w.BOOL,w.DWORD],w.HANDLE)
         self._times=bind("GetProcessTimes",[w.HANDLE,*([c.POINTER(w.FILETIME)]*4)],w.BOOL)
         self._wait=bind("WaitForSingleObject",[w.HANDLE,w.DWORD],w.DWORD)
         self.job=self.root=None
@@ -259,6 +309,37 @@ class NativeJobReader:
     def read(self):
         with self._guard:
             return self._read_locked()
+
+    def _member_identity(self,pid,root_pid,root_creation):
+        if pid==root_pid:
+            return pid,root_creation
+        c,w=self._c,self._w
+        handle=self._open(PROCESS_QUERY_SYNC,False,pid)
+        if not handle:
+            error=c.get_last_error()
+            if error==87:  # ERROR_INVALID_PARAMETER: process disappeared
+                raise JobChanging("job member disappeared during identity read")
+            raise c.WinError(error)
+        try:
+            opening=self._wait(handle,0)
+            member=w.BOOL()
+            if not self._member(handle,self.job,c.byref(member)):
+                raise c.WinError(c.get_last_error())
+            created,exited,kernel,user=(w.FILETIME() for _ in range(4))
+            if not self._times(handle,*(c.byref(v) for v in (created,exited,kernel,user))):
+                raise c.WinError(c.get_last_error())
+            actual=int(self._pid(handle))
+            closing=self._wait(handle,0)
+            if opening not in (0,258) or closing not in (0,258):
+                raise c.WinError(c.get_last_error())
+            if opening!=258 or closing!=258 or not member.value or actual!=pid:
+                raise JobChanging("job member changed during exact identity read")
+            ticks=(int(created.dwHighDateTime)<<32)|int(created.dwLowDateTime)
+            if not valid_creation(ticks):
+                raise JobContradiction("invalid job member creation identity")
+            return pid,ticks
+        finally:
+            self._close(handle)
 
     def _read_locked(self):
         c,w=self._c,self._w
@@ -307,6 +388,25 @@ class NativeJobReader:
             # A signaled retained process cannot be an active member; treat
             # a cross-call transition as changing, never stable evidence.
             raise JobChanging("root signal and job inventory disagree")
+        identities=tuple(self._member_identity(p,pid,creation) for p in pids)
+        # A second membership/accounting bookend catches cross-call turnover
+        # while querying the individual exact process handles.
+        end=MemberList()
+        end_account=self._accounting()
+        if (not self._query(self.job,3,c.byref(end),c.sizeof(end),None)
+                or not self._query(self.job,1,c.byref(end_account),c.sizeof(end_account),None)):
+            raise c.WinError(c.get_last_error())
+        end_assigned,end_returned=int(end.assigned),int(end.returned)
+        if end_assigned>MAX_MEMBERS or end_returned>MAX_MEMBERS:
+            raise ValueError("job inventory exceeds bound")
+        end_pids=checked_members(end_assigned,end_returned,tuple(int(p) for p in end.pids[:end_returned]))
+        end_state=self._wait(self.root,0)
+        if end_state not in (0,258):
+            raise c.WinError(c.get_last_error())
+        if (end_pids!=pids or end_state!=state
+                or any(getattr(end_account,k)!=getattr(account,k) for k in
+                       ("TotalProcesses","ActiveProcesses","TotalTerminatedProcesses"))):
+            raise JobChanging("job membership changed during exact identity bookends")
         return Sample(pid,creation,state==0,bool(member.value),
                       int(limits.BasicLimitInformation.LimitFlags),int(account.TotalProcesses),
-                      int(account.ActiveProcesses),int(account.TotalTerminatedProcesses),exit_time,pids)
+                      int(account.ActiveProcesses),int(account.TotalTerminatedProcesses),exit_time,pids,identities)

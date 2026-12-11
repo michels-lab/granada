@@ -167,6 +167,54 @@ class OwnedJobReviewTests(unittest.TestCase):
         self.assertFalse(self.target.exists())
         self.assertEqual(marker.read_text(encoding="ascii"),"foreign")
 
+    def with_child_cohort(self,created=1001):
+        c.sample(SELECTOR,self.journal,hostname=LAB,
+                 reader=Reader({101:1,102:101},{101:1000,102:created}),now=STAMP)
+        c.sample(SELECTOR,self.journal,hostname=LAB,reader=Reader({},{}),now=STAMP)
+        self.bundle=self.backup/"cohort-review-child.json"
+        self.ref=b.export(self.journal,self.bundle)["bundle_sha256"]
+
+    def child_witness(self,child_pid=102,child_created=1001):
+        initial=replace(self.initial,member_identities=((101,1000),))
+        active=replace(initial,total=2,active=2,member_pids=(101,child_pid),
+                       member_identities=((101,1000),(child_pid,child_created)))
+        final=replace(self.final,total=2,member_identities=())
+        reader=Mock(read=Mock(side_effect=[initial,active,active,*([final]*4)]))
+        witness=job.Witness(reader)
+        self.assertTrue(witness.observe()["member_creation_identity_complete"])
+        return witness
+
+    def test_same_count_wrong_child_or_reused_pid_is_not_coverage(self):
+        self.with_child_cohort()
+        for witness in (self.child_witness(child_pid=103),self.child_witness(child_created=1002)):
+            with self.assertRaisesRegex(ValueError,"exact cohort members"):
+                self.export(witness)
+        self.assertFalse(self.target.exists())
+
+    def test_exact_descendant_coverage_committed_and_recovered(self):
+        self.with_child_cohort()
+        result=self.export(self.child_witness())
+        self.assertTrue(result["cohort_exact_member_coverage_committed"])
+        self.assertFalse(result["legacy_count_only_review"])
+        self.assertFalse(result["provider_root_verified"])
+        for name in recovery.FILES:
+            (self.source/name).unlink()
+        self.assertEqual(review.verify(self.target,result["review_sha256"],self.bundle,self.ref),result)
+
+    def test_legacy_count_only_attachment_remains_readable_but_not_exact_coverage(self):
+        result=self.export()
+        doc=json.loads(self.target.read_bytes())
+        doc["schema"]=1
+        doc.pop("cohort_exact_member_coverage_sha256")
+        raw=json.dumps(doc).encode("ascii")
+        sha=hashlib.sha256(raw).hexdigest()
+        self.target.write_bytes(raw)
+        review._seal_path(self.target).write_text(json.dumps(review._seal(sha,self.ref)),encoding="ascii")
+        report=review.verify(self.target,sha,self.bundle,self.ref)
+        self.assertTrue(report["legacy_count_only_review"])
+        self.assertFalse(report["cohort_exact_member_coverage_committed"])
+        self.assertFalse(report["exit_confirmed"])
+
     def test_cohort_count_cannot_exceed_owned_job_accounting(self):
         c.sample(SELECTOR,self.journal,hostname=LAB,
                  reader=Reader({101:1,102:101},{101:1000,102:1001}),now=STAMP)

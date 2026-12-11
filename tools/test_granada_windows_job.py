@@ -147,6 +147,43 @@ class WitnessTests(unittest.TestCase):
             self.assertEqual(witness.observe()["status"],"identity_or_accounting_review")
             self.assertFalse(witness.observe()["owned_job_drained_observed"])
 
+    def test_exact_membership_detects_pid_reuse_without_new_accounting(self):
+        base=replace(BASE,member_identities=((123,100),))
+        first=replace(base,total=2,active=2,member_pids=(123,124),
+                      member_identities=((123,100),(124,101)))
+        reused=replace(first,member_identities=((123,100),(124,102)))
+        witness=job.Witness(Mock(read=Mock(side_effect=[base,first,first,reused,reused])))
+        self.assertTrue(witness.observe()["member_creation_identity_complete"])
+        self.assertEqual(witness.observe()["status"],"identity_or_accounting_review")
+
+    def test_exact_member_reappearance_and_identity_downgrade_hold(self):
+        base=replace(BASE,member_identities=((123,100),))
+        first=replace(base,total=2,active=2,member_pids=(123,124),
+                      member_identities=((123,100),(124,101)))
+        gone=replace(first,active=1,member_pids=(123,),member_identities=((123,100),))
+        returned=replace(first,total=3)
+        witness=job.Witness(Mock(read=Mock(side_effect=[base,first,gone,returned,returned])))
+        self.assertEqual(witness.observe()["status"],"changing_review")
+        self.assertEqual(witness.observe()["status"],"identity_or_accounting_review")
+        witness=job.Witness(Mock(read=Mock(side_effect=[base,BASE,BASE])))
+        self.assertEqual(witness.observe()["status"],"identity_or_accounting_review")
+
+    def test_exact_member_history_survives_partial_bookend_and_drain(self):
+        base=replace(BASE,member_identities=((123,100),))
+        first=replace(base,total=2,active=2,member_pids=(123,124),
+                      member_identities=((123,100),(124,101)))
+        drained=replace(first,root_signaled=True,root_exit_time=110,active=0,
+                        member_pids=(),member_identities=())
+        witness=job.Witness(Mock(read=Mock(side_effect=[base,first,job.JobChanging("transition"),
+                                                      drained,drained])))
+        self.assertEqual(witness.observe()["status"],"changing_review")
+        _,_,members=witness._review_identity_samples(123,100)
+        self.assertEqual(members,frozenset({(123,100),(124,101)}))
+
+    def test_exact_member_sample_rejects_incomplete_wrong_root_and_bool_identity(self):
+        for rows in ((),((123,101),),((True,100),),((123,True),),((124,100),)):
+            self.assertFalse(replace(BASE,member_identities=rows).valid())
+
     @unittest.skipIf(os.name=="nt","non-Windows native refusal")
     def test_non_windows_never_emulates_job_handle(self):
         with self.assertRaises(ValueError):
@@ -284,6 +321,8 @@ class NativeJobTests(unittest.TestCase):
                 self.assertGreaterEqual(report["active_members"],1)
                 self.assertTrue(report["root_exit_chronology_observed"])
                 self.assertTrue(report["member_inventory_correlated"])
+                self.assertTrue(report["member_creation_identity_complete"])
+                self.assertGreaterEqual(len(witness._seen_members),2)
                 release.write_text("release")
                 deadline=time.monotonic()+15
                 while True:

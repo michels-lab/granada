@@ -56,12 +56,25 @@ def _bound(reference):
             "cohort_known_members":len(doc["members"])}
 
 
+def _coverage(reference):
+    doc=reference[1][1][0][cohort.NAME]
+    members=sorted((row["pid_digest"],row["identity_digest"]) for row in doc["members"])
+    # The digest covers the exact salted member set, not only its count.
+    import json
+    return hashlib.sha256(json.dumps(members,separators=(",",":")).encode("ascii")).hexdigest()
+
+
 def _validate(doc, reference, reference_sha):
     bound=_bound(reference)
     required={"schema","mode","cohort_bundle_sha256","job_total_members",
               "job_limit_terminated","root_elapsed_100ns",*bound}
-    if (not isinstance(doc,dict) or set(doc)!=required
-            or type(doc["schema"]) is not int or doc["schema"]!=1 or doc["mode"]!=MODE
+    if not isinstance(doc,dict) or type(doc.get("schema")) is not int:
+        cohort._fail()
+    version=doc["schema"]
+    if version==2:
+        required.add("cohort_exact_member_coverage_sha256")
+    if (set(doc)!=required or version not in (1,2) or doc["mode"]!=MODE
+            or (version==2 and doc["cohort_exact_member_coverage_sha256"]!=_coverage(reference))
             or doc["cohort_bundle_sha256"]!=reference_sha
             or any(type(doc[k]) is not type(v) or doc[k]!=v for k,v in bound.items())
             or not windows_job._uint(doc["job_total_members"])
@@ -88,6 +101,8 @@ def _report(doc,sha):
             "review_sha256":sha,"cohort_bundle_sha256":doc["cohort_bundle_sha256"],
             "cohort_samples":doc["cohort_samples"],"cohort_known_members":doc["cohort_known_members"],
             "owned_job_total_members":doc["job_total_members"],
+            "cohort_exact_member_coverage_committed":doc["schema"]==2,
+            "legacy_count_only_review":doc["schema"]==1,
             "historical_only":True,"commit_marker_verified":True,"source_authenticity_verified":False,
             "provider_root_verified":False,"operator_association_verified":False,
             "release_allowed":False}
@@ -115,9 +130,16 @@ def export(journal,reference_bundle,reference_sha256,selector,witness,destinatio
         before=recovery.snapshot(source,selector)
         if before!=ref[1]:
             cohort._fail()
-        pair=witness._review_samples(selector["root_pid"],selector["root_created"])
-        initial,final=pair
-        doc={"schema":1,"mode":MODE,"cohort_bundle_sha256":reference_sha256,**bound,
+        pair=witness._review_identity_samples(selector["root_pid"],selector["root_created"])
+        initial,final,seen=pair
+        source_doc=ref[1][1][0][cohort.NAME]
+        observed={(member["pid_digest"],member["identity_digest"])
+                  for pid,created in seen for member in (cohort._member(source_doc["salt"],pid,created),)}
+        required={(member["pid_digest"],member["identity_digest"]) for member in source_doc["members"]}
+        if not required.issubset(observed):
+            raise ValueError("exact cohort members not observed in retained job; preserve evidence")
+        doc={"schema":2,"mode":MODE,"cohort_bundle_sha256":reference_sha256,**bound,
+             "cohort_exact_member_coverage_sha256":_coverage(ref),
              "job_total_members":final.total,"job_limit_terminated":final.limit_terminated,
              "root_elapsed_100ns":final.root_exit_time-initial.created}
         _validate(doc,ref,reference_sha256)
@@ -127,7 +149,7 @@ def export(journal,reference_bundle,reference_sha256,selector,witness,destinatio
         raw=cohort._raw(target,MAX_BYTES)
         sha=hashlib.sha256(raw).hexdigest()
         if (_read(target,sha,ref,reference_sha256)[1]!=doc
-                or witness._review_samples(selector["root_pid"],selector["root_created"])!=pair
+                or witness._review_identity_samples(selector["root_pid"],selector["root_created"])!=pair
                 or recovery.snapshot(source,selector)!=before
                 or bundle._read(refpath,reference_sha256,selector)!=ref):
             # A published ambiguous file remains evidence; don't delete,

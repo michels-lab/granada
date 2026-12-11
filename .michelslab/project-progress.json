@@ -11,13 +11,13 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Canonical watch restart fencing, exact terminal result/watch validation across publication and vault, and orphan-aware local status. Prior 231c69f Windows 2/2, Linux fixture failure; exact successor CI pending. Physical custody unaccepted.",
+  "current_phase": "Exact Windows Job member incarnation sampling, monotonic observed identity history and historical exact cohort coverage; prior 530a981 full CI 4/4, successor QA pending; physical Orca custody unaccepted.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "231c69f8cb246d36cc1c5e5a21cc1c2b00f482af",
+  "source_sha": "530a981124256ff32e23c73be376833055607b90",
   "exact_head_ci": {
-    "status": "failure",
+    "status": "success",
     "workflow": "granada-ci",
     "matrix": [
       "windows-latest/py3.12",
@@ -25,10 +25,10 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48838097264",
-    "successful_jobs": 2,
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48875575832",
+    "successful_jobs": 4,
     "total_jobs": 4,
-    "qualification": "Exact prior 231c69f: Windows both successful; Linux each 1126 discovered with 1 failure, 10 skips; successor pending."
+    "qualification": "Exact prior 530a981 full 4/4 success; 84b02fe and successor not certified."
   },
   "milestones": [
     {
