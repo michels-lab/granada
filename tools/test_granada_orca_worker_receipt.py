@@ -107,6 +107,18 @@ class WorkerReceiptTests(unittest.TestCase):
         self.assertEqual(runner.call_count,3)
         self.assertFalse(result["exit_confirmed"])
 
+    def test_wrong_projection_dispatch_never_queries_native_worker(self):
+        self.fleet["result"]["workers"][0]["projection"]["dispatchId"]="other-dispatch"
+        report,runner=self.run_observation(skip_direct=True)
+        self.assertIn("native_worker_transition_or_stage_unverified",report["findings"])
+        self.assertEqual(runner.call_count,3)
+
+    def test_contradictory_direct_stage_is_not_consistent(self):
+        self.worker["result"]["projection"]["stage"]["worker"]="starting"
+        report,_=self.run_observation()
+        self.assertEqual(report["status"],"review_required")
+        self.assertIn("native_worker_stage_changed_during_observation",report["findings"])
+
     def test_invalid_selector_or_host_never_calls_process(self):
         runner = Mock()
         with self.assertRaises(ValueError):

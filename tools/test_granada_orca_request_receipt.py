@@ -92,6 +92,22 @@ class RequestTests(unittest.TestCase):
             self.assertEqual(out["request_state"],"completed" if transition else "pending_accepted")
             self.assertFalse(out["retry_allowed"])
 
+    def test_projection_identity_conflict_withholds_native_worker_query(self):
+        data=fixture()
+        data[2]["result"]["workers"][0]["projection"]["dispatchId"]="other-dispatch"
+        runner=run_payloads([*data[:3],*data[4:]])
+        out=req.observe(SEL,runner=runner,hostname=LAB)
+        self.assertIn("native_worker_transition_or_stage_unverified",out["findings"])
+        self.assertFalse(out["request_binding_observed"])
+        self.assertTrue(all("worker-show" not in call.args[0] for call in runner.call_args_list))
+
+    def test_direct_projection_stage_conflict_prevents_binding(self):
+        data=fixture()
+        data[3]["result"]["projection"]["stage"]["worker"]="stopping"
+        out=self.observe(data)
+        self.assertIn("native_worker_stage_changed_during_observation",out["findings"])
+        self.assertFalse(out["request_binding_observed"])
+
     def test_pending_checkpoint_wrong_task_refused(self):
         data=fixture()
         data[1]=env({"requestId":SEL["request_id"],"state":"pending",

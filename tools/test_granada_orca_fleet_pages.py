@@ -18,7 +18,7 @@ def cursor(last, *, total=101, boundary=500, position=400):
 
 
 def page(rows, total, next_cursor=None):
-    doc={"scope":{"source":"all"},"workers":rows,
+    doc={"scope":{"source":"all"},"workers":rows,"counts":{"owned":total},
          "page":{"limit":100,"total":total,"hasMore":next_cursor is not None,
                  "nextCursor":next_cursor}}
     if next_cursor is not None:
@@ -107,3 +107,52 @@ class FleetPageTests(unittest.TestCase):
         self.assertTrue(pages.bound_observations(prefix+["fleet_page_2","fleet_page_3"]+end))
         self.assertFalse(pages.bound_observations(prefix+["fleet_page_3"]+end))
         self.assertFalse(pages.bound_observations(prefix+["fleet_page_2","fleet_page_2"]+end))
+
+    def test_every_page_and_cursor_share_original_inventory_counts(self):
+        first=page(batch("one"),101,cursor("one-099"))
+        final=page([{"dispatchId":"two"}],101)
+        for counts in (None, {}, {"owned":100}, {"owned":101,"other":1},
+                       {"owned":True}, {"owned":101,"other":-1}):
+            broken=copy.deepcopy(final)
+            if counts is None:
+                del broken["result"]["counts"]
+            else:
+                broken["result"]["counts"]=counts
+            self.assertEqual(pages.collect(Mock(return_value=broken),first),
+                             (None,"fleet_scope_incomplete"))
+        first["result"]["counts"]={"other":101}
+        call=Mock()
+        self.assertEqual(pages.collect(call,first),(None,"fleet_scope_incomplete"))
+        call.assert_not_called()
+
+    def test_scope_and_runtime_are_checked_at_every_page(self):
+        first=page(batch("one"),101,cursor("one-099"))
+        final=page([{"dispatchId":"two"}],101)
+        for bad in ({"source":"all","run":"run-private"},{"source":"all","terminalState":"live"}):
+            broken=copy.deepcopy(first)
+            broken["result"]["scope"]=bad
+            call=Mock()
+            self.assertIsNone(pages.collect(call,broken)[0])
+            call.assert_not_called()
+            broken=copy.deepcopy(final)
+            broken["result"]["scope"]=bad
+            self.assertIsNone(pages.collect(Mock(return_value=broken),first)[0])
+        for key,value in (("ok",False),("_meta",{"runtimeId":"foreign"})):
+            broken=copy.deepcopy(final)
+            broken[key]=value
+            self.assertIsNone(pages.collect(Mock(return_value=broken),first)[0])
+
+    def test_zero_count_buckets_may_be_omitted_but_not_changed(self):
+        first=page(batch("one"),101,cursor("one-099"))
+        first["result"]["counts"]["stopped"]=0
+        final=page([{"dispatchId":"two"}],101)
+        rows,finding=pages.collect(Mock(return_value=final),first)
+        self.assertIsNone(finding)
+        self.assertEqual(len(rows),101)
+
+    def test_flag_shaped_dispatch_never_follows_cursor(self):
+        first=page(batch("one"),101,cursor("one-099"))
+        first["result"]["workers"][0]["dispatchId"]="--full"
+        call=Mock()
+        self.assertEqual(pages.collect(call,first),(None,"fleet_dispatch_identity_invalid"))
+        call.assert_not_called()

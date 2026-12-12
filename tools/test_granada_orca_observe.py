@@ -68,6 +68,27 @@ class ObserveTests(unittest.TestCase):
         self.assertTrue(all("worker-show" not in c.args[0] for c in runner.call_args_list))
         self.assertEqual(result["observations"][-2]["status"],"worker_show_withheld")
 
+    def test_shared_scope_and_stage_reject_conflicting_evidence(self):
+        row={"dispatchId":"dispatch_abc","taskId":"task-1","runId":"run-1",
+             "workerState":"ready","projection":{"stage":{"worker":"ready"},
+             "host":{"kind":"local","id":"local"},"dispatchId":"dispatch_abc"}}
+        self.assertEqual(orca_observe.worker_show_stage(row),"ready")
+        for key,value in (("dispatchId","other"),("taskId","other"),("runId",None)):
+            original=dict(row["projection"])
+            row["projection"][key]=value
+            self.assertIsNone(orca_observe.worker_show_stage(row))
+            row["projection"]=original
+        self.assertFalse(orca_observe.all_run_scope({"source":"all","run":"other"}))
+        self.assertFalse(orca_observe.worker_show_matches({"result":{
+            "worker":{"state":"ready"},"projection":{"stage":{"worker":"stopping"}}}},"ready"))
+
+    def test_flag_shaped_selector_is_rejected_before_any_command(self):
+        runner=Mock()
+        for flag in ("--full","-h","_"):
+            with self.assertRaises(SupervisorError):
+                self.inspect(runner,dispatch_ids=[flag])
+        runner.assert_not_called()
+
     def test_private_capture_identity_requires_stable_pinned_bookends(self):
         for version,expected in (("1.4.286",("private-runtime","1.4.286",42)),
                                  ("1.4.285",None)):

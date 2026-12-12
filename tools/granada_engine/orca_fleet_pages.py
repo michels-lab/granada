@@ -33,8 +33,7 @@ def _cursor(value, total, last):
     if (not isinstance(snapshot, dict) or not isinstance(after, dict)
             or not isinstance(inv, dict) or type(inv.get("total")) is not int
             or inv["total"] != total or "runId" in inv or "terminalState" in inv
-            or not isinstance(inv.get("counts"), dict)
-            or any(type(v) is not int or not 0 <= v <= total for v in inv["counts"].values())
+            or orca.fleet_counts(inv.get("counts"), total) is None
             or after.get("dispatchId") != last
             or not isinstance(after.get("createdAt"), str)):
         return None
@@ -51,7 +50,7 @@ def _cursor(value, total, last):
         position = None
     else:
         return None
-    return (version, snapshot, inv, position)
+    return (version, snapshot, {"total": total, "counts": orca.fleet_counts(inv["counts"], total)}, position)
 
 
 def collect(call, first):
@@ -64,23 +63,39 @@ def collect(call, first):
     """
     payload = first
     seen, cursors, rows = set(), set(), []
-    total = baseline = prior_position = None
+    total = baseline = prior_position = counts = None
+    runtime = orca.receipt_runtime(first)
+    if runtime is None:
+        return None, "fleet_scope_incomplete"
     for index in range(MAX_PAGES):
+        if orca.receipt_runtime(payload) != runtime:
+            return None, "fleet_scope_incomplete"
         result = payload.get("result") if isinstance(payload, dict) else None
         if not isinstance(result, dict):
             return None, "fleet_scope_incomplete"
         page, batch, scope = (result.get(k) for k in ("page", "workers", "scope"))
-        if (not isinstance(scope, dict) or scope.get("source") != "all"
+        if (not orca.all_run_scope(scope)
                 or not isinstance(page, dict) or not isinstance(batch, list)
                 or type(page.get("total")) is not int or not 0 <= page["total"] <= MAX_ROWS
                 or type(page.get("hasMore")) is not bool or "nextCursor" not in page
                 or result.get("partialHostErrors") or len(batch) > PAGE_SIZE
+                or ("limit" in page and (type(page["limit"]) is not int or page["limit"] != PAGE_SIZE))
                 or (index > 0 and page.get("limit") != PAGE_SIZE)):
             return None, "fleet_scope_incomplete"
         if total is None:
             total = page["total"]
         elif page["total"] != total:
             return None, "fleet_scope_incomplete"
+        current_counts = orca.fleet_counts(result.get("counts"), total)
+        # A pinned multi-page response always repeats the original inventory.
+        # Retain legacy single-page fixtures without counts, but never accept
+        # their omission or replacement in a paginated source capture.
+        if (("counts" in result and current_counts is None)
+                or ((page["hasMore"] or index > 0) and current_counts is None)
+                or (index > 0 and current_counts != counts)):
+            return None, "fleet_scope_incomplete"
+        if index == 0:
+            counts = current_counts
         ids = [row.get("dispatchId") if isinstance(row, dict) else None for row in batch]
         if any(not isinstance(i, str) or not orca.DISPATCH_ID.fullmatch(i) for i in ids):
             return None, "fleet_dispatch_identity_invalid"
@@ -101,7 +116,7 @@ def collect(call, first):
         if result.get("warnings") != [expected_warning]:
             return None, "fleet_scope_incomplete"
         parsed = _cursor(cursor, total, ids[-1])
-        if parsed is None:
+        if parsed is None or parsed[2]["counts"] != counts:
             return None, "fleet_scope_incomplete"
         identity, position = parsed[:3], parsed[3]
         if baseline is None:

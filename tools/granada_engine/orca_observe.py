@@ -31,7 +31,7 @@ COMMANDS = (
     ("task_list", ()),  # Expanded into explicitly scoped read-only calls below.
     ("automation_list", ("automations", "list", "--json")),
 )
-DISPATCH_ID = re.compile(r"^[A-Za-z0-9_-]{1,120}$")
+DISPATCH_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$")
 MAX_BYTES = 2_000_000
 MAX_SHAPE_NODES = 3000
 MAX_TASK_RUNS = 8
@@ -190,12 +190,33 @@ def runtime_identity(payload):
 OBSERVABLE_WORKER_STATES = frozenset({"ready", "failed", "succeeded", "stopped", "abandoned"})
 
 
+def all_run_scope(scope):
+    """The pinned CLI emits exactly {source: all} for an unbound inventory."""
+    return isinstance(scope, dict) and scope == {"source": "all"}
+
+
+def fleet_counts(value, total):
+    """Validate source inventory counts, allowing omission of zero buckets."""
+    if (not isinstance(value, dict) or type(total) is not int or total < 0
+            or any(not isinstance(k, str) or not k or type(v) is not int
+                   or not 0 <= v <= total for k, v in value.items())
+            or sum(value.values()) > total):
+        return None
+    return {k: v for k, v in value.items() if v}
+
+
 def worker_show_stage(row):
     if not isinstance(row, dict) or row.get("server") is not None or row.get("coordinatedFrom") or row.get("handedOnTo"):
         return None
     projection = row.get("projection")
     if not isinstance(projection, dict):
         return None
+    if not isinstance(row.get("dispatchId"), str) or not DISPATCH_ID.fullmatch(row["dispatchId"]):
+        return None
+    for key in ("dispatchId", "runId", "taskId"):
+        if key in projection and (not isinstance(projection[key], str)
+                or not projection[key] or projection[key] != row.get(key)):
+            return None
     stage = projection.get("stage")
     host = projection.get("host")
     state = stage.get("worker") if isinstance(stage, dict) else None
@@ -210,7 +231,15 @@ def worker_show_stage(row):
 def worker_show_matches(payload, state):
     result = payload.get("result") if isinstance(payload, dict) else None
     worker = result.get("worker") if isinstance(result, dict) else None
-    return isinstance(worker, dict) and worker.get("state") == state
+    if not isinstance(worker, dict) or worker.get("state") != state:
+        return False
+    projection = result.get("projection")
+    if not isinstance(projection, dict):
+        return False
+    stage = projection.get("stage")
+    # Legacy direct fixtures may omit the stage; an explicit projection
+    # must never contradict the independently reported worker state.
+    return "stage" not in projection or (isinstance(stage, dict) and stage.get("worker") == state)
 
 
 def worker_observation(row):
@@ -311,13 +340,17 @@ def inventory_flags(label, payload):
     if label == "worker_list":
         flags = []
         rows, page, scope = (result.get(k) for k in ("workers", "page", "scope"))
-        if not isinstance(scope, dict) or scope.get("source") != "all":
+        if not all_run_scope(scope):
             flags.append("worker_list_run_scope_not_all")
         if (not isinstance(rows, list) or not isinstance(page, dict)
                 or page.get("hasMore") is not False or page.get("nextCursor") is not None
-                or type(page.get("total")) is not int or page["total"] != len(rows)):
+                or type(page.get("total")) is not int or page["total"] != len(rows)
+                or len(rows) > 100
+                or ("limit" in page and (type(page["limit"]) is not int or page["limit"] != 100))):
             flags.append("worker_page_partial_or_unknown")
-        if result.get("partialHostErrors") or result.get("warnings"):
+        if "counts" in result and fleet_counts(result["counts"], page.get("total") if isinstance(page, dict) else None) is None:
+            flags.append("worker_inventory_warning")
+        if (result.get("partialHostErrors") or result.get("warnings")) and "worker_inventory_warning" not in flags:
             flags.append("worker_inventory_warning")
         return flags
     if label == "task_list":

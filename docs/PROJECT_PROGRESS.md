@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-11 — P0: one source-shaped fleet inventory and transition admission contract
+
+**33% → 33% (4/12).** Parent `5a9a851666b4985090c809b57017ea673aae3632`; previous exact matrix pending when consulted, last recorded full green `9df8ebc`. Pinned upstream Orca v1.4.286 worker-list-run-scope and worker-list-method confirm that unbound scope is exactly {source: all}, page counts repeat the pinned cursor inventory, and zero buckets are omitted. Shared validators now reject contradictory scope and malformed counts; targeted traversal requires same runtime, page counts and cursor inventory including the final page, while legacy single-page diagnostics remain compatible. Worker-show admission rejects conflicting projected dispatch/task/Run identity before the CLI call; direct worker state and projection stage must agree. Flag-shaped dispatch selectors are rejected at the common input boundary. Ten new regression methods cover pagination, broad observation and both receipt paths. Hosted exact-head Windows-first matrix required; tests not executed at this checkpoint. Public observation is not provider-root proof, physical lab acceptance, dispatch or release permission. No activation, release, merge, or real provider calls. MASTER_SYNC_BLOCKED: central validated receipt submission unavailable through connected tools; no bypass. Independent review recommended for actual native runtime ownership/exit and source contract.
+
 ## 2026-12-11 — P0 GRANADA GRANDE: source-shaped Orca custody, bounded fleet pagination and transition-safe observation
 
 **33% → 33% (4/12).** Prior exact candidate `9df8ebc44a3426c295fc347a96be0a11eb2420c8` passed Windows 3.12/3.14 and Ubuntu 3.12/3.14 (4/4, [CI 48925162139](https://github.com/michels-lab/granada/actions/runs/48925162139)); Ubuntu 3.12 log: 1199 discovered, 10 skipped. This certifies the prior offline candidate only.
