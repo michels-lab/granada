@@ -42,6 +42,63 @@ class CustodyTests(unittest.TestCase):
         self.assertTrue(orca_request_receipt.observe(SEL, runner=run_payloads(data), hostname=LAB)
                         ["request_binding_observed"])
 
+    def test_source_shaped_split_fleet_retains_same_custody_identity(self):
+        data, fleet, direct = complete()
+        expected = orca_custody.private_identity(fleet, direct, DISPATCH)
+        fleet["resource"] = copy.deepcopy(direct["terminalResource"])
+        fleet["agentTerminalHandle"] = direct["worker"]["agentTerminalHandle"]
+        fleet["projection"]["resource"] = {"state": "owned"}
+        fleet["projection"]["workspace"] = {"id": "private-worktree", "kind": "folder_or_worktree"}
+        self.assertEqual(orca_custody.compare(fleet, direct, DISPATCH)["status"], "public_pty_matched")
+        self.assertEqual(orca_custody.private_identity(fleet, direct, DISPATCH), expected)
+        result, dispatch = orca_request_receipt.observe(SEL, runner=run_payloads(data),
+                                                       hostname=LAB, _private=True)
+        self.assertEqual(dispatch, DISPATCH)
+        self.assertEqual(result["_custody_identity"], expected)
+        self.assertFalse(result["exit_confirmed"])
+
+    def test_split_resource_cannot_hide_a_contradictory_owner_or_release(self):
+        for field, value, finding in (
+                ("id", "other", "custody_resource_mismatch"),
+                ("ownerDispatchId", "other", "custody_owner_mismatch"),
+                ("releaseState", "released", "custody_release_state_mismatch"),
+                ("ownershipState", "released", "custody_projection_state_mismatch"),
+                ("terminalHandle", "other", "custody_handle_mismatch"),
+                ("worktreeId", "other", "custody_worktree_mismatch")):
+            _, fleet, direct = complete()
+            fleet["resource"] = {**direct["terminalResource"], field: value}
+            result = orca_custody.compare(fleet, direct, DISPATCH)
+            self.assertIn(finding, result["findings"])
+            self.assertIsNone(orca_custody.private_identity(fleet, direct, DISPATCH))
+
+    def test_competing_source_shaped_resource_cannot_hide_collision(self):
+        _, fleet, direct = complete()
+        other = {"dispatchId": "other", "resource": {**direct["terminalResource"],
+                 "ownerDispatchId": "other"}, "projection": {"resource": {"state": "owned"}}}
+        result = orca_custody.compare_fleet([fleet, other], fleet, direct, DISPATCH)
+        self.assertIn("fleet_resource_custody_conflict", result["findings"])
+        self.assertIn("fleet_terminal_custody_conflict", result["findings"])
+        self.assertIn("fleet_worktree_custody_conflict", result["findings"])
+
+    def test_retired_split_projection_with_conflict_cannot_release_collision(self):
+        _, fleet, direct = complete()
+        other = {"dispatchId": "other", "agentTerminalHandle": "private-handle",
+                 "resource": {"ownershipState": "owned", "ownerDispatchId": "other",
+                              "releaseState": "not_requested"},
+                 "projection": {"dispatchId": "other", "host": {"kind": "local", "id": "local"},
+                                "resource": {"state": "released", "releaseState": "released",
+                                             "ownerDispatchId": "other"},
+                                "liveness": {"verdict": "exited"}}}
+        self.assertIn("fleet_terminal_custody_conflict",
+                      orca_custody.fleet_conflicts([fleet, other], fleet, direct))
+
+    def test_absent_projection_with_materialized_resource_is_contradictory(self):
+        _, fleet, direct = complete()
+        fleet["resource"] = dict(direct["terminalResource"])
+        fleet["projection"]["resource"] = {"state": "absent"}
+        self.assertIn("custody_projection_state_mismatch",
+                      orca_custody.compare(fleet, direct, DISPATCH)["findings"])
+
     def test_legacy_without_fields_never_claims_match(self):
         data = fixture()
         out = orca_custody.compare(data[2]["result"]["workers"][0], data[3]["result"], DISPATCH)

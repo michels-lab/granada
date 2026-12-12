@@ -39,6 +39,40 @@ def _identity(value):
     return isinstance(value, str) and 0 < len(value) <= 512 and value == value.strip() and not any(ord(c) < 32 for c in value)
 
 
+def fleet_resource(row):
+    """Read Orca v1.4.286's split worker-list resource representation.
+
+    The fleet projection intentionally emits only ownership state for a
+    materialized resource. The row's resource object carries the durable
+    id, owner, release state and handles. Legacy full projections remain
+    readable. Never resolve contradictions by choosing one representation.
+    """
+    row = _row(row)
+    projected = _row(_row(row.get("projection")).get("resource"))
+    durable = _row(row.get("resource"))
+    combined = dict(projected)
+    findings = []
+    for field, source, label in (
+            ("id", "id", "custody_resource_mismatch"),
+            ("ownerDispatchId", "ownerDispatchId", "custody_owner_mismatch"),
+            ("releaseState", "releaseState", "custody_release_state_mismatch"),
+            ("state", "ownershipState", "custody_projection_state_mismatch")):
+        first, second = projected.get(field), durable.get(source)
+        if first is not None and second is not None and first != second:
+            findings.append(label)
+        if field != "state" and first is None and second is not None:
+            combined[field] = second
+    # A missing projected state is not materialized proof, even if the
+    # durable row exists. An explicitly absent projection cannot carry
+    # a materialized identity without requiring review.
+    if projected.get("state") == "absent" and (durable or any(
+            projected.get(k) is not None for k in ("id", "ownerDispatchId", "releaseState"))):
+        findings.append("custody_projection_state_mismatch")
+    if row.get("resource") is not None and not isinstance(row["resource"], dict):
+        findings.append("custody_resource_mismatch")
+    return combined, list(dict.fromkeys(findings))
+
+
 def compare(fleet, direct, dispatch):
     """Compare the public durable resource, owner, host and exact PTY incarnation.
 
@@ -49,11 +83,12 @@ def compare(fleet, direct, dispatch):
     fleet, direct = _row(fleet), _row(direct)
     dp, dw = _row(direct.get("dispatch")), _row(direct.get("worker"))
     fp, sp = _row(fleet.get("projection")), _row(direct.get("projection"))
-    fr, sr = _row(fp.get("resource")), _row(sp.get("resource"))
+    fr, findings = fleet_resource(fleet)
+    sr = _row(sp.get("resource"))
+    durable = _row(fleet.get("resource"))
     fh, sh = _row(fp.get("host")), _row(sp.get("host"))
     tr, terminal = _row(direct.get("terminalResource")), _row(direct.get("terminal"))
     observation = _row(direct.get("observation"))
-    findings = []
 
     def same(label, *values):
         observed = [v for v in values if v is not None]
@@ -75,7 +110,8 @@ def compare(fleet, direct, dispatch):
                  sr.get("ownerDispatchId"), tr.get("ownerDispatchId"))
     same("custody_release_state_mismatch", fr.get("releaseState"), sr.get("releaseState"),
          tr.get("releaseState"))
-    same("custody_projection_state_mismatch", fr.get("state"), sr.get("state"))
+    same("custody_projection_state_mismatch", fr.get("state"), sr.get("state"),
+         tr.get("ownershipState"), durable.get("ownershipState"))
     if any(v is not None and v not in RELEASE_STATES for v in
            (fr.get("releaseState"),sr.get("releaseState"),tr.get("releaseState"))):
         findings.append("custody_release_state_invalid")
@@ -103,8 +139,10 @@ def compare(fleet, direct, dispatch):
     # Optional fleet fields are not required for legacy observations, but
     # must never contradict the direct worker/terminal identity when present.
     same("custody_handle_mismatch", fleet.get("agentTerminalHandle"),
-         dp.get("assigneeHandle"), dw.get("agentTerminalHandle"), tr.get("terminalHandle"))
-    same("custody_worktree_mismatch", fleet.get("worktreeId"), _row(fleet.get("resource")).get("worktreeId"),
+         dp.get("assigneeHandle"), dw.get("agentTerminalHandle"), tr.get("terminalHandle"),
+         durable.get("terminalHandle"))
+    same("custody_worktree_mismatch", fleet.get("worktreeId"), durable.get("worktreeId"),
+         _row(fp.get("workspace")).get("id"), _row(sp.get("workspace")).get("id"),
          dw.get("worktreeId"), tr.get("worktreeId"))
     incarnation = dp.get("processIncarnation")
     same("custody_incarnation_mismatch_or_legacy", incarnation,
@@ -135,18 +173,20 @@ def _identities(row, direct=None):
     """Compare only source-projected identifiers, never publish their values."""
     projection = _row(row.get("projection"))
     resource = _row(projection.get("resource"))
+    durable = _row(row.get("resource"))
     direct = _row(direct)
     dp, dw = _row(direct.get("dispatch")), _row(direct.get("worker"))
     tr, terminal = _row(direct.get("terminalResource")), _row(direct.get("terminal"))
     def observed(*values):
         return {v for v in values if _identity(v)}
     return (
-        observed(resource.get("id"), tr.get("id")),
-        observed(resource.get("ownerDispatchId"), tr.get("ownerDispatchId")),
-        observed(row.get("agentTerminalHandle"), dp.get("assigneeHandle"),
+        observed(resource.get("id"), durable.get("id"), tr.get("id")),
+        observed(resource.get("ownerDispatchId"), durable.get("ownerDispatchId"), tr.get("ownerDispatchId")),
+        observed(row.get("agentTerminalHandle"), durable.get("terminalHandle"), dp.get("assigneeHandle"),
                  dw.get("agentTerminalHandle"), tr.get("terminalHandle"), terminal.get("handle")),
-        observed(row.get("worktreeId"), _row(row.get("resource")).get("worktreeId"),
-                 dw.get("worktreeId"), tr.get("worktreeId"), terminal.get("worktreeId")),
+        observed(row.get("worktreeId"), durable.get("worktreeId"), _row(projection.get("workspace")).get("id"),
+                 dw.get("worktreeId"), tr.get("worktreeId"), terminal.get("worktreeId"),
+                 _row(_row(direct.get("projection")).get("workspace")).get("id")),
         observed(row.get("processIncarnation"), projection.get("processIncarnation"),
                  dp.get("processIncarnation"), dw.get("processIncarnation"),
                  _row(direct.get("projection")).get("processIncarnation")),
@@ -175,13 +215,13 @@ def fleet_conflicts(rows, selected, direct=None):
         if row["dispatchId"] == selected_id:
             continue
         p = _row(row.get("projection"))
-        resource = _row(p.get("resource"))
+        resource, split_findings = fleet_resource(row)
         # Unknown or omitted liveness cannot retire custody. A historical
         # collision may be ignored only when the same native projection
         # explicitly reports local exit AND resource release; transferred
         # ownership or an absent row is not proof of free capacity.
         host = _row(p.get("host"))
-        retired = (resource.get("state") == "released"
+        retired = (not split_findings and resource.get("state") == "released"
                    and resource.get("releaseState") == "released"
                    and _row(p.get("liveness")).get("verdict") == "exited"
                    and host.get("kind") == host.get("id") == "local"
@@ -224,7 +264,8 @@ def private_identity(fleet, direct, dispatch):
     dp, dw = _row(direct.get("dispatch")), _row(direct.get("worker"))
     tr = _row(direct.get("terminalResource"))
     fp, sp = _row(fleet.get("projection")), _row(direct.get("projection"))
-    fr, sr = _row(fp.get("resource")), _row(sp.get("resource"))
+    fr, _ = fleet_resource(fleet)
+    sr = _row(sp.get("resource"))
     fh, sh = _row(fp.get("host")), _row(sp.get("host"))
     groups = [
         (dispatch, fleet.get("dispatchId"), dp.get("id"), dw.get("dispatchId"),
