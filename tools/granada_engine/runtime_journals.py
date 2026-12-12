@@ -236,6 +236,7 @@ def projection(docs):
     cohort = process_cohort.inventory_projection(docs.get(COHORT),docs.get(COHORT_ORIGIN),
                                                  docs.get(COHORT_WITNESS))
     unresolved = (cluster.get("active") is not None or supervisor.get("pending") is not None
+                  or supervisor.get("capacity_review_required") is True
                   or bool(watches) or campaign.get("inflight") is not None
                   or bool(campaign.get("steps")) or cohort is not None)
     return {"status": "runtime_review_required" if unresolved else
@@ -244,6 +245,7 @@ def projection(docs):
             "cluster_attempts": len(cluster.get("attempted", [])),
             "cluster_outstanding": cluster.get("active") is not None,
             "supervisor_outstanding": supervisor.get("pending") is not None,
+            "supervisor_capacity_review_required": supervisor.get("capacity_review_required") is True,
             "quota_hold_count": len(supervisor.get("quota_holds", [])),
             "account_edge_count": len(supervisor.get("account_edges", [])),
             "watch_count": len(watches), "watch_ticks": sum(w["ticks"] for w in watches),
@@ -605,6 +607,14 @@ def guard_continuity(previous, current, decode):
                 _fail("supervisor authority version changed")
             _prefix(old["history"], new["history"], "supervisor settlement")
             if old["version"] == 2:
+                if old.get("capacity_review_required") is True:
+                    if new.get("capacity_review_required") is not True:
+                        _fail("supervisor capacity review disappeared")
+                    prior=old["pending"]
+                    successor=new["pending"]
+                    if ((successor is not None and (prior is None or successor["request_id"]!=prior["request_id"]))
+                            or len(new["history"])-len(old["history"])>int(prior is not None)):
+                        _fail("supervisor advanced during capacity review")
                 _prefix(old["quota_holds"], new["quota_holds"], "supervisor quota history")
                 if "account_edges" in old and "account_edges" not in new:
                     _fail("supervisor account edge history disappeared")

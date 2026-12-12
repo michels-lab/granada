@@ -101,10 +101,13 @@ def supervisor(doc):
     accepted = pending is not None and pending.get("status") == "accepted"
     state = ("fixture_accepted" if accepted else "fixture_pending" if pending else
              "fixture_no_outstanding_record")
+    held=doc.get("capacity_review_required") is True
     action = ("fixture_exit_reconciliation_required" if accepted else
-              "fixture_receipt_required" if pending else "fixture_next_tick")
+              "fixture_receipt_required" if pending else
+              "fixture_capacity_review_required" if held else "fixture_next_tick")
     return {**_base(state, action), "fixture_only": True,
             "coordinator": pending.get("coordinator") if pending else None,
+            "capacity_review_required":held,
             "quota_held_providers": sorted({h["agent"] for h in doc["quota_holds"]}),
             "provider_holds": [{"agent": agent, "reasons": sorted({h["reason"] for h in doc["quota_holds"]
                                                                   if h["agent"] == agent})}

@@ -985,3 +985,8 @@ Previous exact a0afe6f Windows core failure: expected two archives, actual three
 ## 2026-12-12 — Independent recovery transfer and reference custody
 
 Shared retained archive primitive across export, restore, import and independent reference. Preserve published copies, reject changed named generation. Schedule holds supersede generic recovery plan; coordination-status CLI strict generation reader. Four new regression methods; canonical CI pending. No local integrated tests, native runtime or release.
+
+
+### 2026-12-12 — Terminal receipt capacity under quota growth
+
+**33% → 33% (4/12).** Supervisor fixture cycle reserves terminal receipt capacity independently of optional quota graph growth. If new verified aliases cannot fit without consuming closure headroom, a durable one-way review marker blocks new attempts while retaining the outstanding request and allowing its correlated terminal receipt against the reserved graph. Backup continuity rejects removal or advancement past this hold; CLI/dashboard project the incomplete evidence. Three regression methods added, integrated CI pending. No automatic reset, real dispatch, native runtime or release. MASTER_SYNC_BLOCKED pending canonical current-base receipt.

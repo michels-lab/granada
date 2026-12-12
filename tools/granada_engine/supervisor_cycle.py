@@ -61,8 +61,10 @@ def validate(doc):
     package_bound = doc["version"] == 2
     fields = set(_empty())
     # Old schema-2 records remain readable; absent history is not invented.
-    if set(doc) != fields and not (package_bound and set(doc) == fields | {"account_edges"}):
+    if not fields <= set(doc) <= fields | ({"account_edges","capacity_review_required"} if package_bound else set()):
         raise supervisor.SupervisorError("invalid cycle journal fields")
+    if "capacity_review_required" in doc and doc["capacity_review_required"] is not True:
+        raise supervisor.SupervisorError("invalid capacity review marker")
     if "account_edges" in doc:
         if not isinstance(doc["account_edges"], list):
             raise supervisor.SupervisorError("invalid account edge history")
@@ -426,8 +428,17 @@ def _receipt(doc, snapshot, receipt, now):
     if status == "rejected_no_effect" and receipt["reason"] in ("quota_exhausted", "billing_required"):
         # Quarantine every known alias of the same account at rejection.
         # A later inventory rename must not restore an already held agent.
+        providers=snapshot.get("providers")
+        if package_bound:
+            # The terminal receipt must fit the graph reserved at admission.
+            # Newly observed edges are optional growth, handled separately.
+            census=supervisor_provider_policy.inventory(providers)
+            current=census.get(row["coordinator"])
+            if current is not None and current["quota_group"]!=row["quota_group"]:
+                raise supervisor.SupervisorError("rejection account identity changed")
+            providers=[]
         new = supervisor_provider_policy.rejection_holds(
-            snapshot.get("providers"), row["coordinator"], row["quota_group"],
+            providers, row["coordinator"], row["quota_group"],
             receipt["reason"], doc["quota_holds"],
             **({"runtime": row["runtime_id"], "now": now,
                 "snapshot_at": snapshot["observed_at"],
@@ -445,6 +456,17 @@ def _receipt(doc, snapshot, receipt, now):
     return _output("reconciled", reason=status)
 
 
+def _mark_capacity_review(doc):
+    """Persist a one-way hold instead of pretending omitted evidence is complete."""
+    from .store import _json_bytes
+    if doc.get("capacity_review_required") is True:
+        return False
+    candidate={**doc,"capacity_review_required":True}
+    _json_bytes(candidate,max_bytes=supervisor_intent.MAX_JOURNAL_BYTES)
+    doc["capacity_review_required"]=True
+    return True
+
+
 def _observe_quota(doc, snapshot, now):
     if (doc["version"] != 2 or snapshot.get("source") != "verified_fixture"
             or str(snapshot.get("host", "")).casefold() != supervisor.LAB
@@ -459,17 +481,32 @@ def _observe_quota(doc, snapshot, now):
     existing = doc.get("account_edges", [])
     edges = supervisor_provider_policy.verified_edges(
         snapshot.get("providers"), runtime, now, snapshot["observed_at"], existing)
+    if doc.get("capacity_review_required") is True:
+        return False
     if len(existing) + len(edges) > LIMIT:
-        raise supervisor.SupervisorError("account edge history full; independent review required")
+        return _mark_capacity_review(doc)
     expanded = supervisor_provider_policy.expand_holds(
         snapshot.get("providers"), runtime, now, snapshot["observed_at"], doc["quota_holds"],
         account_edges=existing + edges)
     if len(doc["quota_holds"]) + len(expanded) > LIMIT:
-        raise supervisor.SupervisorError("quota alias history full")
+        return _mark_capacity_review(doc)
+    if not (edges or expanded):
+        return False
+    candidate=copy.deepcopy(doc)
     if edges:
-        doc.setdefault("account_edges", []).extend(edges)
-    doc["quota_holds"].extend(expanded)
-    return bool(edges or expanded)
+        candidate.setdefault("account_edges", []).extend(edges)
+    candidate["quota_holds"].extend(expanded)
+    from .store import _json_bytes
+    try:
+        # Leave space for an explicit incomplete-evidence marker, even idle.
+        _json_bytes({**candidate,"capacity_review_required":True},
+                    max_bytes=supervisor_intent.MAX_JOURNAL_BYTES)
+    except ValueError:
+        return _mark_capacity_review(doc)
+    if pending is not None and not _terminal_headroom(candidate,pending):
+        return _mark_capacity_review(doc)
+    doc.update(candidate)
+    return True
 
 
 def _terminal_headroom(doc, row):
@@ -502,12 +539,20 @@ def _terminal_headroom(doc, row):
     if row["task_id"] not in projected["excluded"]:
         projected["excluded"].append(row["task_id"])
     try:
+        if doc["version"] == 2:
+            projected["capacity_review_required"]=True
+            accepted=copy.deepcopy(doc)
+            accepted["capacity_review_required"]=True
+            accepted["pending"]={**row,"status":"accepted","dispatch_id":"d"*180,
+                                 "accepted_at":terminal["accepted_at"]}
+            _json_bytes(accepted,max_bytes=supervisor_intent.MAX_JOURNAL_BYTES)
         _json_bytes(projected,max_bytes=supervisor_intent.MAX_JOURNAL_BYTES)
         if doc["version"] == 2:
             # Quota/billing rejection can grow the journal more than ordinary
             # settlement if the verified account component has many aliases.
             for reason in ("quota_exhausted","billing_required"):
                 rejected=copy.deepcopy(doc)
+                rejected["capacity_review_required"]=True
                 record={**row,"status":"rejected_no_effect","dispatch_id":None,
                         "resolved_at":terminal["resolved_at"],"receipt_sha256":"a"*64,
                         "rejection_reason":reason}
@@ -539,8 +584,12 @@ def _propose(path, doc, raw, snapshot, now):
             validate(doc)
             save_json(path, doc, expected_raw=raw, max_bytes=supervisor_intent.MAX_JOURNAL_BYTES)
         return _output("hold", reason="outstanding intent; no duplicate proposal",
-                       request_id=doc["pending"]["request_id"])
+                       request_id=doc["pending"]["request_id"],
+                       capacity_review_required=doc.get("capacity_review_required",False))
 
+    if doc.get("capacity_review_required") is True:
+        return _output("hold",reason="incomplete quota evidence; independent archive review required",
+                       capacity_review_required=True)
     observed = copy.deepcopy(snapshot)
     master = observed.get("master")
     last = doc["last"]
@@ -572,6 +621,12 @@ def _propose(path, doc, raw, snapshot, now):
     # Account evidence is independent of whether a task happens to be ready.
     # Preview uses the same closure before selecting a candidate.
     expanded = _observe_quota(doc, observed, now)
+    if doc.get("capacity_review_required") is True:
+        if expanded:
+            validate(doc)
+            save_json(path,doc,expected_raw=raw,max_bytes=supervisor_intent.MAX_JOURNAL_BYTES)
+        return _output("hold",reason="incomplete quota evidence; independent archive review required",
+                       capacity_review_required=True)
     if decision["decision"] != "propose_coordinator":
         if expanded:
             validate(doc)
@@ -631,6 +686,8 @@ def tick(path, snapshot, *, receipt=None, now=None, next_snapshot=None):
         _observe_quota(doc, snapshot, now)
         validate(doc)
         save_json(path, doc, expected_raw=raw, max_bytes=supervisor_intent.MAX_JOURNAL_BYTES)
+        if doc.get("capacity_review_required") is True:
+            result["capacity_review_required"]=True
         if next_snapshot is None:
             return result
         if doc["pending"] is not None:

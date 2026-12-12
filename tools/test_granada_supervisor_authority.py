@@ -1006,6 +1006,58 @@ class PackageCycleTests(unittest.TestCase):
         self.assertEqual(saved["history"],[])
         self.assertEqual(saved["quota_holds"],[])
 
+    def test_pending_quota_capacity_preserves_terminal_receipt(self):
+        from unittest.mock import patch
+        from granada_engine import coordination_status, runtime_journals
+        first=self.tick()["intent"]
+        before=json.loads(self.path.read_bytes())
+        self.s["providers"].append({**self.s["providers"][0],"agent":"opencode"})
+        with patch.object(supervisor_cycle,"LIMIT",len(before["account_edges"])):
+            hold=self.tick()
+            self.assertTrue(hold["capacity_review_required"])
+            held=json.loads(self.path.read_bytes())
+            self.assertEqual(held["pending"],first)
+            self.assertEqual(held["account_edges"],before["account_edges"])
+            receipt=self.receipt(first,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted")
+            self.assertTrue(self.tick(receipt)["capacity_review_required"])
+            done=json.loads(self.path.read_bytes())
+            self.assertIsNone(done["pending"])
+            self.assertEqual(len(done["history"]),1)
+            self.assertEqual(done["quota_holds"],[{"agent":"grok","group":"grok","reason":"quota_exhausted"}])
+            self.assertEqual(self.tick()["decision"],"hold")
+            self.assertEqual(coordination_status.supervisor(done)["next_action"],"fixture_capacity_review_required")
+            self.assertEqual(runtime_journals.projection({runtime_journals.SUPERVISOR:done})["status"],
+                             "runtime_review_required")
+            runtime_journals.guard_continuity({runtime_journals.SUPERVISOR:held},
+                                               {runtime_journals.SUPERVISOR:done},lambda v:v)
+            removed=copy.deepcopy(done)
+            removed.pop("capacity_review_required")
+            with self.assertRaises(ValueError):
+                runtime_journals.guard_continuity({runtime_journals.SUPERVISOR:done},
+                                                   {runtime_journals.SUPERVISOR:removed},lambda v:v)
+
+    def test_terminal_receipt_does_not_require_space_for_new_aliases(self):
+        from unittest.mock import patch
+        first=self.tick()["intent"]
+        before=json.loads(self.path.read_bytes())
+        self.s["providers"].append({**self.s["providers"][0],"agent":"opencode"})
+        receipt=self.receipt(first,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted")
+        with patch.object(supervisor_cycle,"LIMIT",len(before["account_edges"])):
+            out=self.tick(receipt)
+            self.assertEqual(out["decision"],"reconciled")
+            self.assertTrue(out["capacity_review_required"])
+            raw=self.path.read_bytes()
+            self.assertEqual(self.tick(receipt)["decision"],"receipt_already_recorded")
+            self.assertEqual(self.path.read_bytes(),raw)
+        self.assertEqual(self.tick()["decision"],"hold")
+
+    def test_capacity_marker_is_strict_and_schema_two_only(self):
+        for version,value in ((1,True),(2,False),(2,1)):
+            doc=supervisor_cycle._empty(version)
+            doc["capacity_review_required"]=value
+            with self.assertRaises(supervisor.SupervisorError):
+                supervisor_cycle.validate(doc)
+
     def test_renamed_held_agent_blocks_new_account_alias(self):
         first=self.tick()["intent"]
         self.tick(self.receipt(first,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted"))

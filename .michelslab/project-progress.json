@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Interrupted checkpoint convergence, archive chain, actionable recovery plan and independent transfer/reference custody; exact successor CI pending.",
+  "current_phase": "Recovery convergence, retained archive transfers and durable supervisor terminal-capacity hold; integrated CI pending",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,

@@ -54,6 +54,7 @@ const nextActionLabels={
  verify_worker_and_preserve_claim:'Verifica trabajador y conserva reserva.',
  no_fixture_journal:'No hay registro de ensayo disponible.',
  fixture_receipt_required:'Solo ensayo: requiere recibo correlacionado.',
+ fixture_capacity_review_required:'Solo ensayo: evidencia de cuota incompleta; revisión independiente.',
  fixture_exit_reconciliation_required:'Solo ensayo: exige salida y conciliación de autoridad.',
  fixture_next_tick:'Solo ensayo: siguiente ciclo simulado.'
 };
@@ -113,6 +114,7 @@ function renderCoordination(d){
  const reasons={quota_exhausted:'Cuota agotada',billing_required:'Requiere facturación'};
  for(const item of supervisor?.provider_holds||[])add(s,'div',item.agent+': '+item.reasons.map(reason=>reasons[reason]||'Revisión necesaria').join(' · '));
  if(supervisor?.provider_holds?.length)add(s,'small','Bloqueos históricos del ensayo; no se liberan por una lectura ready.');
+ if(supervisor?.capacity_review_required===true)add(s,'div','Capacidad bajo revisión · conservar cierre pendiente; no admitir otro intento.');
  const cap=supervisor?.journal_capacity;
  if(cap){
   add(s,'div','Diario normalizado: '+cap.normalized_bytes+' / '+cap.byte_limit+' bytes');
