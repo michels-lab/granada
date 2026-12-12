@@ -80,7 +80,17 @@ def _authority_check(authority,contract,claim,*,new_work=False):
         if not (stamp(original.get("claimed_at")) <= stamp(original.get("heartbeat_at"))
                 <= stamp(active.get("heartbeat_at")) <= stamp(snapshot.get("observed_at"))):
             raise SupervisorError("claim heartbeat chronology regressed")
-        if authority_review.review({**claim,"claim_commit":snapshot["sha"]},snapshot)["status"] != "structural_match":
+        expected={**claim,"claim_commit":snapshot["sha"]}
+        # Current disabled mode must block NEW work but still allow an exact,
+        # independently pinned historical observation of an existing request.
+        # Do not strip reservation_mode or pretend a historical claim is active.
+        if snapshot["claims"].get("reservation_mode")=="disabled":
+            checked=authority_review.review_historical(expected,snapshot)
+            required="historical_structural_match"
+        else:
+            checked=authority_review.review(expected,snapshot)
+            required="structural_match"
+        if checked["status"] != required:
             raise SupervisorError("fresh_authority_review_failed")
         if lab_preflight._remote_head(authority) != snapshot["sha"]:
             raise SupervisorError("master_changed_during_claim_review")

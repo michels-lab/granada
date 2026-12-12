@@ -169,6 +169,22 @@ class BoundTests(unittest.TestCase):
                               observer=self.observed)
         self.assertEqual(report["status"],"structurally_correlated")
         self.assertFalse(report["dispatch_allowed"])
+        self.assertFalse(report["retry_allowed"])
+        self.assertFalse(report["claim_mutation_allowed"])
+        from granada_engine import authority_review
+        snapshot=binding.lab_preflight.authority_snapshot(self.authority)
+        expected={**self.claim,"claim_commit":snapshot["sha"]}
+        self.assertEqual(authority_review.review(expected,snapshot)["status"],"review_required")
+        self.assertEqual(authority_review.review_historical(expected,snapshot)["status"],
+                         "historical_structural_match")
+        with patch.object(authority_review,"review_historical",
+                          return_value={"status":"review_required"}) as historical:
+            spy=Mock()
+            held=binding.review(self.authority,self.contract,self.claim,fx.SEL,
+                                hostname=LAB,observer=spy)
+            historical.assert_called_once()
+            spy.assert_not_called()
+            self.assertIn("authority_before_unverified",held["findings"])
 
     def test_prepare_does_not_publish_when_master_moves(self):
         path=self.master.clone.parent/"private-spec.txt"

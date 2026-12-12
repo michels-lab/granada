@@ -32,6 +32,20 @@ def _matches(pattern, value):
 
 
 def review(expected, snapshot, *, now=None):
+    """Current authority review; disabled reservations never match."""
+    return _review(expected,snapshot,now=now,historical=False)
+
+
+def review_historical(expected, snapshot, *, now=None):
+    """Correlate a retained claim under disabled mode, never authorize it.
+
+    The native caller must independently bind the original ancestor and
+    retained record before using this read-only structural correlation.
+    """
+    return _review(expected,snapshot,now=now,historical=True)
+
+
+def _review(expected, snapshot, *, now, historical):
     """Return reason codes without disclosing raw claims, owners or paths."""
     now = now or datetime.now(timezone.utc)
     reasons = []
@@ -62,7 +76,10 @@ def review(expected, snapshot, *, now=None):
 
     queue = snapshot.get("queue")
     claims = snapshot.get("claims")
-    if isinstance(claims, dict) and claims.get("reservation_mode") == "disabled":
+    disabled=isinstance(claims,dict) and claims.get("reservation_mode") == "disabled"
+    if historical and not disabled:
+        add("historical_policy_not_observed")
+    if disabled and not historical:
         # Legacy claims are historical in the current authority contract.
         # A matching historical claim must not produce a current match.
         return {"mode": "offline_authority_review", "status": "review_required",
@@ -117,7 +134,7 @@ def review(expected, snapshot, *, now=None):
                 add("handoff_inventory_mismatch")
     except (master_bridge.BridgeError, TypeError, ValueError, AttributeError):
         add("authority_documents_invalid")
-    return {"mode": "offline_authority_review",
-            "status": "review_required" if reasons else "structural_match",
+    return {"mode": "offline_historical_authority_review" if historical else "offline_authority_review",
+            "status": "review_required" if reasons else ("historical_structural_match" if historical else "structural_match"),
             "findings": reasons, "authenticity_verified": False,
             "dispatch_allowed": False, "claim_mutation_allowed": False}

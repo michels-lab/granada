@@ -22,7 +22,12 @@ malformed historical reservations are advisory only: their fixed status is
 retained, never reconciled or adopted. The legacy reservation-enabled capture
 still refuses unresolved transactions. The shared producer/reviewer master
 summary distinguishes these formats, exposes historical count only when
-validated, and never treats an old claim match as current authority. The fetch updates Git metadata in the chosen
+validated, and never treats an old claim match as current authority. Existing native
+request observation uses the separate historical correlation API only after
+pinning the original ancestor, retained exact claim, fresh heartbeat and
+remote bookends; its result remains read-only. New legacy preparation stays
+disabled. The ordinary preflight claim review never substitutes this
+historical match for current authority. The fetch updates Git metadata in the chosen
 clone but never checks out files, clears transactions or pushes. No task is
 implicitly approved. Only aggregate task/reservation counts, revision and
 fixed findings are printed from the master; `--include-capture` includes the
