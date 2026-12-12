@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import orca_request_receipt as receipt, strict_json
-from .store import EngineLock, save_json, _read_state_bytes, _json_bytes
+from .store import EngineLock, save_json, retain_state, verify_retained_state, _json_bytes
 from .supervisor import LAB, SupervisorError
 from .util import iso
 
@@ -63,9 +63,10 @@ def _hash(value):
     return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
 
 
-def _read(path, selector, *, with_raw=False):
+def _read(path, selector, *, with_raw=False, with_custody=False):
     try:
-        raw = _read_state_bytes(path, MAX_JOURNAL)
+        retained = retain_state(path, MAX_JOURNAL)
+        raw = retained[0]
     except (OSError, ValueError) as exc:
         raise SupervisorError("unsafe or changed watch journal; preserve for review") from exc
     if raw is None:
@@ -73,7 +74,8 @@ def _read(path, selector, *, with_raw=False):
         doc = {"schema":1,"salt":salt,"selector_digest":_selector_digest(salt,selector),
                "dispatch_digest":None,"ticks":0,"history":[],"quarantined":False,
                "completed_seen":False,"exit_seen":False}
-        return (doc, raw) if with_raw else doc
+        _require_watch_custody(path, retained, "before observation")
+        return (doc, retained) if with_custody else (doc, raw) if with_raw else doc
     doc = strict_json.loads(raw.decode("utf-8"))
     # No migration of a legacy journal without the irreversible completion
     # marker; derive it from history only if the history has never truncated.
@@ -89,7 +91,15 @@ def _read(path, selector, *, with_raw=False):
         if isinstance(history,list) and all(isinstance(r,dict) for r in history):
             doc["exit_seen"] = any(r.get("status")=="exit_review_required" for r in history)
     doc = validate(doc, selector=selector)
-    return (doc, raw) if with_raw else doc
+    _require_watch_custody(path, retained, "before observation")
+    return (doc, retained) if with_custody else (doc, raw) if with_raw else doc
+
+
+def _require_watch_custody(path, retained, boundary):
+    try:
+        verify_retained_state(path, MAX_JOURNAL, retained)
+    except (OSError, ValueError, TypeError) as exc:
+        raise SupervisorError("watch preimage changed " + boundary + "; preserve journal") from exc
 
 
 def request_regression(state, bound, *, dispatch_seen, completed_seen):
@@ -290,12 +300,28 @@ def _retained_result_preimage(path, watch_raw):
         return None
     from . import package_result_evidence as evidence
     try:
-        raw = _read_state_bytes(path.with_name(RESULT), evidence.MAX_BYTES)
-        if raw is not None:
-            evidence.validate_bytes(raw, watch_raw)
-        return raw
+        result_path = path.with_name(RESULT)
+        retained = retain_state(result_path, evidence.MAX_BYTES)
+        if retained[0] is not None:
+            evidence.validate_bytes(retained[0], watch_raw)
+        verify_retained_state(result_path, evidence.MAX_BYTES, retained)
+        return retained
     except (OSError, ValueError, TypeError, RuntimeError, RecursionError) as exc:
         raise SupervisorError("retained package result/watch pair unsafe or missing; preserve for review") from exc
+
+
+def _require_result_custody(path, watch_raw, baseline):
+    if baseline is None:
+        return
+    from .runtime_journals import RESULT
+    from . import package_result_evidence as evidence
+    # Revalidate semantic binding as well as the independently retained
+    # named result generation, including a genuinely absent result.
+    _retained_result_preimage(path, watch_raw)
+    try:
+        verify_retained_state(path.with_name(RESULT), evidence.MAX_BYTES, baseline)
+    except (OSError, ValueError) as exc:
+        raise SupervisorError("retained result changed during watch; preserve journal") from exc
 
 
 def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None, hostname=None, binding_context=None,
@@ -323,16 +349,15 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
     # Dedicated lock file separate from atomic state file, one observer at a
     # time. Do not delete state on interrupt or after a stopped observation.
     with EngineLock(path.with_name(path.name+".owner")):
-        doc, baseline = _read(path,identity,with_raw=True)
-        result_baseline = _retained_result_preimage(path, baseline)
-        if sample_token is not None and snapshot_digest(doc if baseline is not None else None)!=expected_snapshot:
+        doc, baseline = _read(path,identity,with_custody=True)
+        result_baseline = _retained_result_preimage(path, baseline[0])
+        if sample_token is not None and snapshot_digest(doc if baseline[0] is not None else None)!=expected_snapshot:
             raise SupervisorError("campaign sample baseline changed before observation")
         count = 0
         if not doc["quarantined"] and not doc["exit_seen"]:
             for i in range(ticks):
-                if (_read_state_bytes(path, MAX_JOURNAL) != baseline
-                        or _retained_result_preimage(path, baseline) != result_baseline):
-                    raise SupervisorError("watch or result preimage changed before observation; preserve journal")
+                _require_watch_custody(path, baseline, "before observation")
+                _require_result_custody(path, baseline[0], result_baseline)
                 if doc["history"] and _timestamp(iso()) < _timestamp(doc["history"][-1]["at"]):
                     raise SupervisorError("watch clock rollback; preserve journal")
                 if doc["ticks"] >= 10**9:
@@ -357,19 +382,16 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
                 if sample_token is not None:
                     seal_sample(doc,sample_token,expected_snapshot)
                 validate(doc,selector=identity)
-                if _retained_result_preimage(path, baseline) != result_baseline:
-                    raise SupervisorError("retained result changed during observation; preserve journal")
-                save_json(path, doc, expected_raw=baseline, max_bytes=MAX_JOURNAL)
-                baseline = _json_bytes(doc)
+                _require_result_custody(path, baseline[0], result_baseline)
+                baseline = save_json(path, doc, expected_retained=baseline, max_bytes=MAX_JOURNAL)
                 count += 1
                 if row["status"] in ("identity_conflict","exit_review_required","authority_review_required"):
                     break
                 if i+1 < ticks:
                     sleep(interval)
-        if _retained_result_preimage(path, baseline) != result_baseline:
-            raise SupervisorError("retained result changed during watch; preserve journal")
-        if _read_state_bytes(path, MAX_JOURNAL) != baseline:
-            raise SupervisorError("watch preimage changed before return; preserve journal")
+        _require_watch_custody(path, baseline, "before return")
+        _require_result_custody(path, baseline[0], result_baseline)
+        _require_watch_custody(path, baseline, "before return")
         return {"schema":1,"mode":"development_request_watch","ticks_this_run":count,
                 "total_ticks":doc["ticks"],"last":doc["history"][-1] if doc["history"] else None,
                 "identity_quarantined":doc["quarantined"],"exit_review_required":doc["exit_seen"],

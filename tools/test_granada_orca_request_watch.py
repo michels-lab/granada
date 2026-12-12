@@ -126,14 +126,43 @@ class WatchTests(unittest.TestCase):
             self.run_watch(Mock(return_value=(report,dispatch)),ticks=1)
         self.assertEqual(self.path.read_bytes(),before)
 
+    def test_equal_byte_replacement_during_observation_cannot_advance_watch(self):
+        self.run_watch(Mock(return_value=obs()), ticks=1)
+        raw = self.path.read_bytes()
+        def replace(_selector):
+            other = self.path.with_suffix(".replacement")
+            other.write_bytes(raw)
+            other.replace(self.path)
+            return obs()
+        with self.assertRaisesRegex(ValueError, "preimage changed"):
+            self.run_watch(replace, ticks=1)
+        self.assertEqual(self.path.read_bytes(), raw)
+
+    def test_equal_byte_replacement_after_final_sample_withholds_projection(self):
+        original = watch.save_json
+        retained = []
+        def replace(path, doc, **kwargs):
+            published = original(path, doc, **kwargs)
+            raw = path.read_bytes()
+            other = path.with_suffix(".replacement")
+            other.write_bytes(raw)
+            other.replace(path)
+            retained.append(raw)
+            return published
+        with patch.object(watch, "save_json", side_effect=replace):
+            with self.assertRaisesRegex(ValueError, "preimage changed before return"):
+                self.run_watch(Mock(return_value=obs()), ticks=1)
+        self.assertEqual(self.path.read_bytes(), retained[0])
+
     def test_last_tick_replacement_never_returns_stale_projection(self):
         original=watch.save_json
         retained=[]
         def write(path,doc,**kwargs):
-            original(path,doc,**kwargs)
+            published=original(path,doc,**kwargs)
             raw=path.read_bytes()+b" "
             path.write_bytes(raw)
             retained.append(raw)
+            return published
         with patch.object(watch,"save_json",side_effect=write):
             with self.assertRaisesRegex(ValueError,"preimage changed before return"):
                 self.run_watch(Mock(return_value=obs()),ticks=1)

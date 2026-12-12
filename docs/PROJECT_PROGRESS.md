@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-12 — P0: retain native request-watch generations through observation
+
+**33% → 33% (4/12).** Watch now retains named journal and immutable result generation (including absence) through each observation, durable sample, interval and final projection. Shared store fence rejects equal-byte journal replacement before publication and reports post-publication substitutions without adopting them. Two new filesystem regressions. No native calls, dispatch or activation. Exact successor CI pending; MASTER_SYNC_BLOCKED until central receipt validation.
+
 ## 2026-12-12 — P0: retained-generation publication and supervisor continuity
 
 **33% → 33% (4/12).** Store now accepts an original named generation at atomic publication, retaining exact bytes and file identity through staging. Both fixture supervisor journals carry this custody from read through proposal/settlement/hold; a second proposal after settlement is bound to the actual published generation, not a later equal-byte replacement. Recovery and migration final markers use the same publication fence. Four new filesystem regressions. Cooperative OS guards remain required; no distributed CAS, real dispatch or activation. Exact CI pending. MASTER_SYNC_BLOCKED pending canonical receipt.

@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Retained generation supervisor transitions and legacy migration; exact successor CI pending.",
+  "current_phase": "Retained-generation supervisor and request watch transitions; complete migration custody; exact successor CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
