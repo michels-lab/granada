@@ -1047,7 +1047,8 @@ def _verify_review_generation(generation):
 
 
 def _restore_records(root, config, generation, records, destination, excluded, *, finalize=True,
-                     archive_sha256=None, independent_digest_checked=False, source_guard=None):
+                     archive_sha256=None, independent_digest_checked=False, source_guard=None,
+                     with_custody=False):
     if any(not _safe_name(name) for name in records):
         raise RecoveryError("unsafe recovery member path")
     dest = _external(root, config, destination)
@@ -1082,6 +1083,8 @@ def _restore_records(root, config, generation, records, destination, excluded, *
         written[target] = (MAX_STATE_BYTES, retained)
         if _vault_identity(dest) != root_identity:
             raise RecoveryError("restore directory changed; preserve quarantine")
+    if with_custody and finalize:
+        raise RecoveryError("custody handoff requires incomplete quarantine")
     if finalize:
         # Per-member writes are not a commit point: an earlier member may
         # change while a later member is being written. Recheck the entire
@@ -1106,7 +1109,7 @@ def _restore_records(root, config, generation, records, destination, excluded, *
         verify_destination()
         report["status"] = "review_ready"
         save_json(marker, report, expected_raw=marker_snapshot[0])
-    return report
+    return (report, root_identity, written) if with_custody else report
 
 
 def _review_inventory(dest, records, *, allowed_root=(), with_generation=False):
@@ -1209,10 +1212,10 @@ def verify_review(root, config, destination, *, generation=None, archive=None, a
         if (marker.get("activation_allowed", False) is not False
                 or ("archive_sha256" in marker and type(marker.get("independent_digest_checked")) is not bool)):
             raise RecoveryError("unsafe review marker")
-        (actual, unexpected), generation = _review_inventory(dest, records, with_generation=True)
-        generation[1][marker_path] = (8192, marker_snapshot)
-        _verify_review_generation(generation)
-        return (marker, actual, unexpected), generation
+        (actual, unexpected), custody = _review_inventory(dest, records, with_generation=True)
+        custody[1][marker_path] = (8192, marker_snapshot)
+        _verify_review_generation(custody)
+        return (marker, actual, unexpected), custody
     try:
         first, retained_generation = inventory()
         second, _ = inventory()

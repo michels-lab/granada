@@ -154,13 +154,22 @@ def _inventory(state, records, *, managed=False):
     return sorted(excluded)
 
 
-def _migration_snapshot(state):
-    records = r._collect(state, legacy_queue=True)
+def _migration_snapshot(state, *, with_custody=False):
+    records, custody = r._collect(state, legacy_queue=True, with_generation=True)
     excluded = _inventory(state, records)
     digest = r._hash(json.dumps({"files": {name: r._hash(data) for name, data in sorted(records.items())},
                                   "excluded": excluded}, sort_keys=True,
                                  ensure_ascii=True, separators=(",", ":")).encode("utf-8"))
-    return records, excluded, digest
+    _verify_migration_source(state, records, excluded, custody)
+    snapshot = (records, excluded, digest)
+    return (snapshot, custody) if with_custody else snapshot
+
+
+def _verify_migration_source(state, records, excluded, custody):
+    r._verify_primary_generation(state, custody)
+    if _inventory(state, records) != excluded:
+        raise r.RecoveryError("legacy inventory changed; preserve originals")
+    r._verify_primary_generation(state, custody)
 
 
 def checkpoint_plan(paths, anchor, records, latest, *, schedule=None):
@@ -368,9 +377,8 @@ def migration_preview(root, config):
     if config.get("managed_recovery"):
         raise r.RecoveryError("managed profile already exists; use recovery preview")
     state = cfg.state_dir(root, config)
-    records, excluded, digest = _migration_snapshot(state)
-    if _migration_snapshot(state) != (records, excluded, digest):
-        raise r.RecoveryError("legacy state changed during preview")
+    (records, excluded, digest), custody = _migration_snapshot(state, with_custody=True)
+    _verify_migration_source(state, records, excluded, custody)
     return {"status": "partial_inventory_review" if excluded else "migration_review_available",
             "files": len(records), "excluded_count": len(excluded), "source_digest": digest,
             "source_queue_version": _queue_version(records), "candidate_queue_version": queue.VERSION if "queue.json" in records else None,
@@ -387,15 +395,20 @@ def stage_migration(root, config, expected_digest, destination):
         raise r.RecoveryError("legacy state missing")
     # Lock all existing writer domains in the same order as checkpoint.
     with try_file_lock(state / "engine.lock.guard"), ledger.writer(root, config), queue._writer(root, config), try_file_lock(state / "control.lock"), try_file_lock(state / "progress.lock"), try_file_lock(state / "sessions.lock"), runtime_journals.guards(state):
-        records, excluded, digest = _migration_snapshot(state)
-        if digest != expected_digest or _migration_snapshot(state) != (records, excluded, digest):
+        (records, excluded, digest), source_custody = _migration_snapshot(state, with_custody=True)
+        if digest != expected_digest:
             raise r.RecoveryError("legacy preview is stale; no migration written")
         if excluded:
             raise r.RecoveryError("unclassified legacy records require independent review before staging")
-        result = r._restore_records(root, config, "legacy-preview-" + digest, records, dest, (), finalize=False)
+        _verify_migration_source(state, records, excluded, source_custody)
+        result, root_identity, written = r._restore_records(
+            root, config, "legacy-preview-" + digest, records, dest, (),
+            finalize=False, with_custody=True)
         incomplete = dict(result)
+        marker = dest / r.REVIEW_MARKER
         version = _queue_version(records)
         normalized_bytes = None
+        normalized_custody = None
         result["source_queue_version"] = version
         result["candidate_queue_version"] = queue.VERSION if version is not None else None
         if version == 1:
@@ -403,22 +416,29 @@ def stage_migration(root, config, expected_digest, destination):
             normalized = queue.normalize_document(source_queue)
             candidate = dest / "normalized" / "queue.json"
             candidate.parent.mkdir(mode=0o700)
-            save_json(candidate, normalized)
-            restored = r._json(r._raw(candidate, r.MAX_STATE_BYTES))
+            save_json(candidate, normalized, expected_raw=None)
+            candidate_snapshot = r._retain_review_file(candidate, r.MAX_STATE_BYTES)
+            normalized_custody = ({candidate.parent: runtime_journals._directory_generation(candidate.parent)},
+                                  {candidate: (r.MAX_STATE_BYTES, candidate_snapshot)})
+            restored = r._json(candidate_snapshot[0])
             if restored != normalized:
                 raise r.RecoveryError("normalized queue verification failed; preserve quarantine")
             # Revalidate the complete projected inventory against the ledger,
             # without replacing the byte-exact old queue in data/.
-            normalized_bytes = r._raw(candidate, r.MAX_STATE_BYTES)
+            normalized_bytes = candidate_snapshot[0]
             projected = {**records, "queue.json": normalized_bytes}
             r._validate_files(projected)
             result["normalized_queue_sha256"] = r._hash(normalized_bytes)
 
         def verify_destination():
-            if r._read_review_marker(dest / r.REVIEW_MARKER) != incomplete:
+            if r._vault_identity(dest) != root_identity:
+                raise r.RecoveryError("migration quarantine directory changed")
+            r._verify_review_generation(({}, written))
+            if r._json(written[marker][1][0]) != incomplete:
                 raise r.RecoveryError("migration quarantine marker changed; preserve originals")
             allowed = ("normalized",) if normalized_bytes is not None else ()
-            actual, unexpected = r._review_inventory(dest, records, allowed_root=allowed)
+            (actual, unexpected), inventory_custody = r._review_inventory(
+                dest, records, allowed_root=allowed, with_generation=True)
             if actual != {name: r._hash(data) for name, data in records.items()} or unexpected:
                 raise r.RecoveryError("migration inventory changed; preserve incomplete quarantine")
             if normalized_bytes is not None:
@@ -429,14 +449,17 @@ def stage_migration(root, config, expected_digest, destination):
                         or list(islice(folder.iterdir(), 2)) != [folder / "queue.json"]
                         or r._raw(folder / "queue.json", r.MAX_STATE_BYTES) != normalized_bytes):
                     raise r.RecoveryError("normalized migration inventory changed; preserve incomplete quarantine")
+                r._verify_review_generation(normalized_custody)
+            r._verify_review_generation(inventory_custody)
+            r._verify_review_generation(({}, written))
 
         verify_destination()
-        if _migration_snapshot(state) != (records, excluded, digest):
-            raise r.RecoveryError("source changed during staging; preserve incomplete quarantine")
+        _verify_migration_source(state, records, excluded, source_custody)
         verify_destination()
+        _verify_migration_source(state, records, excluded, source_custody)
         result["status"] = "migration_review_ready"
         result["source_digest"] = digest
         result["activation_allowed"] = False
         result["legacy_modified"] = False
-        save_json(dest / r.REVIEW_MARKER, result)
+        save_json(marker, result, expected_raw=written[marker][1][0])
         return result

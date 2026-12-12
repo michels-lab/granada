@@ -203,12 +203,56 @@ class RecoveryProfileTests(unittest.TestCase):
         self.assertEqual(ledger.path(self.root, self.legacy).read_bytes(), original)
         self.assertEqual(json.loads((self.dest / recovery.REVIEW_MARKER).read_text())["status"], "incomplete")
 
+    def test_migration_equal_byte_replacement_of_source_or_quarantine_is_held(self):
+        for kind in ("source", "member", "marker"):
+            with self.subTest(kind=kind):
+                if kind == "source":
+                    self.add(self.legacy, "one")
+                source = ledger.path(self.root, self.legacy)
+                preview = profile.migration_preview(self.root, self.legacy)
+                dest = self.base / ("migration-" + kind)
+                original = recovery._restore_records
+                def swapped(*args, **kwargs):
+                    out = original(*args, **kwargs)
+                    target = source if kind == "source" else (
+                        dest / "data" / "ledger.json" if kind == "member" else
+                        dest / recovery.REVIEW_MARKER)
+                    replacement = self.base / "replacement.tmp"
+                    replacement.write_bytes(target.read_bytes())
+                    replacement.replace(target)
+                    return out
+                with patch.object(recovery, "_restore_records", side_effect=swapped):
+                    with self.assertRaises(ValueError):
+                        profile.stage_migration(self.root, self.legacy, preview["source_digest"], dest)
+                self.assertEqual(json.loads((dest / recovery.REVIEW_MARKER).read_text())["status"], "incomplete")
+                self.assertEqual(len(ledger.load(self.root, self.legacy)["tasks"]), 1)
+
+    def test_normalized_candidate_equal_byte_replacement_is_held(self):
+        self.legacy_queue()
+        preview = profile.migration_preview(self.root, self.legacy)
+        original = recovery._validate_files
+        changed = []
+        def swap(records, *args, **kwargs):
+            result = original(records, *args, **kwargs)
+            candidate = self.dest / "normalized" / "queue.json"
+            if candidate.exists() and not changed:
+                other = self.base / "replacement.tmp"
+                other.write_bytes(candidate.read_bytes())
+                other.replace(candidate)
+                changed.append(True)
+            return result
+        with patch.object(recovery, "_validate_files", side_effect=swap):
+            with self.assertRaises(ValueError):
+                profile.stage_migration(self.root, self.legacy, preview["source_digest"], self.dest)
+        self.assertTrue(changed)
+        self.assertEqual(json.loads((self.dest / recovery.REVIEW_MARKER).read_text())["status"], "incomplete")
+
     def test_normalization_extra_member_keeps_migration_incomplete(self):
         source = self.legacy_queue()
         before = source.read_bytes()
         preview = profile.migration_preview(self.root, self.legacy)
-        def write(path, payload):
-            save_json(path, payload)
+        def write(path, payload, **kwargs):
+            save_json(path, payload, **kwargs)
             if path.parent.name == "normalized":
                 (path.parent / "unexpected.json").write_text("{}", encoding="utf-8")
         with patch.object(profile, "save_json", side_effect=write):
@@ -277,10 +321,10 @@ class RecoveryProfileTests(unittest.TestCase):
         source = self.legacy_queue()
         before = source.read_bytes()
         preview = profile.migration_preview(self.root, self.legacy)
-        def write(path, payload):
+        def write(path, payload, **kwargs):
             if path.parent.name == "normalized":
                 raise OSError("fixture disk full")
-            save_json(path, payload)
+            save_json(path, payload, **kwargs)
         with patch.object(profile, "save_json", side_effect=write):
             with self.assertRaises(OSError):
                 profile.stage_migration(self.root, self.legacy, preview["source_digest"], self.dest)

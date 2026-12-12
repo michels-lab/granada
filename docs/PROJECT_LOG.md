@@ -1,5 +1,9 @@
 # Granada - Project Audit Log
 
+## 2026-12-12 — P0: shared migration custody and recovery reviewer correction
+
+**33% → 33% (4/12).** Exact ceb4a83 run 49022849971 Windows 3.14 core reported nine errors in the recovery suite (184 tests): the inventory closure shadowed its selected archive generation. Corrected the binding without bypassing checks. Legacy migration now retains the primary source generation, original quarantine members/marker and normalized queue through validation and final publication. Two new filesystem regression methods exercise same-byte source, marker, member and normalized-output replacement. Candidate CI pending. No activation or live worker. MASTER_SYNC_BLOCKED pending canonical receipt.
+
 ## 2026-12-12 — P0: separate scope completeness from identity disagreement
 
 **33% → 33% (4/12).** First fleet candidate 2d775cf run 49022335793 Windows 3.14 core failed 1/103 in cross-census custody projection: the new identity flag was incorrectly counted as partial coverage. Native collection, cross-census projection and offline review now share the scope-only classification while preserving the independent identity hold. Added regression for contradictory identity with both complete and partial coverage. Successor exact CI pending; no operational acceptance. MASTER_SYNC_BLOCKED until central receipt validation.
