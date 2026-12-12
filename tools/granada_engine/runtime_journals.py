@@ -308,9 +308,7 @@ def read_projection(root, config):
     from . import config as cfg, state_recovery as r, external_journals as ext
     state = cfg.state_dir(root, config)
     try:
-        records = collect(state)
-        if records != collect(state):
-            _fail("coordination inventory changed")
+        records, generation = collect(state,with_generation=True)
         previous = {}
         if config.get("recovery_vault"):
             directory = r.vault(root, config)
@@ -321,9 +319,7 @@ def read_projection(root, config):
             guard_continuity(previous, records, r._json)
         first = {name: r._json(data) for name, data in records.items()}
         result = projection(first)
-        external = ext.collect(root, config, previous)
-        if external != ext.collect(root, config, previous):
-            _fail("external coordination inventory changed")
+        external, external_generation = ext.collect(root, config, previous,with_generation=True)
         summary = ext.projection(external, r._json)
         conflicts = cross_inventory_conflicts({**records, **external}, r._json)
         result["cross_inventory"] = conflicts
@@ -341,6 +337,8 @@ def read_projection(root, config):
             result["status"] = "historical_records"
         if any((state / name).exists() or (state / name).is_symlink() for name in MARKERS):
             result["status"] = "runtime_review_required"
+        ext.verify_generation(root,config,external_generation)
+        verify_generation(state,generation)
         return result
     except (OSError, ValueError, TypeError, RuntimeError, RecursionError):
         return {"status": "runtime_review_required", "journal_count": None,
@@ -386,7 +384,10 @@ def collect(state, *, with_generation=False):
     inventory = slot_inventory(state)
     try:
         for name in NAMES:
-            retained[name]=store.retain_state(state/name,byte_limit(name))
+            try:
+                retained[name]=store.retain_state(state/name,byte_limit(name))
+            except (OSError,ValueError):
+                _fail("missing or unsafe coordination record; preserve originals")
             data=retained[name][0]
             if data is not None:
                 doc = r._json(data)
@@ -404,12 +405,8 @@ def collect(state, *, with_generation=False):
     return (records,generation) if with_generation else records
 
 
-def _external_snapshot(source):
+def _external_excluded(source, records):
     """Only fixed records; count unknown names, never read unknown bytes."""
-    from . import state_recovery as r
-    records = collect(source)
-    if not records:
-        _fail("no known coordination evidence to stage")
     excluded = []
     for index, path in enumerate(source.iterdir()):
         if index >= 512:
@@ -421,10 +418,30 @@ def _external_snapshot(source):
         if path.name in MARKERS:
             _fail("coordination ownership marker remains")
         excluded.append(path.name)
+    return sorted(excluded)
+
+
+def verify_external_generation(source, retained):
+    generation, excluded = retained
+    names=generation[2]
+    records={name:snapshot[0] for name,snapshot in names.items() if snapshot[0] is not None}
+    if _external_excluded(source,records)!=excluded:
+        _fail("external coordination inventory changed")
+    verify_generation(source,generation)
+
+
+def _external_snapshot(source, *, with_generation=False):
+    from . import state_recovery as r
+    records,generation = collect(source,with_generation=True)
+    if not records:
+        _fail("no known coordination evidence to stage")
+    excluded = _external_excluded(source,records)
     digest = r._hash(json.dumps({"files": {name: r._hash(data) for name, data in sorted(records.items())},
                                   "excluded": sorted(excluded)}, sort_keys=True,
                                  separators=(",", ":"), ensure_ascii=True).encode("utf-8"))
-    return records, sorted(excluded), digest
+    retained=(generation,excluded)
+    verify_external_generation(source,retained)
+    return (records,excluded,digest,retained) if with_generation else (records,excluded,digest)
 
 
 def _external_source(root, config, source):
@@ -442,10 +459,9 @@ def external_preview(root, config, source):
     """Explicit read-only preview of a standalone private coordination folder."""
     from . import state_recovery as r
     source = _external_source(root, config, source)
-    records, excluded, digest = _external_snapshot(source)
-    if _external_snapshot(source) != (records, excluded, digest):
-        _fail("external coordination evidence changed")
+    records, excluded, digest, retained = _external_snapshot(source,with_generation=True)
     result = projection({name: r._json(data) for name, data in records.items()})
+    verify_external_generation(source,retained)
     return {**result, "status": "partial_review_available" if excluded else "review_available",
             "source_digest": digest, "excluded_count": len(excluded)}
 
@@ -458,18 +474,19 @@ def external_stage(root, config, source, expected_digest, destination):
     if r._overlaps(source, dest):
         _fail("review destination overlaps source")
     with guards(source):
-        records, excluded, digest = _external_snapshot(source)
-        if digest != expected_digest or _external_snapshot(source) != (records, excluded, digest):
+        records, excluded, digest, retained = _external_snapshot(source,with_generation=True)
+        if digest != expected_digest:
             _fail("external review digest changed")
+        verify_external_generation(source,retained)
         report = r._restore_records(root, config, "runtime-review-" + digest,
                                     records, dest, (source,), finalize=False)
-        if _external_snapshot(source) != (records, excluded, digest):
-            _fail("source changed during runtime staging; preserve incomplete review")
+        verify_external_generation(source,retained)
         report.update(status="partial_review_ready" if excluded else "runtime_review_ready",
                       source_digest=digest, excluded_count=len(excluded),
                       activation_allowed=False, retry_allowed=False,
                       historical_only=True, source_modified=False)
         from .store import save_json
+        verify_external_generation(source,retained)
         save_json(dest / r.REVIEW_MARKER, report)
         return report
 

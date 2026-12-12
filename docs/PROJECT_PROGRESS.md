@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-12 — P0: cross-source recovery custody
+
+**33% → 33% (4/12).** External inventory, registration-source collection, preview and quarantined staging retain their original file generations across validation and projection. The combined runtime status retains both primary and registered external identities until its final return. Three new filesystem regressions; exact successor CI pending. Directory/record checks are optimistic and not an OS transaction. No live runtime or production.
+
 ## 2026-12-12 — P0: retained coordination generation across review
 
 **33% → 33% (4/12).** Fixed runtime inventory collection and campaign monitor now share named-generation verification: exact bytes, file identity, metadata, absence and bounded slot/directory bookends survive validation and projection. Equal-byte substitutions and new fixed members are rejected rather than adopted. Three filesystem regression methods; exact successor CI pending. No activation or live runtime.

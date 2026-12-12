@@ -68,6 +68,25 @@ class RuntimeRecoveryTests(unittest.TestCase):
             j.verify_generation(self.state,generation)
         self.assertTrue((self.state/j.SUPERVISOR).exists())
 
+    def test_runtime_projection_withholds_changed_generation_after_projection(self):
+        from unittest.mock import patch
+        self.put(j.WATCH,watch_doc())
+        path=self.state/j.WATCH
+        original=path.read_bytes()
+        real=j.projection
+        def replace(docs):
+            result=real(docs)
+            fresh=self.state/"replacement.tmp"
+            fresh.write_bytes(original)
+            fresh.replace(path)
+            return result
+        with patch.object(j,"projection",side_effect=replace):
+            out=j.read_projection(self.root,self.cfg)
+        self.assertEqual(out["status"],"runtime_review_required")
+        self.assertIsNone(out["journal_count"])
+        self.assertFalse(out["dispatch_allowed"])
+        self.assertEqual(path.read_bytes(),original)
+
     def test_roundtrip_coordination_inventory_preserves_exact_bytes(self):
         self.put(j.CLUSTER, {"version":1,"active":None,"attempted":[],"history":[]})
         self.put(j.SUPERVISOR, supervisor_cycle._empty())

@@ -37,6 +37,35 @@ class ExternalRecoveryTests(unittest.TestCase):
     def checkpoint(self):
         return r.checkpoint(self.root, self.cfg)["generation"]
 
+    def test_registered_source_generation_rejects_equal_byte_replacement(self):
+        self.register()
+        records,generation=ext.collect(self.root,self.cfg,{},with_generation=True)
+        path=self.source/j.WATCH
+        before=path.read_bytes()
+        fresh=self.source/"replacement.tmp"
+        fresh.write_bytes(before)
+        fresh.replace(path)
+        with self.assertRaisesRegex(ValueError,"generation changed"):
+            ext.verify_generation(self.root,self.cfg,generation)
+        self.assertEqual(path.read_bytes(),before)
+        self.assertTrue(records)
+
+    def test_external_preview_withholds_changed_source_after_projection(self):
+        from unittest.mock import patch
+        path=self.source/j.WATCH
+        before=path.read_bytes()
+        real=j.projection
+        def replace(docs):
+            result=real(docs)
+            fresh=self.source/"replacement.tmp"
+            fresh.write_bytes(before)
+            fresh.replace(path)
+            return result
+        with patch.object(j,"projection",side_effect=replace):
+            with self.assertRaisesRegex(ValueError,"generation changed"):
+                j.external_preview(self.root,self.cfg,self.source)
+        self.assertEqual(path.read_bytes(),before)
+
     def test_registered_source_roundtrip_two_generations_no_private_inputs(self):
         (self.source/"manifest.json").write_text("private credentials",encoding="utf-8")
         self.register()

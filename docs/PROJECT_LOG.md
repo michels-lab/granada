@@ -960,3 +960,8 @@ Dashboard reports failing runtime/provider structural checks consistently with i
 ## 2026-12-12 — Retained coordination generation
 
 Shared named generation reader and verifier applied to runtime inventory and campaign monitor; reject equal-byte replacement and membership changes. Three new filesystem regressions; successor CI pending. No runtime mutation or release.
+
+
+## 2026-12-12 — Cross-source recovery custody
+
+Retain primary and registered external generations through projection; standalone external preview and staging reject changed sources rather than adopting identical bytes. Unknown files remain unread. Three new regression methods; CI pending.

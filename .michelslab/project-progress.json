@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Retained coordination journal generation across inventory and campaign monitor; exact successor CI pending.",
+  "current_phase": "Retained coordination journal generation and cross-source recovery custody through projection/staging; exact successor CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,

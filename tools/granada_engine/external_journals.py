@@ -176,17 +176,29 @@ def plan(root, config, source):
             "config_modified": False}
 
 
-def collect(root, config, previous):
+def verify_generation(root,config,generation):
+    from . import runtime_journals as j
+    current=resolve(root,config)
+    if [(row,source) for row,source in current]!=[(row,source) for row,source,_ in generation]:
+        _fail("registered external source inventory changed")
+    for _,source,retained in generation:
+        j.verify_external_generation(source,retained)
+
+
+def collect(root, config, previous, *, with_generation=False):
     from . import runtime_journals as j, state_recovery as r
+    import copy
     old = groups(previous)
     result = {}
+    generation=[]
     for row, source in resolve(root, config):
         ident = row["id"]
         binding = _binding(row, source)
         existing = old.get(ident)
         if existing is not None and r._json(existing[BINDING]) != binding:
             _fail("registered external source identity changed")
-        records, excluded, digest = j._external_snapshot(source)
+        records, excluded, digest, retained = j._external_snapshot(source,with_generation=True)
+        generation.append((copy.deepcopy(row),source,retained))
         if existing is None and digest != row["initial_digest"]:
             _fail("new external source does not match reviewed digest")
         result[_key(ident, BINDING)] = _bytes(binding)
@@ -195,7 +207,8 @@ def collect(root, config, previous):
         for name, data in records.items():
             result[_key(ident, name)] = data
     guard_continuity(previous, result, r._json)
-    return result
+    verify_generation(root,config,generation)
+    return (result,generation) if with_generation else result
 
 
 def guard_continuity(previous, current, decode):
