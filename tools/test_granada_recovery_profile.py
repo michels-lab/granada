@@ -333,10 +333,11 @@ class RecoveryProfileTests(unittest.TestCase):
         cfg = self.create()
         self.assertEqual(self.invoke("ledger", "add", "--id", "one", "--title", "one",
                                      "--repository", "fixture/app")[0], 0)
-        def write(path, payload):
+        def write(path, payload, **kwargs):
+            self.assertIn("expected_raw", kwargs)
             if path == ledger.path(self.root, cfg):
                 raise OSError("fixture interrupted ledger")
-            save_json(path, payload)
+            save_json(path, payload, **kwargs)
         with patch.object(tx, "save_json", side_effect=write):
             self.assertEqual(self.invoke("ledger", "promote", "--limit", "1")[0], 1)
         self.assertEqual(profile.status(self.root, cfg)["status"], "promotion_pending")

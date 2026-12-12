@@ -914,10 +914,11 @@ class RecoveryTests(unittest.TestCase):
         first = self.checkpoint()
         cfg_path = self.base / "config.json"
         save_json(cfg_path, self.config)
-        def write(path, payload):
+        def write(path, payload, **kwargs):
+            self.assertIn("expected_raw", kwargs)
             if path == ledger.path(self.root, self.config):
                 raise OSError("simulated power interruption")
-            save_json(path, payload)
+            save_json(path, payload, **kwargs)
         command = ["--root", str(self.root), "--config", str(cfg_path), "ledger"]
         with patch.object(tx, "save_json", side_effect=write), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(cli.main(command + ["promote", "--limit", "1"]), 1)
