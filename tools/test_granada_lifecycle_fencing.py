@@ -140,7 +140,12 @@ class LifecycleTests(unittest.TestCase):
 
     def test_duplicate_unresolved_task_sessions_block_inventory(self):
         sessions.save(self.root,self.cfg,self.row(pid=None))
-        sessions.save(self.root,self.cfg,{**self.row(pid=None),"id":"second"})
+        second = {**self.row(pid=None), "id": "second"}
+        with self.assertRaisesRegex(ValueError, "multiple unresolved"):
+            sessions.save(self.root,self.cfg,second)
+        self.assertFalse(sessions.path(self.root,self.cfg,"second").exists())
+        # Legacy/external corruption must still be rejected on read.
+        store.save_json(sessions.path(self.root,self.cfg,"second"),second)
         with self.assertRaisesRegex(ValueError,"multiple unresolved"):
             sessions.active(self.root,self.cfg)
 
@@ -271,15 +276,16 @@ class EngineFenceTests(unittest.TestCase):
     def test_real_process_cannot_take_lock_even_if_marker_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "engine.lock"
-            with store.EngineLock(path):
-                path.unlink()
-                env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parent))
-                code = ("from pathlib import Path; from granada_engine.store import EngineLock, LockHeldError; "
-                        "import sys; p=Path(sys.argv[1]); "
-                        "\ntry:\n with EngineLock(p): pass\nexcept LockHeldError: sys.exit(7)")
-                proc = subprocess.run([sys.executable, "-B", "-c", code, str(path)],
-                                      env=env, capture_output=True, timeout=15)
-                self.assertEqual(proc.returncode, 7, proc.stderr.decode(errors="replace"))
+            with self.assertRaisesRegex(ValueError, "marker identity or bytes changed"):
+                with store.EngineLock(path):
+                    path.unlink()
+                    env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parent))
+                    code = ("from pathlib import Path; from granada_engine.store import EngineLock, LockHeldError; "
+                            "import sys; p=Path(sys.argv[1]); "
+                            "\ntry:\n with EngineLock(p): pass\nexcept LockHeldError: sys.exit(7)")
+                    proc = subprocess.run([sys.executable, "-B", "-c", code, str(path)],
+                                          env=env, capture_output=True, timeout=15)
+                    self.assertEqual(proc.returncode, 7, proc.stderr.decode(errors="replace"))
             with store.EngineLock(path):
                 self.assertTrue(path.exists())
 

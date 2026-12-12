@@ -19,7 +19,7 @@ from .store import save_json, try_file_lock
 BINDING = ".granada-profile.json"
 ANCHOR = ".granada-generation-anchor.json"
 INITIALIZING = ".granada-profile-initializing.json"
-GUARDS = frozenset({"engine.lock.guard", "ledger.lock", "queue.lock", "control.lock", "progress.lock", "profile-operation.lock"}) | runtime_journals.GUARD_NAMES
+GUARDS = frozenset({"engine.lock.guard", "ledger.lock", "queue.lock", "control.lock", "progress.lock", "sessions.lock", "profile-operation.lock"}) | runtime_journals.GUARD_NAMES
 
 
 def _private_directory(path):
@@ -334,7 +334,7 @@ def stage_migration(root, config, expected_digest, destination):
     if not state.is_dir():
         raise r.RecoveryError("legacy state missing")
     # Lock all existing writer domains in the same order as checkpoint.
-    with try_file_lock(state / "engine.lock.guard"), ledger.writer(root, config), queue._writer(root, config), try_file_lock(state / "control.lock"), try_file_lock(state / "progress.lock"), runtime_journals.guards(state):
+    with try_file_lock(state / "engine.lock.guard"), ledger.writer(root, config), queue._writer(root, config), try_file_lock(state / "control.lock"), try_file_lock(state / "progress.lock"), try_file_lock(state / "sessions.lock"), runtime_journals.guards(state):
         records, excluded, digest = _migration_snapshot(state)
         if digest != expected_digest or _migration_snapshot(state) != (records, excluded, digest):
             raise r.RecoveryError("legacy preview is stale; no migration written")

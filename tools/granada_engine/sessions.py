@@ -7,14 +7,15 @@ ambiguous sessions and their worktrees are preserved for review.
 
 from __future__ import annotations
 
-import shutil
 import re
 import os
 from datetime import datetime
 from pathlib import Path
 
 from .config import state_dir
-from .store import load_json, save_json
+from . import strict_json
+from .store import (MAX_STATE_BYTES, _read_state_bytes, _state_stat, _same_snapshot,
+                    load_json, save_json, try_file_lock)
 from .util import clip, iso, pid_alive
 
 VERSION = 1
@@ -29,7 +30,7 @@ SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,159}")
 
 
 def path(root: Path, config: dict, session_id: str) -> Path:
-    if not isinstance(session_id,str) or not SESSION_ID.fullmatch(session_id) or ".." in session_id:
+    if not isinstance(session_id,str) or not SESSION_ID.fullmatch(session_id) or ".." in session_id or session_id.endswith("."):
         raise ValueError("invalid session identity")
     # Reject ambiguous Windows device names, including on Linux fixtures.
     if re.fullmatch(r"(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])",session_id.split(".")[0]):
@@ -55,6 +56,8 @@ def validate(doc, *, expected=None):
     if (doc.get("launch_phase")=="launch_intent" and doc.get("pid") is not None
             or doc.get("launch_phase")=="spawned" and (doc.get("pid") is None or doc.get("engine_pid") is None)):
         raise ValueError("inconsistent session launch identity")
+    if doc["id"].endswith(".") or re.fullmatch(r"(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])",doc["id"].split(".")[0]):
+        raise ValueError("invalid session identity")
     receipt=doc.get("child_exit")
     if receipt is not None:
         if (not isinstance(receipt,dict) or set(receipt)!={"scope","pid","engine_pid","returncode","observed_at","descendants_confirmed"}
@@ -97,57 +100,42 @@ def guard_transition(old,new):
         raise ValueError("owned child exit receipt is immutable")
 
 
-def record_child_exit(root,config,session,proc,returncode):
-    current=find(root,config,session["id"])
-    if (current!=session or current.get("state")!="running" or current.get("launch_phase")!="spawned"
-            or current.get("engine_pid")!=os.getpid() or current.get("pid")!=proc.pid
-            or type(returncode) is not int or proc.poll()!=returncode):
-        raise ValueError("owned child exit identity mismatch")
-    receipt={"scope":"owned_child_only","pid":proc.pid,"engine_pid":os.getpid(),
-             "returncode":returncode,"observed_at":iso(),"descendants_confirmed":False}
-    if current.get("child_exit") is not None:
-        if any(current["child_exit"][k]!=v for k,v in receipt.items() if k!="observed_at"):
-            raise ValueError("owned child exit receipt changed")
-        return current
-    current["child_exit"]=receipt
-    save(root,config,current)
-    return current
+def writer(root, config):
+    """Single session inventory writer domain, shared with backup/migration."""
+    state = state_dir(root, config)
+    state.mkdir(parents=True, exist_ok=True)
+    return try_file_lock(state / "sessions.lock")
 
 
-def save(root: Path, config: dict, session: dict) -> None:
-    validate(session)
-    target=path(root,config,session["id"])
-    if target.parent.is_symlink() or target.is_symlink():
-        raise ValueError("unsafe session journal")
-    if not target.exists() and config.get("recovery_vault"):
-        from . import state_recovery
-        state_recovery.require_primary(root,config)
-    if target.exists():
-        old=validate(load_json(target,None),expected=session["id"])
-        guard_transition(old,session)
-    save_json(target,session)
-
-
-def load_all(root: Path, config: dict) -> list[dict]:
+def _require_primary(root, config):
     if config.get("recovery_vault"):
         from . import state_recovery
-        state_recovery.require_primary(root,config)
-    directory=sessions_dir(root,config)
-    if directory.is_symlink():
+        state_recovery.require_primary(root, config)
+
+
+def _directory(root, config):
+    directory = sessions_dir(root, config)
+    if (directory.is_symlink() or getattr(directory, "is_junction", lambda: False)()
+            or (directory.exists() and not directory.is_dir())):
         raise ValueError("unsafe session directory")
-    if not directory.exists():
-        return []
-    if not directory.is_dir():
-        raise ValueError("invalid session directory")
-    rows=[]
-    seen=set()
-    active_tasks=set()
-    for file in sorted(directory.glob("*.json")):
-        if file.is_symlink() or not file.is_file():
-            raise ValueError("unsafe session journal")
-        doc=validate(load_json(file,None),expected=file.stem)
-        path(root,config,doc["id"])
-        ident=doc["id"].casefold()
+    return directory
+
+
+def _read(root, config, session_id):
+    _directory(root, config)
+    target = path(root, config, session_id)
+    raw = _read_state_bytes(target, MAX_STATE_BYTES)
+    if raw is None:
+        return None, None
+    return raw, validate(strict_json.loads(raw.decode("utf-8")), expected=session_id)
+
+
+def validate_inventory(rows):
+    """One identity and at most one unresolved session per task, including archives."""
+    seen, active_tasks = set(), set()
+    for doc in rows:
+        validate(doc)
+        ident = doc["id"].casefold()
         if ident in seen:
             raise ValueError("ambiguous session identity")
         seen.add(ident)
@@ -155,8 +143,75 @@ def load_all(root: Path, config: dict) -> list[dict]:
             if doc["task_id"] in active_tasks:
                 raise ValueError("multiple unresolved sessions for task")
             active_tasks.add(doc["task_id"])
-        rows.append(doc)
     return rows
+
+
+def _snapshot(root, config):
+    directory = _directory(root, config)
+    if not directory.exists():
+        return {}
+    names = sorted(directory.glob("*.json"))
+    rows = {}
+    for file in names:
+        raw, doc = _read(root, config, file.stem)
+        if raw is None:
+            raise ValueError("session disappeared during inventory; preserve evidence")
+        rows[file.stem] = (raw, doc)
+    if sorted(directory.glob("*.json")) != names:
+        raise ValueError("session inventory changed during read")
+    validate_inventory([doc for _, doc in rows.values()])
+    return rows
+
+
+def _replace(root, config, session, old_raw, old):
+    validate(session)
+    guard_transition(old, session)
+    if config.get("managed_recovery"):
+        from .state_recovery import _no_secrets
+        _no_secrets(session)
+    save_json(path(root, config, session["id"]), session, expected_raw=old_raw)
+
+
+def record_child_exit(root,config,session,proc,returncode):
+    with writer(root, config):
+        _require_primary(root, config)
+        raw, current = _read(root, config, session["id"])
+        if (current!=session or current.get("state")!="running" or current.get("launch_phase")!="spawned"
+                or current.get("engine_pid")!=os.getpid() or current.get("pid")!=proc.pid
+                or type(returncode) is not int or proc.poll()!=returncode):
+            raise ValueError("owned child exit identity mismatch")
+        receipt={"scope":"owned_child_only","pid":proc.pid,"engine_pid":os.getpid(),
+                 "returncode":returncode,"observed_at":iso(),"descendants_confirmed":False}
+        if current.get("child_exit") is not None:
+            if any(current["child_exit"][k]!=v for k,v in receipt.items() if k!="observed_at"):
+                raise ValueError("owned child exit receipt changed")
+            return current
+        updated = {**current, "child_exit": receipt}
+        _replace(root, config, updated, raw, current)
+        return updated
+
+
+def save(root: Path, config: dict, session: dict) -> None:
+    """Create a new session only; existing identities require an explicit update."""
+    validate(session)
+    with writer(root, config):
+        _require_primary(root, config)
+        existing = _snapshot(root, config)
+        if any(ident.casefold() == session["id"].casefold() for ident in existing):
+            raise ValueError("session already exists; use explicit update")
+        validate_inventory([doc for _, doc in existing.values()] + [session])
+        if config.get("managed_recovery"):
+            from .state_recovery import _no_secrets
+            _no_secrets(session)
+        save_json(path(root,config,session["id"]),session,expected_raw=None)
+
+
+def load_all(root: Path, config: dict) -> list[dict]:
+    _require_primary(root, config)
+    first = _snapshot(root, config)
+    if _snapshot(root, config) != first:
+        raise ValueError("session inventory changed during read")
+    return [doc for _, doc in first.values()]
 
 
 def active(root: Path, config: dict) -> list[dict]:
@@ -164,27 +219,24 @@ def active(root: Path, config: dict) -> list[dict]:
 
 
 def find(root: Path, config: dict, session_id: str) -> dict | None:
-    target=path(root,config,session_id)
-    if target.parent.is_symlink() or target.is_symlink():
-        raise ValueError("unsafe session journal")
-    if not target.exists():
-        if config.get("recovery_vault"):
-            from . import state_recovery
-            state_recovery.require_primary(root,config)
-        return None
-    return validate(load_json(target,None),expected=session_id)
+    _require_primary(root, config)
+    return _read(root, config, session_id)[1]
 
 
 def update(root: Path, config: dict, session_id: str, **fields) -> dict | None:
-    session=find(root,config,session_id)
-    if session is None:
-        return None
     if "id" in fields or "task_id" in fields:
         raise ValueError("session identity is immutable")
-    session.update(fields)
-    session["updated_at"]=iso()
-    save(root,config,session)
-    return session
+    with writer(root, config):
+        _require_primary(root, config)
+        inventory = _snapshot(root, config)
+        if session_id not in inventory:
+            return None
+        raw, old = inventory[session_id]
+        session = {**old, **fields, "updated_at": iso()}
+        validate_inventory([session if key == session_id else doc
+                            for key, (_, doc) in inventory.items()])
+        _replace(root, config, session, raw, old)
+        return session
 
 
 def _terminate(pid: int, grace: float = 3.0) -> str:
@@ -230,46 +282,55 @@ def recover(
     First reject any foreign live PID; only then journal interrupted sessions.
     Queue reconciliation is separately durable and can resume after a crash.
     """
-    active_rows = active(root, config)
-    for session in active_rows:
-        if session.get("engine_pid") != current_pid and pid_alive(session.get("pid")):
-            raise RuntimeError("historical worker PID still alive; manual identity review required")
-    recovered = []
-    for session in active_rows:
-        if session.get("engine_pid") == current_pid and pid_alive(session.get("pid")):
-            continue
-        session.update(state="interrupted", ended_at=iso(), outcome="interrupted",
-                       detail=clip("worker PID absent or unconfirmed; worktree preserved"),
-                       updated_at=iso(), recovery_pending=True)
-        if session.get("launch_phase") is not None or session.get("tracked_task_id") or session.get("claim_owner"):
-            session["capacity_hold"]=True
-        save(root, config, session)
-        recovered.append(session)
-    return recovered
+    with writer(root, config):
+        _require_primary(root, config)
+        inventory = _snapshot(root, config)
+        active_rows = [(raw, doc) for raw, doc in inventory.values() if doc["state"] == "running"]
+        for _, session in active_rows:
+            if session.get("engine_pid") != current_pid and pid_alive(session.get("pid")):
+                raise RuntimeError("historical worker PID still alive; manual identity review required")
+        recovered = []
+        for raw, old in active_rows:
+            if old.get("engine_pid") == current_pid and pid_alive(old.get("pid")):
+                continue
+            session = {**old, "state": "interrupted", "ended_at": iso(), "outcome": "interrupted",
+                       "detail": clip("worker PID absent or unconfirmed; worktree preserved"),
+                       "updated_at": iso(), "recovery_pending": True}
+            if old.get("launch_phase") is not None or old.get("tracked_task_id") or old.get("claim_owner"):
+                session["capacity_hold"] = True
+            _replace(root, config, session, raw, old)
+            recovered.append(session)
+        return recovered
 
 
 def prune(root: Path, config: dict, keep: int = 200) -> int:
     """Keep only the newest finished journals; interrupted ones are always kept."""
-    directory = sessions_dir(root, config)
-    if not directory.exists():
-        return 0
-    if type(keep) is not int or keep<0:
+    if type(keep) is not int or keep < 0:
         raise ValueError("invalid retention limit")
-    # Managed checkpoint membership is retained; pruning would invalidate the vault.
     if config.get("recovery_vault"):
         return 0
-    # Validate the complete inventory before deleting any historical record.
-    rows=load_all(root,config)
-    finished = sorted(
-        (path(root,config,row["id"]) for row in rows if row["state"] in ("finished","failed")
-         and not capacity_reserved(row) and not row.get("tracked_task_id")
-         and not row.get("claim_owner")),
-        key=lambda f: f.stat().st_mtime,
-    )
-    remove = finished[: max(0, len(finished) - keep)]
-    for file in remove:
-        file.unlink(missing_ok=True)
-    return len(remove)
+    with writer(root, config):
+        inventory = _snapshot(root, config)
+        finished = []
+        for ident, (raw, row) in inventory.items():
+            if (row["state"] in ("finished", "failed") and not capacity_reserved(row)
+                    and not row.get("tracked_task_id") and not row.get("claim_owner")):
+                target = path(root, config, ident)
+                info = _state_stat(target)
+                if info is None or _read_state_bytes(target, MAX_STATE_BYTES) != raw:
+                    raise ValueError("retention candidate changed; preserve evidence")
+                finished.append((info.st_mtime_ns, ident, raw, info))
+        finished.sort(key=lambda item: (item[0], item[1]))
+        removed = 0
+        for _, ident, raw, info in finished[:max(0, len(finished) - keep)]:
+            target = path(root, config, ident)
+            if (not _same_snapshot(info, _state_stat(target))
+                    or _read_state_bytes(target, MAX_STATE_BYTES) != raw
+                    or not _same_snapshot(info, _state_stat(target))):
+                raise ValueError("retention candidate changed; preserve evidence")
+            target.unlink()
+            removed += 1
+        return removed
 
 
 def _state_of(file: Path) -> str:
@@ -278,4 +339,8 @@ def _state_of(file: Path) -> str:
 
 
 def clear_all(root: Path, config: dict) -> None:
-    shutil.rmtree(sessions_dir(root, config), ignore_errors=True)
+    # Historical destructive API: no blanket reset of durable session evidence.
+    with writer(root, config):
+        _require_primary(root, config)
+        if _snapshot(root, config):
+            raise ValueError("session reset would discard durable evidence; preserve for review")

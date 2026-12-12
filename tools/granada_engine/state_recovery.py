@@ -198,11 +198,11 @@ def _validate_files(records, *, legacy_queue=False):
             or state.get("mode") not in ("stopped", "paused", "running")
             or state.get("pid") is not None):
         raise RecoveryError("engine state is not independently quiescent")
-    for name, row in docs.items():
-        if name.startswith("sessions/"):
-            sessions.validate(row, expected=Path(name).stem)
-            if sessions.capacity_reserved(row):
-                raise RecoveryError("unresolved session; preserve live journals")
+    session_rows = [sessions.validate(row, expected=Path(name).stem)
+                    for name, row in docs.items() if name.startswith("sessions/")]
+    sessions.validate_inventory(session_rows)
+    if any(sessions.capacity_reserved(row) for row in session_rows):
+        raise RecoveryError("unresolved session; preserve live journals")
     runtime_journals.validate_set(docs)
     runtime_journals.validate_result_binding(records)
     external_journals.validate_groups(records, _json)
@@ -507,7 +507,7 @@ def checkpoint_guards(root, config):
     state = cfg.state_dir(root, config)
     if not state.is_dir():
         raise RecoveryError("initialized primary state required")
-    with try_file_lock(state / "engine.lock.guard"), ledger.writer(root, config), queue._writer(root, config), try_file_lock(state / "control.lock"), try_file_lock(state / "progress.lock"), runtime_journals.guards(state), external_journals.guards(root, config), try_file_lock(directory / ".vault.lock"):
+    with try_file_lock(state / "engine.lock.guard"), ledger.writer(root, config), queue._writer(root, config), try_file_lock(state / "control.lock"), try_file_lock(state / "progress.lock"), sessions.writer(root, config), runtime_journals.guards(state), external_journals.guards(root, config), try_file_lock(directory / ".vault.lock"):
         yield directory, state
 
 
