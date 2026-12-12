@@ -190,6 +190,15 @@ class CaptureReviewTests(unittest.TestCase):
                 direct.pop("worker_custody")
             self.check_hold(report,"worker_fleet_binding_unverified")
 
+    def test_malformed_fleet_stage_and_verdict_are_held_not_crashed(self):
+        for field, key, value in [('stage','worker',[]),('liveness','verdict',{}),('stage','worker',True)]:
+            with self.subTest(field=field, value=value):
+                report=fixture()
+                fleet=next(r for r in report['observations'] if r['command']=='worker_list')
+                projection=fleet['shape']['fields']['result']['fields']['workers']['sample'][0]['fields']['projection']
+                projection['fields'][field]['fields'][key]['enum']=value
+                self.check_hold(report,'worker_fleet_binding_unverified')
+
     def test_legacy_direct_summary_without_selected_identity_is_held(self):
         report=fixture()
         report["observations"][-2].pop("selected_dispatch_alias")

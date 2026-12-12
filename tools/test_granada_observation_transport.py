@@ -63,6 +63,13 @@ class ObservationTransportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"argument binding"):
             source.command(["orca","status"])
 
+    def test_malformed_resolver_prefix_is_rejected(self):
+        for prefix in ([None], [1, '/c', 'shim'], [''], ['bad\x00path']):
+            with self.subTest(prefix=prefix):
+                source=transport.CommandSource(lambda args:[*prefix,*args[1:]])
+                with self.assertRaises(ValueError):
+                    source.command(['orca','status'])
+
     def test_same_byte_executable_replacement_breaks_native_source(self):
         with tempfile.TemporaryDirectory() as tmp:
             program=Path(tmp)/"orca.exe"
@@ -83,7 +90,7 @@ class ObservationTransportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/"process.jsonl"
             with patch.dict(os.environ,{"GRANADA_RECOVERY_PROCESS_LOG":str(path)}), \
-                 patch.object(quiet,"_last",time.monotonic()), \
+                 patch.object(quiet,"_last",time.monotonic()+60), \
                  patch.object(quiet.subprocess,"Popen") as launch:
                 with self.assertRaises(subprocess.TimeoutExpired):
                     transport.run([sys.executable,"-c","pass"],timeout=0.01,max_bytes=128)

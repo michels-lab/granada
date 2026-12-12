@@ -94,11 +94,13 @@ def _worker_count(row):
 
 
 def _alias_node(node):
-    return node.get("alias") if isinstance(node, dict) and node.get("type") == "string" else None
+    value = node.get("alias") if isinstance(node, dict) and node.get("type") == "string" else None
+    return value if isinstance(value, str) else None
 
 
 def _enum_node(node):
-    return node.get("enum") if isinstance(node, dict) and node.get("type") == "string" else None
+    value = node.get("enum") if isinstance(node, dict) and node.get("type") == "string" else None
+    return value if isinstance(value, str) else None
 
 
 def _worker_binding(row, fleet_sample):

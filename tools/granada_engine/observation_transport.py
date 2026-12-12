@@ -57,6 +57,7 @@ class CommandSource:
         raw = self.resolve(list(args))
         suffix = list(args[1:])
         if (not isinstance(raw, (list, tuple)) or len(raw) <= len(suffix)
+                or any(not isinstance(arg, str) or not arg or "\x00" in arg for arg in raw)
                 or (suffix and list(raw[-len(suffix):]) != suffix)):
             raise ValueError("native observation argument binding changed")
         prefix = tuple(raw[:-len(suffix)] if suffix else raw)

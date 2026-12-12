@@ -1005,3 +1005,8 @@ Shared retained archive primitive across export, restore, import and independent
 ## 2026-12-12 — Native command source and launch deadline
 
 **33% → 33% (4/12).** Native observation command source is now retained across all calls within a capture; changed resolved arguments, executable/shim identity or equal-byte replacement fail closed. Quiet-process recovery admission consumes the observation deadline before launch; no process starts after throttle/lock exhaustion. Three regression methods added, corrected the local-only fixture to retain its intentional empty census. First transport block exact directed Linux 7/7; successor canonical CI pending. No real Orca worker, runtime acceptance or release.
+
+
+## 2026-12-12 — Typed observation boundaries
+
+**33% → 33% (4/12).** Harden untrusted receipt enum/alias nodes and resolver prefix typing at their shared boundary: non-string values produce review or validation failure, never an unhashable lookup or invalid launch. Two regression methods; throttle exhaustion fixture made deterministic. Previous exact recovery candidate 6a1face8 CI 6/6 passed; preceding transport/identity candidate directed Linux 10/10. New exact integrated CI pending. No authenticated native Orca session, production or release.
