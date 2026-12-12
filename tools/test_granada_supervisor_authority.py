@@ -534,6 +534,82 @@ class PackageCycleTests(unittest.TestCase):
         self.assertEqual(supervisor_cycle.tick(self.path,stale,now=NOW)["decision"],"hold")
         self.assertEqual(self.tick()["intent"]["task_id"],"fixture-b")
 
+    def test_rejection_contradicted_by_observed_worker_preserves_request(self):
+        row = self.tick()["intent"]
+        before = self.path.read_bytes()
+        for state in ("running", "stopped"):
+            worker = supervisor_cycle.fixture_worker(row, "d1", NOW)
+            worker["state"] = state
+            self.s["workers"] = [worker]
+            with self.assertRaisesRegex(supervisor.SupervisorError, "contradicts observed worker"):
+                self.tick(self.receipt(row, "rejected_no_effect", no_effect_confirmed=True,
+                                       reason="quota_exhausted"))
+            self.assertEqual(self.path.read_bytes(), before)
+
+    def test_rejection_requires_complete_manual_and_worker_census(self):
+        row = self.tick()["intent"]
+        receipt = self.receipt(row, "rejected_no_effect", no_effect_confirmed=True,
+                               reason="quota_exhausted")
+        before = self.path.read_bytes()
+        self.s["manual_inventory_complete"] = False
+        with self.assertRaisesRegex(supervisor.SupervisorError, "complete unambiguous census"):
+            self.tick(receipt)
+        self.s["manual_inventory_complete"] = True
+        self.s["workers"] = [{"dispatch_id": "unknown", "state": "lost",
+                              "runtime_id": "fixture-runtime", "observed_at": NOW.isoformat()}]
+        with self.assertRaisesRegex(supervisor.SupervisorError, "complete unambiguous census"):
+            self.tick(receipt)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_receipt_dispatch_collision_does_not_change_pending(self):
+        row = self.tick()["intent"]
+        before = self.path.read_bytes()
+        worker = supervisor_cycle.fixture_worker(row, "d1", NOW)
+        worker["repository"] = "other/repo"
+        self.s["workers"] = [worker]
+        with self.assertRaisesRegex(supervisor.SupervisorError, "contradicts observed dispatch"):
+            self.tick(self.receipt(row, "accepted", dispatch_id="d1"))
+        self.assertEqual(self.path.read_bytes(), before)
+        worker["repository"] = row["repository"]
+        with self.assertRaisesRegex(supervisor.SupervisorError, "contradicts observed dispatch"):
+            self.tick(self.receipt(row, "accepted", dispatch_id="d2"))
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_future_worker_and_manual_observations_do_not_admit_dispatch(self):
+        from datetime import timedelta
+        future = (NOW+timedelta(seconds=1)).isoformat()
+        later = NOW+timedelta(seconds=2)
+        self.s["workers"] = [{"dispatch_id": "d1", "state": "stopped", "exit_confirmed": True,
+                              "runtime_id": "fixture-runtime", "observed_at": future}]
+        self.assertEqual(supervisor.evaluate(self.s, now=later)["decision"], "hold")
+        self.s["workers"] = []
+        self.s["manual_sessions"] = [{"session_id": "m1", "state": "stopped",
+                                      "exit_confirmed": True, "runtime_id": "fixture-runtime",
+                                      "observed_at": future}]
+        self.assertEqual(supervisor.evaluate(self.s, now=later)["decision"], "hold")
+
+    def test_two_dispatches_for_one_request_are_not_a_valid_census(self):
+        row = self.tick()["intent"]
+        self.s["workers"] = [supervisor_cycle.fixture_worker(row, ident, NOW)
+                             for ident in ("d1", "d2")]
+        before = self.path.read_bytes()
+        with self.assertRaisesRegex(supervisor.SupervisorError, "duplicate worker request"):
+            self.tick(self.receipt(row, "accepted", dispatch_id="d1"))
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_independent_running_worker_preserves_new_dispatch_hold_after_rejection(self):
+        row = self.tick()["intent"]
+        self.s["workers"] = [{"dispatch_id": "independent", "request_id": "other-request",
+                              "task_id": "other-task", "repository": "other/repo",
+                              "runtime_id": "fixture-runtime", "state": "running",
+                              "observed_at": NOW.isoformat()}]
+        receipt = self.receipt(row, "rejected_no_effect", no_effect_confirmed=True,
+                               reason="quota_exhausted")
+        result = supervisor_cycle.tick(self.path, self.s, receipt=receipt, now=NOW,
+                                       next_snapshot=copy.deepcopy(self.s))
+        self.assertEqual(result["continuation"]["decision"], "preserve")
+        self.assertIsNone(json.loads(self.path.read_bytes())["pending"])
+
     def test_negative_health_is_durable_before_first_attempt_and_after_restart(self):
         first = self.s["providers"][0]
         first["state"] = "quota_exhausted"

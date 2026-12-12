@@ -58,6 +58,67 @@ def _result(decision, reason, **details):
             "decision": decision, "reason": reason, **details}
 
 
+def runtime_census(snapshot, runtime, now, *, schema):
+    """One census validator for proposal and receipt paths.
+
+    Keep unknown or changing observations distinct from an empty inventory.
+    Schema 2 observations may not postdate the census that contains them.
+    A stopped projection is still only fixture evidence, never an Orca
+    process-tree exit or native receipt.
+    """
+    from .supervisor_intent import stamp
+    cutoff = stamp(snapshot["observed_at"]) if schema == 2 else None
+
+    def fresh(row):
+        return (row.get("runtime_id") == runtime and _fresh(row.get("observed_at"), now)
+                and (cutoff is None or stamp(row["observed_at"]) <= cutoff))
+
+    workers, active, uncertain, requests = {}, [], [], set()
+    for value in _array(snapshot.get("workers"), "workers"):
+        row = _object(value, "worker")
+        ident = _id(row.get("dispatch_id"), "dispatch id")
+        if ident in workers:
+            raise SupervisorError("duplicate dispatch id")
+        state = row.get("state")
+        if not isinstance(state, str) or state not in WORKER_STATES:
+            raise SupervisorError("unknown worker state")
+        if schema == 2:
+            request = row.get("request_id")
+            if request is not None:
+                _id(request, "request id")
+                if request in requests:
+                    raise SupervisorError("duplicate worker request identity")
+                requests.add(request)
+            for key in ("task_id", "repository"):
+                if row.get(key) is not None:
+                    _id(row[key], "worker " + key)
+        workers[ident] = row
+        if (not fresh(row) or state in ("unknown", "lost")
+                or (state == "stopped" and row.get("exit_confirmed") is not True)):
+            uncertain.append(ident)
+        elif state in ("running", "waiting"):
+            active.append(ident)
+
+    manual_complete = snapshot.get("manual_inventory_complete") is True
+    sessions, manual_active, manual_uncertain = {}, [], []
+    if manual_complete:
+        for value in _array(snapshot.get("manual_sessions"), "manual sessions"):
+            row = _object(value, "manual session")
+            ident = _id(row.get("session_id"), "manual session id")
+            if ident in sessions:
+                raise SupervisorError("duplicate manual session id")
+            sessions[ident] = row
+            state = row.get("state")
+            if (not fresh(row) or state not in ("running", "waiting", "stopped")
+                    or (state == "stopped" and row.get("exit_confirmed") is not True)):
+                manual_uncertain.append(ident)
+            elif state in ("running", "waiting"):
+                manual_active.append(ident)
+    return {"workers": workers, "sessions": sessions, "manual_complete": manual_complete,
+            "uncertain_dispatches": sorted(uncertain), "active_dispatches": sorted(active),
+            "uncertain_sessions": sorted(manual_uncertain), "active_sessions": sorted(manual_active)}
+
+
 def evaluate(snapshot: dict, *, now: datetime | None = None, quota_holds=(), retry_bindings=None) -> dict:
     """Propose at most one coordinator wake; never start or retry a worker.
 
@@ -84,55 +145,20 @@ def evaluate(snapshot: dict, *, now: datetime | None = None, quota_holds=(), ret
     if not isinstance(sha, str) or not SHA.fullmatch(sha):
         raise SupervisorError("invalid master SHA")
 
-    workers = _array(s.get("workers"), "workers")
-    seen = set()
-    active = []
-    uncertain = []
-    for value in workers:
-        w = _object(value, "worker")
-        ident = _id(w.get("dispatch_id"), "dispatch id")
-        if ident in seen:
-            raise SupervisorError("duplicate dispatch id")
-        seen.add(ident)
-        if w.get("state") not in WORKER_STATES:
-            raise SupervisorError("unknown worker state")
-        if (w.get("runtime_id") != runtime or
-                not _fresh(w.get("observed_at"), now) or
-                w["state"] in ("unknown", "lost") or
-                (w["state"] == "stopped" and w.get("exit_confirmed") is not True)):
-            uncertain.append(ident)
-        elif w["state"] in ("running", "waiting"):
-            active.append(ident)
-    if uncertain:
+    census = runtime_census(s, runtime, now, schema=schema)
+    if census["uncertain_dispatches"]:
         return _result("hold", "unconfirmed worker exit or stale worker observation",
-                       uncertain_dispatches=sorted(uncertain))
-    if active:
+                       uncertain_dispatches=census["uncertain_dispatches"])
+    if census["active_dispatches"]:
         return _result("preserve", "existing worker or coordinator is active/waiting",
-                       active_dispatches=sorted(active))
-    # Orca also hosts manual sessions outside supervised dispatches. Never
-    # treat an empty orchestration task list as an idle execution host.
-    if s.get("manual_inventory_complete") is not True:
+                       active_dispatches=census["active_dispatches"])
+    if not census["manual_complete"]:
         return _result("hold", "manual Orca session inventory not verified")
-    manual = _array(s.get("manual_sessions"), "manual sessions")
-    manual_seen = set()
-    manual_active = []
-    for value in manual:
-        row = _object(value, "manual session")
-        ident = _id(row.get("session_id"), "manual session id")
-        if ident in manual_seen:
-            raise SupervisorError("duplicate manual session id")
-        manual_seen.add(ident)
-        state = row.get("state")
-        if (row.get("runtime_id") != runtime or
-                not _fresh(row.get("observed_at"), now) or
-                state not in ("running", "waiting", "stopped") or
-                (state == "stopped" and row.get("exit_confirmed") is not True)):
-            return _result("hold", "manual session liveness unconfirmed")
-        if state in ("running", "waiting"):
-            manual_active.append(ident)
-    if manual_active:
+    if census["uncertain_sessions"]:
+        return _result("hold", "manual session liveness unconfirmed")
+    if census["active_sessions"]:
         return _result("preserve", "manual Orca session active or waiting",
-                       active_sessions=sorted(manual_active))
+                       active_sessions=census["active_sessions"])
     if s.get("unresolved_intents") != []:
         return _result("hold", "dispatch intent unresolved or inventory missing")
 

@@ -171,6 +171,44 @@ def _stamp(value):
     return dt
 
 
+def _receipt_census(snapshot, row, receipt, now):
+    """A receipt must agree with the complete independent fixture census.
+
+    Missing rows alone cannot prove rejection; the explicit no-effect
+    receipt is still required. Any contradictory worker evidence preserves
+    the durable request. Active independent work never becomes a retry
+    authorization merely because the target is settled.
+    """
+    census = supervisor.runtime_census(snapshot, row["runtime_id"], now, schema=2)
+    status = receipt.get("status")
+    if status == "rejected_no_effect":
+        if (not census["manual_complete"] or census["uncertain_dispatches"]
+                or census["uncertain_sessions"]):
+            raise supervisor.SupervisorError("no-effect rejection requires complete unambiguous census")
+        # A worker for this exact request proves effects even after exit.
+        # An unbound same-task worker is ambiguous, not evidence of absence.
+        for worker in census["workers"].values():
+            if (worker.get("request_id") == row["request_id"]
+                    or (worker.get("task_id") == row["task_id"]
+                        and (worker.get("repository") or "").casefold() == row["repository"].casefold()
+                        and worker.get("request_id") is None)):
+                raise supervisor.SupervisorError("rejection contradicts observed worker")
+        for session in census["sessions"].values():
+            if session.get("request_id") == row["request_id"]:
+                raise supervisor.SupervisorError("rejection contradicts observed manual session")
+    elif status in ("accepted", "settled_no_live_worker"):
+        dispatch = receipt.get("dispatch_id")
+        for ident, worker in census["workers"].items():
+            if ident == dispatch or worker.get("request_id") == row["request_id"]:
+                if (ident != dispatch or worker.get("runtime_id") != row["runtime_id"]
+                        or any(worker.get(key) != row[key] for key in
+                               ("request_id", "task_id", "repository"))):
+                    raise supervisor.SupervisorError("receipt contradicts observed dispatch identity")
+                if ident in census["uncertain_dispatches"]:
+                    raise supervisor.SupervisorError("receipt dispatch observation uncertain")
+    return census
+
+
 def _settlement_worker(snapshot, row, observed, now):
     # Do not settle against an empty list, duplicate identity, partial scope,
     # stale census or a receipt that contradicts the target worker.
@@ -318,6 +356,8 @@ def _receipt(doc, snapshot, receipt, now):
             or (row.get("accepted_at") is not None and observed < _stamp(row["accepted_at"]))):
         raise supervisor.SupervisorError("receipt chronology contradicts durable intent")
     status = receipt.get("status")
+    if package_bound:
+        _receipt_census(snapshot, row, receipt, now)
     if status == "rejected_no_effect":
         if receipt.get("no_effect_confirmed") is not True:
             raise supervisor.SupervisorError("absence of side effects unconfirmed")
