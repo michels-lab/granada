@@ -21,6 +21,11 @@ def fixture():
         return {"type": "array", "count": len(items), "truncated": False, "sample": items}
     def alias(value):
         return {"type": "string", "alias": value}
+    selected = "d"*24
+    projection = obj(stage=obj(worker={"type":"string","enum":"stopped"}),
+                     liveness=obj(verdict={"type":"string","enum":"exited"}),
+                     host=obj(kind={"type":"string","enum":"local"}),
+                     resource=obj(state={"type":"string","enum":"owned"}))
     rows = []
     for name in [k for k, _ in COMMANDS] + ["worker_show_1", "status_end"]:
         row = dict(command=name, status="json_observed", returncode=0,
@@ -39,14 +44,22 @@ def fixture():
         if name == "run_list":
             row["shape"]["fields"]["result"] = obj(runs=arr([obj(id=alias(i)) for i in run_ids]))
         if name == "worker_list":
-            row["shape"]["fields"]["result"] = obj(workers=arr([]))
+            row["shape"]["fields"]["result"] = obj(workers=arr([
+                obj(dispatchId=alias(selected),projection=copy.deepcopy(projection))]))
             row["worker_liveness"] = {"status": "observed_rows_only",
-                "counts": {"live": 0, "unverifiable": 0, "exit_reported_not_authorized": 0}}
+                "counts": {"live": 0, "unverifiable": 0, "exit_reported_not_authorized": 1}}
         elif name == "task_list":
             row["task_run_coverage"] = {"requested": 2, "observed": 2, "limit": MAX_TASK_RUNS,
                 "requested_aliases": run_ids[:], "observed_aliases": run_ids[:]}
             row["shape"] = obj(runs=arr([obj(runId=alias(i),tasks=arr([])) for i in run_ids]))
         elif name == "worker_show_1":
+            row["selected_dispatch_alias"] = selected
+            row["shape"]["fields"]["result"] = obj(dispatch=obj(id=alias(selected)),
+                worker=obj(dispatchId=alias(selected),state={"type":"string","enum":"stopped"}),
+                projection=copy.deepcopy(projection))
+            row["worker_custody"] = {"status":"incomplete","findings":[],
+                "provider_root_verified":False,"os_identity_verified":False,"exit_confirmed":False,
+                "dispatch_allowed":False,"claim_mutation_allowed":False}
             row["worker_liveness"] = {"status": "exit_reported_not_authorized"}
         rows.append(row)
     return dict(mode="development_diagnostics", diagnostic_only=True,
@@ -150,6 +163,37 @@ class CaptureReviewTests(unittest.TestCase):
         tasks=next(r for r in report["observations"] if r["command"]=="task_list")
         tasks["shape"]["fields"]["runs"]["sample"][0]["fields"]["tasks"].update(count=21,truncated=True)
         self.check_hold(report,"task_row_sample_incomplete")
+
+    def test_direct_worker_requires_fleet_member_and_exact_redacted_binding(self):
+        for change in ("alias","empty","duplicate","direct","stage","liveness","custody"):
+            report=fixture()
+            fleet=next(r for r in report["observations"] if r["command"]=="worker_list")
+            direct=report["observations"][-2]
+            sample=fleet["shape"]["fields"]["result"]["fields"]["workers"]
+            result=direct["shape"]["fields"]["result"]["fields"]
+            if change=="alias":
+                direct["selected_dispatch_alias"]="f"*24
+            elif change=="empty":
+                sample.update(sample=[],count=0)
+                fleet["worker_liveness"]["counts"]["exit_reported_not_authorized"]=0
+            elif change=="duplicate":
+                sample["sample"].append(copy.deepcopy(sample["sample"][0]))
+                sample["count"]=2
+                fleet["worker_liveness"]["counts"]["exit_reported_not_authorized"]=2
+            elif change=="direct":
+                result["worker"]["fields"]["dispatchId"]["alias"]="f"*24
+            elif change=="stage":
+                result["worker"]["fields"]["state"]["enum"]="ready"
+            elif change=="liveness":
+                result["projection"]["fields"]["liveness"]["fields"]["verdict"]["enum"]="live"
+            else:
+                direct.pop("worker_custody")
+            self.check_hold(report,"worker_fleet_binding_unverified")
+
+    def test_legacy_direct_summary_without_selected_identity_is_held(self):
+        report=fixture()
+        report["observations"][-2].pop("selected_dispatch_alias")
+        self.check_hold(report,"worker_fleet_binding_unverified")
 
     def test_worker_counts_must_match_observed_array(self):
         report = fixture()

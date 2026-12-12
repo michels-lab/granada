@@ -995,3 +995,8 @@ Shared retained archive primitive across export, restore, import and independent
 ## 2026-12-12 — Bounded native observation transport
 
 **33% → 33% (4/12).** Replace post-capture-only stdout limits with one bounded native observation pipe transport used by Orca diagnostics, targeted request/worker receipts and provider observation. Direct process exit plus EOF required; stderr discarded, absolute monotonic timeout, no background readers. Seven disposable-process regression methods wired into canonical observer suite. Prior 6a1face8 both Windows core jobs passed; package jobs in progress at observation. 2ca1ff5 integrated CI queued. Main receipt #259 rejected by canonical committed receipt validator (generic ValueError), progress contract passed; central sync pending. No real Orca worker, production or release.
+
+
+## 2026-12-12 — Unified fleet/direct receipt and offline correlation
+
+**33% → 33% (4/12).** One fleet/direct worker correlation across broad diagnostics and targeted receipts. Offline review now independently matches the redacted selected dispatch against the exact fleet sample, direct worker/dispatch identity, stage and liveness; an impossible zero-worker/targeted-exit fixture is replaced with a correlated sample. Three regression methods added. Prior bounded native transport exact blobs passed 7/7 directed Linux disposable subprocess tests; integrated Windows and successor QA pending. Main synchronization pending after #259 validator rejection. No native Orca runtime, dispatch or release.

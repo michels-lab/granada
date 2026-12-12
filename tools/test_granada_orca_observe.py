@@ -95,6 +95,36 @@ class ObserveTests(unittest.TestCase):
         self.assertTrue(all("worker-show" not in c.args[0] for c in runner.call_args_list))
         self.assertEqual(result["observations"][-2]["status"],"worker_show_withheld")
 
+    def test_broad_worker_read_uses_same_fleet_custody_and_liveness(self):
+        import copy
+        status=ready_status()
+        row={"dispatchId":"private-dispatch","taskId":"private-task","runId":"private-run",
+             "workerState":"stopped","projection":{"stage":{"worker":"stopped"},
+                 "host":{"kind":"local","id":"local"},"resource":{"state":"owned"},
+                 "liveness":{"verdict":"exited"}}}
+        fleet={"ok":True,"_meta":{"runtimeId":"private-runtime"},"result":{
+              "scope":{"source":"all"},"page":{"total":1,"hasMore":False,"nextCursor":None},
+              "workers":[row]}}
+        direct={"ok":True,"_meta":{"runtimeId":"private-runtime"},"result":{
+            "dispatch":{"id":"private-dispatch","taskId":"private-task","runId":"private-run"},
+            "worker":{"dispatchId":"private-dispatch","state":"stopped"},
+            "projection":copy.deepcopy(row["projection"])}}
+        def respond(args,**kwargs):
+            return output(fleet if "worker-list" in args else direct if "worker-show" in args else status)
+        def sample():
+            return self.inspect(Mock(side_effect=respond),dispatch_ids=["private-dispatch"])["observations"][-2]
+        good=sample()
+        self.assertEqual(good["status"],"json_observed")
+        self.assertEqual(good["worker_liveness"]["status"],"exit_reported_not_authorized")
+        self.assertNotIn("private-dispatch",json.dumps(good))
+        direct["result"]["projection"]["liveness"]["verdict"]="live"
+        self.assertEqual(sample()["status"],"worker_correlation_review_required")
+        direct["result"]["projection"]["liveness"]["verdict"]="exited"
+        direct["result"]["dispatch"]["taskId"]="different-task"
+        bad=sample()
+        self.assertEqual(bad["status"],"worker_correlation_review_required")
+        self.assertIn("custody_taskId_mismatch",bad["worker_custody"]["findings"])
+
     def test_shared_scope_and_stage_reject_conflicting_evidence(self):
         row={"dispatchId":"dispatch_abc","taskId":"task-1","runId":"run-1",
              "workerState":"ready","projection":{"stage":{"worker":"ready"},

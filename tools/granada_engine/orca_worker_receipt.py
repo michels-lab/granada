@@ -94,13 +94,13 @@ def observe(selector, *, runner=None, hostname=None):
         else:
             direct = call("worker", "orchestration", "worker-show", "--dispatch", dispatch, "--full")
         if direct is not None:
-            direct_state = contract.worker_summary(direct, dispatch=dispatch)["status"]
-            direct_row = direct.get("result")
-            if not contract.worker_show_matches(direct, stage):
+            evidence = contract.correlate_worker(rows, fleet_row, direct, dispatch, stage)
+            direct_state = evidence["direct_liveness"]
+            custody = evidence["custody"]
+            if not evidence["stage_matches"]:
                 findings.append("native_worker_stage_changed_during_observation")
-        if fleet_row is not None and direct_row is not None:
-            custody = orca_custody.compare_fleet(rows, fleet_row, direct_row, dispatch)
-            findings.extend(custody["findings"])
+            if custody is not None:
+                findings.extend(custody["findings"])
         closing = contract.runtime_identity(call("status_end", "status"))
         if closing != opening:
             findings.append("runtime_changed_during_observation")

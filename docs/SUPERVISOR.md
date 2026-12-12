@@ -400,3 +400,8 @@ One 600-second monotonic budget and non-regressing UTC wall window cover candida
 ## Bounded native observation transport
 
 All default local Orca reads (broad diagnostics, task lists, targeted request/worker receipts, closing runtime and provider observation) now share a bounded pipe transport. It reads no more than the configured byte limit plus one, discards stderr, checks monotonic time throughout, and requires both pipe EOF and direct-child exit. Windows uses PeekNamedPipe without a drain thread; Unix uses a nonblocking pipe. On failure only the direct CLI child is terminated, never an existing agent or its process tree. A timeout with inherited handles remains uncertainty. This is not OS containment or proof of the Orca provider's exit. The injected fixture interface is unchanged. Seven real disposable-subprocess regression methods enter the canonical observer gate.
+
+
+### Unified direct worker observation
+
+Broad diagnostic worker-show, targeted request and targeted worker receipts now share one fleet/direct comparison. A broad read cannot report an independently consistent exit label if its fleet member, stage, liveness or custody contradicts the direct response. Saved captures retain a report-local selected dispatch alias and redacted custody summary. Offline review checks the selected alias against the bounded fleet sample, direct dispatch and worker aliases, stage and liveness; missing legacy links are held rather than inferred. No raw identities or process-exit authority are exported.

@@ -12,10 +12,10 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import strict_json, store
+from . import strict_json, store, orca_custody
 from .orca_observe import (COMMANDS, SOURCE_VERSION, SOURCE_COMMIT, MAX_TASK_RUNS,
                            MAX_CAPTURE_SECONDS, observation_stamp as _stamp,
-                           capture_window_findings)
+                           capture_window_findings, OBSERVABLE_WORKER_STATES)
 
 MAX_CAPTURE_BYTES = 4_000_000
 MAX_DISPATCH_SHOW = 8
@@ -93,6 +93,67 @@ def _worker_count(row):
     return len(sample) if sample is not None else None
 
 
+def _alias_node(node):
+    return node.get("alias") if isinstance(node, dict) and node.get("type") == "string" else None
+
+
+def _enum_node(node):
+    return node.get("enum") if isinstance(node, dict) and node.get("type") == "string" else None
+
+
+def _worker_binding(row, fleet_sample):
+    """Independently correlate the redacted selected/direct/fleet identity.
+
+    Raw custody is unavailable to an offline reviewer. Require the retained
+    producer's bounded custody report and recompute the visible identity,
+    stage and liveness agreement rather than accepting a direct exit label.
+    """
+    alias = row.get("selected_dispatch_alias")
+    if not _alias(alias) or fleet_sample is None:
+        return False
+    matches = [item for item in fleet_sample if _alias_node(_field(item, "dispatchId")) == alias]
+    if len(matches) != 1:
+        return False
+    fleet = matches[0]
+    direct = _field(row.get("shape"), "result")
+    dispatch, worker = _field(direct, "dispatch"), _field(direct, "worker")
+    fp, dp = _field(fleet, "projection"), _field(direct, "projection")
+    if (_alias_node(_field(dispatch, "id")) != alias
+            or _alias_node(_field(worker, "dispatchId")) != alias):
+        return False
+    # Every visible identity must agree. Omitted optional native fields
+    # remain unobserved, not reconstructed from an adjacent row.
+    for key in ("dispatchId", "taskId", "runId"):
+        nodes = [_field(item, key) for item in (fleet, fp, direct, dispatch, worker, dp)]
+        values = [_alias_node(node) for node in nodes if node is not None]
+        if (any(not _alias(value) for value in values)
+                or len(set(values)) > 1
+                or (key == "dispatchId" and any(value != alias for value in values))):
+            return False
+    stage = _enum_node(_field(_field(fp, "stage"), "worker"))
+    direct_stage = _enum_node(_field(worker, "state"))
+    projected = _field(dp, "stage")
+    if (stage not in OBSERVABLE_WORKER_STATES or stage != direct_stage
+            or (projected is not None and _enum_node(_field(projected, "worker")) != stage)
+            or (_field(fleet, "workerState") is not None
+                and _enum_node(_field(fleet, "workerState")) != stage)):
+        return False
+    verdict = _enum_node(_field(_field(fp, "liveness"), "verdict"))
+    direct_verdict = _enum_node(_field(_field(dp, "liveness"), "verdict"))
+    status = row.get("worker_liveness")
+    expected = {"live": "live", "exited": "exit_reported_not_authorized"}.get(verdict)
+    if (expected is None or verdict != direct_verdict
+            or status != {"status": expected}):
+        return False
+    if verdict == "exited":
+        for projection in (fp, dp):
+            if (_enum_node(_field(_field(projection, "host"), "kind")) != "local"
+                    or _enum_node(_field(_field(projection, "resource"), "state")) not in ("owned", "released")):
+                return False
+    custody = row.get("worker_custody")
+    return orca_custody.valid_report(custody) and custody["status"] != "contradictory"
+
+
 def review(report, *, local_observer=False):
     """Return bounded codes only; never echo raw report values or paths."""
     problems = []
@@ -133,6 +194,8 @@ def review(report, *, local_observer=False):
 
     runtime_alias = None
     run_aliases = None
+    fleet_sample = None
+    direct_aliases = set()
     for row in rows:
         if not isinstance(row, dict):
             flag("invalid_observation")
@@ -198,6 +261,7 @@ def review(report, *, local_observer=False):
             if not isinstance(liveness, dict):
                 flag("worker_evidence_missing")
             elif name == "worker_list":
+                fleet_sample = _array(_field(_field(row.get("shape"),"result"),"workers"),20)
                 counts = liveness.get("counts")
                 keys = {"live", "unverifiable", "exit_reported_not_authorized"}
                 if (liveness.get("status") != "observed_rows_only"
@@ -213,10 +277,18 @@ def review(report, *, local_observer=False):
                         flag("live_worker_reported")
                     if counts["unverifiable"]:
                         flag("worker_liveness_unverified")
-            elif liveness.get("status") == "live":
-                flag("live_worker_reported")
-            elif liveness.get("status") != "exit_reported_not_authorized":
-                flag("worker_receipt_unverified")
+            else:
+                alias = row.get("selected_dispatch_alias")
+                if not _worker_binding(row, fleet_sample):
+                    flag("worker_fleet_binding_unverified")
+                if _alias(alias):
+                    if alias in direct_aliases:
+                        flag("worker_direct_selection_duplicate")
+                    direct_aliases.add(alias)
+                if liveness.get("status") == "live":
+                    flag("live_worker_reported")
+                elif liveness.get("status") != "exit_reported_not_authorized":
+                    flag("worker_receipt_unverified")
 
     for finding in capture_window_findings(rows,report.get("observed_at")):
         flag(finding)

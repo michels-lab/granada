@@ -152,14 +152,16 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
                 if (isinstance(row, dict) and row.get("taskId") == expected["task_id"]
                         and row.get("runId") == expected["run_id"]):
                     direct_row = result
-                    direct_state = orca.worker_summary(direct, dispatch=dispatch)["status"]
-                    if not orca.worker_show_matches(direct, stage):
+                    evidence = orca.correlate_worker(rows, fleet_row, direct, dispatch, stage)
+                    direct_state = evidence["direct_liveness"]
+                    custody = evidence["custody"]
+                    if not evidence["stage_matches"]:
                         findings.append("native_worker_stage_changed_during_observation")
                 else:
                     findings.append("direct_task_run_mismatch")
             if fleet_row is not None and direct_row is not None:
-                custody = orca_custody.compare_fleet(rows, fleet_row, direct_row, dispatch)
-                findings.extend(custody["findings"])
+                if custody is not None:
+                    findings.extend(custody["findings"])
                 if expected_worktree is not None:
                     path_observed = orca_custody.worktree_path_matches(direct_row,expected_worktree)
                     if not path_observed:

@@ -51,7 +51,7 @@ ENUMS = frozenset(("running", "waiting", "idle", "ready", "pending", "completed"
                    "local", "remote", "none", "success", "error", "not_running",
                    "stale_bootstrap", "graph_not_ready", "starting", "bound", "flag", "all",
                    "environment", "ssh", "live", "transferred", "owned", "user_owned", "external", "reclaimable", "retained", "release_pending",
-                   "release_unknown", "released"))
+                   "release_unknown", "released", "abandoned"))
 KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,45}$")
 KNOWN = frozenset(("ok", "result", "data", "status", "state", "scope", "coverage",
     "complete", "runtime", "runtimeId", "runtime_id", "host", "hostId",
@@ -315,6 +315,27 @@ def worker_summary(payload, *, dispatch=None):
     return {"status": "observed_rows_only", "counts": counts}
 
 
+def correlate_worker(rows, selected, payload, dispatch, stage):
+    """One fleet/direct correlation for broad and targeted native reads.
+
+    A direct reply alone cannot replace the selected fleet row. Custody
+    disagreements in any retained fleet member and changing liveness are
+    reported separately. None of these observations proves process exit.
+    """
+    result = payload.get("result") if isinstance(payload, dict) else None
+    direct = worker_summary(payload, dispatch=dispatch)["status"]
+    fleet = worker_observation(selected)
+    stage_matches = worker_show_matches(payload, stage)
+    custody = (orca_custody.compare_fleet(rows, selected, result, dispatch)
+               if isinstance(selected, dict) and result is not None else None)
+    consistent = (stage_matches and fleet == direct
+                  and direct in ("live", "exit_reported_not_authorized")
+                  and custody is not None and not custody["findings"])
+    return {"fleet_liveness": fleet, "direct_liveness": direct,
+            "stage_matches": stage_matches, "custody": custody,
+            "consistent": consistent}
+
+
 def inventory_flags(label, payload):
     """Report source-contract gaps, not a complete-scope verdict."""
     result = payload.get("result") if isinstance(payload, dict) else None
@@ -531,13 +552,14 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
             row["finished_at"] = iso()
             observations.append(row)
             continue
-        stage = None
+        stage = selected = None
         if label.startswith("worker_show_"):
             # Broad diagnostics do not page or infer missing custody. Only
             # targeted observers may traverse bounded native cursor pages.
             matches = ([v for v in direct_inventory if v.get("dispatchId") == args[3]]
                        if direct_inventory is not None else [])
-            stage = worker_show_stage(matches[0]) if len(matches) == 1 else None
+            selected = matches[0] if len(matches) == 1 else None
+            stage = worker_show_stage(selected)
             if stage is None:
                 row.update(status="worker_show_withheld", finished_at=iso())
                 observations.append(row)
@@ -613,10 +635,14 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
                                             and len(ids) == len(set(ids))):
                                         direct_inventory = rows
                             elif label.startswith("worker_show_"):
-                                if not worker_show_matches(payload, stage):
+                                evidence = correlate_worker(direct_inventory, selected, payload, args[3], stage)
+                                row["selected_dispatch_alias"] = identity_alias(args[3], salt)
+                                row["worker_custody"] = evidence["custody"]
+                                row["worker_liveness"] = {"status": evidence["direct_liveness"]}
+                                if not evidence["stage_matches"]:
                                     row["status"] = "worker_stage_changed_during_observation"
-                                else:
-                                    row["worker_liveness"] = worker_summary(payload, dispatch=args[3])
+                                elif not evidence["consistent"]:
+                                    row["status"] = "worker_correlation_review_required"
             if (row.get("status") == "json_observed" and opening_identity
                     and label != "host_list"):
                 row["runtime_alias"] = identity_alias(opening_identity[0], salt)
