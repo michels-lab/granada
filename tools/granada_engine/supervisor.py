@@ -119,7 +119,8 @@ def runtime_census(snapshot, runtime, now, *, schema):
             "uncertain_sessions": sorted(manual_uncertain), "active_sessions": sorted(manual_active)}
 
 
-def evaluate(snapshot: dict, *, now: datetime | None = None, quota_holds=(), retry_bindings=None) -> dict:
+def evaluate(snapshot: dict, *, now: datetime | None = None, quota_holds=(), retry_bindings=None,
+             account_edges=()) -> dict:
     """Propose at most one coordinator wake; never start or retry a worker.
 
     All inventory, entitlement and authority observations must be supplied
@@ -207,7 +208,7 @@ def evaluate(snapshot: dict, *, now: datetime | None = None, quota_holds=(), ret
     from . import supervisor_provider_policy
     choice, eligible, withheld = supervisor_provider_policy.choose(
         s.get("providers"), runtime, now, schema=schema, snapshot_at=s["observed_at"],
-        durable_holds=quota_holds)
+        durable_holds=quota_holds, account_edges=account_edges)
     if choice is None:
         return _result("wait", "no verified no-extra-cost coordinator",
                        withheld=withheld, master_sha=sha)

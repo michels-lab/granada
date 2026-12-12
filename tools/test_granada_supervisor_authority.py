@@ -711,6 +711,90 @@ class PackageCycleTests(unittest.TestCase):
                          {("grok","renamed","billing_required"),("opencode","renamed","billing_required")})
         self.assertEqual(policy.expand_holds(rows,"fixture-runtime",NOW,NOW.isoformat(),existing+expanded),[])
 
+    def test_healthy_alias_history_survives_disappearance_before_quota_rejection(self):
+        from granada_engine import supervisor_provider_policy as policy
+        self.s["providers"][1]["quota_group"]="grok"
+        first=self.tick()["intent"]
+        saved=json.loads(self.path.read_bytes())
+        self.assertIn({"agent":"antigravity","group":"grok"},saved["account_edges"])
+        alias=self.s["providers"].pop(1)
+        self.tick(self.receipt(first,"rejected_no_effect",no_effect_confirmed=True,
+                               reason="quota_exhausted"))
+        self.s["providers"].append({**alias,"quota_group":"renamed-account"})
+        retained=json.loads(self.path.read_bytes())
+        self.assertIn({"agent":"antigravity","group":"grok","reason":"quota_exhausted"},
+                      retained["quota_holds"])
+        preview=supervisor.evaluate(self.s,now=NOW,quota_holds=retained["quota_holds"],
+                                    account_edges=retained["account_edges"])
+        self.assertEqual(preview["coordinator"],"codex")
+        self.assertEqual(self.tick()["intent"]["coordinator"],"codex")
+        self.assertFalse(preview["dispatch_allowed"])
+
+    def test_billing_propagates_through_absent_historical_edges(self):
+        from granada_engine import supervisor_provider_policy as policy
+        edges=[{"agent":"grok","group":"a"},
+               {"agent":"grok","group":"b"},
+               {"agent":"antigravity","group":"b"},
+               {"agent":"antigravity","group":"c"},
+               {"agent":"opencode","group":"c"}]
+        rows=[{**self.s["providers"][0],"agent":"opencode","quota_group":"c",
+               "state":"billing_required"}]
+        existing=[{"agent":"grok","group":"a","reason":"quota_exhausted"}]
+        expanded=policy.expand_holds(rows,"fixture-runtime",NOW,NOW.isoformat(),existing,
+                                     account_edges=edges)
+        self.assertEqual({(x["agent"],x["group"]) for x in expanded
+                          if x["reason"]=="billing_required"},
+                         {(x["agent"],x["group"]) for x in edges})
+        self.assertEqual(policy.expand_holds(rows,"fixture-runtime",NOW,NOW.isoformat(),
+                        existing+expanded,account_edges=edges),[])
+
+    def test_unverified_healthy_alias_never_becomes_historical_edge(self):
+        from datetime import timedelta
+        from granada_engine import supervisor_provider_policy as policy
+        base={**self.s["providers"][0],"agent":"opencode"}
+        for change in ({"runtime_id":"other"},{"coordinator_verified":False},
+                       {"checked_at":(NOW-timedelta(seconds=301)).isoformat()},
+                       {"checked_at":(NOW+timedelta(seconds=1)).isoformat()}):
+            self.assertEqual(policy.verified_edges([{**base,**change}],"fixture-runtime",
+                                                   NOW,NOW.isoformat()),[])
+        self.assertEqual(policy.verified_edges([base],"fixture-runtime",NOW,NOW.isoformat()),
+                         [{"agent":"opencode","group":"grok"}])
+
+    def test_idle_legacy_cycle_records_verified_edges_without_proposal(self):
+        legacy=supervisor_cycle._empty(2)
+        del legacy["account_edges"]
+        self.path.write_text(json.dumps(legacy),encoding="utf-8")
+        self.s["master"]["queue"]["items"]=[]
+        self.assertIn(self.tick()["decision"],("hold","idle"))
+        saved=json.loads(self.path.read_bytes())
+        self.assertEqual(len(saved["account_edges"]),3)
+        self.assertIsNone(saved["pending"])
+        before=self.path.read_bytes()
+        self.tick()
+        self.assertEqual(self.path.read_bytes(),before)
+
+    def test_account_edge_validation_rejects_duplicates_and_legacy_schema(self):
+        doc=supervisor_cycle._empty(2)
+        edge={"agent":"grok","group":"safe"}
+        for bad in ([edge,edge],[{"agent":"not-a-provider","group":"safe"}],
+                    [{"agent":"grok","group":None}],[{"agent":"grok","group":"safe","extra":True}],
+                    [dict(agent="grok",group="g"+str(i)) for i in range(1001)]):
+            with self.subTest(bad=len(bad)):
+                with self.assertRaises(supervisor.SupervisorError):
+                    supervisor_cycle.validate({**doc,"account_edges":bad})
+        with self.assertRaises(supervisor.SupervisorError):
+            supervisor_cycle.validate({**supervisor_cycle._empty(),"account_edges":[edge]})
+
+    def test_pending_alias_observation_persists_without_new_intent(self):
+        first=self.tick()["intent"]
+        self.s["providers"].append({**self.s["providers"][0],"agent":"opencode"})
+        self.assertEqual(self.tick()["decision"],"hold")
+        saved=json.loads(self.path.read_bytes())
+        self.assertEqual(saved["pending"],first)
+        self.assertIn({"agent":"opencode","group":"grok"},saved["account_edges"])
+        self.assertEqual(saved["history"],[])
+        self.assertEqual(saved["quota_holds"],[])
+
     def test_renamed_held_agent_blocks_new_account_alias(self):
         first=self.tick()["intent"]
         self.tick(self.receipt(first,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted"))

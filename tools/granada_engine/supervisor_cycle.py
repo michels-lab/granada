@@ -20,8 +20,11 @@ LIMIT = 1000
 
 
 def _empty(version=1):
-    return {"version": version, "mode": MODE, "pending": None, "last": None,
-            "quota_holds": [], "excluded": [], "history": []}
+    doc = {"version": version, "mode": MODE, "pending": None, "last": None,
+           "quota_holds": [], "excluded": [], "history": []}
+    if version == 2:
+        doc["account_edges"] = []
+    return doc
 
 
 def _load(path, version=1, *, with_raw=False):
@@ -55,9 +58,15 @@ def validate(doc):
             or any(not isinstance(doc.get(k), list) for k in ("quota_holds", "excluded", "history"))
             or any(len(doc[k]) > LIMIT for k in ("quota_holds", "excluded", "history"))):
         raise supervisor.SupervisorError("invalid cycle journal; preserve for review")
-    if set(doc) != set(_empty()):
-        raise supervisor.SupervisorError("invalid cycle journal fields")
     package_bound = doc["version"] == 2
+    fields = set(_empty())
+    # Old schema-2 records remain readable; absent history is not invented.
+    if set(doc) != fields and not (package_bound and set(doc) == fields | {"account_edges"}):
+        raise supervisor.SupervisorError("invalid cycle journal fields")
+    if "account_edges" in doc:
+        if not isinstance(doc["account_edges"], list):
+            raise supervisor.SupervisorError("invalid account edge history")
+        supervisor_provider_policy.edge_pairs(doc["account_edges"])
     if doc["pending"] is not None:
         supervisor_intent.validate_row(doc["pending"], cycle=True, package_bound=package_bound)
     if doc["last"] is not None:
@@ -395,7 +404,8 @@ def _receipt(doc, snapshot, receipt, now):
             snapshot.get("providers"), row["coordinator"], row["quota_group"],
             receipt["reason"], doc["quota_holds"],
             **({"runtime": row["runtime_id"], "now": now,
-                "snapshot_at": snapshot["observed_at"]} if package_bound else {}))
+                "snapshot_at": snapshot["observed_at"],
+                "account_edges": doc.get("account_edges", [])} if package_bound else {}))
         if len(doc["quota_holds"]) + len(new) > LIMIT:
             raise supervisor.SupervisorError("quota history full")
         doc["quota_holds"].extend(new)
@@ -420,12 +430,20 @@ def _observe_quota(doc, snapshot, now):
     if pending is not None and (runtime != pending["runtime_id"]
             or _stamp(snapshot["observed_at"]) < _stamp(pending["created_at"])):
         return []
+    existing = doc.get("account_edges", [])
+    edges = supervisor_provider_policy.verified_edges(
+        snapshot.get("providers"), runtime, now, snapshot["observed_at"], existing)
+    if len(existing) + len(edges) > LIMIT:
+        raise supervisor.SupervisorError("account edge history full; independent review required")
     expanded = supervisor_provider_policy.expand_holds(
-        snapshot.get("providers"), runtime, now, snapshot["observed_at"], doc["quota_holds"])
+        snapshot.get("providers"), runtime, now, snapshot["observed_at"], doc["quota_holds"],
+        account_edges=existing + edges)
     if len(doc["quota_holds"]) + len(expanded) > LIMIT:
         raise supervisor.SupervisorError("quota alias history full")
+    if edges:
+        doc.setdefault("account_edges", []).extend(edges)
     doc["quota_holds"].extend(expanded)
-    return expanded
+    return bool(edges or expanded)
 
 
 def _propose(path, doc, raw, snapshot, now):
@@ -469,7 +487,8 @@ def _propose(path, doc, raw, snapshot, now):
     if isinstance(master, dict) and isinstance(master.get("excluded"), list):
         master["excluded"] = master["excluded"] + doc["excluded"]
     decision = supervisor.evaluate(observed, now=now, quota_holds=doc["quota_holds"],
-                                   retry_bindings=_retry_bindings(doc))
+                                   retry_bindings=_retry_bindings(doc),
+                                   account_edges=doc.get("account_edges", []))
     # Account evidence is independent of whether a task happens to be ready.
     # Preview uses the same closure before selecting a candidate.
     expanded = _observe_quota(doc, observed, now)

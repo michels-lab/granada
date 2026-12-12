@@ -52,7 +52,34 @@ def _verified(row, runtime, now, snapshot_at):
             and stamp(row["checked_at"]) <= stamp(snapshot_at))
 
 
-def choose(values, runtime, now, *, schema=1, snapshot_at=None, durable_holds=()):
+def edge_pairs(edges):
+    """Validate the bounded append-only relation, not provider availability."""
+    from . import supervisor as s
+    if not isinstance(edges, (list, tuple)) or len(edges) > 1000:
+        raise s.SupervisorError("invalid account edge history")
+    pairs = set()
+    for edge in edges:
+        if not isinstance(edge, dict) or set(edge) != {"agent", "group"}:
+            raise s.SupervisorError("invalid account edge")
+        agent = s._id(edge["agent"], "account agent")
+        group = s._id(edge["group"], "account group")
+        if agent not in s.ORDER or (agent, group) in pairs:
+            raise s.SupervisorError("invalid or duplicate account edge")
+        pairs.add((agent, group))
+    return pairs
+
+
+def verified_edges(values, runtime, now, snapshot_at, existing=()):
+    """Retain verified aliases even BEFORE an account is exhausted."""
+    known = edge_pairs(existing)
+    return [{"agent": agent, "group": row["quota_group"]}
+            for agent, row in sorted(inventory(values).items())
+            if _verified(row, runtime, now, snapshot_at)
+            and (agent, row["quota_group"]) not in known]
+
+
+def choose(values, runtime, now, *, schema=1, snapshot_at=None, durable_holds=(),
+           account_edges=()):
     from . import supervisor as s
     from .supervisor_intent import stamp
     rows = inventory(values)
@@ -60,7 +87,8 @@ def choose(values, runtime, now, *, schema=1, snapshot_at=None, durable_holds=()
     # select an alias that a subsequent journal commit would quarantine.
     holds = list(durable_holds)
     if schema == 2:
-        holds += expand_holds(values, runtime, now, snapshot_at, holds)
+        holds += expand_holds(values, runtime, now, snapshot_at, holds,
+                              account_edges=account_edges)
     held_agents = {hold["agent"] for hold in holds}
     held_groups = {hold["group"] for hold in holds}
     # Close the equivalence relation over previously held agents and current
@@ -96,7 +124,7 @@ def choose(values, runtime, now, *, schema=1, snapshot_at=None, durable_holds=()
 
 
 def rejection_holds(values, agent, group, reason, existing, *, runtime=None,
-                    now=None, snapshot_at=None):
+                    now=None, snapshot_at=None, account_edges=()):
     """Seed a confirmed request rejection, then close verified account edges.
 
     The receipt binds the direct agent/group even if the agent is missing
@@ -114,61 +142,70 @@ def rejection_holds(values, agent, group, reason, existing, *, runtime=None,
                 for name in sorted(agents) if (name, group) not in known]
     direct = {"agent": agent, "group": group, "reason": reason}
     new = [] if direct in existing else [direct]
-    return new + expand_holds(values, runtime, now, snapshot_at, list(existing) + new)
+    return new + expand_holds(values, runtime, now, snapshot_at, list(existing) + new,
+                              account_edges=account_edges)
 
 
-def expand_holds(values, runtime, now, snapshot_at, existing):
-    """Append durable quota evidence and propagate it across verified aliases.
+def expand_holds(values, runtime, now, snapshot_at, existing, *, account_edges=()):
+    """Close a verified historical agent/account graph, independent of census order.
 
-    Fresh negative health is evidence even before any attempt. Both quota
-    and billing causes may be retained for one edge; never replace an older
-    record with a newer cause. Current ready status is not a reset receipt.
-    Stale/foreign/unverified observations never add durable account edges.
+    Preserve prior holds as edges and seeds even in legacy journals. Historical
+    ready aliases are edges, not proof of current readiness or a quota reset.
+    Billing is the stronger cause in each connected component. No unverified
+    current row can add a durable edge or negative seed.
     """
     rows = inventory(values)
     known = {(hold["agent"], hold["group"], hold["reason"]) for hold in existing}
-    agents, groups = {}, {}
-    valid = {agent: row for agent, row in rows.items()
-             if _verified(row, runtime, now, snapshot_at)}
+    pairs = edge_pairs(account_edges)
+    pairs.update((agent, row["quota_group"]) for agent, row in rows.items()
+                 if _verified(row, runtime, now, snapshot_at))
+    pairs.update((hold["agent"], hold["group"]) for hold in existing)
     new = []
-
-    def remember(mapping, key, reason):
-        if key not in mapping or reason == "billing_required":
-            mapping[key] = reason
+    seeds = dict()
 
     def add(agent, group, reason):
         key = (agent, group, reason)
-        if key in known:
-            return False
-        new.append({"agent": agent, "group": group, "reason": reason})
-        known.add(key)
-        return True
+        if key not in known:
+            new.append({"agent": agent, "group": group, "reason": reason})
+            known.add(key)
+
+    def seed(agent, reason):
+        if agent not in seeds or reason == "billing_required":
+            seeds[agent] = reason
 
     for hold in existing:
-        remember(agents, hold["agent"], hold["reason"])
-        remember(groups, hold["group"], hold["reason"])
-    for agent, row in sorted(valid.items()):
+        seed(hold["agent"], hold["reason"])
+    for agent, row in sorted(rows.items()):
         reason = row["state"]
-        group = row["quota_group"]
-        if reason in ("quota_exhausted", "billing_required"):
-            add(agent, group, reason)
-            remember(agents, agent, reason)
-            remember(groups, group, reason)
-    # Agent/account relations can connect previous holds through a renamed
-    # agent. Iterate to a fixed point; the graph is bounded by known agents.
-    for _ in range(len(valid) + 1):
-        changed = False
-        for agent, row in sorted(valid.items()):
-            group = row["quota_group"]
-            reasons = [r for r in (agents.get(agent), groups.get(group)) if r is not None]
-            if not reasons:
+        if reason in ("quota_exhausted", "billing_required") and _verified(row, runtime, now, snapshot_at):
+            add(agent, row["quota_group"], reason)
+            seed(agent, reason)
+
+    # Bipartite nodes distinguish an agent name from an equal group name.
+    graph = {}
+    for agent, group in sorted(pairs):
+        a, b = ("agent", agent), ("group", group)
+        graph.setdefault(a, set()).add(b)
+        graph.setdefault(b, set()).add(a)
+    visited = set()
+    for start in sorted(graph):
+        if start in visited:
+            continue
+        component = set()
+        todo = [start]
+        while todo:
+            node = todo.pop()
+            if node in component:
                 continue
-            reason = "billing_required" if "billing_required" in reasons else "quota_exhausted"
-            changed = add(agent, group, reason) or changed
-            before = (agents.get(agent), groups.get(group))
-            remember(agents, agent, reason)
-            remember(groups, group, reason)
-            changed = changed or before != (agents.get(agent), groups.get(group))
-        if not changed:
-            break
+            component.add(node)
+            todo.extend(graph[node] - component)
+        visited.update(component)
+        causes = {seeds[name] for kind, name in component if kind == "agent" and name in seeds}
+        if not causes:
+            continue
+        reason = "billing_required" if "billing_required" in causes else "quota_exhausted"
+        for kind, agent in sorted(component):
+            if kind == "agent":
+                for _, group in sorted(graph[(kind, agent)]):
+                    add(agent, group, reason)
     return new

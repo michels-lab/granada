@@ -104,6 +104,8 @@ def supervisor(doc):
             "provider_holds": [{"agent": agent, "reasons": sorted({h["reason"] for h in doc["quota_holds"]
                                                                   if h["agent"] == agent})}
                                for agent in sorted({h["agent"] for h in doc["quota_holds"]})],
+            "account_edge_count": len(doc.get("account_edges", [])),
+            "account_edge_history_present": "account_edges" in doc,
             "history": len(doc["history"]), "excluded": len(doc["excluded"]),
             "exit_confirmed": False, "historical_only": True}
 

@@ -173,6 +173,26 @@ class RuntimeRecoveryTests(unittest.TestCase):
             self.checkpoint()
         self.assertTrue((self.vault/name).exists())
 
+    def test_supervisor_healthy_account_history_cannot_disappear_or_reorder(self):
+        doc=supervisor_cycle._empty(2)
+        doc["account_edges"]=[{"agent":"grok","group":"shared"},
+                              {"agent":"antigravity","group":"shared"}]
+        self.put(j.SUPERVISOR,doc)
+        name=self.checkpoint()
+        for changed in ({k:v for k,v in doc.items() if k!="account_edges"},
+                        {**doc,"account_edges":[]},
+                        {**doc,"account_edges":list(reversed(doc["account_edges"]))}):
+            with self.subTest(changed=changed):
+                self.put(j.SUPERVISOR,changed)
+                before=(self.state/j.SUPERVISOR).read_bytes()
+                with self.assertRaisesRegex(ValueError,"account edge"):
+                    self.checkpoint()
+                self.assertEqual((self.state/j.SUPERVISOR).read_bytes(),before)
+                self.assertTrue((self.vault/name).exists())
+        self.put(j.SUPERVISOR,{**doc,"account_edges":doc["account_edges"]+
+                 [{"agent":"opencode","group":"shared"}]})
+        self.checkpoint()
+
     def test_active_cluster_intent_cannot_disappear(self):
         row={"task_id":"task","repository":"fixture/app","owner":"fixture","branch":"fixture",
              "node_id":"lab","phase":"claim_intent"}

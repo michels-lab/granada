@@ -212,6 +212,7 @@ def projection(docs):
             "cluster_outstanding": cluster.get("active") is not None,
             "supervisor_outstanding": supervisor.get("pending") is not None,
             "quota_hold_count": len(supervisor.get("quota_holds", [])),
+            "account_edge_count": len(supervisor.get("account_edges", [])),
             "watch_count": len(watches), "watch_ticks": sum(w["ticks"] for w in watches),
             "watch_held_count": sum(w["quarantined"] or w["exit_seen"] for w in watches),
             "watch_custody_anchor_count": sum(w.get("custody_digest") is not None for w in watches),
@@ -517,6 +518,10 @@ def guard_continuity(previous, current, decode):
             _prefix(old["history"], new["history"], "supervisor settlement")
             if old["version"] == 2:
                 _prefix(old["quota_holds"], new["quota_holds"], "supervisor quota history")
+                if "account_edges" in old and "account_edges" not in new:
+                    _fail("supervisor account edge history disappeared")
+                _prefix(old.get("account_edges", []), new.get("account_edges", []),
+                        "supervisor account edge")
             else:
                 if any(row not in new["quota_holds"] for row in old["quota_holds"]):
                     _fail("supervisor hold disappeared")

@@ -1,5 +1,9 @@
 # Deterministic supervisor (development preview)
 
+## Verified historical account relationships (development-only)
+
+Schema-2 cycle journals retain bounded `account_edges` (agent/group only) from fresh verified same-runtime provider censuses even when idle or an intent is pending. Historical holds and current verified rows form a single bipartite graph; a negative seed propagates across verified aliases even when an alias disappeared before quota exhaustion, with billing taking precedence. A ready row, rename or restart never resets the retained relation. Unverified or stale observations do not add edges. Old journals lacking the field remain readable; only newly observed edges are appended. Backups reject loss or reorder of existing history. Read-only status exposes counts, not group identities. This conservative fixture policy may hold a changed account until independent review; it cannot prove real entitlement or authorize dispatch, billing or automatic reset.
+
 ## Recover an exact retained package result (development hold)
 
 New result publications must use the dedicated `package-result.json` in the same private directory as `request-watch.json`. This is the existing watch lock and recovery source domain, not a new runtime. Old separately stored files remain available through historical package status; never move or adopt them automatically. The recovery inventory now includes the exact immutable result and its terminal, completed, non-quarantined custody-bound watch. Register a private external source with the existing managed profile source-plan/registration mechanism to include a package directory in generations; result bytes and watch bytes are preserved, while envelopes, selectors, native specs, briefs, credentials and unknown files remain excluded. A missing/changed pair prevents new verified generations and preserves previous copies. Do not infer current worktree or provider identity from the archive.
