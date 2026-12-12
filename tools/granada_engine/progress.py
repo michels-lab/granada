@@ -18,7 +18,7 @@ import tempfile
 from pathlib import Path
 
 from .config import state_dir
-from .store import MAX_STATE_BYTES, append_jsonl, load_json, try_file_lock
+from .store import MAX_STATE_BYTES, append_jsonl, load_json, read_existing_bytes, try_file_lock
 from .util import iso, redact
 
 PUBLISH_EVENTS = {
@@ -46,41 +46,44 @@ def record(root: Path, config: dict, event: str, **fields) -> dict:
     }
     payload.update({key: _redact_value(value) for key, value in fields.items()})
     target = ledger_path(root, config)
-    if config.get("recovery_vault"):
-        from . import state_recovery
-        target.parent.mkdir(parents=True, exist_ok=True)
-        # Same lock domain as checkpoint. Refuse an ambiguous/torn prior
-        # journal before adding an event, rather than hiding the damage.
-        with try_file_lock(target.with_suffix(".lock")):
+    from . import state_recovery
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # Every writer shares the checkpoint lock, including legacy/no-vault
+    # configurations. Validate both the retained preimage and the new row
+    # using the same contract as recovery, before any append.
+    with try_file_lock(target.with_suffix(".lock")):
+        if config.get("recovery_vault"):
             state_recovery.require_primary(root, config)
-            if target.exists() or target.is_symlink():
-                state_recovery.validate_progress(state_recovery._raw(target, MAX_STATE_BYTES))
-            append_jsonl(target, payload)
-    else:
-        append_jsonl(target, payload)
+        before = _journal_bytes(target)
+        if before is not None:
+            state_recovery.validate_progress(before)
+        encoded = (json.dumps(payload, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+        if len(encoded) + len(before or b"") > MAX_STATE_BYTES:
+            raise ValueError("progress journal exceeds bound; preserve original")
+        state_recovery.validate_progress(encoded)
+        append_jsonl(target, payload, expected_raw=before)
     return payload
 
 
+def _journal_bytes(path):
+    try:
+        return read_existing_bytes(path, MAX_STATE_BYTES)
+    except FileNotFoundError:
+        return None
+
+
 def history(root: Path, config: dict, limit: int = 50) -> list[dict]:
+    from . import state_recovery
+
     path = ledger_path(root, config)
     if config.get("recovery_vault"):
-        from . import state_recovery
         state_recovery.require_primary(root, config)
-        if not path.exists() and not path.is_symlink():
-            return []
-        return state_recovery.validate_progress(state_recovery._raw(path, MAX_STATE_BYTES))[-limit:]
-    if not path.exists():
+    raw = _journal_bytes(path)
+    if raw is None:
         return []
-    entries = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            entries.append(json.loads(line))
-        except json.JSONDecodeError:
-            continue
-    return entries[-limit:]
+    rows = state_recovery.validate_progress(raw)
+    return rows[-limit:] if limit else []
 
 
 def summary(root: Path, config: dict, limit: int = 25) -> str:

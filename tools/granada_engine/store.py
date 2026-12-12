@@ -281,10 +281,17 @@ def save_json(path: Path, payload, *, expected_raw=_NO_EXPECTATION) -> None:
         _verify_staged(path, staged, raw)
 
 
-def append_jsonl(path: Path, payload: dict) -> None:
+def append_jsonl(path: Path, payload: dict, *, expected_raw=_NO_EXPECTATION) -> None:
+    """Append under the caller's writer guard, optionally fencing exact bytes.
+
+    A missing expected preimage is distinct from an existing empty journal.
+    This is a cooperative guard, not a distributed CAS.
+    """
     raw = (json.dumps(payload, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
     strict_json.loads(raw.decode("utf-8"))
     before = _state_stat(path)
+    if expected_raw is not _NO_EXPECTATION and _read_state_bytes(path, MAX_STATE_BYTES) != expected_raw:
+        raise ValueError("progress journal preimage changed; preserve original")
     if len(raw) + (before.st_size if before is not None else 0) > MAX_STATE_BYTES:
         raise ValueError("progress journal exceeds bound; preserve original")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -300,6 +307,10 @@ def append_jsonl(path: Path, payload: dict) -> None:
             handle.seek(-1, os.SEEK_END)
             if handle.read(1) != b"\n":
                 raise ValueError("partial progress journal; preserve original")
+        if expected_raw is not _NO_EXPECTATION:
+            handle.seek(0)
+            if handle.read(MAX_STATE_BYTES + 1) != (expected_raw if expected_raw is not None else b""):
+                raise ValueError("progress journal preimage changed; preserve original")
         if not _same_snapshot(opened, os.fstat(handle.fileno())):
             raise ValueError("progress journal changed before append")
         _verify_guard(path, handle)
@@ -309,6 +320,10 @@ def append_jsonl(path: Path, payload: dict) -> None:
         _verify_guard(path, handle)
         if os.fstat(handle.fileno()).st_size != opened.st_size + len(raw):
             raise ValueError("progress append size changed; preserve for review")
+        if expected_raw is not _NO_EXPECTATION:
+            expected = (expected_raw if expected_raw is not None else b"") + raw
+            if _read_state_bytes(path, MAX_STATE_BYTES) != expected:
+                raise ValueError("progress append bytes changed; preserve for review")
 
 
 class LockHeldError(RuntimeError):

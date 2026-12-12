@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Exact native Job member identity, historical cohort coverage, package-result composition and independent vault verification; pinned Orca source shows per-PTY/host/shared-server Job distinction. Actual per-dispatch authenticated ownership and physical acceptance remain open. Previous 530a981 4/4; exact successor QA pending.",
+  "current_phase": "Unified progress journal validation and exact append preimage; prior c94d9699 exact 4/4, successor CI pending; actual runtime/physical acceptance remains open.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "530a981124256ff32e23c73be376833055607b90",
+  "source_sha": "c94d9699b7bd8ab74782dfed285f814ea5a96227",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,10 +25,10 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48875575832",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48880903373",
     "successful_jobs": 4,
     "total_jobs": 4,
-    "qualification": "Exact prior 530a981 full 4/4 success; 84b02fe and successor not certified."
+    "qualification": "Exact parent c94d9699 full 4/4; successor not certified."
   },
   "milestones": [
     {
@@ -59,7 +59,7 @@
       "id": 5,
       "name": "Ledger/queue crash consistency and dispatch fencing in runtime",
       "verified": false,
-      "evidence": "Deterministic exact preimage promotion, witness-first recovery and source-bound snapshot continuity implemented with crash fixtures; actual runtime dispatch fencing and physical recovery unaccepted. Retained guard identity and final archive/anchor/primary bookend before retention added in candidate; exact CI pending. Single-link state/archives, pre-replace/append snapshot comparison and exact independent export added; successor QA pending. Exact staged bytes/identity, retained recovery read, journal tail, binding and bootstrap/migration quarantine bookends added; no live/physical acceptance. Shared independent publication for schedule/promotion/cohort and exact watch preimage added; no physical recovery or actual dispatch. Campaign preimage and retained reads cover multi-slot observation/review; no real runtime acceptance. Package-bound supervisor journal exact preimage and backup continuity; no real dispatch or physical recovery. Durable capture reader/publication convergence with safe ambiguous staging, exact candidate CI pending. Private input identity and durable no-overwrite spec publication with authority bookends. Two-commit settlement/continuation, exact retry package history and preimage restart fencing. Durable no-overwrite private package envelope and independently retained digest, no actual runtime. Exact envelope-derived native specification and durable package/context-bound watch using existing recoverable request journal. Bound private watch/result plus exact independently retained process-cohort reference and fresh targeted census under existing guards. One stable evidence commitment binds retained watch, optional independent process cohort, Git result and exact CI metadata, no settlement authority. Immutable private exact result evidence publication with no-overwrite store, worktree/journal/reference bookends and historical offline recovery. Durable terminal disposition and exact receipt commitment, replay acknowledgment without journal mutation; exclusion projection validated against terminal history. Immutable package-result + exact terminal watch pair now included in existing primary and registered external vault generations, retained bytes independently reviewable after primary/vault loss."
+      "evidence": "Deterministic exact preimage promotion, witness-first recovery and source-bound snapshot continuity implemented with crash fixtures; actual runtime dispatch fencing and physical recovery unaccepted. Retained guard identity and final archive/anchor/primary bookend before retention added in candidate; exact CI pending. Single-link state/archives, pre-replace/append snapshot comparison and exact independent export added; successor QA pending. Exact staged bytes/identity, retained recovery read, journal tail, binding and bootstrap/migration quarantine bookends added; no live/physical acceptance. Shared independent publication for schedule/promotion/cohort and exact watch preimage added; no physical recovery or actual dispatch. Campaign preimage and retained reads cover multi-slot observation/review; no real runtime acceptance. Package-bound supervisor journal exact preimage and backup continuity; no real dispatch or physical recovery. Durable capture reader/publication convergence with safe ambiguous staging, exact candidate CI pending. Private input identity and durable no-overwrite spec publication with authority bookends. Two-commit settlement/continuation, exact retry package history and preimage restart fencing. Durable no-overwrite private package envelope and independently retained digest, no actual runtime. Exact envelope-derived native specification and durable package/context-bound watch using existing recoverable request journal. Bound private watch/result plus exact independently retained process-cohort reference and fresh targeted census under existing guards. One stable evidence commitment binds retained watch, optional independent process cohort, Git result and exact CI metadata, no settlement authority. Immutable private exact result evidence publication with no-overwrite store, worktree/journal/reference bookends and historical offline recovery. Durable terminal disposition and exact receipt commitment, replay acknowledgment without journal mutation; exclusion projection validated against terminal history. Immutable package-result + exact terminal watch pair now included in existing primary and registered external vault generations, retained bytes independently reviewable after primary/vault loss. Shared legacy/vault progress journal guard, strict validator and exact append preimage implemented; successor QA pending."
     },
     {
       "id": 6,
