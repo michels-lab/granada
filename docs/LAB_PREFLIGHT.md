@@ -93,3 +93,7 @@ Native agent bookends compare IDs, names and the default assignment in memory; n
 ### Shared provider observation deadline
 
 The real Ollama transport inherits the capture's absolute monotonic deadline, capped by its own transport deadline. Connection setup, native calls and memory samples share the remaining budget; a late response cannot authorize a stable report. Expired budgets prevent new accesses. Producer and independent reviewer use the same offset-aware wall-clock duration contract. This does not prove provider readiness, entitlement, host idle state or execution authority.
+
+### Independent evidence intake
+
+`--include-providers` requires explicit `--include-capture`; incomplete combinations are rejected before native access, rather than silently exporting additional evidence. Optional expected-claim input uses the same bounded single-link snapshot reader as independent reports. Offline review rejects unknown top-level fields and contradicting supplied findings/advisories; absence of optional historical projections does not invent new authority. No raw values are echoed.

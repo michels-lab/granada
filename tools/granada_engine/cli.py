@@ -1612,7 +1612,7 @@ def build_parser() -> argparse.ArgumentParser:
     preflight.add_argument("--dispatch", action="append", default=[])
     preflight.add_argument("--include-capture", action="store_true")
     preflight.add_argument("--output", help="create a new UTF-8 JSON report; never overwrite")
-    preflight.add_argument("--include-providers",action="store_true",help="include read-only provider evidence")
+    preflight.add_argument("--include-providers",action="store_true",help="include read-only provider evidence (requires --include-capture)")
     preflight.set_defaults(func=cmd_supervisor_lab_preflight)
 
     local_diagnostic = sub.add_parser("supervisor-local-diagnostics", parents=[common],

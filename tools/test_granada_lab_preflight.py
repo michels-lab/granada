@@ -1,6 +1,7 @@
 """Integrated preflight fixture tests: no real Orca, GitHub or providers."""
 import copy
 import json
+import os
 import unittest
 import tempfile
 from pathlib import Path
@@ -59,6 +60,31 @@ class LabPreflightTests(unittest.TestCase):
                 path.write_text(raw,encoding="utf-8")
                 with self.assertRaises(ValueError):
                     preflight.read_expected(path)
+
+
+    def test_expected_claim_requires_independent_regular_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            path=root/"claim.json"
+            path.write_text('{"task_id":"private-task"}',encoding="utf-8")
+            self.assertEqual(preflight.read_expected(path),{"task_id":"private-task"})
+            alias=root/"claim-alias.json"
+            os.link(path,alias)
+            for invalid in (path,alias,root,root/"missing.json"):
+                with self.assertRaisesRegex(preflight.PreflightError,"expected_claim_unreadable_or_unsafe"):
+                    preflight.read_expected(invalid)
+            alias.unlink()
+            path.write_bytes(b" "*(preflight.MAX_EXPECTED_BYTES+1))
+            with self.assertRaisesRegex(preflight.PreflightError,"expected_claim_unreadable_or_unsafe"):
+                preflight.read_expected(path)
+
+    def test_provider_observation_cannot_omit_its_primary_capture(self):
+        with patch.object(preflight.orca_observe,"inspect") as inspect, \
+             patch.object(bridge,"MasterCheckout") as checkout:
+            with self.assertRaisesRegex(preflight.PreflightError,"requires_included_capture"):
+                preflight.run(hostname=LAB,master_checkout="unused",include_providers=True)
+            inspect.assert_not_called()
+            checkout.assert_not_called()
 
     def test_single_revision_and_readonly_calls(self):
         obj = checkout_fixture()

@@ -177,6 +177,31 @@ class LabBundleReviewTests(unittest.TestCase):
         self.assertIn("master_summary_invalid",result["findings"])
         self.assertNotIn("private-value",json.dumps(result))
 
+
+    def test_unreviewed_top_level_fields_cannot_pass(self):
+        report=bundle()
+        report["unreviewed"]="private-value"
+        out=review.review(report,now=NOW)
+        self.assertEqual(out["structural_status"],"review_required")
+        self.assertIn("preflight_contract_invalid",out["findings"])
+        self.assertNotIn("private-value",json.dumps(out))
+
+    def test_saved_findings_and_advisories_are_recomputed_when_present(self):
+        report=self.current_bundle()
+        report["findings"]=["production_hold","live_dispatch_not_certified"]
+        report["master_advisories"]=[]
+        self.assertEqual(review.review(report,now=NOW)["structural_status"],"structural_checks_passed")
+        report["master"]["pending_legacy_transaction"]="present"
+        out=review.review(report,now=NOW)
+        self.assertIn("stored_master_advisories_mismatch",out["findings"])
+        report["master_advisories"]=["legacy_transaction_requires_review"]
+        report["findings"].append("private-fake")
+        out=review.review(report,now=NOW)
+        self.assertIn("stored_preflight_findings_mismatch",out["findings"])
+        self.assertNotIn("private-fake",json.dumps(out))
+        report["findings"].pop()
+        self.assertEqual(review.review(report,now=NOW)["structural_status"],"structural_checks_passed")
+
     def test_review_does_not_modify_input(self):
         report = bundle()
         old = copy.deepcopy(report)

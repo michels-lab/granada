@@ -114,11 +114,13 @@ def _authority_snapshot_locked(checkout, *, development=False):
 
 
 def read_expected(path):
-    with Path(path).open("rb") as f:
-        data = f.read(MAX_EXPECTED_BYTES + 1)
-    if len(data) > MAX_EXPECTED_BYTES:
-        raise PreflightError("expected_claim_too_large")
-    doc = strict_json.loads(data)
+    # The same independent, single-link, bounded snapshot reader as saved
+    # evidence prevents following an alias or accepting changed bytes.
+    try:
+        data = store.read_existing_bytes(Path(path), MAX_EXPECTED_BYTES)
+        doc = strict_json.loads(data.decode("utf-8"))
+    except (OSError, ValueError, TypeError, RecursionError):
+        raise PreflightError("expected_claim_unreadable_or_unsafe") from None
     if not isinstance(doc, dict):
         raise PreflightError("expected_claim_invalid")
     return doc
@@ -150,6 +152,10 @@ def run(*, master_checkout=None, expected=None, dispatch_ids=(), include_capture
                   findings=["production_hold", "live_dispatch_not_certified"])
     if expected is not None and master_checkout is None:
         raise PreflightError("expected_claim_requires_master_checkout")
+    if include_providers and not include_capture:
+        # A correlated provider report without the primary capture cannot
+        # be independently reviewed. Never silently expose extra evidence.
+        raise PreflightError("provider_observation_requires_included_capture")
     # The collector enforces read-only commands and lab host independently.
     if include_providers:
         capture, runtime = orca_observe.inspect(dispatch_ids=dispatch_ids,hostname=host,_private=True)

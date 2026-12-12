@@ -18,6 +18,15 @@ MAX_BUNDLE_SECONDS = 600
 MAX_CROSS_OBSERVATION_SECONDS = 300
 MAX_AGE_SECONDS = 300
 SHA = re.compile(r"^[0-9a-f]{40}$")
+REQUIRED_FIELDS = {"schema","mode","status","started_at","completed_at",
+                   "production_hold","scope_complete","dispatch_allowed",
+                   "claim_mutation_allowed","authority_authenticity_verified",
+                   "orca","master"}
+OPTIONAL_FIELDS = {"capture","provider_capture","provider_review","findings","master_advisories"}
+PRODUCER_FINDINGS = frozenset(("production_hold","live_dispatch_not_certified",
+    "master_not_observed","expected_claim_not_supplied","master_observation_failed",
+    "master_legacy_advisory_state_unobserved","master_summary_invalid",
+    "claim_review_requires_attention","master_revision_not_observed"))
 
 
 def master_summary(master):
@@ -91,7 +100,8 @@ def review(document, *, now=None):
         add("invalid_preflight")
     if now.tzinfo is None:
         add("review_clock_invalid")
-    if (document.get("mode") != "development_lab_preflight"
+    if (not REQUIRED_FIELDS <= set(document) <= REQUIRED_FIELDS | OPTIONAL_FIELDS
+            or document.get("mode") != "development_lab_preflight"
             or type(document.get("schema")) is not int or document["schema"] != 1
             or document.get("status") != "hold"
             or document.get("production_hold") is not True
@@ -113,6 +123,26 @@ def review(document, *, now=None):
     master_findings, advisories = master_summary(master)
     for reason in master_findings:
         add(reason)
+    # Older exported shapes may omit these advisory projections. If present,
+    # they cannot contain unreviewed data or contradict the independent
+    # structural checks. Do not echo input findings or private values.
+    if "findings" in document:
+        saved = document["findings"]
+        expected = ["production_hold","live_dispatch_not_certified"]
+        if isinstance(master,dict) and master.get("status")=="revision_observed":
+            if master.get("reservation_mode")!="disabled" and "claim_review" not in master:
+                expected.append("expected_claim_not_supplied")
+            expected.extend(master_findings)
+        elif isinstance(master,dict) and master.get("status")=="not_requested":
+            expected.append("master_not_observed")
+        else:
+            expected.append("master_observation_failed")
+        if (not isinstance(saved,list) or
+                any(not isinstance(v,str) or v not in PRODUCER_FINDINGS for v in saved)
+                or saved != expected):
+            add("stored_preflight_findings_mismatch")
+    if "master_advisories" in document and document["master_advisories"]!=advisories:
+        add("stored_master_advisories_mismatch")
     master_at = (orca_capture_review._stamp(master.get("observed_at"))
                  if isinstance(master,dict) and master.get("status")=="revision_observed" else None)
 
