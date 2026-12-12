@@ -89,3 +89,7 @@ This checks the same source-pinned Orca runtime identity across primary and prov
 ## Observation integrity and bounded transport
 
 Native agent bookends compare IDs, names and the default assignment in memory; no names or identities are added to the exported schema. The local HTTP reader rejects ambiguous framing and truncated bodies, and interrupts a stalled connection at a fixed deadline. A depleted observation budget prevents further native calls. Offline bundles require Orca observation, provider start/end, then master observation in chronological order. Duplicate JSON keys and non-finite constants are rejected in saved evidence, authority documents and expected claim files. These remain structural checks, not authentication, dispatch or quota evidence.
+
+### Shared provider observation deadline
+
+The real Ollama transport inherits the capture's absolute monotonic deadline, capped by its own transport deadline. Connection setup, native calls and memory samples share the remaining budget; a late response cannot authorize a stable report. Expired budgets prevent new accesses. Producer and independent reviewer use the same offset-aware wall-clock duration contract. This does not prove provider readiness, entitlement, host idle state or execution authority.

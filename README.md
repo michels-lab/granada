@@ -1,5 +1,7 @@
 # Granada
 
+> **Provider observation deadline (2026-12-12):** native calls, Ollama loopback transport and memory sampling now share the absolute capture budget; late observations are withheld. Independent wall-clock review agrees with the producer. Hosted candidate QA pending; no provider or production authorization. See [lab preflight](docs/LAB_PREFLIGHT.md).
+
 > **CI acceptance convergence (2026-12-12):** the same offline test inventory now runs on four required Windows shards (core/package × Python 3.12/3.14) and two subsequent Linux jobs. Exact candidate checkout verifies the PR merge parents and tree equivalence, then verifies HEAD/tree after tests. A divergent merge tree requires convergence; no result grants production acceptance. Prior 8a2533e Windows 3.12 timed out at the serial 25-minute boundary, while 3.14 succeeded; new six-job matrix pending.
 
 > **Lab integration convergence (2026-12-12):** current reservation-free master capture and independent offline review share one summary contract; historical transaction/claim uncertainty is explicit advisory evidence, not launch permission. Legacy captures remain reviewable within their scope. See [lab preflight](docs/LAB_PREFLIGHT.md).

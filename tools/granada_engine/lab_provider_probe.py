@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import math
 import re
 import socket
 import subprocess
@@ -47,12 +48,21 @@ def _json(raw):
     return doc
 
 
-def loopback_get(path):
-    """No proxies, environment endpoints, redirects, authentication or POST."""
+def loopback_get(path, *, observation_deadline=None):
+    """Read only the fixed local endpoint within both transport and capture budgets."""
     if path not in ENDPOINTS:
         raise ValueError("unapproved local observation endpoint")
-    conn=http.client.HTTPConnection("127.0.0.1",PORT,timeout=5)
-    deadline=time.monotonic()+HTTP_DEADLINE_SECONDS
+    started=time.monotonic()
+    deadline=started+HTTP_DEADLINE_SECONDS
+    if observation_deadline is not None:
+        if (type(observation_deadline) not in (int,float)
+                or not math.isfinite(observation_deadline)):
+            raise ValueError("invalid observation deadline")
+        deadline=min(deadline,observation_deadline)
+    remaining=deadline-started
+    if remaining<=0:
+        raise TimeoutError("provider observation budget exhausted")
+    conn=http.client.HTTPConnection("127.0.0.1",PORT,timeout=min(5,remaining))
     timer=None
     try:
         conn.connect()
@@ -201,30 +211,58 @@ def _local_state(local):
     return "local_prerequisites_observed"
 
 
+def valid_observation_window(start,end):
+    """Shared producer/reviewer wall-clock contract; elapsed time is also fenced locally."""
+    if (not isinstance(start,datetime) or not isinstance(end,datetime)
+            or start.utcoffset() is None or end.utcoffset() is None):
+        return False
+    try:
+        return 0<=(end-start).total_seconds()<=MAX_SECONDS
+    except (TypeError,ValueError,OverflowError):
+        return False
+
+
 def observe(*,hostname=None,runner=None,get=None,memory=None,expected_runtime=_UNSET,
             scope=observation_scope.LAB_ONLY):
     observation_scope.admit(hostname,scope)
     runner=runner or quiet_process.run
-    get=get or loopback_get
     memory=memory or resources.memory
     started=datetime.now(timezone.utc)
-    clock=time.monotonic()
+    deadline=time.monotonic()+MAX_SECONDS
+
+    def remaining():
+        budget=deadline-time.monotonic()
+        if budget<=0:
+            raise TimeoutError("provider observation budget exhausted")
+        return budget
 
     def call(*args):
-        remaining=MAX_SECONDS-(time.monotonic()-clock)
-        if remaining<=0:
-            raise TimeoutError("provider observation budget exhausted")
+        budget=remaining()
         proc=runner(resolve_command(observation_scope.local_args(["orca",*args,"--json"],scope)),
                     capture_output=True, text=True,encoding="utf-8",errors="strict",
-                    stdin=subprocess.DEVNULL,timeout=min(20,remaining))
+                    stdin=subprocess.DEVNULL,timeout=min(20,budget))
+        remaining()
         if proc.returncode!=0:
             raise ValueError("native observation failed")
         return _json(proc.stdout)
 
     def local_get(path):
-        if time.monotonic()-clock>=MAX_SECONDS:
-            raise TimeoutError("provider observation budget exhausted")
-        return get(path)
+        remaining()
+        # Preserve the one-argument fixture interface, but the real transport
+        # must inherit the absolute deadline, not restart a full HTTP budget.
+        result=(loopback_get(path,observation_deadline=deadline) if get is None
+                else get(path))
+        remaining()
+        return result
+
+    def memory_sample():
+        try:
+            remaining()
+            result=_memory(memory)
+            remaining()
+            return result
+        except TimeoutError:
+            return None,None
 
     native_stable=False
     known=set()
@@ -239,7 +277,7 @@ def observe(*,hostname=None,runner=None,get=None,memory=None,expected_runtime=_U
     except (OSError,ValueError,TypeError,RecursionError,subprocess.SubprocessError):
         opening=None
         first=None
-    total1,available1=_memory(memory)
+    total1,available1=memory_sample()
     local={"version":None,"model":MODEL,"model_present":False,
            "catalog_count":None,"running_models":None,"inventory_stable":False,
            "total_mb":None,"available_mb":None,"threshold_mb":MIN_AVAILABLE_MB}
@@ -259,7 +297,7 @@ def observe(*,hostname=None,runner=None,get=None,memory=None,expected_runtime=_U
                          catalog_count=len(tags2),running_models=len(ps2),inventory_stable=True)
     except (OSError,ValueError,TypeError,RecursionError,http.client.HTTPException):
         pass
-    total2,available2=_memory(memory)
+    total2,available2=memory_sample()
     if total1 is not None and total1==total2:
         local.update(total_mb=total2,available_mb=min(available1,available2))
     if opening is not None:
@@ -273,7 +311,7 @@ def observe(*,hostname=None,runner=None,get=None,memory=None,expected_runtime=_U
         except (OSError,ValueError,TypeError,RecursionError,subprocess.SubprocessError):
             pass
     completed=datetime.now(timezone.utc)
-    if time.monotonic()-clock>MAX_SECONDS or completed<started:
+    if time.monotonic()>=deadline or not valid_observation_window(started,completed):
         native_stable=False
         known=set()
         native_count=None

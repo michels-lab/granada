@@ -252,12 +252,68 @@ class ProviderTransportFencingTests(unittest.TestCase):
         runner=fx.run_payloads(native_rows())
         getter=Mock(side_effect=local_rows())
         memory=Mock(return_value=resources.MemoryInfo(16384,8192,"fixture",""))
-        with patch.object(probe.time,"monotonic",side_effect=[0,121,121,121]):
+        ticks=iter([0])
+        with patch.object(probe.time,"monotonic",side_effect=lambda:next(ticks,121)):
             result=probe.observe(hostname=LAB,runner=runner,get=getter,memory=memory)
         runner.assert_not_called()
         getter.assert_not_called()
+        memory.assert_not_called()
         self.assertFalse(result["native_inventory_stable"])
         self.assertFalse(result["ollama"]["inventory_stable"])
+
+
+    def test_real_transport_receives_one_absolute_capture_deadline(self):
+        clock=[0]
+        native=fx.run_payloads(native_rows())
+        calls=[]
+        def runner(*args,**kwargs):
+            result=native(*args,**kwargs)
+            if native.call_count==2:
+                clock[0]=115
+            return result
+        payloads=iter(local_rows())
+        def transport(path, *, observation_deadline):
+            calls.append((path,observation_deadline))
+            clock[0]+=2
+            return next(payloads)
+        memory=Mock(return_value=resources.MemoryInfo(16384,8192,"fixture",""))
+        with patch.object(probe.time,"monotonic",side_effect=lambda:clock[0]), \
+             patch.object(probe,"loopback_get",side_effect=transport):
+            report=probe.observe(hostname=LAB,runner=runner,memory=memory)
+        self.assertEqual(calls,[("/api/version",120),("/api/tags",120),("/api/ps",120)])
+        self.assertEqual(native.call_count,2)
+        self.assertEqual(memory.call_count,1)
+        self.assertFalse(report["native_inventory_stable"])
+        self.assertEqual(report["ollama"]["state"],"inventory_unverified")
+        self.assertIsNone(report["ollama"]["available_mb"])
+        self.assertFalse(report["dispatch_allowed"])
+
+    def test_expired_or_invalid_parent_deadline_never_connects(self):
+        with patch.object(probe.time,"monotonic",return_value=100), \
+             patch.object(probe.http.client,"HTTPConnection") as connection:
+            for invalid in (True,float("inf"),float("nan"),"100"):
+                with self.assertRaises(ValueError):
+                    probe.loopback_get("/api/version",observation_deadline=invalid)
+            with self.assertRaises(TimeoutError):
+                probe.loopback_get("/api/version",observation_deadline=100)
+            connection.assert_not_called()
+            connection.side_effect=TimeoutError("fixture connect")
+            with self.assertRaises(TimeoutError):
+                probe.loopback_get("/api/version",observation_deadline=100.25)
+            connection.assert_called_once_with("127.0.0.1",probe.PORT,timeout=0.25)
+
+    def test_wall_window_contract_is_shared_and_offset_aware(self):
+        start=datetime(2026,12,8,18,0,tzinfo=timezone.utc)
+        self.assertTrue(probe.valid_observation_window(start,start+timedelta(seconds=120)))
+        self.assertFalse(probe.valid_observation_window(start,start+timedelta(seconds=121)))
+        self.assertFalse(probe.valid_observation_window(start,start-timedelta(seconds=1)))
+        self.assertFalse(probe.valid_observation_window(start,start.replace(tzinfo=None)))
+        report,_,_=observe()
+        report.update(started_at=start.isoformat(),
+                      completed_at=(start+timedelta(seconds=121)).isoformat())
+        result=review.review(report,now=start+timedelta(seconds=122))
+        self.assertIn("observation_time_invalid",result["findings"])
+        self.assertFalse(result["dispatch_allowed"])
 
     def test_http_truncation_conflicting_headers_and_deadline(self):
         import time

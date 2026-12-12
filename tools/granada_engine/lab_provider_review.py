@@ -55,8 +55,7 @@ def review(doc, *, now=None, local_observer=False):
         add("provider_observation_contract_invalid")
     start,end=_stamp(doc.get("started_at")),_stamp(doc.get("completed_at"))
     freshness="unknown"
-    if (start is None or end is None or not start<=end
-            or (end-start).total_seconds()>probe.MAX_SECONDS):
+    if not probe.valid_observation_window(start,end):
         add("observation_time_invalid")
     elif now.tzinfo is None or end>now:
         add("observation_time_in_future")
