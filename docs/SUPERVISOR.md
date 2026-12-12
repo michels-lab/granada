@@ -375,3 +375,7 @@ Schema 2 chooses from the verified current/historical account graph; a negative 
 ### Successor evidence boundary
 
 A schema-2 successor inherits the durable last-resolution timestamp for worker/manual census, provider readiness and local model resource evidence. A freshly packaged snapshot cannot use older evidence to authorize another fixture proposal; verified negative holds remain conservative. Master observation cannot postdate its containing census even with an empty queue. Rejection cannot reconcile when a same-task unbound identity or active same-repository/unbound worker/manual session contradicts the claimed absence of effects. Independent work remains preserved. No native authority is inferred.
+
+### Targeted native receipt transport
+
+Request and direct worker observation use the same bounded local command reader. The absolute monotonic deadline includes command resolution, subprocess invocation, strict JSON decoding and runtime correlation. Late successful payloads are discarded and cannot provide a private dispatch identity. The deadline is not a guarantee that an OS process creation will be interrupted instantly; it is a boundary on accepted evidence. No command starts or retries a worker.

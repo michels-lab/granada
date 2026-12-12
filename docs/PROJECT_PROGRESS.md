@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-12 — P0: shared targeted native receipt transport
+
+**33% → 33% (4/12).** Parent `3d53755` [48994522766](https://github.com/michels-lab/granada/actions/runs/48994522766) pending at intake. Shared native receipt transport replaces duplicated request/direct-worker CLI read loops. One absolute monotonic deadline includes command resolution, invocation, decode and runtime correlation; late successful payloads cannot enter observations or private dispatch correlation. Existing bounded local read arguments, output size, strict JSON and runtime identity preserved. Three new regression methods and existing deadline fixture strengthened. Actual provider/Orca invocation not authorized; successor canonical CI pending. MASTER_SYNC_BLOCKED: canonical workflow dispatch unavailable.
+
 ## 2026-12-12 — P0: coherent successor evidence after durable closure
 
 **33% → 33% (4/12).** Prior `49e7f8b` [48992388261](https://github.com/michels-lab/granada/actions/runs/48992388261) six jobs succeeded (four Windows core/package, two Ubuntu). `21e706a` dashboard successor [48992632470](https://github.com/michels-lab/granada/actions/runs/48992632470) in progress. Root transition defect: a freshly packaged observation could contain worker exit and provider readiness predating durable closure, and future master could appear idle. Carry one settlement lower bound through census, provider and local resources; require master time not newer than containing runtime. Rejection now treats matching unbound task or same-scope/unbound active worker/manual session as contradictory; preserve independent work. Four new fixture regressions. No live runtime, no release. Canonical progress sync blocked (workflow dispatch unavailable).

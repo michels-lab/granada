@@ -15,7 +15,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 from . import orca_observe as orca, orca_worker_receipt as worker, quiet_process, strict_json, orca_custody
-from . import store, orca_fleet_pages
+from . import store, orca_fleet_pages, native_receipt_reader
 from .config import resolve_command
 from .supervisor import LAB, SupervisorError
 from .util import iso
@@ -100,31 +100,11 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
     if expected_worktree is not None and (not _private or expected_spec is None):
         raise ValueError("worktree correlation requires private bound observation")
     runner = runner or quiet_process.run
-    start = time.monotonic()
     findings, observations = [], []
 
-    def call(label, *args):
-        remaining=MAX_DURATION-(time.monotonic()-start)
-        if remaining<=0:
-            findings.append(label+"_budget_exhausted")
-            return None
-        try:
-            proc = runner(resolve_command(["orca", *args, "--environment", "local", "--json"]),
-                          capture_output=True, text=True, encoding="utf-8", errors="strict",
-                          stdin=subprocess.DEVNULL, timeout=min(20,remaining))
-            if (proc.returncode != 0 or not isinstance(proc.stdout, str)
-                    or len(proc.stdout.encode("utf-8")) > orca.MAX_BYTES):
-                findings.append(label + "_command_failed")
-                return None
-            data = strict_json.loads(proc.stdout)
-            if orca.receipt_runtime(data) != expected["runtime_id"]:
-                findings.append(label + "_runtime_mismatch")
-                return None
-            observations.append(label)
-            return data
-        except (OSError, ValueError, TypeError, RecursionError, subprocess.SubprocessError):
-            findings.append(label + "_unavailable")
-            return None
+    reader = native_receipt_reader.Reader(runner, resolve_command, expected["runtime_id"], MAX_DURATION,
+                                          findings, observations)
+    call = reader.call
 
     def query(label):
         return request_result(call(label, "orchestration", "request-show",
@@ -206,7 +186,7 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
         if closing != opening:
             findings.append("runtime_changed_during_observation")
             binding = False
-    if time.monotonic() - start > MAX_DURATION:
+    if reader.expired():
         findings.append("observation_window_exceeded")
         binding = False
     report = {"schema": 1, "mode": "development_request_correlation",

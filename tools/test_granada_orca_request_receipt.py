@@ -3,7 +3,7 @@ import copy
 import json
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from granada_engine import orca_request_receipt as req, orca_observe as orca
 from granada_engine.supervisor import LAB
 
@@ -223,6 +223,39 @@ class RequestTests(unittest.TestCase):
         out=req.observe(SEL,runner=runner,hostname=LAB)
         self.assertIn("worker_unavailable",out["findings"])
         self.assertFalse(out["request_binding_observed"])
+
+
+    def test_late_final_receipt_never_returns_private_dispatch(self):
+        clock=[0]
+        calls=run_payloads(fixture())
+        def run(*args,**kwargs):
+            result=calls(*args,**kwargs)
+            if calls.call_count==6:
+                clock[0]=req.MAX_DURATION
+            return result
+        with patch.object(req.time,"monotonic",side_effect=lambda:clock[0]):
+            report,dispatch=req.observe(SEL,runner=run,hostname=LAB,_private=True)
+        self.assertEqual(calls.call_count,6)
+        self.assertIn("status_end_budget_exhausted",report["findings"])
+        self.assertNotIn("status_end",report["observations"])
+        self.assertFalse(report["request_binding_observed"])
+        self.assertIsNone(dispatch)
+
+    def test_decode_crossing_deadline_is_not_an_observation(self):
+        clock=[0]
+        original=req.strict_json.loads
+        def decode(*args,**kwargs):
+            value=original(*args,**kwargs)
+            clock[0]=req.MAX_DURATION
+            return value
+        runner=run_payloads(fixture())
+        with patch.object(req.time,"monotonic",side_effect=lambda:clock[0]), \
+             patch.object(req.strict_json,"loads",side_effect=decode):
+            report,dispatch=req.observe(SEL,runner=runner,hostname=LAB,_private=True)
+        self.assertEqual(runner.call_count,1)
+        self.assertEqual(report["observations"],[])
+        self.assertIn("status_budget_exhausted",report["findings"])
+        self.assertIsNone(dispatch)
 
     def test_invalid_selector_and_wrong_host_never_invoke(self):
         runner = Mock()

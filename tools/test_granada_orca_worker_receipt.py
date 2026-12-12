@@ -168,12 +168,29 @@ class WorkerReceiptTests(unittest.TestCase):
 
     def test_budget_exhaustion_prevents_additional_commands(self):
         runner=Mock(return_value=output(self.runtime))
-        with patch.object(receipt.time,"monotonic",side_effect=[0,0,91,91,91,91]):
+        # Opening status finishes within the shared budget; the next call
+        # starts after exhaustion. Include resolution and decoding checks.
+        ticks=iter([0,0,0,0,0])
+        with patch.object(receipt.time,"monotonic",side_effect=lambda:next(ticks,91)):
             with patch.object(receipt,"resolve_command",side_effect=lambda a:a):
                 report=receipt.observe(self.selector,runner=runner,hostname="DESKTOP-I00527M")
         self.assertEqual(runner.call_count,1)
         self.assertIn("fleet_budget_exhausted",report["findings"])
         self.assertFalse(report["exit_confirmed"])
+
+
+    def test_resolution_time_is_inside_native_budget(self):
+        clock=[0]
+        def resolve(args):
+            clock[0]=receipt.MAX_DURATION
+            return args
+        runner=Mock()
+        with patch.object(receipt.time,"monotonic",side_effect=lambda:clock[0]), \
+             patch.object(receipt,"resolve_command",side_effect=resolve):
+            report=receipt.observe(self.selector,runner=runner,hostname="DESKTOP-I00527M")
+        runner.assert_not_called()
+        self.assertEqual(report["observations"],[])
+        self.assertIn("status_budget_exhausted",report["findings"])
 
     def test_timeout_preserves_uncertainty(self):
         runner = Mock(side_effect=[output(self.runtime), subprocess.TimeoutExpired("orca", 20),

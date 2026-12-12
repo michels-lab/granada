@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from . import orca_observe as contract, quiet_process, strict_json, orca_custody
-from . import store, orca_fleet_pages
+from . import store, orca_fleet_pages, native_receipt_reader
 from .config import resolve_command
 from .supervisor import LAB, SupervisorError
 from .util import iso
@@ -56,36 +56,14 @@ def observe(selector, *, runner=None, hostname=None):
     if (hostname or socket.gethostname()).casefold() != LAB:
         raise SupervisorError("worker observation must run on the lab host")
     runner = runner or quiet_process.run
-    started = time.monotonic()
     findings = []
     observations = []
     expected_runtime = selector["runtime_id"]
     dispatch = selector["dispatch_id"]
 
-    def call(label, *args):
-        remaining=MAX_DURATION-(time.monotonic()-started)
-        if remaining<=0:
-            findings.append(label+"_budget_exhausted")
-            return None
-        try:
-            proc = runner(resolve_command(["orca", *args, "--environment", "local", "--json"]), capture_output=True,
-                          text=True, encoding="utf-8", errors="strict",
-                          stdin=subprocess.DEVNULL, timeout=min(20,remaining))
-            if proc.returncode != 0:
-                findings.append(label + "_command_failed")
-                return None
-            if not isinstance(proc.stdout, str) or len(proc.stdout.encode("utf-8")) > contract.MAX_BYTES:
-                findings.append(label + "_output_invalid")
-                return None
-            payload = strict_json.loads(proc.stdout)
-            if contract.receipt_runtime(payload) != expected_runtime:
-                findings.append(label + "_runtime_mismatch")
-                return None
-            observations.append(label)
-            return payload
-        except (OSError, ValueError, TypeError, RecursionError, subprocess.SubprocessError):
-            findings.append(label + "_unavailable")
-            return None
+    reader = native_receipt_reader.Reader(runner, resolve_command, expected_runtime, MAX_DURATION,
+                                          findings, observations)
+    call = reader.call
 
     opening = contract.runtime_identity(call("status", "status"))
     fleet_state = direct_state = "unverifiable"
@@ -131,7 +109,7 @@ def observe(selector, *, runner=None, hostname=None):
             findings.append("worker_observations_disagree")
         if direct_state not in ("live", "exit_reported_not_authorized"):
             findings.append("worker_liveness_unverifiable")
-    if time.monotonic() - started > MAX_DURATION:
+    if reader.expired():
         findings.append("observation_window_exceeded")
     return {
         "schema": 1, "mode": "development_direct_worker_observation",
