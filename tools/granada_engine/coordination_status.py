@@ -247,7 +247,7 @@ def provider_observation(doc):
     result=lab_provider_review.review(doc)
     invalid={"provider_observation_contract_invalid","observation_time_invalid",
              "observation_time_in_future","native_agent_inventory_invalid",
-             "ollama_observation_invalid","provider_runtime_correlation_invalid"}
+             "ollama_observation_invalid","provider_runtime_correlation_invalid","provider_runtime_alias_invalid"}
     if invalid.intersection(result["findings"]):
         return _base("invalid","preserve_journal")
     return {**_base("provider_observation","verify_runtime_and_authority"),
@@ -271,22 +271,22 @@ def lab_bundle(doc, *, now=None):
         return _base("invalid","preserve_lab_evidence")
     categories=[]
     orca_ok=not findings.intersection({"included_capture_missing",
-                "stored_orca_review_mismatch","orca_review_requires_attention"})
+                "stored_orca_review_mismatch","orca_review_requires_attention",
+                "closing_runtime_continuity_unverified"})
     master_ok=not findings.intersection({"master_revision_not_observed",
                 "master_summary_invalid","master_orca_time_correlation_unverified",
                 "master_legacy_advisory_state_unobserved","claim_review_requires_attention"})
     provider=result.get("provider_review")
     provider_ok=provider is not None and not findings.intersection({
                 "stored_provider_review_mismatch","provider_runtime_not_correlated_to_capture",
-                "provider_review_requires_attention","provider_bundle_time_correlation_unverified"})
+                "provider_review_requires_attention","provider_bundle_time_correlation_unverified",
+                "provider_runtime_alias_unverified"})
     if not orca_ok:
         categories.append("runtime_capture_review")
     if "live_worker_reported" in orca_findings:
         categories.append("preserve_live_workers")
     if "worker_liveness_unverified" in orca_findings:
         categories.append("worker_liveness_review")
-    if "closing_runtime_continuity_unverified" in findings:
-        categories.append("runtime_capture_review") if "runtime_capture_review" not in categories else None
     if not master_ok:
         categories.append("master_authority_review")
     if not provider_ok:

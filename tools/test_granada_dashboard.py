@@ -538,6 +538,35 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("provider_capture_review",projected["review_categories"])
         self.assertFalse(projected["provider_structural_checks"])
 
+    def test_composed_evidence_projection_cannot_show_false_green_checks(self):
+        import test_granada_lab_provider_probe as provider_fx
+        import test_granada_lab_evidence_review as bundle_fx
+        from granada_engine import coordination_status
+        doc=bundle_fx.bundle()
+        report,_,_=provider_fx.observe()
+        report.update(capture_runtime_correlation="matched",runtime_alias="a"*24,
+                      started_at="2026-12-08T18:00:01Z",completed_at="2026-12-08T18:00:04Z")
+        doc.update(provider_capture=report,provider_review=provider_fx.review.review(report,now=bundle_fx.NOW),
+                   budget_exhausted=False,runtime_closing={"status":"matched","runtime_alias":"a"*24,
+                   "started_at":"2026-12-08T18:00:06Z","completed_at":"2026-12-08T18:00:07Z"})
+        projected=coordination_status.lab_bundle(doc,now=bundle_fx.NOW)
+        self.assertTrue(projected["orca_structural_checks"])
+        self.assertTrue(projected["provider_structural_checks"])
+        doc["runtime_closing"]["runtime_alias"]="f"*24
+        report["runtime_alias"]="e"*24
+        projected=coordination_status.lab_bundle(doc,now=bundle_fx.NOW)
+        self.assertFalse(projected["orca_structural_checks"])
+        self.assertFalse(projected["provider_structural_checks"])
+        self.assertIn("runtime_capture_review",projected["review_categories"])
+        self.assertIn("provider_capture_review",projected["review_categories"])
+        self.assertFalse(projected["dispatch_allowed"])
+        for alias in ("f"*24,"e"*24):
+            self.assertNotIn(alias,json.dumps(projected))
+        report["runtime_alias"]="invalid-private-value"
+        # Standalone projection also rejects malformed alias rather than
+        # displaying inventory from an invalid report.
+        self.assertEqual(coordination_status.provider_observation(report)["state"],"invalid")
+
     def test_lab_bundle_missing_provider_and_corrupt_json_hold(self):
         import test_granada_lab_evidence_review as bundle_fx
         from granada_engine import coordination_status

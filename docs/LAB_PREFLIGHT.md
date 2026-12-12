@@ -117,3 +117,8 @@ The master and application source observers share exact origin inventory validat
 ### Composed lab runtime closing receipt
 
 When provider capture is explicitly included, a final local Orca status read closes the whole lab capture after provider and master observations. In-memory runtime ID, pinned version and process ID must all match the initial observation. Only the same ephemeral capture alias is exported. Independent review checks this closing alias against status_end and verifies chronology within the aggregate window. Current bundles missing or contradicting the closing receipt are held. Older exports are structural historical evidence; the receipt is not an authenticated process ownership proof or launch permission.
+
+
+### Shared local and lab provider binding
+
+The local observer now also closes the full capture with one local status read after provider observation. The same private, random per-capture salt binds the native status, matched provider inventory, and closing status to a report-local runtime alias. Current composed reports with a missing or different alias require review; standalone provider observations remain independent and older reports are not authenticated. The dashboard withholds both affected structural-check indicators when their underlying evidence disagrees and never displays the aliases. The local observer cannot confer lab admission. No provider execution, raw identity or production authority is introduced.

@@ -950,3 +950,8 @@ Shared lab/local closing receipt validation and scoped local read-only runtime s
 ## 2026-12-12 — Provider evidence bundle binding
 
 Composed lab/local reports bind provider inventory to native status_end with a report-local alias under the same private salt. Missing or foreign alias withholds structural continuity; standalone provider probes retain their independent schema. Regression fixtures added; exact CI pending. No runtime admission.
+
+
+## 2026-12-12 — Operator evidence projection
+
+Dashboard reports failing runtime/provider structural checks consistently with independent closing and binding findings, and withholds malformed standalone provider alias evidence. Regression and docs added; no real runtime or release.

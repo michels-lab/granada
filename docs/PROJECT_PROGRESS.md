@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-12 — P0: operator projection of composed evidence
+
+**33% → 33% (4/12).** The dashboard no longer displays passing runtime/provider structural indicators when their closing or binding evidence contradicts the current bundle. Standalone malformed aliases also withhold inventory. Regression covers both indicators, categories, privacy and held dispatch together; operator documentation records the common local/lab contract. Exact successor CI pending; no actual host acceptance.
+
 ## 2026-12-12 — P0: provider evidence bound to composed runtime
 
 **33% → 33% (4/12).** Provider observations in current lab/local bundles now export only a report-local alias computed from the exact privately matched runtime, using the same private salt as the native capture and closing receipt. Shared review rejects substituted or missing aliases even when a stored correlation flag says matched. Standalone/legacy reports remain structurally readable but cannot substitute for current composed evidence. Added fixture coverage for exact/mismatched runtime, privacy and spliced provider reports. No authenticity, dispatch, native execution or release claimed. CI pending.

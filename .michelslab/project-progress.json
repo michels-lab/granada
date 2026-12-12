@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Shared lab/local closing runtime receipt and report-local provider evidence binding; prior exact 5ab43b2 6/6, successor pending.",
+  "current_phase": "Shared lab/local closing runtime receipt, report-local provider binding and consistent operator projection; prior exact 5ab43b2 6/6, successor pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
