@@ -192,6 +192,15 @@ class WorkerReceiptTests(unittest.TestCase):
         self.assertEqual(report["observations"],[])
         self.assertIn("status_budget_exhausted",report["findings"])
 
+
+    def test_wall_clock_jump_invalidates_direct_projection(self):
+        with patch.object(receipt,"iso",side_effect=["2026-12-12T12:00:00+00:00",
+                                                    "2026-12-12T12:01:31+00:00"]):
+            report,_=self.run_observation()
+        self.assertEqual(report["status"],"review_required")
+        self.assertIn("observation_wall_window_invalid",report["findings"])
+        self.assertFalse(report["exit_confirmed"])
+
     def test_timeout_preserves_uncertainty(self):
         runner = Mock(side_effect=[output(self.runtime), subprocess.TimeoutExpired("orca", 20),
                                    output(self.runtime)])

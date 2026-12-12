@@ -257,6 +257,15 @@ class RequestTests(unittest.TestCase):
         self.assertIn("status_budget_exhausted",report["findings"])
         self.assertIsNone(dispatch)
 
+
+    def test_wall_clock_rollback_withholds_private_request_identity(self):
+        with patch.object(req,"iso",side_effect=["2026-12-12T12:00:00+00:00",
+                                                "2026-12-12T11:59:59+00:00"]):
+            report,dispatch=req.observe(SEL,runner=run_payloads(fixture()),hostname=LAB,_private=True)
+        self.assertIn("observation_wall_window_invalid",report["findings"])
+        self.assertFalse(report["request_binding_observed"])
+        self.assertIsNone(dispatch)
+
     def test_invalid_selector_and_wrong_host_never_invoke(self):
         runner = Mock()
         with self.assertRaises(ValueError):

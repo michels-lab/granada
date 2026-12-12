@@ -62,7 +62,7 @@ def observe(selector, *, runner=None, hostname=None):
     dispatch = selector["dispatch_id"]
 
     reader = native_receipt_reader.Reader(runner, resolve_command, expected_runtime, MAX_DURATION,
-                                          findings, observations)
+                                          findings, observations, wall_clock=iso)
     call = reader.call
 
     opening = contract.runtime_identity(call("status", "status"))
@@ -109,11 +109,11 @@ def observe(selector, *, runner=None, hostname=None):
             findings.append("worker_observations_disagree")
         if direct_state not in ("live", "exit_reported_not_authorized"):
             findings.append("worker_liveness_unverifiable")
-    if reader.expired():
-        findings.append("observation_window_exceeded")
+    observed_at = reader.finish()
     return {
         "schema": 1, "mode": "development_direct_worker_observation",
-        "observed_at": iso(), "source_contract": contract.SOURCE_COMMIT,
+        "capture_started_at": reader.started_at,
+        "observed_at": observed_at, "source_contract": contract.SOURCE_COMMIT,
         "status": "review_required" if findings else "consistent_observation",
         "fleet_liveness": fleet_state, "direct_liveness": direct_state,
         "observations": observations, "findings": findings,

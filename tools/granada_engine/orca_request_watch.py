@@ -337,6 +337,7 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
                     raise SupervisorError("watch clock rollback; preserve journal")
                 if doc["ticks"] >= 10**9:
                     raise SupervisorError("watch counter exhausted")
+                opening = _timestamp(iso())
                 try:
                     report, dispatch = observer(selector)
                 except (OSError,ValueError,TypeError,RuntimeError):
@@ -344,6 +345,12 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
                               "request_binding_observed":False,"dispatch_allowed":False,
                               "exit_confirmed":False,"retry_allowed":False}
                     dispatch = None
+                if (isinstance(report,dict) and report.get("request_binding_observed") is True
+                        and "capture_started_at" in report
+                        and not receipt.native_receipt_reader.valid_window(
+                            report["capture_started_at"],report.get("observed_at"),
+                            receipt.MAX_DURATION,opening=opening,closing=_timestamp(iso()))):
+                    raise SupervisorError("native receipt outside watch observation window; preserve journal")
                 row = _record(doc,report,dispatch)
                 if sample_token is not None:
                     seal_sample(doc,sample_token,expected_snapshot)
@@ -359,6 +366,8 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
                     sleep(interval)
         if _retained_result_preimage(path, baseline) != result_baseline:
             raise SupervisorError("retained result changed during watch; preserve journal")
+        if _read_state_bytes(path, MAX_JOURNAL) != baseline:
+            raise SupervisorError("watch preimage changed before return; preserve journal")
         return {"schema":1,"mode":"development_request_watch","ticks_this_run":count,
                 "total_ticks":doc["ticks"],"last":doc["history"][-1] if doc["history"] else None,
                 "identity_quarantined":doc["quarantined"],"exit_review_required":doc["exit_seen"],

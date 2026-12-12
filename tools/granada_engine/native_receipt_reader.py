@@ -11,14 +11,33 @@ import time
 from . import strict_json, orca_observe
 
 
+def valid_window(started_at, observed_at, duration, *, opening=None, closing=None):
+    start = orca_observe.observation_stamp(started_at)
+    end = orca_observe.observation_stamp(observed_at)
+    return (start is not None and end is not None
+            and 0 <= (end-start).total_seconds() <= duration
+            and (opening is None or opening <= start)
+            and (closing is None or end <= closing))
+
+
 class Reader:
-    def __init__(self, runner, resolve, runtime, duration, findings, observations):
+    def __init__(self, runner, resolve, runtime, duration, findings, observations, *, wall_clock):
         self.runner, self.resolve, self.runtime = runner, resolve, runtime
         self.deadline = time.monotonic() + duration
+        self.duration, self.wall_clock = duration, wall_clock
+        self.started_at = wall_clock()
         self.findings, self.observations = findings, observations
 
     def expired(self):
         return time.monotonic() >= self.deadline
+
+    def finish(self):
+        observed_at = self.wall_clock()
+        if not valid_window(self.started_at, observed_at, self.duration):
+            self.findings.append("observation_wall_window_invalid")
+        if self.expired():
+            self.findings.append("observation_window_exceeded")
+        return observed_at
 
     def call(self, label, *args):
         def exhausted():

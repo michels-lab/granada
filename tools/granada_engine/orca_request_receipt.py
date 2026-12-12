@@ -103,7 +103,7 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
     findings, observations = [], []
 
     reader = native_receipt_reader.Reader(runner, resolve_command, expected["runtime_id"], MAX_DURATION,
-                                          findings, observations)
+                                          findings, observations, wall_clock=iso)
     call = reader.call
 
     def query(label):
@@ -186,11 +186,11 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
         if closing != opening:
             findings.append("runtime_changed_during_observation")
             binding = False
-    if reader.expired():
-        findings.append("observation_window_exceeded")
-        binding = False
+    observed_at = reader.finish()
+    binding = binding and not findings
     report = {"schema": 1, "mode": "development_request_correlation",
-              "observed_at": iso(), "source_contract": orca.SOURCE_COMMIT,
+              "capture_started_at": reader.started_at,
+              "observed_at": observed_at, "source_contract": orca.SOURCE_COMMIT,
               "status": "correlated_observation" if binding else "review_required",
               "request_state": state, "fleet_liveness": fleet_state,
               "direct_liveness": direct_state, "observations": observations,
@@ -242,7 +242,14 @@ def fresh_bound_projection(report, opening, closing):
         return False
     try:
         observed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-        return observed.tzinfo is not None and opening <= observed <= closing
+        if observed.tzinfo is None or not opening <= observed <= closing:
+            return False
+        # Older injected fixture projections have no opening timestamp;
+        # the current native reader always provides one.
+        if "capture_started_at" in report:
+            return native_receipt_reader.valid_window(report["capture_started_at"],stamp,
+                        MAX_DURATION,opening=opening,closing=closing)
+        return True
     except (ValueError, TypeError, OverflowError):
         return False
 

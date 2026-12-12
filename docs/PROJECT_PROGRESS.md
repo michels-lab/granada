@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-12 — P0: native receipt chronology and final watch preimage
+
+**33% → 33% (4/12).** Native receipt reader now publishes capture start/end and shares offset-aware wall-window validation with package-bound projection review; monotonic exhaustion or a wall-clock rollback/jump withholds private request identity. Watch validates current native capture window before a durable sample and compares retained journal bytes even on the last tick or a held return. Historical injected projections without the added start field remain fixture-compatible; native reader always emits it. Four new regression methods cover request rollback, direct jump, stale capture and post-save substitution. No live provider, mutation or release. Exact successor CI pending; canonical progress dispatch unavailable.
+
 ## 2026-12-12 — P0: shared targeted native receipt transport
 
 **33% → 33% (4/12).** Parent `3d53755` [48994522766](https://github.com/michels-lab/granada/actions/runs/48994522766) pending at intake. Shared native receipt transport replaces duplicated request/direct-worker CLI read loops. One absolute monotonic deadline includes command resolution, invocation, decode and runtime correlation; late successful payloads cannot enter observations or private dispatch correlation. Existing bounded local read arguments, output size, strict JSON and runtime identity preserved. Three new regression methods and existing deadline fixture strengthened. Actual provider/Orca invocation not authorized; successor canonical CI pending. MASTER_SYNC_BLOCKED: canonical workflow dispatch unavailable.

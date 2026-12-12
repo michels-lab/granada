@@ -115,6 +115,30 @@ class WatchTests(unittest.TestCase):
         observer.assert_called_once()
         self.assertEqual(self.path.read_bytes(), b"competing update")
 
+
+    def test_native_capture_predating_watch_cannot_advance_durable_history(self):
+        self.run_watch(Mock(return_value=obs()),ticks=1)
+        before=self.path.read_bytes()
+        report,dispatch=obs(live="exit_reported_not_authorized")
+        report["capture_started_at"]="2026-01-01T00:00:00+00:00"
+        report["observed_at"]="2026-01-01T00:00:01+00:00"
+        with self.assertRaisesRegex(ValueError,"outside watch observation window"):
+            self.run_watch(Mock(return_value=(report,dispatch)),ticks=1)
+        self.assertEqual(self.path.read_bytes(),before)
+
+    def test_last_tick_replacement_never_returns_stale_projection(self):
+        original=watch.save_json
+        retained=[]
+        def write(path,doc,**kwargs):
+            original(path,doc,**kwargs)
+            raw=path.read_bytes()+b" "
+            path.write_bytes(raw)
+            retained.append(raw)
+        with patch.object(watch,"save_json",side_effect=write):
+            with self.assertRaisesRegex(ValueError,"preimage changed before return"):
+                self.run_watch(Mock(return_value=obs()),ticks=1)
+        self.assertEqual(self.path.read_bytes(),retained[0])
+
     def test_changed_selector_and_corrupt_journal_preserve_bytes(self):
         self.run_watch(Mock(return_value=obs()),ticks=1)
         old = self.path.read_bytes()

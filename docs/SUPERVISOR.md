@@ -379,3 +379,7 @@ A schema-2 successor inherits the durable last-resolution timestamp for worker/m
 ### Targeted native receipt transport
 
 Request and direct worker observation use the same bounded local command reader. The absolute monotonic deadline includes command resolution, subprocess invocation, strict JSON decoding and runtime correlation. Late successful payloads are discarded and cannot provide a private dispatch identity. The deadline is not a guarantee that an OS process creation will be interrupted instantly; it is a boundary on accepted evidence. No command starts or retries a worker.
+
+### Targeted native chronology and final watch return
+
+Current native receipt reports include capture start and completion, using a shared offset-aware wall-window validator in addition to monotonic deadlines. Package-bound review checks the complete reported interval inside its caller bookends. Native samples that predate the watch poll cannot advance its journal. The last watch tick and held-return path verify exact retained bytes before returning; concurrent changes are preserved. Historical injected fixture projections lacking the additional start field remain compatible, not authenticated evidence.
