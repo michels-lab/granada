@@ -81,7 +81,7 @@ class InventoryTests(unittest.TestCase):
         out=inventory.correlate(t,w,RUNTIME,stable=True)
         self.assertEqual(out["workers"]["tracked_unique_local_pty"],1)
         evidence=inventory.project(t,w,RUNTIME,b"fixture",stable=True)
-        self.assertEqual(evidence["schema"],2)
+        self.assertEqual(evidence["schema"],inventory.EVIDENCE_SCHEMA)
         self.assertNotIn("private-",json.dumps(evidence))
         self.assertEqual(inventory.recompute(evidence,terminal_count=1,worker_count=1,
             source_stable=True,partial=False),out)
@@ -108,6 +108,65 @@ class InventoryTests(unittest.TestCase):
             self.assertEqual(inventory.recompute(evidence,terminal_count=1,worker_count=1,
                 source_stable=True,partial=False),out)
 
+    def test_split_resource_contradictions_match_shared_custody_and_offline_review(self):
+        from granada_engine import orca_custody
+        for projected,durable in (
+            ({"id":"private-first"},{"id":"private-second"}),
+            ({"ownerDispatchId":"private-dispatch"},{"ownerDispatchId":"other-owner"}),
+            ({"releaseState":"retained"},{"releaseState":"not_requested"}),
+            ({"id":42},{}), ({},{"id":" bad "}), (None,{"id":"private-resource"}),
+            ({"ownerDispatchId":"other-owner"},{}),
+            ({"terminalHandle":"other-terminal"},{}),
+            ({"worktreeId":"other-worktree"},{})):
+            with self.subTest(projected=projected,durable=durable):
+                worker=copy.deepcopy(WORKER)
+                worker["projection"]["resource"]=projected
+                worker["resource"].update(durable)
+                t,w=receipts([TERMINAL],[worker])
+                out=inventory.correlate(t,w,RUNTIME,stable=True)
+                self.assertEqual(out["workers"]["ambiguous_worker"],1)
+                self.assertEqual(out["workers"]["tracked_unique_local_pty"],0)
+                evidence=inventory.project(t,w,RUNTIME,b"fixture",stable=True)
+                self.assertNotIn("private-",json.dumps(evidence))
+                self.assertEqual(inventory.recompute(evidence,terminal_count=1,worker_count=1,
+                    source_stable=True,partial=False),out)
+                if orca_custody.prequery_report(worker):
+                    self.assertIn("cross_census_identity_ambiguous",out["findings"])
+
+    def test_shared_resource_id_with_distinct_handles_is_ambiguous(self):
+        first=copy.deepcopy(WORKER)
+        first["resource"]["id"]="private-shared"
+        second=copy.deepcopy(WORKER)
+        second.update(dispatchId="other-dispatch",agentTerminalHandle="other-handle")
+        second["projection"]["resource"]={"id":"private-shared"}
+        second["projection"]["workspace"]["id"]="other-worktree"
+        second["resource"]["worktreeId"]="other-worktree"
+        terminal=dict(TERMINAL,handle="other-handle",ptyId="other-pty",worktreeId="other-worktree")
+        for malformed in (False,True):
+            if malformed:
+                second["resource"]=False
+            t,w=receipts([TERMINAL,terminal],[first,second])
+            out=inventory.correlate(t,w,RUNTIME,stable=True)
+            self.assertEqual(out["workers"]["ambiguous_worker"],2)
+            self.assertEqual(out["terminals"]["ambiguous_local_terminal"],2)
+            evidence=inventory.project(t,w,RUNTIME,b"fixture",stable=True)
+            self.assertEqual(inventory.recompute(evidence,terminal_count=2,worker_count=2,
+                source_stable=True,partial=False),out)
+
+    def test_same_resource_in_both_representations_is_not_duplicate(self):
+        worker=copy.deepcopy(WORKER)
+        worker["resource"]["id"]="private-resource"
+        worker["projection"]["resource"]={"id":"private-resource"}
+        worker["worktreeId"]=worker["resource"]["worktreeId"]
+        t,w=receipts([TERMINAL],[worker])
+        self.assertEqual(inventory.correlate(t,w,RUNTIME,stable=True)["workers"]["tracked_unique_local_pty"],1)
+        worker["worktreeId"]="other-worktree"
+        t,w=receipts([TERMINAL],[worker])
+        self.assertEqual(inventory.correlate(t,w,RUNTIME,stable=True)["workers"]["ambiguous_worker"],1)
+        self.assertEqual(inventory.recompute(inventory.project(t,w,RUNTIME,b"fixture",stable=True),
+            terminal_count=1,worker_count=1,source_stable=True,partial=False),
+            inventory.correlate(t,w,RUNTIME,stable=True))
+
     def test_malformed_durable_resource_and_handoff_are_preserved(self):
         for changed in (dict(WORKER,resource=[]),dict(WORKER,resource="private-value"),
                         dict(WORKER,handedOnTo="private-next")):
@@ -125,10 +184,13 @@ class InventoryTests(unittest.TestCase):
         def recompute(doc):
             return inventory.recompute(doc,terminal_count=1,worker_count=1,source_stable=True,partial=False)
         legacy=copy.deepcopy(evidence)
-        legacy["schema"]=1
-        self.assertIsNone(recompute(legacy))
+        for schema in (1,2):
+            legacy["schema"]=schema
+            self.assertIsNone(recompute(legacy))
         for field,value in (("resource_owner","private-id"),("resource_state",True),
-                            ("projection_dispatch",[]),("resource_shape_valid",1)):
+                            ("projection_dispatch",[]),("resource_shape_valid",1),
+                            ("projected_shape_valid",1),("projected_id","raw-private-id"),
+                            ("projected_release","future")):
             malformed=copy.deepcopy(evidence)
             malformed["workers"][0][field]=value
             self.assertIsNone(recompute(malformed))

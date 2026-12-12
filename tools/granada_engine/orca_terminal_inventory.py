@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections import Counter
 import re
-from . import orca_observe
+from . import orca_observe, orca_custody
 
 MAX_ROWS = 100
 BUCKETS = ("tracked_unique_local_pty", "unmatched_worker", "ambiguous_worker",
@@ -18,7 +18,7 @@ TERMINAL_BUCKETS = ("tracked_local_terminal", "unassociated_local_terminal",
 
 
 def _id(value):
-    return isinstance(value,str) and 0 < len(value) <= 512
+    return orca_custody._identity(value)
 
 
 def _obj(value):
@@ -39,14 +39,25 @@ def _worker_identity_conflict(row):
     projection = _obj(row.get("projection"))
     resource = _obj(row.get("resource"))
     projected_resource = _obj(projection.get("resource"))
-    if any(value is not None and not isinstance(value, dict)
-           for value in (row.get("resource"), projection.get("resource"))):
+    combined, conflicts = orca_custody.fleet_resource(row)
+    if conflicts:
         return True
     for key in ("dispatchId", "runId", "taskId"):
         if key in projection and (not _id(projection[key]) or projection[key] != row.get(key)):
             return True
-    for key, target in (("ownerDispatchId", "dispatchId"), ("terminalHandle", "agentTerminalHandle")):
-        if key in resource and (not _id(resource[key]) or resource[key] != row.get(target)):
+    for source in (resource, projected_resource):
+        for key, target in (("ownerDispatchId", "dispatchId"), ("terminalHandle", "agentTerminalHandle")):
+            if key in source and (not _id(source[key]) or source[key] != row.get(target)):
+                return True
+    # Explicit identities in either representation must be well formed,
+    # including when the other side is absent.
+    for source in (resource, projected_resource):
+        if "id" in source and source["id"] is not None and not _id(source["id"]):
+            return True
+    workspace = _obj(projection.get("workspace")).get("id")
+    for value in (row.get("worktreeId"), resource.get("worktreeId"),
+                  projected_resource.get("worktreeId")):
+        if value is not None and (not _id(value) or value != workspace):
             return True
     # Do not classify an explicitly absent, transferred, released, unknown
     # or releasing resource as tracked current custody. Missing legacy fields
@@ -54,10 +65,18 @@ def _worker_identity_conflict(row):
     for obj, key, allowed in (
             (projected_resource, "state", ("owned",)),
             (resource, "ownershipState", ("owned",)),
+            (projected_resource, "releaseState", ("not_requested", "retained")),
             (resource, "releaseState", ("not_requested", "retained"))):
         if key in obj and obj[key] not in allowed:
             return True
     return False
+
+
+def _resource_ids(row):
+    """Both source representations contribute; a contradictory row is not free."""
+    projection = _obj(row.get("projection"))
+    return {value for value in (_obj(row.get("resource")).get("id"),
+                                _obj(projection.get("resource")).get("id")) if _id(value)}
 
 
 def correlate(terminal_payload, worker_payload, runtime, *, stable=False):
@@ -80,6 +99,7 @@ def correlate(terminal_payload, worker_payload, runtime, *, stable=False):
     local_by_handle={}
     worker_by_handle={}
     dispatches=Counter(r["dispatchId"] for r in wrows if _id(r.get("dispatchId")))
+    resources=Counter(ident for row in wrows for ident in _resource_ids(row))
     ptys=Counter((r["ptyId"],r["incarnationId"]) for r in trows
         if r.get("executionHostId")=="local" and _id(r.get("ptyId")) and _id(r.get("incarnationId")))
     for row in trows:
@@ -102,7 +122,8 @@ def correlate(terminal_payload, worker_payload, runtime, *, stable=False):
             counts["remote_or_unverifiable_worker"]+=1
             continue
         if (_worker_identity_conflict(row) or dispatches[dispatch]!=1
-                or len(worker_by_handle[handle])!=1):
+                or len(worker_by_handle[handle])!=1
+                or any(resources[ident] != 1 for ident in _resource_ids(row))):
             counts["ambiguous_worker"]+=1
             continue
         candidates=local_by_handle.get(handle,[])
@@ -146,13 +167,16 @@ def correlate(terminal_payload, worker_payload, runtime, *, stable=False):
 ALIAS = re.compile(r"[0-9a-f]{24}")
 TERMINAL_IDS = ("handle", "ptyId", "incarnationId", "worktreeId")
 WORKER_IDS = ("dispatchId", "agentTerminalHandle", "workspace")
-WORKER_FLAGS = ("local", "server_present", "coordinated", "handed_on", "resource_shape_valid")
-# Schema 2 retains aliases for both representations, not a self-asserted
-# "matched" boolean. False means an explicitly present malformed value;
-# None means absent. Historical schema 1 lacks these custody observations.
+WORKER_FLAGS = ("local", "server_present", "coordinated", "handed_on", "resource_shape_valid", "projected_shape_valid")
+# Schema 3 retains both split resource identities and all workspace claims.
+# False denotes a malformed present value, None an absent optional value.
+# Earlier schemas cannot reconstruct the stronger classifier.
+EVIDENCE_SCHEMA = 3
 WORKER_OPTIONAL_IDS = ("row_run", "row_task", "projection_dispatch",
-                       "projection_run", "projection_task", "resource_owner", "resource_handle")
-WORKER_STATES = ("projected_state", "resource_state", "release_state")
+                       "projection_run", "projection_task", "resource_owner", "resource_handle",
+                       "resource_id", "projected_id", "projected_owner", "projected_handle",
+                       "row_worktree", "projected_worktree")
+WORKER_STATES = ("projected_state", "resource_state", "release_state", "projected_release")
 
 
 def project(terminal_payload, worker_payload, runtime, salt, *, stable):
@@ -166,6 +190,9 @@ def project(terminal_payload, worker_payload, runtime, salt, *, stable):
 
     def optional_alias(row, key):
         return (alias(row[key]) or False) if key in row else None
+
+    def nullable_alias(row, key):
+        return None if row.get(key) is None else (alias(row[key]) or False)
 
     def state(row, key, allowed):
         if key not in row:
@@ -190,8 +217,8 @@ def project(terminal_payload, worker_payload, runtime, salt, *, stable):
                 "server_present": row.get("server") is not None,
                 "coordinated": bool(row.get("coordinatedFrom")),
                 "handed_on": bool(row.get("handedOnTo")),
-                "resource_shape_valid": all(v is None or isinstance(v, dict)
-                    for v in (row.get("resource"), projection.get("resource"))),
+                "resource_shape_valid": row.get("resource") is None or isinstance(row["resource"], dict),
+                "projected_shape_valid": "resource" not in projection or isinstance(projection["resource"], dict),
                 "row_run": optional_alias(row, "runId"),
                 "row_task": optional_alias(row, "taskId"),
                 "projection_dispatch": optional_alias(projection, "dispatchId"),
@@ -199,13 +226,20 @@ def project(terminal_payload, worker_payload, runtime, salt, *, stable):
                 "projection_task": optional_alias(projection, "taskId"),
                 "resource_owner": optional_alias(durable, "ownerDispatchId"),
                 "resource_handle": optional_alias(durable, "terminalHandle"),
+                "resource_id": nullable_alias(durable, "id"),
+                "projected_id": nullable_alias(projected, "id"),
+                "projected_owner": optional_alias(projected, "ownerDispatchId"),
+                "projected_handle": optional_alias(projected, "terminalHandle"),
+                "row_worktree": nullable_alias(row, "worktreeId"),
+                "projected_worktree": nullable_alias(projected, "worktreeId"),
+                "projected_release": state(projected, "releaseState", ("not_requested", "retained")),
                 "projected_state": state(projected, "state", ("owned",)),
                 "resource_state": state(durable, "ownershipState", ("owned",)),
                 "release_state": state(durable, "releaseState", ("not_requested", "retained"))}
 
     scope = _obj(_obj(terminal_payload.get("result")).get("hostScope"))
     hosts = scope.get("hostIds")
-    return {"schema": 2,
+    return {"schema": EVIDENCE_SCHEMA,
             "local_scope": isinstance(hosts, list) and "local" in hosts,
             "partial": bool(orca_observe.inventory_flags("terminal_list", terminal_payload)
                             or orca_observe.inventory_flags("worker_list", worker_payload)),
@@ -220,7 +254,7 @@ def recompute(evidence, *, terminal_count, worker_count, source_stable, partial)
 
     if (source_stable is not True or not isinstance(evidence, dict)
             or set(evidence) != {"schema", "local_scope", "partial", "terminals", "workers"}
-            or type(evidence.get("schema")) is not int or evidence["schema"] != 2
+            or type(evidence.get("schema")) is not int or evidence["schema"] != EVIDENCE_SCHEMA
             or type(evidence.get("local_scope")) is not bool
             or type(evidence.get("partial")) is not bool or evidence["partial"] is not partial
             or type(terminal_count) is not int or type(worker_count) is not int
@@ -245,7 +279,8 @@ def recompute(evidence, *, terminal_count, worker_count, source_stable, partial)
                 or not all(r[k] is False or valid_alias(r[k]) for k in (*WORKER_OPTIONAL_IDS, "resource"))
                 or any(r[k] is not None and r[k] is not False and r[k] not in allowed
                        for k, allowed in (("projected_state", ("owned",)),
-                           ("resource_state", ("owned",)), ("release_state", ("not_requested", "retained"))))):
+                           ("resource_state", ("owned",)), ("release_state", ("not_requested", "retained")),
+                           ("projected_release", ("not_requested", "retained"))))):
             return None
         def present(mapping):
             return {target:r[source] for target,source in mapping if r[source] is not None}
@@ -253,13 +288,26 @@ def recompute(evidence, *, terminal_count, worker_count, source_stable, partial)
                       "workspace": {"id": r["workspace"]},
                       **present((("dispatchId", "projection_dispatch"), ("runId", "projection_run"),
                                  ("taskId", "projection_task"))),
-                      "resource": present((("state", "projected_state"),))}
+                      "resource": present((("state", "projected_state"), ("id", "projected_id"),
+                                           ("ownerDispatchId", "projected_owner"),
+                                           ("terminalHandle", "projected_handle"),
+                                           ("worktreeId", "projected_worktree"),
+                                           ("releaseState", "projected_release")))}
         resource = {"worktreeId":r["resource"],
                     **present((("ownerDispatchId", "resource_owner"), ("terminalHandle", "resource_handle"),
-                               ("ownershipState", "resource_state"), ("releaseState", "release_state")))}
+                               ("ownershipState", "resource_state"), ("releaseState", "release_state"),
+                               ("id", "resource_id")))}
+        if not r["projected_shape_valid"]:
+            if projection["resource"]:
+                return None
+            projection["resource"] = False
+        if not r["resource_shape_valid"]:
+            if any(value is not None for value in resource.values()):
+                return None
+            resource = False
         workers.append({"dispatchId": r["dispatchId"], "agentTerminalHandle": r["agentTerminalHandle"],
-            **present((("runId", "row_run"), ("taskId", "row_task"))),
-            "projection": projection, "resource": resource if r["resource_shape_valid"] else False,
+            **present((("runId", "row_run"), ("taskId", "row_task"), ("worktreeId", "row_worktree"))),
+            "projection": projection, "resource": resource,
             "server": {} if r["server_present"] else None, "coordinatedFrom": r["coordinated"],
             "handedOnTo": r["handed_on"]})
     # Internal normalized envelopes, not native receipts. Any coverage gap is

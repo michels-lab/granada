@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Verified historical account graph across supervisor preview, rejection, persistent failover and recovery; prior exact Windows-first CI 4/4; full successor and physical runtime acceptance pending.",
+  "current_phase": "Shared split-resource custody validation across local terminal census and offline schema-3 evidence; resource collisions held; prior storage CI 4/4, successor and physical acceptance pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "8494ff8f9879c1b0091e63178f2d85b21cfc2050",
+  "source_sha": "cca7b3fdc2d5b68933eac43376ee1ff8571d4687",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,10 +25,10 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48940057694",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48941057730",
     "successful_jobs": 4,
     "total_jobs": 4,
-    "qualification": "Exact earlier 8494ff8 all four jobs successful; parent cca7b3f running; successor pending. Offline fixture matrix only."
+    "qualification": "Exact earlier cca7b3f all four jobs successful; parent 366bde6 running; successor pending. Offline fixture matrix only."
   },
   "milestones": [
     {
