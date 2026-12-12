@@ -159,6 +159,72 @@ def request_campaign(doc):
             "slot_journals_verified":False}
 
 
+def request_campaign_snapshot(directory):
+    """Bounded historical inventory check without a private manifest or writes."""
+    from pathlib import Path
+    from . import runtime_journals as j, orca_campaign_watch as campaign, strict_json, store
+    root=Path(directory)
+    doc=None
+    raw=None
+    result=request_campaign(None)
+    try:
+        if (not root.is_absolute() or ".." in root.parts
+                or any(p.is_symlink() or getattr(p,"is_junction",lambda:False)()
+                       for p in (root,*root.parents))):
+            raise ValueError("unsafe campaign directory")
+        names=j.slot_inventory(root)
+        raw=store._read_state_bytes(root/j.CAMPAIGN,j.byte_limit(j.CAMPAIGN))
+        if raw is None:
+            if names:
+                raise ValueError("orphaned campaign slot")
+            if (j.slot_inventory(root)!=names
+                    or store._read_state_bytes(root/j.CAMPAIGN,j.byte_limit(j.CAMPAIGN)) is not None):
+                raise ValueError("campaign inventory changed")
+            return result
+        doc=strict_json.loads(raw.decode("utf-8"))
+        campaign.validate(doc)
+        result=request_campaign(doc)
+        if j.slot_inventory(root,len(doc["slots"]))!=names:
+            raise ValueError("campaign membership changed")
+        records={j.CAMPAIGN:raw}
+        docs={j.CAMPAIGN:doc}
+        for name in sorted(names):
+            data=store._read_state_bytes(root/name,j.byte_limit(name))
+            if data is None:
+                raise ValueError("slot disappeared")
+            observed=strict_json.loads(data.decode("utf-8"))
+            j.validate(name,observed)
+            records[name]=data
+            docs[name]=observed
+        j.validate_set(docs)
+        for name,data in records.items():
+            if store._read_state_bytes(root/name,j.byte_limit(name))!=data:
+                raise ValueError("campaign evidence changed")
+        if j.slot_inventory(root,len(doc["slots"]))!=names:
+            raise ValueError("campaign inventory changed")
+        if store._read_state_bytes(root/j.CAMPAIGN,j.byte_limit(j.CAMPAIGN))!=raw:
+            raise ValueError("campaign summary changed")
+        intent=doc.get("inflight")
+        result.update(slot_structure_verified=True, inventory_bookends_match=True,
+                      checkpoint_proof="not_pending")
+        if intent is not None:
+            saved=docs.get(j.SLOTS[intent["slot"]])
+            proof="sealed_pending" if campaign._matches_checkpoint(intent,saved) else "baseline_only"
+            result.update(state="campaign_checkpoint_pending",
+                          next_action="review_pending_sample",checkpoint_proof=proof)
+        return result
+    except (OSError,ValueError,TypeError,KeyError,RecursionError,RuntimeError):
+        # A malformed summary remains invalid; a valid summary cannot mask
+        # missing, extra, aliased, changing or divergent individual records.
+        state="invalid" if raw is not None and result["state"]=="not_observed" else "campaign_integrity_review"
+        if result["state"]=="invalid":
+            state="invalid"
+        return {**result,**_base(state,"preserve_journal"),
+                "slot_structure_verified":False,"inventory_bookends_match":False,
+                "checkpoint_proof":"unavailable","slot_journals_verified":False,
+                "manifest_binding_verified":False,"historical_only":True}
+
+
 def provider_observation(doc):
     """Project only reviewed local inventory; never display quota as ready."""
     from . import lab_provider_review
@@ -192,7 +258,7 @@ def lab_bundle(doc, *, now=None):
                 "stored_orca_review_mismatch","orca_review_requires_attention"})
     master_ok=not findings.intersection({"master_revision_not_observed",
                 "master_summary_invalid","master_orca_time_correlation_unverified",
-                "claim_review_requires_attention"})
+                "master_legacy_advisory_state_unobserved","claim_review_requires_attention"})
     provider=result.get("provider_review")
     provider_ok=provider is not None and not findings.intersection({
                 "stored_provider_review_mismatch","provider_runtime_not_correlated_to_capture",
@@ -213,6 +279,9 @@ def lab_bundle(doc, *, now=None):
     return {**_base(state,"preserve_lab_evidence" if categories or findings else
                     "independent_runtime_acceptance"),
             "freshness":result["freshness"],"review_categories":categories,
+            "master_advisories":[code for code in result.get("master_advisories",[]) if code in (
+                "historical_reservation_records_require_review","legacy_transaction_requires_review",
+                "legacy_claim_not_current_authority")],
             "orca_structural_checks":orca_ok,"master_structural_checks":master_ok,
             "provider_structural_checks":provider_ok,"historical_only":True,
             "authenticity_verified":False,"owner_acceptance":False}

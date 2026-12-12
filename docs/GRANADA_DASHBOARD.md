@@ -38,7 +38,7 @@ The fixed private `lab-preflight.json` in the selected campaign state directory 
 
 ### Shared native-watch structural validation
 
-The dashboard uses the same pure validators as the native request and campaign journals, rejecting contradictory history, timestamps, terminal markers and campaign counters. It explicitly does not verify selector binding, manifest binding or individual slot journals; use the private independent campaign review for that structural correlation. No raw identifiers, timestamps or manifest hashes are projected. No runtime authorization follows a valid summary.
+The dashboard uses the same pure validators as native request and campaign journals, rejecting contradictory history, timestamps, terminal markers and counters. The campaign card now reads only the fixed reserved slot inventory, independently validates the structural relationship using the recovery validator, and bookends exact bytes and membership. It distinguishes missing/divergent/extra records, intact committed history, a sealed pending sample, and a pending baseline without a new sample. It does not verify selector/manifest binding or actual native ownership; no raw identifiers, timestamps, private paths or digests are projected. Current reservation-free lab advisories are displayed separately from structural acceptance. No runtime authorization follows a valid summary.
 
 ## Managed profile recovery projection (candidate, 2026-12-09)
 

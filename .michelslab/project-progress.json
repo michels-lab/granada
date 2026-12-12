@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Sealed campaign exception/restart continuity and shared reserved-slot inventory fencing across observer and backups; exact hosted successor and physical acceptance pending.",
+  "current_phase": "Campaign exact sealed recovery and operator integrity/reentry projection; prior Orca full CI 4/4; current full Windows-first CI and physical acceptance pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "366bde608b8a00a610694370504ce1972dbdeb3c",
+  "source_sha": "e5a6903d472ce7667ed63b6c032a0445210728f5",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,10 +25,10 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48943034906",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48946483313",
     "successful_jobs": 4,
     "total_jobs": 4,
-    "qualification": "Exact 366bde6 all four jobs successful; later Orca candidate e5a6903 in progress at intake; successor pending. Offline only."
+    "qualification": "Exact earlier e5a6903 all four jobs successful; lab/QA 63d579b running; current successor pending. Offline only."
   },
   "milestones": [
     {
@@ -83,7 +83,7 @@
       "id": 9,
       "name": "Continuous deterministic supervision with non-overlapping restart",
       "verified": false,
-      "evidence": "Fixed cadence single-shot offline backup scheduling, non-overlap/clock/replay fences and disabled Windows XML candidate; no actual OS scheduler or unattended agent supervision. Complete schema 2 synthetic quota->fallback->accepted->settled->next task rehearsal; actual unattended runtime remains unaccepted. Schema-2 bounded continuation and 3–6 task queue-drain fixture CLI; no unattended live runtime. Package-bound historical status and dashboard expose native receipt completion, custody anchor and exit report without granting runtime readiness. Avoid direct worker-show when strict native fleet stage is starting/stopping/unknown; source indicates possible internal reconciliation race, no pure-read guarantee. Existing result review supports independent completed handoff without new admission; actual automatic settlement remains disabled. Historical result status recoverable without native polls or authority fetch; does not grant automatic settlement. Bounded campaign prunes completed task queue rows, maintains exact historical closure through restart and idempotent terminal receipt replay. Archived duplicate copies and variants classified separately with explicit selection; no automatic settlement. Shared census and correlated receipt fences implemented at 82ca8de; native Orca integration unverified. Common native worker-show stage admission 4c73036/5145047; no proof of atomic no-effects or real supervisor cycle. Campaign post-publication exception now recovers exact sealed checkpoint under slot guard; unexpected namespace entries held across observation/recovery. Full successor QA pending."
+      "evidence": "Fixed cadence single-shot offline backup scheduling, non-overlap/clock/replay fences and disabled Windows XML candidate; no actual OS scheduler or unattended agent supervision. Complete schema 2 synthetic quota->fallback->accepted->settled->next task rehearsal; actual unattended runtime remains unaccepted. Schema-2 bounded continuation and 3–6 task queue-drain fixture CLI; no unattended live runtime. Package-bound historical status and dashboard expose native receipt completion, custody anchor and exit report without granting runtime readiness. Avoid direct worker-show when strict native fleet stage is starting/stopping/unknown; source indicates possible internal reconciliation race, no pure-read guarantee. Existing result review supports independent completed handoff without new admission; actual automatic settlement remains disabled. Historical result status recoverable without native polls or authority fetch; does not grant automatic settlement. Bounded campaign prunes completed task queue rows, maintains exact historical closure through restart and idempotent terminal receipt replay. Archived duplicate copies and variants classified separately with explicit selection; no automatic settlement. Shared census and correlated receipt fences implemented at 82ca8de; native Orca integration unverified. Common native worker-show stage admission 4c73036/5145047; no proof of atomic no-effects or real supervisor cycle. Campaign post-publication exception now recovers exact sealed checkpoint under slot guard; unexpected namespace entries held across observation/recovery. Full successor QA pending. Exact campaign run/helper tests 10/10 Linux directed with real local locks; shared dashboard structural inventory/reentry implemented, hosted QA pending."
     },
     {
       "id": 10,

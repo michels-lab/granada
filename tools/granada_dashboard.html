@@ -119,11 +119,15 @@ function renderCoordination(d){
  add(w,'small','No demuestra liveness actual ni autoriza liberar, repetir o iniciar trabajo.');
  const campaign=d.coordination?.request_campaign;
  const multi=add(root,'article',null,'card');add(multi,'strong','Campaña · solicitudes existentes');
- const campaignLabels={campaign_held:'Todas en revisión',campaign_history:'Historial de observación',not_observed:'Sin registro observado',invalid:'Registro inválido'};
+ const campaignLabels={campaign_held:'Todas en revisión',campaign_history:'Historial de observación',campaign_checkpoint_pending:'Muestra pendiente de consolidar',campaign_integrity_review:'Integridad de registros pendiente de revisión',not_observed:'Sin registro observado',invalid:'Registro inválido'};
  const slotLabels={unobserved:'Sin muestra',observed:'Correlación histórica',review_required:'Revisión necesaria',quarantined:'Cuarentena',exit_review:'Salida pendiente de revisión',journal_review:'Registro pendiente de revisión'};
  add(multi,'h3',campaignLabels[campaign?.state]||'Sin evidencia');
  for(const slot of campaign?.slots||[])add(multi,'div','Solicitud '+slot.slot+': '+(slotLabels[slot.state]||'Sin evidencia')+' · '+slot.ticks+' muestras');
- add(multi,'small','Resumen histórico sin verificar manifiesto ni journals individuales; no inicia, libera ni confirma workers.');
+ if(campaign?.slot_structure_verified===true)add(multi,'small','Inventario y registros: coherencia estructural comprobada.');
+ if(campaign?.checkpoint_proof==='sealed_pending')add(multi,'div','Muestra sellada conservada; revisar consolidación sin repetir consulta.');
+ if(campaign?.checkpoint_proof==='baseline_only')add(multi,'div','Intención conservada; no se observó una muestra nueva.');
+ if(campaign?.slot_structure_verified===false)add(multi,'div','No se ha comprobado la integridad del conjunto; conservar registros.');
+ add(multi,'small','Evidencia histórica; no verifica manifiesto privado, identidad nativa ni salida de procesos. No autoriza iniciar o liberar workers.');
  const providers=d.coordination?.provider_observation;
  const pc=add(root,'article',null,'card');add(pc,'strong','Inventario de IA · laboratorio');
  const invLabels={detected_enabled:'Detectado y habilitado',not_listed:'No listado',unknown:'Sin verificar'};
@@ -140,6 +144,8 @@ function renderCoordination(d){
  add(lc,'h3',labLabels[lab?.state]||'Sin evidencia válida');
  if(lab?.freshness)add(lc,'div',freshnessLabels[lab.freshness]||'Fecha sin verificar');
  for(const c of lab?.review_categories||[])add(lc,'div',labCategories[c]||'Revisión necesaria');
+ const advisoryLabels={historical_reservation_records_require_review:'Historial de reservas: revisión pendiente',legacy_transaction_requires_review:'Transacción histórica: conservar y revisar',legacy_claim_not_current_authority:'Claim histórico: no constituye autoridad actual'};
+ for(const c of lab?.master_advisories||[])add(lc,'div',advisoryLabels[c]||'Aviso histórico','muted');
  for(const [key,label] of [['orca_structural_checks','Orca'],['master_structural_checks','Maestro'],['provider_structural_checks','Proveedores']]){
   if(typeof lab?.[key]==='boolean')add(lc,'div',label+': '+(lab[key]?'Estructura revisada':'Pendiente de revisión'));
  }

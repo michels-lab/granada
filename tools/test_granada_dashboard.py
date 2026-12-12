@@ -342,7 +342,8 @@ class DashboardTests(unittest.TestCase):
         self.write(path,doc)
         before=path.read_bytes()
         result=dashboard.snapshot(self.root)["coordination"]["request_campaign"]
-        self.assertEqual(result["state"],"campaign_history")
+        self.assertEqual(result["state"],"campaign_integrity_review")
+        self.assertFalse(result["slot_structure_verified"])
         self.assertFalse(result["manifest_binding_verified"])
         self.assertFalse(result["slot_journals_verified"])
         self.assertEqual(result["slots"][0]["state"],"exit_review")
@@ -352,10 +353,91 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(),before)
         doc["slots"][1]["state"]="journal_review"
         self.write(path,doc)
-        self.assertEqual(dashboard.snapshot(self.root)["coordination"]["request_campaign"]["state"],"campaign_held")
+        self.assertEqual(dashboard.snapshot(self.root)["coordination"]["request_campaign"]["state"],"campaign_integrity_review")
         doc["cursor"]=5
         self.write(path,doc)
         self.assertEqual(dashboard.snapshot(self.root)["coordination"]["request_campaign"]["state"],"invalid")
+
+    def test_campaign_dashboard_reconstructs_pending_and_committed_slot_structure(self):
+        from granada_engine import orca_campaign_watch as campaign, orca_request_watch as watch
+        from test_granada_runtime_recovery import watch_doc
+        path=self.state/"request-campaign.json"
+        slot=self.state/"request-slot-1.json"
+        doc={"schema":1,"fingerprint":"d"*64,"cursor":0,"steps":1,
+             "slots":[{"state":"observed","ticks":1}],"inflight":None}
+        first=watch_doc()
+        doc["slots"][0]["journal_digest"]=watch.snapshot_digest(first)
+        self.write(path,doc)
+        self.write(slot,first)
+        def observe():
+            before={p.name:p.read_bytes() for p in self.state.glob("request-*.json")}
+            report=dashboard.snapshot(self.root)["coordination"]["request_campaign"]
+            self.assertEqual(before,{p.name:p.read_bytes() for p in self.state.glob("request-*.json")})
+            self.assertFalse(report["dispatch_allowed"])
+            self.assertFalse(report["manifest_binding_verified"])
+            self.assertFalse(report["slot_journals_verified"])
+            self.assertNotIn(first["salt"],json.dumps(report))
+            return report
+        self.assertEqual(observe()["state"],"campaign_history")
+        self.assertTrue(observe()["slot_structure_verified"])
+        intent=campaign._intent(0,doc["slots"][0],first)
+        doc["inflight"]=intent
+        self.write(path,doc)
+        self.assertEqual(observe()["checkpoint_proof"],"baseline_only")
+        second=watch_doc(2)
+        watch.seal_sample(second,intent["token"],intent["baseline"])
+        self.write(slot,second)
+        self.assertEqual(observe()["state"],"campaign_checkpoint_pending")
+        self.assertEqual(observe()["checkpoint_proof"],"sealed_pending")
+        second["history"][-1]["sample_commit"]="f"*64
+        self.write(slot,second)
+        self.assertEqual(observe()["state"],"campaign_integrity_review")
+
+    def test_campaign_dashboard_refuses_orphan_unknown_or_changed_inventory(self):
+        from granada_engine import coordination_status
+        path=self.state/"request-slot-1.json"
+        path.write_bytes(b"private foreign")
+        report=dashboard.snapshot(self.root)["coordination"]["request_campaign"]
+        self.assertEqual(report["state"],"campaign_integrity_review")
+        self.assertNotIn("private foreign",json.dumps(report))
+        path.unlink()
+        summary=self.state/"request-campaign.json"
+        self.write(summary,{"schema":1,"fingerprint":"a"*64,"cursor":0,"steps":0,
+                            "slots":[{"state":"unobserved","ticks":0}],"inflight":None})
+        from granada_engine import runtime_journals
+        from unittest.mock import patch
+        real=runtime_journals.slot_inventory
+        calls=[]
+        def competing(*args,**kwargs):
+            calls.append(1)
+            if len(calls)==3:
+                path.write_bytes(b"foreign")
+            return real(*args,**kwargs)
+        with patch.object(runtime_journals,"slot_inventory",side_effect=competing):
+            self.assertEqual(coordination_status.request_campaign_snapshot(self.state)["state"],
+                             "campaign_integrity_review")
+        self.assertEqual(path.read_bytes(),b"foreign")
+
+    def test_current_lab_advisories_project_without_legacy_authority(self):
+        import test_granada_lab_evidence_review as bundle_fx
+        from granada_engine import coordination_status
+        doc=bundle_fx.bundle()
+        master=doc["master"]
+        master.pop("active_reservations")
+        master.update(reservation_mode="disabled",legacy_launches_disabled=True,
+                      human_candidates=1,historical_reservation_records=None,
+                      historical_records_status="review_required",pending_legacy_transaction="present")
+        out=coordination_status.lab_bundle(doc,now=bundle_fx.NOW)
+        self.assertTrue(out["master_structural_checks"])
+        self.assertEqual(out["master_advisories"],["historical_reservation_records_require_review",
+                                                  "legacy_transaction_requires_review"])
+        self.assertFalse(out["dispatch_allowed"])
+        master["historical_reservation_records"]=0
+        master.pop("historical_records_status")
+        master.pop("pending_legacy_transaction")
+        out=coordination_status.lab_bundle(doc,now=bundle_fx.NOW)
+        self.assertFalse(out["master_structural_checks"])
+        self.assertIn("master_authority_review",out["review_categories"])
 
     def test_campaign_and_watch_projection_reject_contradictory_counters(self):
         campaign={"schema":1,"fingerprint":"a"*64,"cursor":0,"steps":0,

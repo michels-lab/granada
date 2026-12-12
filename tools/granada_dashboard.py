@@ -191,7 +191,7 @@ def coordination(state, root):
             "cluster": read("cluster-journal.json", coordination_status.cluster),
             "supervisor": read("supervisor-cycle.json", coordination_status.supervisor),
             "request_watch": read("request-watch.json", coordination_status.request_watch),
-            "request_campaign": read("request-campaign.json", coordination_status.request_campaign),
+            "request_campaign": coordination_status.request_campaign_snapshot(safe_inside(state,root)),
             "provider_observation": read("provider-observation.json", coordination_status.provider_observation),
             "lab_bundle": read("lab-preflight.json", coordination_status.lab_bundle),
             "production_hold": True, "dispatch_allowed": False}
