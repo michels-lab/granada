@@ -77,6 +77,60 @@ class DevelopmentPlanTests(unittest.TestCase):
         self.assertEqual(batch["selected"][1]["next_action"], "review_existing_evidence")
         self.assertFalse(batch["dispatch_allowed"])
 
+    def test_partial_handoff_is_continuation_not_fresh_implementation(self):
+        row={"handoff_id":"partial","task_id":"photo","repository":REPO,
+             "status":"released","evidence_status":"blocked","commits":["a"*40],
+             "validations":["fixture regression"],"areas_changed":["source.py"],
+             "blockers":["physical QA"],"remaining_work":["finish candidate"]}
+        self.handoffs={"version":1,"history":[row],"latest":{"photo":row}}
+        report=self.report()
+        photo=next(r for r in report["tasks"] if r["id"]=="photo")
+        self.assertTrue(photo["human_candidate"])
+        self.assertTrue(photo["existing_evidence_review"])
+        self.assertEqual(photo["handoff_review_reason"],"retained_partial_evidence")
+        self.assertEqual(report["development_batch"]["selected"][1]["next_action"],"review_existing_evidence")
+        self.assertNotIn("source.py",json.dumps(report))
+
+    def test_explicit_no_effect_release_is_distinct_from_missing_evidence(self):
+        row={"handoff_id":"release","task_id":"photo","repository":REPO,
+             "status":"released","evidence_status":"blocked","commits":[],"validations":[]}
+        self.handoffs={"version":1,"history":[row],"latest":{"photo":row}}
+        def photo():
+            return next(r for r in self.report()["tasks"] if r["id"]=="photo")
+        self.assertFalse(photo()["existing_evidence_review"])
+        for key,value in (("commits",None),("commits",["not-a-sha"]),
+                          ("validations",[" "]),("areas_changed",{})):
+            bad={**row,key:value}
+            self.handoffs={"version":1,"history":[bad],"latest":{"photo":bad}}
+            self.assertEqual(photo()["handoff_review_reason"],"handoff_effects_unverified")
+        missing={k:v for k,v in row.items() if k!="validations"}
+        self.handoffs={"version":1,"history":[missing],"latest":{"photo":missing}}
+        self.assertTrue(photo()["existing_evidence_review"])
+
+    def test_later_empty_release_cannot_hide_earlier_candidate(self):
+        first={"handoff_id":"first","task_id":"photo","repository":REPO,
+               "status":"released","evidence_status":"blocked","commits":["b"*40],"validations":[]}
+        second={**first,"handoff_id":"second","commits":[]}
+        self.handoffs={"version":1,"history":[first,second],"latest":{"photo":second}}
+        photo=next(r for r in self.report()["tasks"] if r["id"]=="photo")
+        self.assertEqual(photo["handoff_review_reason"],"earlier_handoff_evidence_requires_reconciliation")
+        self.assertTrue(photo["human_candidate"])
+
+    def test_queue_summary_cannot_hide_or_invent_handoff_effects(self):
+        row={"handoff_id":"release","task_id":"photo","repository":REPO,
+             "status":"released","evidence_status":"blocked","commits":[],"validations":[]}
+        self.handoffs={"version":1,"history":[row],"latest":{"photo":row}}
+        item=self.queue["items"][0]
+        item["last_handoff"]={"handoff_id":"release","commits":[],"next_owner":"normalized"}
+        def photo():
+            return next(r for r in self.report()["tasks"] if r["id"]=="photo")
+        self.assertFalse(photo()["existing_evidence_review"])
+        for bad in ({"handoff_id":"old"},{"handoff_id":"release","commits":["f"*40]},
+                    {"handoff_id":"release","status":"completed"},[]):
+            item["last_handoff"]=bad
+            self.assertEqual(photo()["handoff_review_reason"],"queue_handoff_projection_conflict")
+        self.assertTrue(photo()["human_candidate"])
+
     def test_standby_or_unregistered_shiftme_never_enters_batch(self):
         self.queue["items"].append({"id":"shift","repository":"michels-lab/ShiftMe","priority":"P0","execution":"ready","capability":"implementation"})
         for admitted in (False, True):

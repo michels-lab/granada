@@ -75,6 +75,59 @@ def index_handoffs(handoffs):
     return latest
 
 
+# The queue is a generated projection, not an alternative closure ledger.
+# next_owner is intentionally excluded: the current master generator may
+# normalize that advisory field without changing the historical handoff.
+HANDOFF_SUMMARY_FIELDS = ("status", "evidence_status", "branch", "commits",
+                          "validations", "areas_changed")
+
+
+def _handoff_evidence(row):
+    """Classify the retained evidence, not a permission or actual Git state."""
+    if row is None:
+        return None
+    if row.get("status") == "completed" or row.get("evidence_status") == "verified":
+        return "retained_completed_or_verified_evidence"
+    if row.get("status") != "released" or row.get("evidence_status") != "blocked":
+        return "handoff_disposition_unverified"
+    for key in ("commits", "validations", "areas_changed"):
+        if key not in row:
+            # Historical schemas may omit areas_changed, but a missing
+            # commit or validation inventory is not proof of no effect.
+            if key == "areas_changed":
+                continue
+            return "handoff_effects_unverified"
+        values=row[key]
+        if not isinstance(values,list) or any(not isinstance(v,str) or not v.strip() for v in values):
+            return "handoff_effects_unverified"
+        if key=="commits" and any(not SHA.fullmatch(v) for v in values):
+            return "handoff_effects_unverified"
+    if any(row.get(key) for key in ("commits","validations","areas_changed")):
+        return "retained_partial_evidence"
+    return None
+
+
+def handoff_review_reason(item, latest, history):
+    """A later empty release does not erase earlier candidate evidence.
+
+    The human/chat executor can continue after live Git inspection. This
+    deliberately withholds only fresh bounded-package selection, not work
+    reservations or permission to resume human development.
+    """
+    summary=item.get("last_handoff")
+    if summary is not None and (not isinstance(summary,dict)
+            or latest is None or summary.get("handoff_id")!=latest["handoff_id"]
+            or any(key in summary and summary[key]!=latest.get(key)
+                   for key in HANDOFF_SUMMARY_FIELDS)):
+        return "queue_handoff_projection_conflict"
+    reason=_handoff_evidence(latest)
+    if reason is not None:
+        return reason
+    if any(_handoff_evidence(row) is not None for row in history):
+        return "earlier_handoff_evidence_requires_reconciliation"
+    return None
+
+
 def completed_handoff_matches(row,candidate):
     """Shared exact published-candidate closure shape (not QA or authority)."""
     return (isinstance(row,dict) and isinstance(candidate,str) and SHA.fullmatch(candidate) is not None
@@ -111,6 +164,9 @@ def project(queue, claims, registry, handoffs, *, excluded=(), batch_limit=3):
         advisory = []
         history_status = "review_required"
     latest_by_task = index_handoffs(handoffs)
+    history_by_task={}
+    for record in handoffs["history"]:
+        history_by_task.setdefault(record["task_id"],[]).append(record)
     rows = []
     excluded = set(excluded)
     for ident, item in items.items():
@@ -129,6 +185,7 @@ def project(queue, claims, registry, handoffs, *, excluded=(), batch_limit=3):
         latest = latest_by_task.get(ident)
         if latest is not None and latest.get("repository") != repo:
             raise bridge.BridgeError("handoff repository identity mismatch")
+        evidence_reason=handoff_review_reason(item,latest,history_by_task.get(ident,()))
         if not admitted:
             reason = "master_product_admission_held"
         elif ident in excluded:
@@ -146,8 +203,8 @@ def project(queue, claims, registry, handoffs, *, excluded=(), batch_limit=3):
                      "eligible": False, "reason": reason,
                      "historical_repository_records": count if history_status == "observed" else None,
                      "historical_handoff_present": latest is not None,
-                     "existing_evidence_review": bool(latest and (latest.get("status") == "completed"
-                                                        or latest.get("evidence_status") == "verified")),
+                     "existing_evidence_review": evidence_reason is not None,
+                     "handoff_review_reason": evidence_reason,
                      "live_git_review_required": True, "dispatch_allowed": False})
     return {"policy": policy, "historical_records_status": history_status,
             "historical_records_count": len(advisory) if history_status == "observed" else None,

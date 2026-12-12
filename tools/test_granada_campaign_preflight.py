@@ -51,6 +51,22 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(out["authority_mode"],"reservation_free")
         self.assertFalse(out["actual_concurrent_writes_verified"])
 
+    def test_partial_handoff_blocks_only_new_package_and_preserves_other_repository(self):
+        s=snapshot()
+        s["claims"]["reservation_mode"]="disabled"
+        partial={"handoff_id":"partial","task_id":"one","repository":REPO,
+                 "status":"released","evidence_status":"blocked","commits":["d"*40],
+                 "validations":["fixture QA"]}
+        s["handoffs"]={"version":1,"history":[partial],"latest":{"one":partial}}
+        check=Mock(side_effect=proof)
+        with patch.object(campaign.lab_preflight,"authority_snapshot",return_value=s):
+            out=campaign.plan(Mock(),[("first",contract("one")),("other",contract("other",OTHER))],
+                              source_check=check)
+        self.assertEqual([r["status"] for r in out["tasks"]],["blocked","source_reviewed"])
+        self.assertEqual(out["tasks"][0]["reason"],"existing evidence requires reconciliation")
+        check.assert_called_once_with("other",contract("other",OTHER))
+        self.assertFalse(out["dispatch_allowed"])
+
     def test_version_two_branch_observation_is_not_concurrency_clearance(self):
         s=snapshot()
         s["claims"]["reservation_mode"]="disabled"

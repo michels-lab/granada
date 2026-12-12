@@ -104,6 +104,21 @@ class AuthorityTests(unittest.TestCase):
         self.assertEqual(result["coordinator"],"antigravity")
         self.assertIn("newer",result["withheld"]["grok"])
 
+    def test_partial_handoff_and_empty_successor_do_not_duplicate_candidate(self):
+        master=self.s["master"]
+        partial={"handoff_id":"partial","task_id":"fixture-a","repository":"michels-lab/FoamLens",
+                 "status":"released","evidence_status":"blocked","commits":["d"*40],
+                 "validations":["fixture regression"]}
+        empty={**partial,"handoff_id":"empty","commits":[],"validations":[]}
+        for history in ([partial],[partial,empty]):
+            master["handoffs"]={"version":1,"latest":{"fixture-a":history[-1]},"history":history}
+            result=self.evaluate()
+            self.assertEqual(result["task_id"],"fixture-b")
+            self.assertIn("fixture-a",result["task_withheld"])
+            self.assertFalse(result["dispatch_allowed"])
+        master["handoffs"]={"version":1,"latest":{"fixture-a":empty},"history":[empty]}
+        self.assertEqual(self.evaluate()["task_id"],"fixture-a")
+
     def test_existing_evidence_and_provider_failover_use_same_policy(self):
         row = {"task_id":"fixture-a","repository":"michels-lab/FoamLens",
                "handoff_id":"proof","status":"completed","evidence_status":"verified"}
