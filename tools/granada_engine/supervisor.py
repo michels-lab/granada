@@ -127,7 +127,7 @@ def runtime_census(snapshot, runtime, now, *, schema, not_before=None):
 
 
 def evaluate(snapshot: dict, *, now: datetime | None = None, quota_holds=(), retry_bindings=None,
-             account_edges=()) -> dict:
+             account_edges=(), not_before=None) -> dict:
     """Propose at most one coordinator wake; never start or retry a worker.
 
     All inventory, entitlement and authority observations must be supplied
@@ -153,7 +153,14 @@ def evaluate(snapshot: dict, *, now: datetime | None = None, quota_holds=(), ret
     if not isinstance(sha, str) or not SHA.fullmatch(sha):
         raise SupervisorError("invalid master SHA")
 
-    census = runtime_census(s, runtime, now, schema=schema)
+    if schema == 2:
+        from .supervisor_intent import stamp
+        if stamp(master["observed_at"]) > stamp(s["observed_at"]):
+            return _result("hold", "master observation newer than runtime census")
+        if not_before is not None and (stamp(s["observed_at"]) < not_before
+                or stamp(master["observed_at"]) < not_before):
+            return _result("hold", "fresh observation after durable resolution required")
+    census = runtime_census(s, runtime, now, schema=schema, not_before=not_before)
     if census["uncertain_dispatches"]:
         return _result("hold", "unconfirmed worker exit or stale worker observation",
                        uncertain_dispatches=census["uncertain_dispatches"])
@@ -215,7 +222,7 @@ def evaluate(snapshot: dict, *, now: datetime | None = None, quota_holds=(), ret
     from . import supervisor_provider_policy
     choice, eligible, withheld = supervisor_provider_policy.choose(
         s.get("providers"), runtime, now, schema=schema, snapshot_at=s["observed_at"],
-        durable_holds=quota_holds, account_edges=account_edges)
+        durable_holds=quota_holds, account_edges=account_edges, not_before=not_before)
     if choice is None:
         return _result("wait", "no verified no-extra-cost coordinator",
                        withheld=withheld, master_sha=sha)

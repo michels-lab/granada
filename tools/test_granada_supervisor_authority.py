@@ -63,6 +63,16 @@ class AuthorityTests(unittest.TestCase):
         first["master_sha"] = "c"*40
         self.assertEqual(self.evaluate()["task_id"], "fixture-b")
 
+
+    def test_future_master_never_reports_idle_or_admits_package(self):
+        from datetime import timedelta
+        self.s["master"]["observed_at"]=(NOW+timedelta(seconds=1)).isoformat()
+        for entries in (self.s["master"]["reviewed_packages"],[]):
+            self.s["master"]["reviewed_packages"]=entries
+            result=supervisor.evaluate(self.s,now=NOW+timedelta(seconds=2))
+            self.assertEqual(result["decision"],"hold")
+            self.assertIn("newer",result["reason"])
+
     def test_policy_and_missing_contract_hold(self):
         self.s["master"]["claims"].pop("reservation_mode")
         self.assertEqual(self.evaluate()["decision"], "hold")
@@ -600,6 +610,60 @@ class PackageCycleTests(unittest.TestCase):
         stale["observed_at"]=(NOW-timedelta(seconds=1)).isoformat()
         self.assertEqual(supervisor_cycle.tick(self.path,stale,now=NOW)["decision"],"hold")
         self.assertEqual(self.tick()["intent"]["task_id"],"fixture-b")
+
+
+    def test_successor_requires_current_worker_and_provider_observations(self):
+        from datetime import timedelta
+        row=self.tick()["intent"]
+        self.tick(self.receipt(row,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted"))
+        previous=(NOW-timedelta(seconds=1)).isoformat()
+        raw=self.path.read_bytes()
+        self.s["workers"]=[{"dispatch_id":"independent","runtime_id":row["runtime_id"],
+            "state":"stopped","exit_confirmed":True,"observed_at":previous}]
+        out=self.tick()
+        self.assertEqual(out["decision"],"hold")
+        self.assertEqual(self.path.read_bytes(),raw)
+        self.s["workers"]=[]
+        for provider in self.s["providers"]:
+            provider["checked_at"]=previous
+        self.assertEqual(self.tick()["decision"],"wait")
+        self.assertEqual(self.path.read_bytes(),raw)
+        self.s["providers"][1]["checked_at"]=NOW.isoformat()
+        self.assertEqual(self.tick()["intent"]["coordinator"],"antigravity")
+
+    def test_successor_local_resources_must_also_follow_resolution(self):
+        from datetime import timedelta
+        row=self.tick()["intent"]
+        self.tick(self.receipt(row,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted"))
+        for provider in self.s["providers"]:
+            provider["state"]="unavailable"
+        local={"agent":"ollama","quota_group":"local","state":"ready",
+            "checked_at":NOW.isoformat(),"runtime_id":row["runtime_id"],
+            "no_extra_cost":True,"coordinator_verified":True,
+            "local_resources":{"runtime_id":row["runtime_id"],
+            "observed_at":(NOW-timedelta(seconds=1)).isoformat(),
+            "inventory_stable":True,"model":"qwen3.5:4b","model_present":True,
+            "running_models":0,"available_mb":8192,"total_mb":16384}}
+        self.s["providers"].append(local)
+        self.assertEqual(self.tick()["decision"],"wait")
+        local["local_resources"]["observed_at"]=NOW.isoformat()
+        self.assertEqual(self.tick()["intent"]["coordinator"],"ollama")
+
+    def test_rejection_preserves_same_scope_and_unbound_active_sessions(self):
+        row=self.tick()["intent"]
+        raw=self.path.read_bytes()
+        receipt=self.receipt(row,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted")
+        for key,identity in (("workers",{"dispatch_id":"other"}),("manual_sessions",{"session_id":"other"})):
+            for scope in ({"task_id":row["task_id"],"state":"stopped","exit_confirmed":True},
+                          {"repository":row["repository"].upper(),"state":"running"},
+                          {"state":"waiting"}):
+                self.s[key]=[{**identity,"runtime_id":row["runtime_id"],
+                    "observed_at":NOW.isoformat(),**scope}]
+                with self.assertRaisesRegex(supervisor.SupervisorError,"rejection contradicts"):
+                    self.tick(receipt)
+                self.assertEqual(self.path.read_bytes(),raw)
+            self.s[key]=[]
+        self.assertEqual(self.tick(receipt)["decision"],"reconciled")
 
     def test_rejection_contradicted_by_observed_worker_preserves_request(self):
         row = self.tick()["intent"]

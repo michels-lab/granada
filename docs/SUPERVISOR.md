@@ -371,3 +371,7 @@ A new fixture intent requires count and serialized-byte space for an ordinary ma
 ### Provider graph admission and terminal failure capacity
 
 Schema 2 chooses from the verified current/historical account graph; a negative row from another runtime cannot impose an invented shared-account hold on an otherwise verified independent provider. The row itself remains withheld, and all verified and durable negatives remain effective. Before proposal, admission also checks the count and serialized-byte capacity of quota and billing rejection across the known graph, including escalation while retaining earlier dispositions. Future graph growth is not preauthorized; no real provider calls are performed.
+
+### Successor evidence boundary
+
+A schema-2 successor inherits the durable last-resolution timestamp for worker/manual census, provider readiness and local model resource evidence. A freshly packaged snapshot cannot use older evidence to authorize another fixture proposal; verified negative holds remain conservative. Master observation cannot postdate its containing census even with an empty queue. Rejection cannot reconcile when a same-task unbound identity or active same-repository/unbound worker/manual session contradicts the claimed absence of effects. Independent work remains preserved. No native authority is inferred.

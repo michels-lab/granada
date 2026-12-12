@@ -202,15 +202,18 @@ def _receipt_census(snapshot, row, receipt, now):
             raise supervisor.SupervisorError("no-effect rejection requires complete unambiguous census")
         # A worker for this exact request proves effects even after exit.
         # An unbound same-task worker is ambiguous, not evidence of absence.
-        for worker in census["workers"].values():
-            if (worker.get("request_id") == row["request_id"]
-                    or (worker.get("task_id") == row["task_id"]
-                        and (worker.get("repository") or "").casefold() == row["repository"].casefold()
-                        and worker.get("request_id") is None)):
-                raise supervisor.SupervisorError("rejection contradicts observed worker")
-        for session in census["sessions"].values():
-            if session.get("request_id") == row["request_id"]:
-                raise supervisor.SupervisorError("rejection contradicts observed manual session")
+        for kind, records, active in (
+                ("worker",census["workers"],census["active_dispatches"]),
+                ("manual session",census["sessions"],census["active_sessions"])):
+            for ident,value in records.items():
+                request=value.get("request_id")
+                task=value.get("task_id")
+                repo=value.get("repository")
+                same_repo=repo is not None and repo.casefold()==row["repository"].casefold()
+                if (request==row["request_id"]
+                        or (request is None and task==row["task_id"])
+                        or (ident in active and (same_repo or repo is None or task==row["task_id"]))):
+                    raise supervisor.SupervisorError("rejection contradicts observed "+kind)
     elif status in ("accepted", "settled_no_live_worker"):
         if status == "settled_no_live_worker":
             if (not census["manual_complete"] or census["uncertain_dispatches"]
@@ -541,6 +544,7 @@ def _propose(path, doc, raw, snapshot, now):
     observed = copy.deepcopy(snapshot)
     master = observed.get("master")
     last = doc["last"]
+    boundary = None
     if version == 2 and last is not None:
         # A new proposal must not be driven by an observation preceding the
         # durable resolution, even if the old observation is still TTL-fresh.
@@ -564,7 +568,7 @@ def _propose(path, doc, raw, snapshot, now):
         master["excluded"] = master["excluded"] + doc["excluded"]
     decision = supervisor.evaluate(observed, now=now, quota_holds=doc["quota_holds"],
                                    retry_bindings=_retry_bindings(doc),
-                                   account_edges=doc.get("account_edges", []))
+                                   account_edges=doc.get("account_edges", []), not_before=boundary)
     # Account evidence is independent of whether a task happens to be ready.
     # Preview uses the same closure before selecting a candidate.
     expanded = _observe_quota(doc, observed, now)

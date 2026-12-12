@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-12 — P0: coherent successor evidence after durable closure
+
+**33% → 33% (4/12).** Prior `49e7f8b` [48992388261](https://github.com/michels-lab/granada/actions/runs/48992388261) six jobs succeeded (four Windows core/package, two Ubuntu). `21e706a` dashboard successor [48992632470](https://github.com/michels-lab/granada/actions/runs/48992632470) in progress. Root transition defect: a freshly packaged observation could contain worker exit and provider readiness predating durable closure, and future master could appear idle. Carry one settlement lower bound through census, provider and local resources; require master time not newer than containing runtime. Rejection now treats matching unbound task or same-scope/unbound active worker/manual session as contradictory; preserve independent work. Four new fixture regressions. No live runtime, no release. Canonical progress sync blocked (workflow dispatch unavailable).
+
 ## 2026-12-12 — P0: dashboard shared evidence reader and journal capacity
 
 **33% → 33% (4/12).** Dashboard previously read coordination files through a generic 4 MiB pathname reader, diverging from dedicated limits and retained identity checks. Use the shared raw descriptor reader and exact-byte bookend around projection, with source-specific limits for cluster, supervisor, request watch, provider and lab evidence; invalid/changed/aliased state is withheld. Expose normalized serialized byte usage, remaining history/account counts and outstanding terminal capacity (not runtime capacity or admission). Two new tests plus capacity projection assertions. No private account names or actual state mutation; browser UI and exact successor CI unverified. Central sync remains blocked.

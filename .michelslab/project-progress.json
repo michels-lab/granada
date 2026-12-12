@@ -11,24 +11,26 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Exact cohort generation publication, verified provider failure headroom and shared dashboard evidence reader; canonical Windows-first QA pending.",
+  "current_phase": "Six-job offline CI confirmed at 49e7f8b; dashboard successor pending; coherent successor evidence and no-effect scope fencing implemented.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "e5a6903d472ce7667ed63b6c032a0445210728f5",
+  "source_sha": "49e7f8be1103fdf175edde1ddd99398da8503ff7",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
     "matrix": [
-      "windows-latest/py3.12",
-      "windows-latest/py3.14",
+      "windows-latest/py3.12/core",
+      "windows-latest/py3.14/core",
+      "windows-latest/py3.12/package",
+      "windows-latest/py3.14/package",
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48946483313",
-    "successful_jobs": 4,
-    "total_jobs": 4,
-    "qualification": "Prior e5a6903 4/4; all four logs checked synthetic merge 6084822 with exact same tree as candidate f0e5175e. Not literal candidate HEAD. 8a2533e Windows 3.14 success, 3.12 canceled at budget, Linux skipped. Successor pending."
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48992388261",
+    "successful_jobs": 6,
+    "total_jobs": 6,
+    "qualification": "Prior candidate 49e7f8b only; later dashboard and successor evidence commits not certified."
   },
   "milestones": [
     {

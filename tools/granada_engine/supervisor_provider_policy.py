@@ -22,7 +22,7 @@ def inventory(values):
     return rows
 
 
-def local_ready(row, runtime, now, snapshot_at):
+def local_ready(row, runtime, now, snapshot_at, *, not_before=None):
     from .supervisor import _fresh
     from .supervisor_intent import stamp
     from .lab_provider_probe import MODEL, MIN_AVAILABLE_MB
@@ -32,6 +32,8 @@ def local_ready(row, runtime, now, snapshot_at):
     if (local.get("runtime_id") != runtime or not _fresh(local.get("observed_at"), now)
             or stamp(local["observed_at"]) > stamp(snapshot_at)):
         return "local resource observation stale or different runtime"
+    if not_before is not None and stamp(local["observed_at"]) < not_before:
+        return "local resource observation precedes durable resolution"
     if (local.get("inventory_stable") is not True or local.get("model") != MODEL
             or local.get("model_present") is not True
             or type(local.get("running_models")) is not int or local["running_models"] != 0):
@@ -79,7 +81,7 @@ def verified_edges(values, runtime, now, snapshot_at, existing=()):
 
 
 def choose(values, runtime, now, *, schema=1, snapshot_at=None, durable_holds=(),
-           account_edges=()):
+           account_edges=(), not_before=None):
     from . import supervisor as s
     from .supervisor_intent import stamp
     rows = inventory(values)
@@ -112,6 +114,8 @@ def choose(values, runtime, now, *, schema=1, snapshot_at=None, durable_holds=()
             reason = "stale readiness"
         elif schema == 2 and stamp(row["checked_at"]) > stamp(snapshot_at):
             reason = "provider observation newer than runtime census"
+        elif not_before is not None and stamp(row["checked_at"]) < not_before:
+            reason = "provider observation precedes durable resolution"
         elif row.get("no_extra_cost") is not True:
             reason = "cost not authorized"
         elif row.get("coordinator_verified") is not True:
@@ -119,7 +123,7 @@ def choose(values, runtime, now, *, schema=1, snapshot_at=None, durable_holds=()
         elif row.get("runtime_id") != runtime:
             reason = "different runtime"
         elif schema == 2 and agent == "ollama":
-            reason = local_ready(row, runtime, now, snapshot_at)
+            reason = local_ready(row, runtime, now, snapshot_at, not_before=not_before)
         if reason is None:
             eligible[agent] = group
         else:
