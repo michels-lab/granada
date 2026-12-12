@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Terminal census scope fencing and reader-bounded durable journal publication; exact CI pending; explicit production hold unchanged.",
+  "current_phase": "Terminal census scope fencing, bounded durable journal writes and pre-admission closure capacity; exact CI pending; production hold unchanged.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,

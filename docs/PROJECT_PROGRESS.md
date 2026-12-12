@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-12 — P0: reserve terminal journal capacity before new intent
+
+**33% → 33% (4/12).** Parent `f8451a5` CI [48990716549](https://github.com/michels-lab/granada/actions/runs/48990716549) pending. New admission capacity check models an ordinary maximal normal terminal record (including package proof, history and exclusion) against the same serializer and count limits before publishing a pending intent. If capacity is insufficient, withhold new work while retaining independently observed account evidence; never trim previous history. Two regression methods cover actual pending-size vs closure-size budget and count exhaustion. A later expanded account graph still requires independent review; no guarantee of arbitrary future receipt size or live dispatch. Exact hosted CI pending, central receipt sync blocked.
+
 ## 2026-12-12 — P0: bounded durable journal publication
 
 **33% → 33% (4/12).** Parent `8139a2a` CI [48990485992](https://github.com/michels-lab/granada/actions/runs/48990485992) pending. Root storage continuity mismatch: specialized readers enforce lower byte bounds than the shared 16 MB writer. Enforce reader-specific serialized byte limits before publication in supervisor intent/cycle, request watch, campaign, cluster and process cohort; recovery imports the same bounds. Cohort initialization preflights both origin and copy sizes before publishing any; cluster retains and compares exact byte preimage instead of semantic equality and publishes with expected_raw. Three real filesystem regression methods, existing fault injection updated to preserve keyword forwarding. No history dropped or state migrated, no production execution. Full hosted CI required. Central receipt sync blocked.

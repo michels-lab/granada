@@ -168,6 +168,39 @@ class PackageCycleTests(unittest.TestCase):
             exit_confirmed=True,master_reconciled=True,settled_master_sha="c"*40,
             settled_handoff_id=handoff["handoff_id"])
 
+
+    def test_admission_reserves_terminal_byte_capacity_not_just_pending_size(self):
+        from unittest.mock import patch
+        from granada_engine import supervisor_intent
+        from granada_engine.store import _json_bytes
+        row=self.tick()["intent"]
+        doc=json.loads(self.path.read_bytes())
+        limit=len(self.path.read_bytes())
+        # Re-run with space for the old pending record, but not for closure.
+        self.path.unlink()
+        with patch.object(supervisor_intent,"MAX_JOURNAL_BYTES",limit):
+            out=self.tick()
+            self.assertEqual(out["decision"],"hold")
+            self.assertIn("terminal capacity",out["reason"])
+            retained=json.loads(self.path.read_bytes())
+            self.assertIsNone(retained["pending"])
+            self.assertEqual(retained["history"],[])
+            self.assertTrue(retained["account_edges"])
+            self.assertLessEqual(len(_json_bytes(retained)),limit)
+        self.assertEqual(self.tick()["decision"],"proposal_recorded")
+
+    def test_full_terminal_inventory_withholds_proposal_before_mutation(self):
+        from unittest.mock import patch
+        # Direct capacity contract: no need to fill a thousand records.
+        row=self.tick()["intent"]
+        doc=json.loads(self.path.read_bytes())
+        with patch.object(supervisor_cycle,"LIMIT",1):
+            for field in ("history","excluded"):
+                copy_doc=copy.deepcopy(doc)
+                copy_doc[field]=["capacity-used"]
+                self.assertFalse(supervisor_cycle._terminal_headroom(copy_doc,row))
+        self.assertTrue(supervisor_cycle._terminal_headroom(doc,row))
+
     def test_bounded_campaign_drains_queue_with_local_fallback_and_definite_rejection(self):
         for count in (3,6):
             report=supervisor_cycle.rehearsal_campaign(tasks=count)

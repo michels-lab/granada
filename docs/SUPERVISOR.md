@@ -363,3 +363,7 @@ A released/blocked handoff with retained commits, validations or changed areas i
 ## Terminal receipt census boundary
 
 Schema-2 fixture rejection and settlement use the same runtime census as preview, with a receipt timestamp lower bound for every observed worker/manual session. A TTL-fresh observation from before the receipt cannot establish no-effect or closure. Settlement requires complete unambiguous worker/manual inventories and no active same-task, same-repository or unbound writer; known independent work remains preserved, and a successor proposal is withheld while it is active. Acceptance remains nonterminal. The journal is preserved on conflicts; no authorization for actual dispatch or capacity release is inferred.
+
+## Admission headroom
+
+A new fixture intent requires count and serialized-byte space for an ordinary maximal normal settlement (including package proof, retained history and exclusion). Insufficient space withholds the proposal before publication; verified account observations are still preserved where writable. This is not a guarantee against later expansion of the account graph or arbitrary future observations, and never authorizes live dispatch or deletes history to make space.

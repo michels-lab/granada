@@ -469,6 +469,41 @@ def _observe_quota(doc, snapshot, now):
     return bool(edges or expanded)
 
 
+def _terminal_headroom(doc, row):
+    """Admission capacity for a known request's normal terminal transition.
+
+    Model a maximum-sized settlement proof without storing synthetic evidence.
+    A later account graph expansion can still require independent review.
+    """
+    from .store import _json_bytes
+    if len(doc["history"]) >= LIMIT or len(doc["excluded"]) >= LIMIT:
+        return False
+    projected = copy.deepcopy(doc)
+    terminal = {**row, "status":"settled_no_live_worker",
+                "dispatch_id":"d"*180,
+                "accepted_at":"2000-01-01T00:00:00.000000+00:00",
+                "resolved_at":"2000-01-01T00:00:00.000000+00:00"}
+    if doc["version"] == 2:
+        terminal.update(receipt_sha256="a"*64,
+                        settlement_proof={"handoff_id":"h"*180,
+                            "master_sha":"b"*40,"candidate_sha":"c"*40,
+                            "evidence_sha256":"e"*64,"handoff_sha256":"f"*64})
+        history=terminal
+    else:
+        history={"task_id":row["task_id"],"agent":row["coordinator"],
+                 "status":"settled_no_live_worker","request_id":row["request_id"]}
+    projected["pending"]=None
+    projected["last"]=terminal
+    projected["history"].append(history)
+    if row["task_id"] not in projected["excluded"]:
+        projected["excluded"].append(row["task_id"])
+    try:
+        _json_bytes(projected,max_bytes=supervisor_intent.MAX_JOURNAL_BYTES)
+    except ValueError:
+        return False
+    return True
+
+
 def _propose(path, doc, raw, snapshot, now):
     """Plan from one fresh observation and commit at most one proposal."""
     version = doc["version"]
@@ -524,6 +559,14 @@ def _propose(path, doc, raw, snapshot, now):
     selected = next(p for p in observed["providers"] if p["agent"] == decision["coordinator"])
     row = supervisor_intent.reserve_document(doc, decision, now=now, package_bound=version == 2)
     row["quota_group"] = selected["quota_group"]
+    if not _terminal_headroom(doc,row):
+        # Retain independently observed account evidence, never a new
+        # outstanding request that cannot record an ordinary closure.
+        doc["pending"]=None
+        if expanded:
+            validate(doc)
+            save_json(path,doc,expected_raw=raw,max_bytes=supervisor_intent.MAX_JOURNAL_BYTES)
+        return _output("hold",reason="insufficient durable terminal capacity; independent archive review required")
     validate(doc)
     save_json(path, doc, expected_raw=raw, max_bytes=supervisor_intent.MAX_JOURNAL_BYTES)
     return _output("proposal_recorded", intent=copy.deepcopy(row))
