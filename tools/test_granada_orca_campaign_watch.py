@@ -66,6 +66,50 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(self.calls, ["task-photo"])
         self.assertTrue((self.state / "request-slot-1.json").exists())
 
+    def test_final_native_sample_cannot_hide_changed_independent_slot(self):
+        self.run_campaign()
+        slot=self.state/"request-slot-1.json"
+        foreign=b"competing slot update"
+        def competing(*args,**kwargs):
+            result=self.watcher(*args,**kwargs)
+            slot.write_bytes(foreign)
+            return result
+        result=self.run_campaign(watcher=competing)
+        self.assertEqual(result["slots"][0]["state"],"journal_review")
+        self.assertEqual(result["slots"][1]["state"],"observed")
+        self.assertEqual(slot.read_bytes(),foreign)
+        self.assertEqual(self.calls,["task-photo","task-history"])
+        saved=json.loads((self.state/"request-campaign.json").read_bytes())
+        self.assertEqual(saved["slots"][0]["state"],"journal_review")
+        self.assertEqual(campaign.review(campaign.decode(self.doc),self.state)["status"],"review_required")
+
+    def test_final_sample_cannot_adopt_valid_standalone_slot_advance(self):
+        self.run_campaign()
+        c,a,s=campaign.decode(self.doc)[0]
+        slot=self.state/"request-slot-1.json"
+        def competing(*args,**kwargs):
+            result=self.watcher(*args,**kwargs)
+            self.watcher(self.authority,c,a,s,slot,ticks=1,interval=15,hostname=LAB)
+            return result
+        result=self.run_campaign(watcher=competing)
+        self.assertEqual(result["slots"][0],{"slot":1,"state":"journal_review","ticks":1})
+        self.assertEqual(result["slots"][1]["ticks"],1)
+        self.assertEqual(json.loads(slot.read_bytes())["ticks"],2)
+        self.assertEqual(self.calls,["task-photo","task-history","task-photo"])
+
+    def test_prior_binding_rule_covers_later_retained_sample(self):
+        w=campaign.journal_module
+        previous={"salt":"a"*64,"selector_digest":"b"*64,"dispatch_digest":"c"*64,
+                  "completed_seen":False}
+        prior=campaign._prior(previous)
+        intent={"prior":prior,"ticks":2,"baseline":"d"*64}
+        observed={**previous,"history":[
+            {"tick":3,"status":"review_required","binding":False,"state":"pending"},
+            {"tick":4,"status":"correlated","binding":True,"state":"pending_accepted"}]}
+        self.assertFalse(campaign._retains_prior(intent,observed))
+        observed["history"][0]["state"]="unverifiable"
+        self.assertTrue(campaign._retains_prior(intent,observed))
+
     def test_campaign_alias_is_rejected_before_polling(self):
         self.run_campaign()
         path = self.state / "request-campaign.json"

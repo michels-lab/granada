@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Shared irreversible request transitions across writer, reader and vault; reject malformed single-source fleet custody before native query; earlier Windows-first CI green, successor QA and physical acceptance pending.",
+  "current_phase": "Campaign final independent-slot bookends and inflight prior-anchor fence; shared request/recovery/custody validation implemented; earlier matrix green, exact successor CI and physical acceptance pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,

@@ -215,7 +215,13 @@ def _retains_prior(intent,observed):
     return (current["identity"]==prior["identity"]
             and all(prior[k] is None or prior[k]==current[k]
                     for k in ("dispatch_digest","custody_digest"))
-            and (not prior["completed_seen"] or current["completed_seen"]))
+            and (not prior["completed_seen"] or current["completed_seen"])
+            and not any(row["tick"] > intent["ticks"] and row["status"] != "identity_conflict"
+                        and journal_module.request_regression(
+                            row["state"], row["binding"],
+                            dispatch_seen=prior["dispatch_digest"] is not None,
+                            completed_seen=prior["completed_seen"])
+                        for row in observed["history"]))
 
 
 def _baseline_matches(intent,existing):
@@ -479,6 +485,38 @@ def run(authority, rows, directory, *, samples=12, interval=30,
             attempted+=1
             if attempted<samples and any(s["state"] not in TERMINAL for s in doc["slots"]):
                 sleep(interval)
+        # The last native observation may have overlapped an independent
+        # writer to a different slot. Do not return its stale committed
+        # summary as current evidence. Inspect all remaining slot anchors,
+        # then bookend those reads before returning. Preserve foreign bytes.
+        require_current()
+        verified = []
+        changed = False
+        for idx, slot in enumerate(doc["slots"]):
+            if slot["state"] == "journal_review":
+                continue
+            c,a,s=rows[idx]
+            journal=root/f"request-slot-{idx+1}.json"
+            try:
+                found, raw=_verify_slot(journal,slot,c,a,s,with_raw=True)
+                if found is not None and found["ticks"] != slot["ticks"]:
+                    raise SupervisorError("unowned slot advancement before campaign return")
+                verified.append((idx,journal,raw))
+            except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
+                slot["state"]="journal_review"
+                changed=True
+        for idx,journal,raw in verified:
+            try:
+                stable=_read_raw(journal,journal_module.MAX_JOURNAL)==raw
+            except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
+                stable=False
+            if not stable:
+                doc["slots"][idx]["state"]="journal_review"
+                changed=True
+        require_current()
+        if changed:
+            validate(doc,fingerprint=fingerprint,count=len(rows))
+            persist()
         require_current()
         return {"schema":1,"mode":"development_request_campaign_watch",
                 "attempts_this_run":attempted,"total_attempts":doc["steps"],
