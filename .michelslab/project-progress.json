@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Partial-handoff continuation classification and published linear candidate review, same common scope/ref verifier; exact hosted matrix and physical acceptance pending.",
+  "current_phase": "Exact candidate checkout and required Windows core/package shards resolve measured serial CI budget; full 6-job successor matrix and physical acceptance pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -28,7 +28,7 @@
     "run_url": "https://github.com/michels-lab/granada/actions/runs/48946483313",
     "successful_jobs": 4,
     "total_jobs": 4,
-    "qualification": "Exact earlier e5a6903 all four jobs successful; lab/QA 63d579b running; current successor pending. Offline only."
+    "qualification": "Prior e5a6903 4/4; all four logs checked synthetic merge 6084822 with exact same tree as candidate f0e5175e. Not literal candidate HEAD. 8a2533e Windows 3.14 success, 3.12 canceled at budget, Linux skipped. Successor pending."
   },
   "milestones": [
     {
@@ -95,7 +95,7 @@
       "id": 11,
       "name": "Independent end-to-end Windows/dashboard/runtime and owner acceptance",
       "verified": false,
-      "evidence": "Not performed. Read-only exact same-repo push GitHub Actions run/attempt/jobs/required step metadata comparison on reviewed candidate; no functional QA adequacy or physical acceptance. Per-job reviewed QA step requirements across heterogeneous matrices and complete real disposable Git/simulated native and CI roundtrip; semantic QA/physical acceptance unverified. Windows regression partition preserves full-discovery multiplicity and directed gate names, three exact partition unit tests passed locally; complete hosted matrix still required. Previous exact 464d1af 4/4 SUCCESS; fifteen new supervisor fixture regressions pending successor QA. Previous 464d1af exact 4/4 with 1097 Windows discovered cases. Measured 8c26d46 package group 641–692 s; Windows job budget 25 min and recovery gate reordered, coverage unchanged. Latest QA pending. Exact 366bde6 Windows-first CI 4/4. Exact QA attempt, branch and run/job/step chronology now bound to v2 digest; successor validation pending."
+      "evidence": "Not performed. Read-only exact same-repo push GitHub Actions run/attempt/jobs/required step metadata comparison on reviewed candidate; no functional QA adequacy or physical acceptance. Per-job reviewed QA step requirements across heterogeneous matrices and complete real disposable Git/simulated native and CI roundtrip; semantic QA/physical acceptance unverified. Windows regression partition preserves full-discovery multiplicity and directed gate names, three exact partition unit tests passed locally; complete hosted matrix still required. Previous exact 464d1af 4/4 SUCCESS; fifteen new supervisor fixture regressions pending successor QA. Previous 464d1af exact 4/4 with 1097 Windows discovered cases. Measured 8c26d46 package group 641–692 s; Windows job budget 25 min and recovery gate reordered, coverage unchanged. Latest QA pending. Exact 366bde6 Windows-first CI 4/4. Exact QA attempt, branch and run/job/step chronology now bound to v2 digest; successor validation pending. 8a2533e Windows 3.14 PASS, 3.12 canceled at 25-minute cap after 924.7s package suite, Linux skipped; exact merge-tree equivalence verified for prior e5a6903 4/4. New exact checkout bookends and mandatory Windows shards implemented; ten disposable Git tests PASS locally; hosted 6-job matrix pending."
     },
     {
       "id": 12,
@@ -267,7 +267,7 @@
     ],
     "secondary": "Linux compatibility after both Windows jobs pass",
     "physical_acceptance": "pending; authorized lab host, Orca and Ollama separately",
-    "status": "Last full confirmed green 9df8ebc 4/4 run 48925162139; successor source-shaped native observation exact CI pending.",
+    "status": "New candidate: Windows 3.12/3.14 core and package shards mandatory, then Ubuntu 3.12/3.14; exact checkout bookends; 25-minute cap per Windows shard. Prior full confirmed e5a6903 4/4 equivalent PR tree; full successor pending.",
     "owner_decision": "2026-12-09"
   }
 }

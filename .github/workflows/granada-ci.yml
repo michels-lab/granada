@@ -22,19 +22,26 @@ jobs:
       matrix:
         os: [windows-latest]
         python: ['3.12', '3.14']
+        shard: [core, package]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
         shell: pwsh
-    # Measured 8c26d46 package group alone: 641–692 s; both jobs reached
-    # the 15-minute cap before full coverage. Keep the same matrix and
-    # exhaustive partition, with a bounded 25-minute Windows budget.
+    # 8a2533e Windows 3.12: package group alone 924.7 s; serial job
+    # exhausted 25 minutes in remaining tests. Keep every existing gate,
+    # separate the package group from core in mandatory independent shards,
+    # and retain the 25-minute bound on EACH job. Linux needs all four.
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      - name: Prepare exact candidate checkout
+        run: python -B tools/granada_ci_checkout.py --prepare
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -45,18 +52,25 @@ jobs:
       - name: Progress metadata smoke (read-only)
         run: python -B -c "import json,pathlib; json.loads(pathlib.Path('.michelslab/project-progress.json').read_text(encoding='utf-8'))"
       - name: Durable lock identity gate (offline fixtures)
+        if: matrix.shard == 'core'
         run: python -B tools/granada_ci_suite.py identity
       - name: Schedule metadata publication gate (offline fixtures)
+        if: matrix.shard == 'core'
         run: python -B tools/granada_ci_suite.py schedule
       - name: Native Windows containment gate (disposable fixtures)
+        if: matrix.shard == 'core'
         run: python -B tools/granada_ci_suite.py windows
       - name: Historical native review gate (offline fixtures)
+        if: matrix.shard == 'core'
         run: python -B tools/granada_ci_suite.py historical
       - name: Orca custody and durable observation gate (offline fixtures)
+        if: matrix.shard == 'core'
         run: python -B tools/granada_ci_suite.py custody
       - name: Durable state recovery gate (offline fixtures)
+        if: matrix.shard == 'core'
         run: python -B tools/granada_ci_suite.py recovery
       - name: Package-bound supervisor lifecycle gate (offline fixtures)
+        if: matrix.shard == 'package'
         run: |
           python -B tools/granada_ci_suite.py package
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -64,23 +78,32 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B tools/granada.py supervisor-rehearsal --schema 2 --campaign-tasks 6
       - name: Local observer and public terminal binding gate (offline fixtures)
+        if: matrix.shard == 'core'
         run: python -B tools/granada_ci_suite.py observer
       - name: Local observer PowerShell syntax gate (no execution)
+        if: matrix.shard == 'core'
         run: |
           $tokens = $null
           $parseErrors = $null
           [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD "tools/granada_local_diagnostics.ps1"), [ref]$tokens, [ref]$parseErrors) | Out-Null
           if ($parseErrors.Count -gt 0) { $parseErrors | Format-List; exit 1 }
       - name: Reservation-free development gate (offline fixtures)
+        if: matrix.shard == 'core'
         run: python -B tools/granada_ci_suite.py development
       - name: Ledger persistence and concurrency gate (offline fixtures)
+        if: matrix.shard == 'core'
         run: python -B tools/granada_ci_suite.py ledger
       - name: Promotion transaction gate (offline fixtures)
+        if: matrix.shard == 'core'
         run: python -B tools/granada_ci_suite.py promotion
       - name: Offline regression suite
+        if: matrix.shard == 'core'
         run: python -B tools/granada_ci_suite.py remaining
       - name: Scientific photo contract self-test
+        if: matrix.shard == 'core'
         run: python -B tools/granada_photo_validation.py
+      - name: Verify exact tested checkout
+        run: python -B tools/granada_ci_checkout.py --verify
   # Compatibility must never precede or substitute for the Windows gate.
   linux-compatibility:
     needs: offline-regression
@@ -93,9 +116,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      - name: Prepare exact candidate checkout
+        run: python -B tools/granada_ci_checkout.py --prepare
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -109,3 +137,5 @@ jobs:
         run: python -B -m unittest discover -s tools -p "test_granada*.py" -v
       - name: Scientific photo contract self-test
         run: python -B tools/granada_photo_validation.py
+      - name: Verify exact tested checkout
+        run: python -B tools/granada_ci_checkout.py --verify
