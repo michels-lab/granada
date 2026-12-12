@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-12 — P0: native command source and launch deadline
+
+**33% → 33% (4/12).** Native observation command source is now retained across all calls within a capture; changed resolved arguments, executable/shim identity or equal-byte replacement fail closed. Quiet-process recovery admission consumes the observation deadline before launch; no process starts after throttle/lock exhaustion. Three regression methods added, corrected the local-only fixture to retain its intentional empty census. First transport block exact directed Linux 7/7; successor canonical CI pending. No real Orca worker, runtime acceptance or release.
+
 ## 2026-12-12 — P0: unified fleet/direct receipt and offline correlation
 
 **33% → 33% (4/12).** One fleet/direct worker correlation across broad diagnostics and targeted receipts. Offline review now independently matches the redacted selected dispatch against the exact fleet sample, direct worker/dispatch identity, stage and liveness; an impossible zero-worker/targeted-exit fixture is replaced with a correlated sample. Three regression methods added. Prior bounded native transport exact blobs passed 7/7 directed Linux disposable subprocess tests; integrated Windows and successor QA pending. Main synchronization pending after #259 validator rejection. No native Orca runtime, dispatch or release.

@@ -1,6 +1,9 @@
 """Real disposable child processes, never an Orca runtime."""
+import os
+from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from unittest.mock import patch
@@ -48,6 +51,44 @@ class ObservationTransportTests(unittest.TestCase):
                   "'import time; time.sleep(1.5)'],stdout=sys.stdout,stderr=subprocess.DEVNULL)")
         with self.assertRaises(subprocess.TimeoutExpired):
             self.run_child(source, timeout=0.5)
+
+    def test_command_source_rejects_changed_resolution_and_arguments(self):
+        resolved=["one","status"]
+        source=transport.CommandSource(lambda args:resolved[:])
+        self.assertEqual(source.command(["orca","status"]),resolved)
+        resolved[:]=["two","status"]
+        with self.assertRaisesRegex(ValueError,"source changed"):
+            source.command(["orca","status"])
+        resolved[:]=["one","different"]
+        with self.assertRaisesRegex(ValueError,"argument binding"):
+            source.command(["orca","status"])
+
+    def test_same_byte_executable_replacement_breaks_native_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            program=Path(tmp)/"orca.exe"
+            program.write_bytes(b"fixture")
+            source=transport.CommandSource(lambda args:[str(program),*args[1:]],physical=True)
+            source.command(["orca","status"])
+            source.check()
+            other=Path(tmp)/"replacement"
+            other.write_bytes(program.read_bytes())
+            other.replace(program)
+            with self.assertRaisesRegex(ValueError,"source changed"):
+                source.check()
+            with self.assertRaisesRegex(ValueError,"source changed"):
+                source.command(["orca","status"])
+
+    def test_expired_admission_never_starts_process_even_in_recovery_log_mode(self):
+        quiet=transport.quiet_process
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"process.jsonl"
+            with patch.dict(os.environ,{"GRANADA_RECOVERY_PROCESS_LOG":str(path)}), \
+                 patch.object(quiet,"_last",time.monotonic()), \
+                 patch.object(quiet.subprocess,"Popen") as launch:
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    transport.run([sys.executable,"-c","pass"],timeout=0.01,max_bytes=128)
+                launch.assert_not_called()
+                self.assertFalse(path.exists())
 
     def test_invalid_options_never_launch(self):
         with patch.object(transport.quiet_process,"Popen") as launch:

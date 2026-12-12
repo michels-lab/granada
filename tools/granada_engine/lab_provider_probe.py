@@ -229,6 +229,7 @@ def observe(*,hostname=None,runner=None,get=None,memory=None,expected_runtime=_U
     if identity_salt is not None and (not isinstance(identity_salt,bytes) or len(identity_salt)!=32
                                      or expected_runtime is _UNSET):
         raise ValueError("invalid composed provider correlation context")
+    source=observation_transport.CommandSource(resolve_command, physical=runner is None)
     runner=runner or observation_transport.runner(MAX_BYTES)
     memory=memory or resources.memory
     started=datetime.now(timezone.utc)
@@ -242,10 +243,11 @@ def observe(*,hostname=None,runner=None,get=None,memory=None,expected_runtime=_U
 
     def call(*args):
         remaining()
-        command=resolve_command(observation_scope.local_args(["orca",*args,"--json"],scope))
+        command=source.command(observation_scope.local_args(["orca",*args,"--json"],scope))
         budget=remaining()
         proc=runner(command,capture_output=True, text=True,encoding="utf-8",errors="strict",
                     stdin=subprocess.DEVNULL,timeout=min(20,budget))
+        source.check()
         remaining()
         if proc.returncode!=0:
             raise ValueError("native observation failed")

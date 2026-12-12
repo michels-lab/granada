@@ -22,8 +22,9 @@ def valid_window(started_at, observed_at, duration, *, opening=None, closing=Non
 
 class Reader:
     def __init__(self, runner, resolve, runtime, duration, findings, observations, *, wall_clock):
+        self.source = observation_transport.CommandSource(resolve, physical=runner is None)
         self.runner = runner or observation_transport.runner(orca_observe.MAX_BYTES)
-        self.resolve, self.runtime = resolve, runtime
+        self.runtime = runtime
         self.deadline = time.monotonic() + duration
         self.duration, self.wall_clock = duration, wall_clock
         self.started_at = wall_clock()
@@ -48,13 +49,14 @@ class Reader:
         if self.expired():
             return exhausted()
         try:
-            command = self.resolve(["orca", *args, "--environment", "local", "--json"])
+            command = self.source.command(["orca", *args, "--environment", "local", "--json"])
             remaining = self.deadline - time.monotonic()
             if remaining <= 0:
                 return exhausted()
             proc = self.runner(command, capture_output=True, text=True,
                                encoding="utf-8", errors="strict",
                                stdin=subprocess.DEVNULL, timeout=min(20, remaining))
+            self.source.check()
             if self.expired():
                 return exhausted()
             if proc.returncode != 0:

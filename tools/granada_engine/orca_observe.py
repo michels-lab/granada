@@ -443,8 +443,9 @@ def capture_window_findings(rows, observed_at):
 
 
 def observe_scoped_tasks(runner, run_payload, runtime_id, salt, *, deadline=None,
-                         scope=observation_scope.LAB_ONLY):
+                         scope=observation_scope.LAB_ONLY, command_source=None):
     """Never use caller-bound task-list; preserve bounded per-Run evidence."""
+    source = command_source or observation_transport.CommandSource(resolve_command)
     ids, flags = task_run_scope(run_payload, runtime_id)
     responses = []
     successful = 0
@@ -454,7 +455,7 @@ def observe_scoped_tasks(runner, run_payload, runtime_id, salt, *, deadline=None
             flags.append("task_capture_budget_exhausted")
             break
         try:
-            command=resolve_command(observation_scope.local_args(
+            command=source.command(observation_scope.local_args(
                 ["orca", "orchestration", "task-list", "--run", ident, "--full", "--brief", "--json"], scope))
             if deadline is not None:
                 remaining=min(20,deadline-time.monotonic())
@@ -463,6 +464,7 @@ def observe_scoped_tasks(runner, run_payload, runtime_id, salt, *, deadline=None
                     break
             proc = runner(command,capture_output=True, text=True, encoding="utf-8", errors="strict",
                           timeout=remaining, stdin=subprocess.DEVNULL)
+            source.check()
             if deadline is not None and time.monotonic()>=deadline:
                 flags.append("task_capture_budget_exhausted")
                 break
@@ -521,6 +523,7 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
     for value in dispatch_ids:
         if not isinstance(value, str) or not DISPATCH_ID.fullmatch(value):
             raise SupervisorError("invalid dispatch selector")
+    source = observation_transport.CommandSource(resolve_command, physical=runner is None)
     runner = runner or observation_transport.runner(MAX_BYTES)
     commands = list(COMMANDS) + [
         ("worker_show_" + str(i+1),
@@ -546,7 +549,8 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
         row = {"command": label, "started_at": iso()}
         if label == "task_list":
             row.update(observe_scoped_tasks(runner, run_payload,
-                        opening_identity[0] if opening_identity else None, salt, deadline=deadline, scope=scope))
+                        opening_identity[0] if opening_identity else None, salt, deadline=deadline,
+                        scope=scope, command_source=source))
             if opening_identity and row["status"] == "json_observed":
                 row["runtime_alias"] = identity_alias(opening_identity[0], salt)
             row["finished_at"] = iso()
@@ -565,7 +569,7 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
                 observations.append(row)
                 continue
         try:
-            command=resolve_command(observation_scope.local_args(["orca", *args], scope))
+            command=source.command(observation_scope.local_args(["orca", *args], scope))
             remaining=min(20,deadline-time.monotonic())
             if remaining<=0:
                 row.update(status="capture_budget_exhausted",finished_at=iso())
@@ -573,6 +577,7 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
                 break
             proc = runner(command,capture_output=True,text=True, encoding="utf-8",
                           errors="strict", timeout=remaining,stdin=subprocess.DEVNULL)
+            source.check()
             if time.monotonic()>=deadline:
                 # subprocess timeouts do not necessarily include every part
                 # of process creation; late successful payloads are not evidence.
@@ -701,13 +706,15 @@ def confirm_runtime(expected, salt, *, hostname=None, runner=None, observation_d
     if (isinstance(expected,tuple) and len(expected)==3
             and isinstance(expected[0],str) and expected[0]
             and expected[1]==SOURCE_VERSION and type(expected[2]) is int and expected[2]>0):
+        source=observation_transport.CommandSource(resolve_command, physical=runner is None)
         runner=runner or observation_transport.runner(MAX_BYTES)
         try:
             observation_budget.remaining(deadline)
-            command=resolve_command(observation_scope.local_args(
+            command=source.command(observation_scope.local_args(
                 ["orca","status","--json"],scope))
             proc=runner(command,capture_output=True,text=True,encoding="utf-8",errors="strict",
                         stdin=subprocess.DEVNULL,timeout=observation_budget.remaining(deadline,20))
+            source.check()
             observation_budget.remaining(deadline)
             if (proc.returncode==0 and isinstance(proc.stdout,str)
                     and len(proc.stdout.encode("utf-8"))<=MAX_BYTES):

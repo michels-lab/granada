@@ -8,6 +8,8 @@ from __future__ import annotations
 import functools
 import math
 import os
+import shutil
+import stat
 import subprocess
 import time
 
@@ -20,6 +22,74 @@ CLEANUP = 0.25
 
 class OutputLimit(ValueError):
     pass
+
+
+class CommandSource:
+    """Bind one CLI resolution across an observation, not its provenance.
+
+    Fixture resolvers retain their historical argument interface. A native
+    reader also requires the resolved executable/shim's exact named-file
+    identity through each read. This is not a signature or code attestation.
+    """
+
+    def __init__(self, resolve, *, physical=False):
+        self.resolve = resolve
+        self.physical = physical
+        self.prefix = None
+        self.files = ()
+
+    @staticmethod
+    def _file(value):
+        found = shutil.which(value) if not os.path.isabs(value) else value
+        if not found:
+            raise OSError("native observation executable unavailable")
+        named = os.path.abspath(found)
+        target = os.path.realpath(named, strict=True)
+        link, info = os.lstat(named), os.stat(named)
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError("native observation executable is not a regular file")
+        def identity(sample):
+            return (sample.st_dev, sample.st_ino, sample.st_mode,
+                    sample.st_size, sample.st_mtime_ns, sample.st_ctime_ns)
+        return (named, target, identity(link), identity(info))
+
+    def command(self, args):
+        raw = self.resolve(list(args))
+        suffix = list(args[1:])
+        if (not isinstance(raw, (list, tuple)) or len(raw) <= len(suffix)
+                or (suffix and list(raw[-len(suffix):]) != suffix)):
+            raise ValueError("native observation argument binding changed")
+        prefix = tuple(raw[:-len(suffix)] if suffix else raw)
+        if len(prefix) == 1:
+            files = (self._file(prefix[0]),) if self.physical else ()
+            effective = (files[0][0],) if files else prefix
+        elif (len(prefix) == 3 and prefix[0].lower() == "cmd"
+                and prefix[1].lower() == "/c"):
+            # Only the existing resolver's explicit Windows shim shape.
+            # Reject cmd metacharacters in a shim path rather than treating
+            # an executable path as command syntax.
+            if self.physical:
+                if os.name != "nt" or any(char in prefix[2] for char in '&|<>^%!\r\n"'):
+                    raise ValueError("unsafe native observation shim")
+                command = os.environ.get("ComSpec") or os.environ.get("COMSPEC")
+                if not command or not os.path.isabs(command):
+                    raise OSError("native command interpreter unavailable")
+                files = (self._file(command), self._file(prefix[2]))
+                effective = (files[0][0], "/d", "/c", files[1][0])
+            else:
+                files, effective = (), prefix
+        else:
+            raise ValueError("ambiguous native observation command resolution")
+        if self.prefix is None:
+            self.prefix, self.files = (prefix, effective), files
+        elif self.prefix != (prefix, effective) or self.files != files:
+            raise ValueError("native observation command source changed")
+        return [*effective, *suffix]
+
+    def check(self):
+        if self.physical and (not self.files
+                or tuple(self._file(record[0]) for record in self.files) != self.files):
+            raise ValueError("native observation command source changed")
 
 
 def _reader(stream):
@@ -82,7 +152,10 @@ def run(command, *, timeout, max_bytes, capture_output=True, text=True,
         try:
             proc = quiet_process.Popen(command, stdin=subprocess.DEVNULL,
                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                       bufsize=0, shell=False)
+                                       bufsize=0, shell=False,
+                                       observation_deadline=deadline)
+        except TimeoutError as exc:
+            raise subprocess.TimeoutExpired("native observation", timeout) from exc
         except RuntimeError as exc:
             raise OSError("native observation launch unavailable") from exc
         read = _reader(proc.stdout)

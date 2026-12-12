@@ -22,6 +22,11 @@ def fixture():
     cap=cfx.fixture()
     cap.update(mode="development_local_diagnostics",host="local_observer")
     cap["observations"]=[r for r in cap["observations"] if r["command"]!="worker_show_1"]
+    # The shared lab fixture has a real selected worker. This local-only
+    # fixture intentionally represents an empty terminal and worker census.
+    workers=next(r for r in cap["observations"] if r["command"]=="worker_list")
+    workers["shape"]["fields"]["result"]["fields"]["workers"].update(count=0,sample=[],truncated=False)
+    workers["worker_liveness"]["counts"]["exit_reported_not_authorized"]=0
     terminal=next(r for r in cap["observations"] if r["command"]=="terminal_list")
     terminal["shape"]["fields"]["result"]={"type":"object","fields":{
         "terminals":{"type":"array","count":0,"sample":[],"truncated":False}}}

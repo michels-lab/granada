@@ -405,3 +405,8 @@ All default local Orca reads (broad diagnostics, task lists, targeted request/wo
 ### Unified direct worker observation
 
 Broad diagnostic worker-show, targeted request and targeted worker receipts now share one fleet/direct comparison. A broad read cannot report an independently consistent exit label if its fleet member, stage, liveness or custody contradicts the direct response. Saved captures retain a report-local selected dispatch alias and redacted custody summary. Offline review checks the selected alias against the bounded fleet sample, direct dispatch and worker aliases, stage and liveness; missing legacy links are held rather than inferred. No raw identities or process-exit authority are exported.
+
+
+### Native command source and launch deadline
+
+Each broad/targeted/provider read sequence retains the exact resolved command prefix and, for native transport, named executable/shim file identity through every command. Changed resolution or equal-byte path replacement fails the sequence; this is optimistic identity evidence, not provenance/signature or validation of dependencies loaded by a shim. The recovery-process admission lock/throttle also consumes the transport deadline; an exhausted budget cannot start another CLI process after waiting. The explicit Windows shim form disables cmd AutoRun. Three new transport regressions cover resolution, file identity and launch budget. Local-only empty-census fixture is kept distinct from the correlated lab worker fixture.
