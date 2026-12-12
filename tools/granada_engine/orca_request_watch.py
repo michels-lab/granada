@@ -350,7 +350,7 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
                 validate(doc,selector=identity)
                 if _retained_result_preimage(path, baseline) != result_baseline:
                     raise SupervisorError("retained result changed during observation; preserve journal")
-                save_json(path,doc,expected_raw=baseline)
+                save_json(path, doc, expected_raw=baseline, max_bytes=MAX_JOURNAL)
                 baseline = _json_bytes(doc)
                 count += 1
                 if row["status"] in ("identity_conflict","exit_review_required","authority_review_required"):

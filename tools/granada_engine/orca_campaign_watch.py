@@ -426,7 +426,7 @@ def run(authority, rows, directory, *, samples=12, interval=30,
 
         def persist():
             nonlocal baseline
-            save_json(path, doc, expected_raw=baseline)
+            save_json(path, doc, expected_raw=baseline, max_bytes=MAX_STATE)
             baseline = _json_bytes(doc)
 
         # Record manifest binding before any native read; interruption cannot

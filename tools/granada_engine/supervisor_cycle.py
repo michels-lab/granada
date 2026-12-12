@@ -481,7 +481,7 @@ def _propose(path, doc, raw, snapshot, now):
         expanded = _observe_quota(doc, snapshot, now)
         if expanded:
             validate(doc)
-            save_json(path, doc, expected_raw=raw)
+            save_json(path, doc, expected_raw=raw, max_bytes=supervisor_intent.MAX_JOURNAL_BYTES)
         return _output("hold", reason="outstanding intent; no duplicate proposal",
                        request_id=doc["pending"]["request_id"])
 
@@ -518,14 +518,14 @@ def _propose(path, doc, raw, snapshot, now):
     if decision["decision"] != "propose_coordinator":
         if expanded:
             validate(doc)
-            save_json(path, doc, expected_raw=raw)
+            save_json(path, doc, expected_raw=raw, max_bytes=supervisor_intent.MAX_JOURNAL_BYTES)
         return _output(decision["decision"], reason=decision["reason"],
                        task_withheld=decision.get("task_withheld", {}), withheld=decision.get("withheld", {}))
     selected = next(p for p in observed["providers"] if p["agent"] == decision["coordinator"])
     row = supervisor_intent.reserve_document(doc, decision, now=now, package_bound=version == 2)
     row["quota_group"] = selected["quota_group"]
     validate(doc)
-    save_json(path, doc, expected_raw=raw)
+    save_json(path, doc, expected_raw=raw, max_bytes=supervisor_intent.MAX_JOURNAL_BYTES)
     return _output("proposal_recorded", intent=copy.deepcopy(row))
 
 
@@ -565,7 +565,7 @@ def tick(path, snapshot, *, receipt=None, now=None, next_snapshot=None):
         result = _receipt(doc, snapshot, receipt, now)
         _observe_quota(doc, snapshot, now)
         validate(doc)
-        save_json(path, doc, expected_raw=raw)
+        save_json(path, doc, expected_raw=raw, max_bytes=supervisor_intent.MAX_JOURNAL_BYTES)
         if next_snapshot is None:
             return result
         if doc["pending"] is not None:

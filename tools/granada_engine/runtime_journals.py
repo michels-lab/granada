@@ -82,12 +82,19 @@ def byte_limit(name):
     if name == COHORT_ORIGIN:
         return 4096
     if name in (COHORT, COHORT_WITNESS):
-        return 1_000_000
+        from .process_cohort import MAX_BYTES
+        return MAX_BYTES
     if name == CAMPAIGN:
-        return 32_000
+        from .orca_campaign_watch import MAX_STATE
+        return MAX_STATE
     if name == WATCH or name in SLOTS:
-        return 128_000
-    return 2_000_000
+        from .orca_request_watch import MAX_JOURNAL
+        return MAX_JOURNAL
+    if name == CLUSTER:
+        from .cluster_cycle import MAX_JOURNAL_BYTES
+        return MAX_JOURNAL_BYTES
+    from .supervisor_intent import MAX_JOURNAL_BYTES
+    return MAX_JOURNAL_BYTES
 
 
 def validate(name, doc):

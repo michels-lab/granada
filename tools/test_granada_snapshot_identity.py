@@ -198,6 +198,22 @@ class SnapshotIdentityTests(unittest.TestCase):
             store.publish_new_bytes(self.path, b"exact", before_link=fail)
         self.assertFalse(self.path.exists())
 
+
+    def test_reader_specific_bound_rejects_before_publication(self):
+        original={"v":"á"}
+        exact=store._json_bytes(original)
+        store.save_json(self.path,original,max_bytes=len(exact))
+        self.assertEqual(store.read_existing_bytes(self.path,len(exact)),exact)
+        for bound in (len(exact)-1,0,True,store.MAX_STATE_BYTES+1):
+            with self.assertRaises(ValueError):
+                store.save_json(self.path,original,expected_raw=exact,max_bytes=bound)
+            self.assertEqual(self.path.read_bytes(),exact)
+        missing=self.root/"missing.json"
+        with self.assertRaises(ValueError):
+            store.save_json(missing,original,expected_raw=None,max_bytes=len(exact)-1)
+        self.assertFalse(missing.exists())
+        self.assertEqual(list(self.root.glob("*.tmp")),[])
+
     def test_stale_preimage_refuses_existing_and_new_snapshot(self):
         store.save_json(self.path, {"v": 1})
         first = self.path.read_bytes()

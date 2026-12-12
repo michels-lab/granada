@@ -18,7 +18,9 @@ from typing import Callable
 
 from .cluster import Node, ClusterError
 from .master_bridge import BridgeError
-from .store import save_json, load_json
+from .store import save_json, load_json_snapshot, _json_bytes
+
+MAX_JOURNAL_BYTES = 2_000_000
 from .source_contract import PackageContract
 
 
@@ -101,26 +103,27 @@ class Journal:
     def __init__(self, path):
         self.path = Path(path)
         try:
-            self.doc = load_json(self.path, {"version": 1, "active": None, "attempted": [], "history": []})
+            self._raw, self.doc = load_json_snapshot(self.path,
+                {"version": 1, "active": None, "attempted": [], "history": []},
+                limit=MAX_JOURNAL_BYTES)
         except ValueError as exc:
             raise ClusterError("invalid journal; preserve for review") from exc
         self.doc = validate_journal(self.doc)
         self._baseline = copy.deepcopy(self.doc)
-        self._present = self.path.exists()
 
     def _commit(self, proposed):
         """Caller owns node guard; never update memory before durable publication."""
         from .runtime_journals import require_writable
         require_writable(self.path)
         proposed = validate_journal(copy.deepcopy(proposed))
-        current = load_json(self.path, None)
-        if self.path.exists() != self._present or (
-                self._present and current != self._baseline):
+        raw, current = load_json_snapshot(self.path, None, limit=MAX_JOURNAL_BYTES)
+        if raw != self._raw or (raw is not None and current != self._baseline):
             raise ClusterError("stale cluster journal; preserve current evidence")
-        save_json(self.path, proposed)
+        encoded = _json_bytes(proposed, max_bytes=MAX_JOURNAL_BYTES)
+        save_json(self.path, proposed, expected_raw=raw, max_bytes=MAX_JOURNAL_BYTES)
         self.doc = proposed
         self._baseline = copy.deepcopy(proposed)
-        self._present = True
+        self._raw = encoded
 
     def save(self):
         self._commit(self.doc)

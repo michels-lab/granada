@@ -281,11 +281,13 @@ def publish_new_bytes(path: Path, raw: bytes, *, prefix=".publication-", before_
         return _verify_staged(path, staged, raw)
 
 
-def _json_bytes(payload):
+def _json_bytes(payload, *, max_bytes=MAX_STATE_BYTES):
+    if type(max_bytes) is not int or not 0 < max_bytes <= MAX_STATE_BYTES:
+        raise ValueError("invalid state byte bound")
     text = json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
     # Preserve the historic text-mode newline format, including native Windows.
     raw = text.replace("\n", os.linesep).encode("utf-8")
-    if len(raw) > MAX_STATE_BYTES:
+    if len(raw) > max_bytes:
         raise ValueError("state exceeds size bound")
     # json.dumps can coerce distinct Python keys to the same JSON key.
     # Never atomically replace readable state with our own unreadable output.
@@ -296,13 +298,15 @@ def _json_bytes(payload):
 _NO_EXPECTATION = object()
 
 
-def save_json(path: Path, payload, *, expected_raw=_NO_EXPECTATION) -> None:
+def save_json(path: Path, payload, *, expected_raw=_NO_EXPECTATION,
+              max_bytes=MAX_STATE_BYTES) -> None:
     """Atomic snapshot replacement; optionally require the caller's exact preimage.
 
     None means an explicitly absent preimage, not an unchecked write.
     Cooperative locking is still required; this is not a distributed CAS.
     """
-    _replace_json_bytes(path, _json_bytes(payload), expected_raw=expected_raw)
+    # Reject an unreadable successor before staging or replacing any evidence.
+    _replace_json_bytes(path, _json_bytes(payload, max_bytes=max_bytes), expected_raw=expected_raw)
 
 
 def _replace_json_bytes(path, raw, *, expected_raw):

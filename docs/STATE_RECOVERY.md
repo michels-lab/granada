@@ -390,3 +390,7 @@ A thrown watcher exception does not prove absence of a saved sample. Exact seale
 ### Retained read descriptor boundary
 
 All common state, archive and evidence snapshot reads acquire a raw read-only descriptor, reject a non-regular or changed single-link identity before buffering, enforce the byte bound and recheck retained and named metadata after reading. POSIX uses no-follow/nonblocking flags where available so a replacement FIFO does not wait for a peer. Windows retains native identity checks and binary mode; this is not an adversarial filesystem transaction or physical acceptance.
+
+### Reader/writer byte budget and exact cluster preimage
+
+Specialized journal writers now check the same serialized-byte budget as their readers before replacing evidence; recovery uses the same constants. Cohort initialization checks all file bounds before publishing the immutable origin. Cluster transitions also fence the exact retained bytes, including changes that leave the decoded JSON semantically equal. The storage layer does not trim, rotate or discard historical state to meet a bound; exhaustion is a review boundary.

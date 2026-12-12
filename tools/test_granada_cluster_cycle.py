@@ -75,10 +75,10 @@ class CycleTests(unittest.TestCase):
         from granada_engine import cluster_cycle
         self.executor.return_value = Result("blocked", "test failed", exit_confirmed=True)
         original = cluster_cycle.save_json
-        def write(path, doc):
+        def write(path, doc, **kwargs):
             if doc["active"] is None and doc["history"]:
                 raise OSError("fixture disk full during finish")
-            return original(path, doc)
+            return original(path, doc, **kwargs)
         with unittest.mock.patch.object(cluster_cycle, "save_json", side_effect=write):
             self.assertEqual(self.cycle().tick()["state"], "reconcile")
         self.assertEqual(Journal(self.path).doc["active"]["phase"], "released")
@@ -96,6 +96,17 @@ class CycleTests(unittest.TestCase):
             stale.begin(item("other"), "other-owner", "granada/other", self.node)
         self.assertEqual(self.path.read_bytes(), before)
         self.assertIsNone(stale.doc["active"])
+
+
+    def test_byte_equal_semantics_are_not_an_exact_cluster_preimage(self):
+        journal=Journal(self.path)
+        journal.begin(item("photo"),"fixture-owner","granada/fixture",self.node,self.contract)
+        self.path.write_bytes(self.path.read_bytes()+b" ")
+        before=self.path.read_bytes()
+        with self.assertRaises(cluster.ClusterError):
+            journal.phase("claimed",claim_commit=B)
+        self.assertEqual(self.path.read_bytes(),before)
+        self.assertEqual(journal.doc["active"]["phase"],"claim_intent")
 
     def test_failed_phase_write_does_not_advance_in_memory(self):
         from granada_engine import cluster_cycle

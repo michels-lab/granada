@@ -284,8 +284,15 @@ def _publish_bytes_new(path, raw):
     publish_new_bytes(path, raw, prefix=".cohort-")
 
 
+def _initial_bytes(doc, limit):
+    raw = (json.dumps(doc,indent=2,ensure_ascii=True,allow_nan=False)+"\n").encode("ascii")
+    if len(raw) > limit:
+        _fail()
+    return raw
+
+
 def _publish_new(path, doc):
-    _publish_bytes_new(path,(json.dumps(doc,indent=2,ensure_ascii=True,allow_nan=False)+"\n").encode("ascii"))
+    _publish_bytes_new(path,_initial_bytes(doc,4096 if path.name==ORIGIN else MAX_BYTES))
 
 
 def _new(selector):
@@ -459,6 +466,9 @@ def _write_sample(selector,journal,*,initializing,hostname=None,reader=None,now=
             # Publish immutable initialization evidence first. Interruption
             # after this boundary is unresolved, not permission to recreate.
             initial=_initial_origin(proposed)
+            # Check all sizes before the first immutable publication.
+            _initial_bytes(initial,4096)
+            _initial_bytes(proposed,MAX_BYTES)
             _publish_new(origin,initial)
             if _read_origin(path)!=initial:
                 _fail()
@@ -470,10 +480,10 @@ def _write_sample(selector,journal,*,initializing,hostname=None,reader=None,now=
             validate_pair(proposed,original_origin)
             # A crash after witness publication leaves a reviewable successor,
             # never a silently accepted older primary.
-            save_json(witness,proposed)
+            save_json(witness,proposed,max_bytes=MAX_BYTES)
             if _read_copy(witness,selector)!=proposed or _read_copy(path,selector)!=doc:
                 _fail()
-            save_json(path,proposed)
+            save_json(path,proposed,max_bytes=MAX_BYTES)
         if read(path,selector)!=proposed:
             _fail()
         return projection(proposed)

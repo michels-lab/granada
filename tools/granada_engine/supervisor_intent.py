@@ -152,7 +152,7 @@ def reserve(path: Path, decision: dict) -> dict:
     with file_lock(path.with_suffix(".lock")):
         doc, raw = _load(path, with_raw=True)
         row = reserve_document(doc, decision)
-        save_json(path, doc, expected_raw=raw)
+        save_json(path, doc, expected_raw=raw, max_bytes=MAX_JOURNAL_BYTES)
         return row
 
 
@@ -207,4 +207,4 @@ def reconcile(path: Path, receipt: dict) -> None:
     with file_lock(path.with_suffix(".lock")):
         doc, raw = _load(path, with_raw=True)
         reconcile_document(doc, receipt)
-        save_json(path, doc, expected_raw=raw)
+        save_json(path, doc, expected_raw=raw, max_bytes=MAX_JOURNAL_BYTES)

@@ -227,6 +227,15 @@ class CohortTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             c.read(self.path)
 
+
+    def test_oversized_initial_cohort_never_publishes_partial_origin(self):
+        from unittest.mock import patch
+        with patch.object(c,"MAX_BYTES",1):
+            with self.assertRaises(ValueError):
+                c.initialize(SELECTOR,self.path,reader=Reader({101:1},{101:1000}),hostname=LAB,now=STAMP)
+        for name in (c.NAME,c.ORIGIN,c.WITNESS):
+            self.assertFalse((self.root/name).exists())
+
     def test_interrupted_initial_publication_retains_origin_and_requires_review(self):
         from unittest.mock import patch
         original=c._publish_new
@@ -274,10 +283,10 @@ class CohortTests(unittest.TestCase):
         from unittest.mock import patch
         self.sample(Reader({101:1},{101:1000}))
         original=c.save_json
-        def stop(path,doc):
+        def stop(path,doc,**kwargs):
             if path==self.path:
                 raise OSError("fixture interrupted after witness publication")
-            original(path,doc)
+            original(path,doc,**kwargs)
         before=self.path.read_bytes()
         with patch.object(c,"save_json",side_effect=stop):
             with self.assertRaises(OSError):
