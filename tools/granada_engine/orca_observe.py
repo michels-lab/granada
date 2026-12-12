@@ -13,7 +13,7 @@ import re
 import socket
 import subprocess
 import time
-from . import quiet_process, strict_json
+from . import quiet_process, strict_json, orca_custody
 from .config import resolve_command
 from .supervisor import LAB, SupervisorError
 from . import observation_scope
@@ -217,6 +217,12 @@ def worker_show_stage(row):
         if key in projection and (not isinstance(projection[key], str)
                 or not projection[key] or projection[key] != row.get(key)):
             return None
+    # Do not query even a stable-stage worker if its existing public
+    # resource projections already disagree. worker-show can reconcile
+    # native state; this admission guard precedes that call in all callers.
+    _, custody_findings = orca_custody.fleet_resource(row)
+    if custody_findings:
+        return None
     stage = projection.get("stage")
     host = projection.get("host")
     state = stage.get("worker") if isinstance(stage, dict) else None

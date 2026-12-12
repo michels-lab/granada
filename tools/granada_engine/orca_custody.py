@@ -48,10 +48,13 @@ def fleet_resource(row):
     readable. Never resolve contradictions by choosing one representation.
     """
     row = _row(row)
-    projected = _row(_row(row.get("projection")).get("resource"))
+    projection = _row(row.get("projection"))
+    projected = _row(projection.get("resource"))
     durable = _row(row.get("resource"))
     combined = dict(projected)
     findings = []
+    if "resource" in projection and not isinstance(projection["resource"], dict):
+        findings.append("custody_resource_mismatch")
     for field, source, label in (
             ("id", "id", "custody_resource_mismatch"),
             ("ownerDispatchId", "ownerDispatchId", "custody_owner_mismatch"),

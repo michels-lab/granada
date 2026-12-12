@@ -11,13 +11,13 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Source-shaped shared fleet inventory (15 directed local cases PASS) and schema-2 cross-census custody reconstruction implemented; 14 new repository regression methods across both blocks, exact Windows-first QA and authentic lab acceptance pending.",
+  "current_phase": "Windows lifecycle convergence: repair shared synthetic terminal projection mismatch, fence contradictory fleet custody before native worker-show. Exact parent Windows failed; successor CI and physical acceptance pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "9df8ebc44a3426c295fc347a96be0a11eb2420c8",
+  "source_sha": "066b561ffacb925d4a63c2afdccb616140c5b2a8",
   "exact_head_ci": {
-    "status": "success",
+    "status": "failure",
     "workflow": "granada-ci",
     "matrix": [
       "windows-latest/py3.12",
@@ -25,10 +25,10 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48925162139",
-    "successful_jobs": 4,
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48930753897",
+    "successful_jobs": 0,
     "total_jobs": 4,
-    "qualification": "Last confirmed full green exact 9df8ebc, 4/4. New source-shaped Orca candidate 5145047 exact matrix pending, not certified."
+    "qualification": "Exact parent 066b561: Windows 3.12/3.14 failed package-bound gate, Linux skipped. Windows 3.14: 137 tests, 12 failures, 9 errors, 1 skipped. Last confirmed full green 9df8ebc; successor unverified."
   },
   "milestones": [
     {

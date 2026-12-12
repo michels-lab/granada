@@ -18,7 +18,7 @@ class PackageWatchTests(unittest.TestCase):
         self.fx.prepare()
         self.journal=self.fx.private/"request-watch.json"
 
-    def observer(self,*,exited=False,changed=False,wrong_spec=False):
+    def observer(self,*,exited=False,changed=False,wrong_spec=False,stage_conflict=False):
         def observe(selector,*,hostname,_private,expected_spec,expected_worktree):
             data,fleet,direct=custody.complete()
             ident="fixture-repo::"+str(self.fx.dest)
@@ -28,6 +28,10 @@ class PackageWatchTests(unittest.TestCase):
             state="succeeded" if exited else "ready"
             fleet["projection"]["stage"]={"worker":state}
             direct["worker"]["state"]=state
+            # Fleet, worker and direct projection are independent source fields.
+            # Only the deliberate negative fixture leaves the direct stage stale.
+            if not stage_conflict:
+                direct["projection"]["stage"]={"worker":state}
             if exited:
                 for p in (fleet["projection"],direct["projection"]):
                     p["liveness"]["verdict"]="exited"
@@ -75,6 +79,16 @@ class PackageWatchTests(unittest.TestCase):
         for secret in (*fx.SEL.values(),fx.DISPATCH,"private reviewed brief"):
             self.assertNotIn(secret,json.dumps(result))
             self.assertNotIn(secret,raw.decode("utf-8"))
+
+    def test_contradictory_exit_stage_cannot_establish_terminal_anchor(self):
+        out=self.run_watch(self.observer(exited=True,stage_conflict=True))
+        self.assertFalse(out["exit_review_required"])
+        self.assertFalse(out["public_custody_anchor_present"])
+        sha=self.fx.candidate()
+        obs=self.observer(exited=True)
+        with self.assertRaises(ValueError):
+            self.review(sha,obs)
+        obs.assert_not_called()
 
     def test_wrong_spec_and_changed_incarnation_quarantine(self):
         self.assertEqual(self.run_watch(self.observer())["last"]["status"],"correlated")
