@@ -58,6 +58,7 @@ def _capture_documents_locked(checkout, *, fetch=True):
     Caller owns the short local Git transaction lock. This never resets,
     checks out, reconciles or publishes a mutation.
     """
+    origin=checkout.verify_origin()
     if fetch:
         start = _remote_head(checkout)
         checkout.git("fetch", "--no-tags", "--no-recurse-submodules", "origin", REF)
@@ -72,6 +73,8 @@ def _capture_documents_locked(checkout, *, fetch=True):
         (master_bridge.QUEUE, master_bridge.CLAIMS, master_bridge.APPS, master_bridge.HANDOFFS))
     if fetch and _remote_head(checkout) != start:
         raise PreflightError("master_changed_during_capture")
+    if checkout.verify_origin()!=origin:
+        raise PreflightError("master_origin_changed_during_capture")
     return dict(authority=master_bridge.MASTER, ref=REF, fresh_fetch=fetch,
                 observed_at=datetime.now(timezone.utc).isoformat(), sha=start,
                 queue=queue, claims=claims, registry=registry, handoffs=handoffs)

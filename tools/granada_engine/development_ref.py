@@ -42,15 +42,11 @@ def _inputs(repository, branch, expected_head, candidate_sha):
 
 
 def _origin(root, repository):
-    accepted = _expected_urls(repository)
-    fetch = git._text(root, "remote", "get-url", "--all", "origin").splitlines()
-    push = git._text(root, "remote", "get-url", "--push", "--all", "origin").splitlines()
-    # Git permits multiple push destinations. A matching first URL alone
-    # is insufficient and a configured alternate destination is not safe.
-    if (len(fetch) != 1 or len(push) != 1
-            or fetch[0] not in accepted or push[0] not in accepted):
-        raise RefError("repository_origin_mismatch")
-    return fetch[0], push[0]
+    from . import git_origin
+    try:
+        return git_origin.observe(lambda *args:git._text(root,*args),_expected_urls(repository))
+    except ValueError as exc:
+        raise RefError("repository_origin_mismatch") from exc
 
 
 def _remote(root, ref):

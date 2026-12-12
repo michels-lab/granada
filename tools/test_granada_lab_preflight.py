@@ -93,6 +93,7 @@ class LabPreflightTests(unittest.TestCase):
         self.assertTrue(snap["fresh_fetch"])
         obj.transaction.assert_called_once_with()
         self.assertEqual(obj.git.call_count, 8)
+        self.assertEqual(obj.verify_origin.call_count,2)
         self.assertEqual(obj.pending_transaction.call_count, 2)
         self.assertNotIn("checkout", [c.args[0] for c in obj.git.call_args_list])
         obj.claim.assert_not_called()
@@ -116,6 +117,14 @@ class LabPreflightTests(unittest.TestCase):
         obj=checkout_fixture()
         obj.pending_transaction.side_effect=[None,{"commit":SHA}]
         self.assertEqual(preflight.authority_snapshot(obj,development=True)["pending_legacy_transaction"],"present")
+        obj.reconcile_pending.assert_not_called()
+
+
+    def test_changed_valid_origin_spelling_withholds_authority(self):
+        obj=checkout_fixture()
+        obj.verify_origin.side_effect=[("first","first"),("first","second")]
+        with self.assertRaisesRegex(preflight.PreflightError,"origin_changed"):
+            preflight.authority_snapshot(obj)
         obj.reconcile_pending.assert_not_called()
 
     def test_changed_remote_or_fetch(self):

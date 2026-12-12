@@ -69,6 +69,46 @@ class LocalGitAuthorityTests(unittest.TestCase):
         self.git("-C", str(directory), "add", ".")
         self.git("-C", str(directory), "commit", "-m", "fixture")
 
+
+    def test_extra_master_fetch_or_push_destination_is_never_observed(self):
+        for option in ((),("--push",)):
+            with self.subTest(option=option):
+                self.git("-C",str(self.clone),"remote","set-url",*option,"--add","origin",
+                         "https://github.com/foreign/foreign.git")
+                with self.assertRaisesRegex(bridge.BridgeError,"origin inventory"):
+                    self.checkout.read_plan(fetch=False)
+                self.git("-C",str(self.clone),"remote","set-url",*option,"--delete","origin",
+                         "https://github.com/foreign/foreign.git")
+        self.assertEqual(self.checkout.read_plan(fetch=False)["master_sha"],self.sha)
+
+    def test_master_origin_change_during_capture_withholds_snapshot(self):
+        real=self.checkout.git
+        dirty=self.clone/bridge.QUEUE
+        dirty.write_text("operator edits",encoding="utf-8")
+        def git(*args):
+            value=real(*args)
+            if args==("show",self.sha+":"+bridge.HANDOFFS):
+                self.git("-C",str(self.clone),"remote","set-url","--add","--push","origin",
+                         "https://github.com/foreign/foreign.git")
+            return value
+        with patch.object(self.checkout,"git",side_effect=git):
+            with self.assertRaises(bridge.BridgeError):
+                preflight.authority_snapshot(self.checkout,development=True)
+        self.assertEqual(dirty.read_text(encoding="utf-8"),"operator edits")
+
+    def test_pending_transaction_alias_is_not_valid_historical_evidence(self):
+        path=self.checkout.pending_path
+        raw=json.dumps({"base":self.sha,"commit":"b"*40}).encode("utf-8")
+        path.write_bytes(raw)
+        alias=path.with_suffix(".alias")
+        os.link(path,alias)
+        with self.assertRaisesRegex(bridge.BridgeError,"preserve"):
+            self.checkout.pending_transaction()
+        self.assertEqual(path.read_bytes(),raw)
+        self.assertEqual(alias.read_bytes(),raw)
+        alias.unlink()
+        self.assertEqual(self.checkout.pending_transaction()["base"],self.sha)
+
     def test_plan_fetch_is_bookended_and_preserves_dirty_checkout(self):
         local=self.clone / bridge.QUEUE
         local.write_text("operator changes",encoding="utf-8")

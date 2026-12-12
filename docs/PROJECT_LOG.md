@@ -1,5 +1,9 @@
 # Granada - Project Audit Log
 
+## 2026-12-12 — P0: shared Git origin and authority snapshot identity
+
+**33% → 33% (4/12).** Shared exact origin inventory now covers master and app Git readers. Master constructor and each cached/fetched authority snapshot check complete single fetch and push URL sets, including closing origin bookend; a changed or extra destination cannot be mistaken for authority. Legacy transaction inspection uses the same retained single-link descriptor reader as other durable state. Four new regressions, including real disposable Git origin changes and filesystem hard links; not yet executed in canonical CI. Master Git deadline refreshed immediately before subprocess. No real mutation/dispatch/release. Parent exact 488869b Windows 3.12 core passed and both custody shards passed; complete matrix pending at checkpoint.
+
 ## 2026-12-12 — P0: inherited end-to-end read-only observation budget
 
 **33% → 33% (4/12).** Parent 488869b CI [48997481513](https://github.com/michels-lab/granada/actions/runs/48997481513): both Windows core Orca custody gates passed; remaining matrix in progress at intake. Root integration budget: lab and local observer now share one inherited monotonic deadline across native inventory, provider/loopback reads and master Git. Native resolution and decode consume the same deadline; master observation subprocesses inherit remaining time and reject late results. Aggregate captures retain an explicit exhaustion marker independently reviewed even when wall timestamps appear valid; older reports remain readable. Six regression methods; exact successor CI pending. No native runtime calls, paid services, production launch or release. A blocking OS operation or lock is not guaranteed to stop instantly. Central progress uses canonical receipt.

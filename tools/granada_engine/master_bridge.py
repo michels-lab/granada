@@ -150,10 +150,14 @@ class MasterCheckout:
         self.root = Path(root).resolve(strict=True)
         if not (self.root / ".git").is_dir():
             raise BridgeError("dedicated master clone required")
-        if self.git("remote", "get-url", "origin").rstrip("/") not in (REMOTE, REMOTE[:-4]):
-            raise BridgeError("unexpected master origin")
-        if self.git("remote", "get-url", "--push", "origin").rstrip("/") not in (REMOTE, REMOTE[:-4]):
-            raise BridgeError("unexpected master push destination")
+        self.verify_origin()
+
+    def verify_origin(self):
+        from . import git_origin
+        try:
+            return git_origin.observe(self.git,(REMOTE,REMOTE[:-4]),allow_trailing_slash=True)
+        except ValueError as exc:
+            raise BridgeError("unexpected master origin inventory") from exc
 
     def git(self, *args):
         from . import observation_budget
@@ -163,6 +167,8 @@ class MasterCheckout:
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
         env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="Never",
                    GIT_NO_REPLACE_OBJECTS="1")
+        if deadline is not None:
+            timeout=observation_budget.remaining(deadline,60)
         result = quiet_process.run(
             ["git", "-c", "core.hooksPath=" + os.devnull, "-c", "core.fsmonitor=false",
              "-c", "maintenance.auto=false", "-C", str(self.root), *args],
@@ -184,19 +190,11 @@ class MasterCheckout:
         return self.root / ".git" / "granada-pending-transaction.json"
 
     def pending_transaction(self):
+        from .store import _read_state_bytes
         try:
-            self.pending_path.lstat()
-        except FileNotFoundError:
-            return None
-        except OSError as exc:
-            raise BridgeError("unreadable pending transaction") from exc
-        try:
-            if self.pending_path.is_symlink() or not self.pending_path.is_file():
-                raise ValueError("invalid transaction file type")
-            with self.pending_path.open("rb") as stream:
-                raw = stream.read(32_001)
-            if len(raw) > 32_000:
-                raise ValueError("oversize transaction")
+            raw=_read_state_bytes(self.pending_path,32_000)
+            if raw is None:
+                return None
             doc = strict_json.loads(raw.decode("utf-8"))
         except (OSError, ValueError, RecursionError) as exc:
             raise BridgeError("invalid pending transaction; preserve for review") from exc

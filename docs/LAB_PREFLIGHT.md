@@ -109,3 +109,7 @@ The common export path enforces the dedicated local observer, provider and lab b
 ### Inherited observation budget
 
 Lab and local observation use one monotonic outer window for their native and provider subcaptures; Git master reads inherit the remaining lab budget. Child budgets never extend the parent. Resolution/decoding and late subprocess returns are included. New aggregate reports carry a typed budget_exhausted marker; an exhausted observation never passes offline structural review. Historical reports without it remain readable. No guarantee of instant cancellation of a blocking OS operation or lock, and no runtime execution authority.
+
+### Authority origin and pending-intent custody
+
+The master and application source observers share exact origin inventory validation. A cached or fetched authority snapshot is enclosed by complete single fetch/push origin bookends. Changed or additional destinations withhold the observation without altering the checkout. Pending legacy transaction reads use the shared bounded single-link state reader; unsafe evidence is preserved for review rather than reconciled. These are optimistic observations, not a remote transaction or proof of exclusivity.
