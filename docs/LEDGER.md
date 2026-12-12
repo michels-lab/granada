@@ -24,6 +24,12 @@ Every task records `id`, `title`, `repository` (`owner/name`), `priority`
   validation and atomic save. Direct snapshot saves use revision checks and
   reject stale copies; reload and repeat validation rather than merging them.
 
+## Coordination snapshot and interruption boundaries (2026-12-11)
+
+Ledger and queue writers retain the exact bytes of the validated current source until atomic publication. The queue snapshot is also source-bound; append merging never overwrites changed queue metadata. Control FIFO acknowledgement and recoverable promotion use the same exact-preimage contract under existing guards. A changed preimage preserves the live record and any promotion witness/intent; it is not permission to replay external side effects.
+
+The session inventory has its own cooperative OS writer guard, included in the checkpoint and migration lock order after progress. New sessions cannot overwrite another identity or duplicate an unresolved task. Ordinary updates cannot create owned-child receipts. Pause, timeout and interruption of a modern dispatch retain capacity even after the root process exits and queue reconciliation completes; legacy omissions of the explicit capacity flag do not demonstrate release. This is separate from repository reservation policy and does not authorize the retired production dispatch. Actual Orca root and descendant ownership/exit remains unverified.
+
 ## Workers, hosts and leases
 
 Workers register with an id, host, optional node/roles and capacity. Leasing a

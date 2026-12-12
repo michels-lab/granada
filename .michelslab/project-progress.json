@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Progress journal, process liveness and marker identity; directed Linux Python 3.13 validation 25/25 after guard descriptor correction; exact full CI and physical runtime acceptance pending.",
+  "current_phase": "Session transactions, shared exact-preimage coordination persistence and forced-interruption custody implemented; 13 directed local session tests PASS; full Windows-first CI and authentic Orca/lab acceptance pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -28,7 +28,7 @@
     "run_url": "https://github.com/michels-lab/granada/actions/runs/48880903373",
     "successful_jobs": 4,
     "total_jobs": 4,
-    "qualification": "Exact parent c94d9699 full 4/4; successor not certified."
+    "qualification": "Last confirmed full green exact c94d9699, 4/4. 6f5123e failed one outdated missing-marker test in each Windows job; code a0646e4 exact matrix in progress, not certified."
   },
   "milestones": [
     {
@@ -59,7 +59,7 @@
       "id": 5,
       "name": "Ledger/queue crash consistency and dispatch fencing in runtime",
       "verified": false,
-      "evidence": "Deterministic exact preimage promotion, witness-first recovery and source-bound snapshot continuity implemented with crash fixtures; actual runtime dispatch fencing and physical recovery unaccepted. Retained guard identity and final archive/anchor/primary bookend before retention added in candidate; exact CI pending. Single-link state/archives, pre-replace/append snapshot comparison and exact independent export added; successor QA pending. Exact staged bytes/identity, retained recovery read, journal tail, binding and bootstrap/migration quarantine bookends added; no live/physical acceptance. Shared independent publication for schedule/promotion/cohort and exact watch preimage added; no physical recovery or actual dispatch. Campaign preimage and retained reads cover multi-slot observation/review; no real runtime acceptance. Package-bound supervisor journal exact preimage and backup continuity; no real dispatch or physical recovery. Durable capture reader/publication convergence with safe ambiguous staging, exact candidate CI pending. Private input identity and durable no-overwrite spec publication with authority bookends. Two-commit settlement/continuation, exact retry package history and preimage restart fencing. Durable no-overwrite private package envelope and independently retained digest, no actual runtime. Exact envelope-derived native specification and durable package/context-bound watch using existing recoverable request journal. Bound private watch/result plus exact independently retained process-cohort reference and fresh targeted census under existing guards. One stable evidence commitment binds retained watch, optional independent process cohort, Git result and exact CI metadata, no settlement authority. Immutable private exact result evidence publication with no-overwrite store, worktree/journal/reference bookends and historical offline recovery. Durable terminal disposition and exact receipt commitment, replay acknowledgment without journal mutation; exclusion projection validated against terminal history. Immutable package-result + exact terminal watch pair now included in existing primary and registered external vault generations, retained bytes independently reviewable after primary/vault loss. Shared legacy/vault progress journal guard, strict validator and exact append preimage implemented; successor QA pending. Conservative typed Windows liveness and marker preimage fencing implemented; exact successor QA pending. Exact retained marker identity and bytes through release; successor QA pending. 25 local directed Linux checks PASS on corrected store blob ee367b7b; full candidate CI pending."
+      "evidence": "Deterministic exact preimage promotion, witness-first recovery and source-bound snapshot continuity implemented with crash fixtures; actual runtime dispatch fencing and physical recovery unaccepted. Retained guard identity and final archive/anchor/primary bookend before retention added in candidate; exact CI pending. Single-link state/archives, pre-replace/append snapshot comparison and exact independent export added; successor QA pending. Exact staged bytes/identity, retained recovery read, journal tail, binding and bootstrap/migration quarantine bookends added; no live/physical acceptance. Shared independent publication for schedule/promotion/cohort and exact watch preimage added; no physical recovery or actual dispatch. Campaign preimage and retained reads cover multi-slot observation/review; no real runtime acceptance. Package-bound supervisor journal exact preimage and backup continuity; no real dispatch or physical recovery. Durable capture reader/publication convergence with safe ambiguous staging, exact candidate CI pending. Private input identity and durable no-overwrite spec publication with authority bookends. Two-commit settlement/continuation, exact retry package history and preimage restart fencing. Durable no-overwrite private package envelope and independently retained digest, no actual runtime. Exact envelope-derived native specification and durable package/context-bound watch using existing recoverable request journal. Bound private watch/result plus exact independently retained process-cohort reference and fresh targeted census under existing guards. One stable evidence commitment binds retained watch, optional independent process cohort, Git result and exact CI metadata, no settlement authority. Immutable private exact result evidence publication with no-overwrite store, worktree/journal/reference bookends and historical offline recovery. Durable terminal disposition and exact receipt commitment, replay acknowledgment without journal mutation; exclusion projection validated against terminal history. Immutable package-result + exact terminal watch pair now included in existing primary and registered external vault generations, retained bytes independently reviewable after primary/vault loss. Shared legacy/vault progress journal guard, strict validator and exact append preimage implemented; successor QA pending. Conservative typed Windows liveness and marker preimage fencing implemented; exact successor QA pending. Exact retained marker identity and bytes through release; successor QA pending. 25 local directed Linux checks PASS on corrected store blob ee367b7b; full candidate CI pending. Session inventory writer/checkpoint guard, create-only identity, exact queue/ledger/control/promotion writes and forced-interruption capacity retention implemented; 13 local session regressions PASS on exact blobs with minimal config; full CI and real runtime pending."
     },
     {
       "id": 6,
@@ -106,10 +106,10 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Exact 464d1af 1097 discovered cases per Windows full partition, all four jobs SUCCESS. 8c26d46 both package groups 116 PASS then incomplete matrix. Fourteen new methods pending exact hosted CI.",
+    "result": "13/13 directed session tests PASS locally (Linux Python 3.13, exact session/store/suite blobs, minimal config fixture). 6f5123e Windows remaining groups each 437 tests, one missing-marker test error; Linux skipped; successor full matrix pending.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "8c26d46 both Windows compile PASS; latest successor pending.",
-    "kind": "Offline fixture regressions including real disposable filesystem/Git, mocked Orca observations, Windows-first hosted CI; no owner host or actual provider.",
+    "compile_result": "Full successor compile/matrix not certified.",
+    "kind": "Offline local session filesystem fixtures and mocked child handle; full hosted Windows-first matrix pending; no actual Orca/lab acceptance.",
     "total": 1097
   },
   "pending": [
@@ -132,7 +132,7 @@
     "lifecycle_campaign": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/GRANADA_LIFECYCLE_CAMPAIGN.md",
     "candidate_handoff": "https://github.com/michels-lab/granada/blob/a5597da7073d2a2a25f63db0b73930bf1b8fa68d/docs/CANDIDATE_HANDOFF.md"
   },
-  "last_updated": "2026-12-10",
+  "last_updated": "2026-12-11",
   "historical_block": {
     "as_of": "2026-12-01",
     "scope": "Production-readiness block for the standalone Granada engine: CI, persistent multi-repository coordination, dependencies and duplicate prevention, worker/host leases, safe dashboard controls and recovery, tests and documentation. No merge, release, deployment or self-development.",
@@ -244,19 +244,20 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "500b7df7bfce7898559552c76d3794fea355222e",
-    "previous_verified_sha": "464d1afc76c7e14622dbec10950c460553742837",
-    "previous_ci": "https://github.com/michels-lab/granada/actions/runs/48670340600",
-    "ci": "https://github.com/michels-lab/granada/actions/runs/48837525023",
-    "ci_status": "pending",
+    "code_sha": "a0646e48aa8297ec52876b570bc7630d5eaf430f",
+    "previous_verified_sha": "c94d9699b7bd8ab74782dfed285f814ea5a96227",
+    "previous_ci": "https://github.com/michels-lab/granada/actions/runs/48880903373",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/48923268898",
+    "ci_status": "in_progress",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Four connected recovery capabilities and measured CI budget correction; fourteen new regression methods pending exact hosted CI. Prior package lifecycle gate PASS both Windows but full job timed out/cancelled. No live acceptance."
+    "qualification": "Three connected functional commits, 23 new regression methods, 13 directed local session checks pass; remaining integration checks pending exact hosted CI; prior missing-marker fixture corrected; no production acceptance."
   },
   "master_sync": {
-    "status": "pending_reconciliation",
-    "note": "Prior #233 closed; bounded central sync attempted against latest master after code checkpoint; no assumption of merge."
+    "status": "blocked",
+    "note": "MASTER_SYNC_BLOCKED: local checkout DNS unavailable; canonical validated receipt workflow_dispatch not exposed by connector. Reconcile with fresh base and fingerprint; no central mutation attempted.",
+    "master_sha": "b0248910b81fea7bc27327c8b6d5b57909e5a666"
   },
   "qa_policy": {
     "primary": "native Windows / PowerShell",
@@ -266,7 +267,7 @@
     ],
     "secondary": "Linux compatibility after both Windows jobs pass",
     "physical_acceptance": "pending; authorized lab host, Orca and Ollama separately",
-    "status": "Exact 464d1af 4/4 SUCCESS; 8c26d46 both native Windows package lifecycle 116 cases PASS but jobs cancelled at approximately 15 min, Linux skipped. New directed recovery gate and 25-minute Windows budget, exact successor pending.",
+    "status": "Last confirmed full green c94d9699 4/4; 6f5123e Windows failure diagnosed and fixture corrected, successor Windows-first exact CI in progress.",
     "owner_decision": "2026-12-09"
   }
 }
