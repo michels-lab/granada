@@ -36,6 +36,84 @@ class CheckpointScheduleTests(unittest.TestCase):
         ledger.add_task(doc,task_id="one",title="fixture",repository="fixture/app")
         ledger.save(self.root,self.cfg,doc)
 
+    def test_creation_does_not_overwrite_competing_binding(self):
+        binding=s._binding_path(self.cfg)
+        archive=s._archive
+        def competing(*args,**kwargs):
+            evidence=archive(*args,**kwargs)
+            binding.write_bytes(b"foreign binding")
+            return evidence
+        with patch.object(s,"_archive",side_effect=competing), patch.object(r,"_checkpoint_locked") as run:
+            with self.assertRaisesRegex(ValueError,"preimage changed"):
+                self.create()
+            run.assert_not_called()
+        self.assertEqual(binding.read_bytes(),b"foreign binding")
+        self.assertFalse(self.record.exists())
+
+    def test_tick_refuses_changed_preimage_before_intent(self):
+        ident=self.create()
+        before=self.record.read_bytes()
+        archive=s._archive
+        def competing(*args,**kwargs):
+            evidence=archive(*args,**kwargs)
+            self.record.write_bytes(before+b" ")
+            return evidence
+        with patch.object(s,"_archive",side_effect=competing), patch.object(r,"_checkpoint_locked") as run:
+            with self.assertRaisesRegex(ValueError,"preimage changed"):
+                s.tick(self.root,self.cfg,ident,now=DUE)
+            run.assert_not_called()
+        self.assertEqual(self.record.read_bytes(),before+b" ")
+        self.assertEqual(s._witness_path(self.cfg).read_bytes(),before)
+
+    def test_metadata_publication_preserves_changed_next_copy(self):
+        ident=self.create()
+        original=s.save_json
+        def competing(path,doc,**kwargs):
+            result=original(path,doc,**kwargs)
+            if path==s._witness_path(self.cfg):
+                self.record.write_bytes(b"foreign primary")
+            return result
+        with patch.object(s,"save_json",side_effect=competing), patch.object(r,"_checkpoint_locked") as run:
+            with self.assertRaisesRegex(ValueError,"preimage changed"):
+                s.tick(self.root,self.cfg,ident,now=DUE)
+            run.assert_not_called()
+        self.assertEqual(self.record.read_bytes(),b"foreign primary")
+        self.assertEqual(s.status(self.root,self.cfg,now=DUE)["status"],"schedule_invalid")
+
+    def test_receipt_refuses_changed_consistent_pending_bytes(self):
+        ident=self.create()
+        checkpoint=r._checkpoint_locked
+        def competing(*args,**kwargs):
+            result=checkpoint(*args,**kwargs)
+            raw=self.record.read_bytes()+b" "
+            doc=json.loads(raw)
+            self.record.write_bytes(raw)
+            s._witness_path(self.cfg).write_bytes(raw)
+            save_json(self.vault/s.SEAL,s._seal(raw,doc))
+            return result
+        with patch.object(r,"_checkpoint_locked",side_effect=competing) as run:
+            result=s.tick(self.root,self.cfg,ident,now=DUE)
+            run.assert_called_once()
+        self.assertEqual(result["status"],"schedule_invalid")
+        self.assertTrue(self.record.read_bytes().endswith(b" "))
+        self.assertIsNotNone(json.loads(self.record.read_bytes())["pending"])
+        self.assertEqual(s.status(self.root,self.cfg,now=DUE)["status"],"schedule_pending_review")
+
+    def test_reconcile_refuses_changed_metadata_after_review(self):
+        ident=self.create()
+        with patch.object(r,"_checkpoint_locked",side_effect=OSError("fixture")):
+            s.tick(self.root,self.cfg,ident,now=DUE)
+        evidence=s.review(self.root,self.cfg,ident)
+        original=s._review_locked
+        def competing(*args,**kwargs):
+            found=original(*args,**kwargs)
+            self.record.write_bytes(b"foreign review update")
+            return found
+        with patch.object(s,"_review_locked",side_effect=competing):
+            with self.assertRaisesRegex(ValueError,"preimage changed"):
+                s.reconcile(self.root,self.cfg,ident,evidence["generation"],evidence["archive_sha256"],now=DUE+60)
+        self.assertEqual(self.record.read_bytes(),b"foreign review update")
+
     def test_due_checkpoint_once_no_catchup_and_receipt(self):
         ident=self.create()
         self.add()
@@ -196,10 +274,10 @@ class CheckpointScheduleTests(unittest.TestCase):
 
     def test_interrupted_schedule_creation_preserves_partial_binding(self):
         original=s.save_json
-        def write(path,doc):
+        def write(path,doc,**kwargs):
             if path==self.record:
                 raise OSError("fixture interrupted creation")
-            return original(path,doc)
+            return original(path,doc,**kwargs)
         with patch.object(s,"save_json",side_effect=write):
             with self.assertRaises(OSError):
                 self.create()
@@ -358,10 +436,10 @@ class CheckpointScheduleTests(unittest.TestCase):
         ident=self.create()
         before=self.record.read_bytes()
         original=s.save_json
-        def fail_primary(path,doc):
+        def fail_primary(path,doc,**kwargs):
             if path==self.record:
                 raise OSError("second write interrupted")
-            return original(path,doc)
+            return original(path,doc,**kwargs)
         with patch.object(s,"save_json",side_effect=fail_primary), patch.object(r,"_checkpoint_locked") as run:
             with self.assertRaises(OSError):
                 s.tick(self.root,self.cfg,ident,now=DUE)
@@ -474,7 +552,7 @@ class CheckpointScheduleTests(unittest.TestCase):
         code=("import os,sys,json; from pathlib import Path; "
               "from granada_engine import checkpoint_schedule as s; "
               "original=s.save_json; "
-              "s.save_json=lambda path,doc: os._exit(37) if path.name==s.SEAL else original(path,doc); "
+              "s.save_json=lambda path,doc,**kw: os._exit(37) if path.name==s.SEAL else original(path,doc,**kw); "
               "s.tick(Path(sys.argv[1]),json.loads(sys.argv[2]),sys.argv[3],now=int(sys.argv[4]))")
         child=subprocess.run([sys.executable,"-B","-c",code,str(self.root),json.dumps(self.cfg),ident,str(DUE)],
                              timeout=30,capture_output=True,
@@ -492,10 +570,10 @@ class CheckpointScheduleTests(unittest.TestCase):
     def test_metadata_receipt_seal_interruption_reports_invalid_not_success(self):
         ident=self.create()
         original=s.save_json
-        def fail_receipt_seal(path,doc):
+        def fail_receipt_seal(path,doc,**kwargs):
             if path.name==s.SEAL and json.loads(self.record.read_text())["receipt"]:
                 raise OSError("receipt seal interrupted")
-            return original(path,doc)
+            return original(path,doc,**kwargs)
         with patch.object(s,"save_json",side_effect=fail_receipt_seal):
             report=s.tick(self.root,self.cfg,ident,now=DUE)
         self.assertEqual(report["status"],"schedule_invalid")

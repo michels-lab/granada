@@ -14,7 +14,7 @@ from itertools import islice
 from pathlib import Path
 
 from . import config as cfg, recovery_profile as profile, state_recovery as r
-from .store import save_json, try_file_lock, publish_new_bytes
+from .store import save_json, try_file_lock, publish_new_bytes, _read_state_bytes, _json_bytes
 
 RECORD = ".checkpoint-schedule.json"
 WITNESS = ".checkpoint-schedule-witness.json"
@@ -156,34 +156,83 @@ def _verify_seal(directory, raw, doc):
         _fail("checkpoint metadata seal missing or changed; independent review required")
 
 
-def _read(directory, config):
-    witness = _witness_path(config)
-    raw, doc = _read_record(witness, config)
-    primary, _ = _read_record(directory / RECORD, config)
-    _verify_seal(directory, raw, doc)
-    if (primary != raw or r._raw(witness, 8192) != raw
-            or r._raw(directory / RECORD, 8192) != raw):
+def _metadata_paths(directory, config):
+    return {"binding": (_binding_path(config), 2048),
+            "witness": (_witness_path(config), 8192),
+            "primary": (directory / RECORD, 8192),
+            "seal": (directory / SEAL, 2048)}
+
+
+def _metadata_snapshot(directory, config):
+    try:
+        return {key: _read_state_bytes(path, limit)
+                for key, (path, limit) in _metadata_paths(directory, config).items()}
+    except (OSError, ValueError) as exc:
+        raise r.RecoveryError("unsafe schedule metadata; preserve originals") from exc
+
+
+def _require_metadata(directory, config, expected):
+    if _metadata_snapshot(directory, config) != expected:
+        _fail("schedule metadata preimage changed; preserve current copies")
+
+
+def _read(directory, config, *, with_raw=False):
+    snapshot = _metadata_snapshot(directory, config)
+    if any(raw is None for raw in snapshot.values()):
+        _fail("checkpoint metadata copy missing; independent review required")
+    raw = snapshot["witness"]
+    doc = validate(r._json(raw))
+    if doc["profile"] != r._profile(config) or doc["config_sha256"] != _digest(config):
+        _fail("checkpoint schedule profile or configuration changed")
+    if validate_binding(r._json(snapshot["binding"])) != _binding(doc):
+        _fail("checkpoint schedule binding missing or changed")
+    seal = r._json(snapshot["seal"])
+    if not isinstance(seal, dict) or type(seal.get("schema")) is not int or seal != _seal(raw, doc):
+        _fail("checkpoint metadata seal missing or changed; independent review required")
+    if snapshot["primary"] != raw:
         _fail("checkpoint metadata copies diverged; independent review required")
-    _verify_seal(directory, raw, doc)
-    return doc
+    _require_metadata(directory, config, snapshot)
+    return (doc, snapshot) if with_raw else doc
 
 
-def _write(directory, config, doc):
-    """Publish witness, primary, then seal; no effect until all three agree.
+def _write(directory, config, doc, *, expected):
+    """Publish against the original four-copy preimage, never a late reread.
 
-    Any interrupted publication or one-copy rollback holds the schedule.
-    The separate seal is not an authenticity claim or proof against a rollback
-    of every copy. Missing witnesses or seals are never silently rebuilt.
+    Under existing cooperative guards, fence every replacement and verify
+    all copies before returning. Partial publication remains held. This is
+    not a multi-file atomic transaction or a guarantee against noncooperative
+    writers racing the final OS replacement.
     """
     validate(doc)
-    save_json(_witness_path(config), doc)
-    save_json(directory / RECORD, doc)
-    raw, observed = _read_record(_witness_path(config), config)
-    if observed != doc or r._raw(directory / RECORD, 8192) != raw:
-        _fail("checkpoint metadata copies could not be verified")
-    save_json(directory / SEAL, _seal(raw, doc))
-    if _read(directory, config) != doc:
+    current = dict(expected)
+    paths = _metadata_paths(directory, config)
+    if set(current) != set(paths):
+        _fail("invalid schedule publication preimage")
+    _require_metadata(directory, config, current)
+    raw = _json_bytes(doc)
+    creating = all(value is None for value in current.values())
+    if not creating and (any(value is None for value in current.values())
+                         or validate_binding(r._json(current["binding"])) != _binding(doc)):
+        _fail("schedule publication cannot rebind or repair missing metadata")
+
+    def publish(key, payload):
+        _require_metadata(directory, config, current)
+        path, limit = paths[key]
+        encoded = _json_bytes(payload)
+        if len(encoded) > limit:
+            _fail("schedule metadata exceeds bound")
+        save_json(path, payload, expected_raw=current[key])
+        current[key] = encoded
+        _require_metadata(directory, config, current)
+
+    if creating:
+        publish("binding", _binding(doc))
+    publish("witness", doc)
+    publish("primary", doc)
+    publish("seal", _seal(raw, doc))
+    if _read(directory, config, with_raw=True) != (doc, current):
         _fail("checkpoint metadata publication could not be verified")
+    return current
 
 
 def retention_baseline(root, config, directory, previous):
@@ -283,18 +332,14 @@ def status(root, config, *, now=None):
         metadata = _metadata_projection(directory, config)
         if metadata != "metadata_consistent":
             return report("schedule_invalid")
-        doc = _read(directory, config)
-        if doc != _read(directory, config):
-            metadata = "metadata_changed"
-            return report("schedule_invalid")
+        doc, snapshot = _read(directory, config, with_raw=True)
+        _require_metadata(directory, config, snapshot)
         if doc["pending"] is not None:
             return report("schedule_pending_review", doc)
         if _clock(now) < doc["last_observed"]:
             return report("schedule_clock_review", doc)
         _archive(directory, config, schedule_doc=doc)
-        if doc != _read(directory, config):
-            metadata = "metadata_changed"
-            return report("schedule_invalid")
+        _require_metadata(directory, config, snapshot)
         return report("schedule_due" if _clock(now) >= doc["next_due"] else "schedule_ready", doc)
     except (OSError, ValueError, RuntimeError, TypeError, RecursionError):
         if metadata == "metadata_consistent":
@@ -320,29 +365,30 @@ def create(root, config, interval_minutes, *, now=None):
                         "interval_minutes": interval_minutes, "created_at": now,
                         "last_observed": now, "next_due": now + interval_minutes * 60,
                         "pending": None, "receipt": None})
-        save_json(_binding_path(config), _binding(doc))
-        _write(directory, config, doc)
+        snapshot = _write(directory, config, doc,
+                          expected={key: None for key in _metadata_paths(directory, config)})
         # The binding itself is a durable member of the first new generation.
         # A partial creation is held by either surviving file; no silent reset.
         r._checkpoint_locked(root, config, locked, state)
+        _require_metadata(directory, config, snapshot)
         return {**_report("schedule_created", doc), "schedule_id": doc["schedule_id"]}
 
 
-def _select(directory, config, schedule_id):
-    doc = _read(directory, config)
+def _select(directory, config, schedule_id, *, with_raw=False):
+    doc, snapshot = _read(directory, config, with_raw=True)
     if doc["schedule_id"] != schedule_id:
         _fail("schedule identity mismatch")
-    return doc
+    return (doc, snapshot) if with_raw else doc
 
 
-def _finish(directory, config, doc, evidence, kind, now):
+def _finish(directory, config, doc, evidence, kind, now, *, expected):
     if now < doc["pending"]["started_at"]:
         _fail("clock moved backwards during checkpoint")
     updated = copy.deepcopy(doc)
     updated.update(pending=None, receipt={"kind": kind, "at": now, **evidence},
                    last_observed=now, next_due=_next_due(doc["created_at"], now, doc["interval_minutes"]))
     validate(updated)
-    _write(directory, config, updated)
+    _write(directory, config, updated, expected=expected)
     return updated
 
 
@@ -350,7 +396,7 @@ def tick(root, config, schedule_id, *, now=None):
     directory = _bound(root, config)
     started = _clock(now)
     with try_file_lock(directory / LOCK), profile.operation(root, config), r.checkpoint_guards(root, config) as (locked, state):
-        doc = _select(directory, config, schedule_id)
+        doc, snapshot = _select(directory, config, schedule_id, with_raw=True)
         if doc["pending"] is not None:
             return _report("schedule_pending_review", doc)
         if started < doc["last_observed"]:
@@ -362,16 +408,18 @@ def tick(root, config, schedule_id, *, now=None):
         baseline = _archive(locked, config, schedule_doc=doc)
         doc["pending"] = {"started_at": started, **baseline}
         validate(doc)
-        _write(directory, config, doc)
+        snapshot = _write(directory, config, doc, expected=snapshot)
         try:
+            _require_metadata(directory, config, snapshot)
             report = r._checkpoint_locked(root, config, locked, state)
             evidence = _archive(locked, config, schedule_doc=doc)
             if evidence["generation"] != report["generation"] or _bound(root, config) != locked:
                 _fail("checkpoint/configuration changed before receipt")
-            finished = _finish(directory, config, doc, evidence, "checkpoint_returned", _clock(now))
+            finished = _finish(directory, config, doc, evidence, "checkpoint_returned", _clock(now),
+                               expected=snapshot)
         except (OSError, ValueError, RuntimeError, TypeError, RecursionError):
             try:
-                if _read(directory, config) == doc:
+                if _read(directory, config, with_raw=True) == (doc, snapshot):
                     return _report("schedule_pending_review", doc)
             except (OSError, ValueError, RuntimeError, TypeError, RecursionError):
                 pass
@@ -411,8 +459,9 @@ def review(root, config, schedule_id):
     """
     directory = _bound(root, config)
     with try_file_lock(directory / LOCK), profile.operation(root, config), r.checkpoint_guards(root, config) as (locked, state):
-        doc = _select(directory, config, schedule_id)
+        doc, snapshot = _select(directory, config, schedule_id, with_raw=True)
         evidence = _review_locked(root, config, locked, state, doc)
+        _require_metadata(directory, config, snapshot)
         return {**_report("schedule_existing_review_ready", doc), **evidence,
                 "same_as_pending_baseline": evidence["generation"] == doc["pending"]["generation"],
                 "scheduled_run_proven": False}
@@ -424,11 +473,12 @@ def reconcile(root, config, schedule_id, generation, archive_sha256, *, now=None
     if not _generation(generation) or not _hex(archive_sha256):
         _fail("explicit generation and archive digest required")
     with try_file_lock(directory / LOCK), profile.operation(root, config), r.checkpoint_guards(root, config) as (locked, state):
-        doc = _select(directory, config, schedule_id)
+        doc, snapshot = _select(directory, config, schedule_id, with_raw=True)
         evidence = _review_locked(root, config, locked, state, doc)
         if evidence != {"generation": generation, "archive_sha256": archive_sha256}:
             _fail("reviewed generation changed")
-        finished = _finish(directory, config, doc, evidence, "reconciled_existing", _clock(now))
+        finished = _finish(directory, config, doc, evidence, "reconciled_existing", _clock(now),
+                           expected=snapshot)
         return {**_report("schedule_reconciled_existing", finished), "scheduled_run_proven": False}
 
 
