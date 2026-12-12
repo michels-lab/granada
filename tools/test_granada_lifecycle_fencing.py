@@ -52,6 +52,35 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(seen, [("running", 1, "launch_intent")])
         self.engine._suspend_running("test cleanup")
 
+    def test_pause_of_owned_child_keeps_descendant_capacity_and_blocks_retry(self):
+        self.engine.tick()
+        row = sessions.load_all(self.root, self.cfg)[0]
+        proc = self.engine._procs[row["id"]]
+        proc.wait(timeout=15)
+        self.assertEqual(self.engine._suspend_running("operator pause"), [row["id"]])
+        retained = sessions.find(self.root, self.cfg, row["id"])
+        self.assertEqual(retained["state"], "interrupted")
+        self.assertFalse(retained["recovery_pending"])
+        self.assertTrue(retained["capacity_hold"])
+        self.assertFalse(retained["child_exit"]["descendants_confirmed"])
+        self.assertEqual(self.current()["state"], "blocked")
+        self.assertEqual(self.current()["attempts"], 1)
+        self.assertEqual(self.engine.recover_interrupted(), [])
+
+    def test_pause_rejects_mismatched_owned_handle_before_termination(self):
+        self.running()
+        sessions.save(self.root, self.cfg, self.row(pid=123, engine_pid=os.getpid(),
+                      launch_phase="spawned"))
+        wrong = Mock(pid=456)
+        self.engine._procs["orphan"] = wrong
+        self.assertEqual(self.engine._suspend_running("pause"), [])
+        wrong.poll.assert_not_called()
+        wrong.terminate.assert_not_called()
+        wrong.kill.assert_not_called()
+        self.assertIs(self.engine._procs["orphan"], wrong)
+        self.assertEqual(sessions.find(self.root, self.cfg, "orphan")["state"], "running")
+        self.assertEqual(self.current()["state"], "blocked")
+
     def test_restart_between_spawn_and_pid_journal_blocks(self):
         self.running()
         sessions.save(self.root, self.cfg, self.row(pid=None, launch_phase="launch_intent"))

@@ -124,6 +124,45 @@ class SessionTransactionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 sessions.validate_inventory(rows)
 
+    def test_legacy_interruption_never_releases_capacity_by_omission(self):
+        row = self.row(state="interrupted", launch_phase="spawned", pid=123,
+                       recovery_pending=False)
+        path = self.create(**row)
+        saved = sessions.find(self.root, self.cfg, "one")
+        self.assertTrue(sessions.capacity_reserved(saved))
+        self.assertTrue(sessions.has_capacity_hold(saved))
+        before = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "capacity hold"):
+            sessions.update(self.root, self.cfg, "one", capacity_hold=False)
+        self.assertEqual(path.read_bytes(), before)
+        updated = sessions.update(self.root, self.cfg, "one", detail="review")
+        self.assertTrue(updated["capacity_hold"])
+
+    def test_generic_mutators_cannot_manufacture_child_exit(self):
+        path = self.create(pid=123, launch_phase="spawned")
+        before = path.read_bytes()
+        receipt = {"scope": "owned_child_only", "pid": 123, "engine_pid": os.getpid(),
+                   "returncode": 0, "observed_at": iso(), "descendants_confirmed": False}
+        with self.assertRaisesRegex(ValueError, "owned process observation"):
+            sessions.update(self.root, self.cfg, "one", child_exit=receipt)
+        with self.assertRaisesRegex(ValueError, "owned process observation"):
+            sessions.save(self.root, self.cfg, self.row(id="other", task_id="other",
+                          pid=123, launch_phase="spawned", child_exit=receipt))
+        with self.assertRaisesRegex(ValueError, "owned child exit receipt"):
+            sessions.update(self.root, self.cfg, "one", state="finished")
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_spawned_terminal_receipt_survives_legacy_retention(self):
+        path = self.create(pid=123, launch_phase="spawned")
+        current = sessions.find(self.root, self.cfg, "one")
+        proc = Mock(pid=123)
+        proc.poll.return_value = 0
+        receipt = sessions.record_child_exit(self.root, self.cfg, current, proc, 0)
+        sessions.update(self.root, self.cfg, "one", state="finished")
+        self.assertEqual(sessions.prune(self.root, self.cfg, keep=0), 0)
+        self.assertTrue(path.exists())
+        self.assertEqual(sessions.find(self.root, self.cfg, "one")["child_exit"], receipt["child_exit"])
+
     def test_normal_lifecycle_and_retention(self):
         path = self.create()
         current = sessions.update(self.root, self.cfg, "one", state="finished", recovery_pending=True)

@@ -204,10 +204,9 @@ class Engine:
             # or that an interrupted verification completed successfully.
             # Only old untracked fixtures retain legacy requeue semantics.
             legacy = (not standalone and not item.get("tracked_task_id")
-                      and not session.get("tracked_task_id")
+                      and not sessions_module.interruption_requires_hold(session)
                       and session.get("state") == "interrupted"
-                      and type(session.get("pid")) is int and session["pid"] > 0
-                      and session.get("launch_phase") is None)
+                      and type(session.get("pid")) is int and session["pid"] > 0)
             if legacy:
                 queue_module.requeue(item, f"recovered from interrupted session {session['id']}")
             else:
@@ -218,9 +217,7 @@ class Engine:
         for session in recovered:
             # Queue settlement is not process settlement. Retain a separate
             # capacity hold for ambiguous modern or tracked interrupted work.
-            held=(session.get("capacity_hold") is True or
-                  (session["state"]=="interrupted" and
-                   (session.get("launch_phase") is not None or session.get("tracked_task_id") or session.get("claim_owner"))))
+            held=sessions_module.has_capacity_hold(session)
             sessions_module.update(self.root, self.config, session["id"], recovery_pending=False,
                                    **({"capacity_hold":True} if held else {}))
         self._bump("recovered", len(recovered))
@@ -328,15 +325,18 @@ class Engine:
             if session.get("state") == "running"
         ]
 
-    def _suspend_running(self, reason: str) -> list[str]:
+    def _suspend_running(self, reason: str, *, only_session: str | None = None) -> list[str]:
         self._require_development_fixture()
         queue_doc = queue_module.load(self.root, self.config)
-        interrupted = []
+        interrupted, settled = [], []
         standalone = (self.root / ".michelslab" / "standalone-granada.json").is_file()
         for session in self._running_sessions():
+            if only_session is not None and session["id"] != only_session:
+                continue
             proc = self._procs.get(session["id"])
             confirmed = False
-            if proc is not None:
+            if (proc is not None and session.get("pid") == proc.pid
+                    and session.get("engine_pid") == os.getpid()):
                 try:
                     if proc.poll() is None:
                         proc.terminate()
@@ -349,7 +349,8 @@ class Engine:
                 except (OSError, subprocess.TimeoutExpired):
                     confirmed = False
             item = queue_module.get(queue_doc, session.get("task_id", ""))
-            matches = item is not None and item.get("session_id") in (None, session["id"])
+            matches = (item is not None and item.get("session_id") in (None, session["id"])
+                       and (session.get("repository") is None or item.get("repository") == session["repository"]))
             if not confirmed:
                 # Preserve the live/ambiguous session and any claim. A PID
                 # without an owned handle is never safe to terminate.
@@ -359,20 +360,27 @@ class Engine:
                     queue_module.touch(item, state="blocked", outcome="recovery_review",
                                        reason="worker exit unconfirmed; reservation preserved")
                 continue
-            self._procs.pop(session["id"], None)
+            if session.get("launch_phase") == "spawned":
+                session = sessions_module.record_child_exit(self.root, self.config, session, proc, proc.poll())
+            held = sessions_module.interruption_requires_hold(session)
             sessions_module.update(self.root, self.config, session["id"],
                                    state="interrupted", outcome="interrupted", ended_at=iso(),
-                                   recovery_pending=True, detail=clip(reason + "; worktree preserved"))
-            if matches and item.get("state") in ("running", "pending"):
-                if standalone or item.get("tracked_task_id") or session.get("tracked_task_id"):
-                    queue_module.touch(item, state="blocked", reason="interrupted; review required",
-                                       outcome="recovery_review")
-                else:
-                    queue_module.requeue(item, reason)
+                                   recovery_pending=True, detail=clip(reason + "; worktree preserved"),
+                                   **({"capacity_hold": True} if held else {}))
+            # Do not drop the owned handle until interruption evidence is durable.
+            self._procs.pop(session["id"], None)
+            if matches:
+                if item.get("state") in ("running", "pending"):
+                    if standalone or held or item.get("tracked_task_id"):
+                        queue_module.touch(item, state="blocked", reason="interrupted; review required",
+                                           outcome="recovery_review")
+                    else:
+                        queue_module.requeue(item, reason)
+                settled.append(session["id"])
             interrupted.append(session["id"])
             self._bump("interrupted")
         queue_module.save(self.root, self.config, queue_doc)
-        for session_id in interrupted:
+        for session_id in settled:
             sessions_module.update(self.root, self.config, session_id, recovery_pending=False)
         return interrupted
 
@@ -473,7 +481,7 @@ class Engine:
             queue_module.touch(item,state="blocked",outcome="recovery_review",reason=reason)
             return "blocked",reason
         repo=(item.get("repository") or "").casefold()
-        if repo and any(s.get("capacity_hold") is True and (s.get("repository") or "").casefold()==repo for s in running):
+        if repo and any(sessions_module.has_capacity_hold(s) and (s.get("repository") or "").casefold()==repo for s in running):
             reason="repository held by interrupted session; independent review required"
             queue_module.touch(item,reason=reason)
             return "blocked",reason
@@ -778,6 +786,14 @@ class Engine:
                     rc = proc.poll()
                     session_timeout = True
             if rc is None:
+                continue
+            if session_timeout:
+                # Forced root termination never proves descendants have exited.
+                # The targeted interruption commits queue/journal separately;
+                # reload before processing any subsequent completion.
+                self._suspend_running("worker timeout", only_session=session["id"])
+                queue_doc = queue_module.load(self.root, self.config)
+                finished += 1
                 continue
             # Record the owned child exit before verification/claim effects.
             # This does not attest that descendants have stopped.

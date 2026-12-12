@@ -70,9 +70,9 @@ def _read_snapshot(source: Path):
     """Use the same bounded, identity-checked reader as all state journals."""
     try:
         raw, doc = load_json_snapshot(source, _empty(), limit=MAX_LEDGER_BYTES)
-        return raw, validate(doc)
     except (OSError, ValueError, RecursionError) as exc:
         raise LedgerError("unreadable ledger; preserve for review") from exc
+    return raw, validate(doc)
 
 
 def read_file(source: Path) -> dict:

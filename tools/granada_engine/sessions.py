@@ -75,8 +75,20 @@ def validate(doc, *, expected=None):
     return doc
 
 
+def interruption_requires_hold(doc):
+    """A root exit or settled queue does not prove descendant/authority release."""
+    return bool(doc.get("capacity_hold") is True or doc.get("launch_phase") is not None
+                or doc.get("tracked_task_id") or doc.get("claim_owner"))
+
+
+def has_capacity_hold(doc):
+    # Old interrupted journals may lack the explicit flag. Never reinterpret
+    # that historical omission as a verified capacity release.
+    return doc["state"] == "interrupted" and interruption_requires_hold(doc)
+
+
 def capacity_reserved(doc):
-    return doc["state"]=="running" or doc.get("recovery_pending") is True or doc.get("capacity_hold") is True
+    return doc["state"]=="running" or doc.get("recovery_pending") is True or has_capacity_hold(doc)
 
 
 def guard_transition(old,new):
@@ -95,6 +107,8 @@ def guard_transition(old,new):
             or any(k in old and old[k]!=new.get(k) for k in ("ended_at","exit_code","outcome","launch_phase","pid"))):
         raise ValueError("terminal session evidence changed")
     if old.get("capacity_hold") is True and new.get("capacity_hold") is not True:
+        raise ValueError("unresolved capacity hold is immutable")
+    if has_capacity_hold(old) and not has_capacity_hold(new):
         raise ValueError("unresolved capacity hold is immutable")
     if old.get("child_exit") is not None and old["child_exit"]!=new.get("child_exit"):
         raise ValueError("owned child exit receipt is immutable")
@@ -194,6 +208,8 @@ def record_child_exit(root,config,session,proc,returncode):
 def save(root: Path, config: dict, session: dict) -> None:
     """Create a new session only; existing identities require an explicit update."""
     validate(session)
+    if session.get("child_exit") is not None:
+        raise ValueError("child exit receipt requires owned process observation")
     with writer(root, config):
         _require_primary(root, config)
         existing = _snapshot(root, config)
@@ -226,6 +242,9 @@ def find(root: Path, config: dict, session_id: str) -> dict | None:
 def update(root: Path, config: dict, session_id: str, **fields) -> dict | None:
     if "id" in fields or "task_id" in fields:
         raise ValueError("session identity is immutable")
+    if "child_exit" in fields:
+        raise ValueError("child exit receipt requires owned process observation")
+    path(root, config, session_id)
     with writer(root, config):
         _require_primary(root, config)
         inventory = _snapshot(root, config)
@@ -233,6 +252,14 @@ def update(root: Path, config: dict, session_id: str, **fields) -> dict | None:
             return None
         raw, old = inventory[session_id]
         session = {**old, **fields, "updated_at": iso()}
+        if has_capacity_hold(session):
+            if fields.get("capacity_hold") is False:
+                raise ValueError("unresolved capacity hold is immutable")
+            session["capacity_hold"] = True
+        if (old.get("launch_phase") == "spawned" and old["state"] == "running"
+                and session["state"] in ("finished", "failed", "terminated")
+                and old.get("child_exit") is None):
+            raise ValueError("spawned session requires an owned child exit receipt")
         validate_inventory([session if key == session_id else doc
                             for key, (_, doc) in inventory.items()])
         _replace(root, config, session, raw, old)
@@ -296,7 +323,7 @@ def recover(
             session = {**old, "state": "interrupted", "ended_at": iso(), "outcome": "interrupted",
                        "detail": clip("worker PID absent or unconfirmed; worktree preserved"),
                        "updated_at": iso(), "recovery_pending": True}
-            if old.get("launch_phase") is not None or old.get("tracked_task_id") or old.get("claim_owner"):
+            if interruption_requires_hold(old):
                 session["capacity_hold"] = True
             _replace(root, config, session, raw, old)
             recovered.append(session)
@@ -314,7 +341,7 @@ def prune(root: Path, config: dict, keep: int = 200) -> int:
         finished = []
         for ident, (raw, row) in inventory.items():
             if (row["state"] in ("finished", "failed") and not capacity_reserved(row)
-                    and not row.get("tracked_task_id") and not row.get("claim_owner")):
+                    and not interruption_requires_hold(row) and row.get("child_exit") is None):
                 target = path(root, config, ident)
                 info = _state_stat(target)
                 if info is None or _read_state_bytes(target, MAX_STATE_BYTES) != raw:
