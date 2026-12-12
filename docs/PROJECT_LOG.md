@@ -980,3 +980,8 @@ Reuse retained-state primitive for saved capture review and single-journal dashb
 ## 2026-12-12 — Interrupted checkpoint convergence and recovery plan
 
 Previous exact a0afe6f Windows core failure: expected two archives, actual three because managed bootstrap already contributes a generation. Corrected fixture to retain and compare all original archives plus one new publication, unchanged anchor. Archive identity now fenced through retention; managed profile/dashboard expose bounded recovery action and counts, final source/chain check. Three regression methods added. Canonical successor QA pending. No runtime or release. MASTER_SYNC_BLOCKED until current-base receipt validation.
+
+
+## 2026-12-12 — Independent recovery transfer and reference custody
+
+Shared retained archive primitive across export, restore, import and independent reference. Preserve published copies, reject changed named generation. Schedule holds supersede generic recovery plan; coordination-status CLI strict generation reader. Four new regression methods; canonical CI pending. No local integrated tests, native runtime or release.

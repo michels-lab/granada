@@ -842,18 +842,18 @@ def cmd_state_recovery(args) -> int:
 
 # -- parser ------------------------------------------------------------------
 def cmd_coordination_status(args) -> int:
-    try:
-        with Path(args.journal).open("rb") as stream:
-            raw = stream.read(4_000_001)
-        if len(raw) > 4_000_000:
-            raise ValueError("journal too large")
-        doc = json.loads(raw)
-    except FileNotFoundError:
-        doc = None
-    except (OSError, ValueError, RecursionError):
-        doc = {}
+    from . import store,strict_json,runtime_journals
+    path=Path(args.journal)
     project = coordination_status.cluster if args.kind == "cluster" else coordination_status.supervisor
-    result = project(doc)
+    name=runtime_journals.CLUSTER if args.kind=="cluster" else runtime_journals.SUPERVISOR
+    limit=runtime_journals.byte_limit(name)
+    try:
+        retained=store.retain_state(path,limit)
+        raw=retained[0]
+        result=project(None if raw is None else strict_json.loads(raw.decode("utf-8")))
+        store.verify_retained_state(path,limit,retained)
+    except (OSError,ValueError,TypeError,KeyError,RecursionError):
+        result=project({})
     print(json.dumps(result, indent=2, ensure_ascii=False))
     return 2 if result["state"] in ("invalid", "not_observed") else 0
 

@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-12 — P0: independent recovery transfer and reference custody
+
+**33% → 33% (4/12).** Shared retained archive reader now carries exact identity across independent export, import, restore, reference comparison and final review. Equal-byte substitution does not produce a valid receipt or release quarantine. Offline recovery plan prioritizes pending/invalid schedule evidence; coordination-status CLI uses bounded strict retained-state reading. Four new regression methods, integrated CI pending. Local Git DNS unavailable; no native runtime or release. MASTER_SYNC_BLOCKED pending current-base receipt.
+
 ## 2026-12-12 — P0: interrupted checkpoint convergence and recovery plan
 
 **33% → 33% (4/12).** Exact previous a0afe6f CI run 49008037392 failed both Windows core shards solely at the new external archive-count fixture (175 tests per shard, one failure each; two package shards passed, Linux skipped). The managed profile creates a baseline before registration; the regression now compares the exact pre-existing archive inventory plus one new archive and unchanged anchor. Implemented retained archive identity through checkpoint publication/retention and an actionable, redacted recovery plan in profile status/dashboard (dirty state vs published/unanchored vs retention ambiguity). Three new filesystem regressions; successor CI pending, no local full-suite or native runtime claimed. MASTER_SYNC_BLOCKED: central receipt needs current-base reconciliation.

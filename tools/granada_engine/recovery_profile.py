@@ -163,7 +163,7 @@ def _migration_snapshot(state):
     return records, excluded, digest
 
 
-def checkpoint_plan(paths, anchor, records, latest):
+def checkpoint_plan(paths, anchor, records, latest, *, schedule=None):
     """Describe the existing safe offline recovery action, never execute it."""
     anchored=next(i for i,path in enumerate(paths) if path.name==anchor["generation"])
     unanchored=len(paths)-anchored-1
@@ -181,6 +181,8 @@ def checkpoint_plan(paths, anchor, records, latest):
         action="reconcile_published_checkpoint"
     else:
         action="none"
+    if schedule in ("schedule_pending_review","schedule_invalid","schedule_clock_review"):
+        action="review_schedule"
     return {"action":action,"unanchored_generations":unanchored,
             "excess_generations":excess,"changed_records":changed,"new_records":added,
             "latest_matches_primary":exact,"automatic_retry_allowed":False,
@@ -238,7 +240,8 @@ def status(root, config):
         result["external_unclassified_count"] = ext["excluded_count"]
         conflicts = runtime_journals.cross_inventory_conflicts(records, r._json)
         result["cross_inventory"] = conflicts
-        result["checkpoint_plan"]=checkpoint_plan(paths,anchor,records,snapshots[-1])
+        result["checkpoint_plan"]=checkpoint_plan(paths,anchor,records,snapshots[-1],
+                                                   schedule=result["schedule"]["status"])
         if len(paths) > r.MAX_GENERATIONS:
             result["status"] = "retention_review_required"
         elif anchor["generation"] != paths[-1].name or records != snapshots[-1]:

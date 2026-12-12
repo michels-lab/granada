@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Interrupted checkpoint convergence, retained archive chain and actionable offline recovery plan; prior Windows core fixture failure corrected; exact successor CI pending.",
+  "current_phase": "Interrupted checkpoint convergence, archive chain, actionable recovery plan and independent transfer/reference custody; exact successor CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,

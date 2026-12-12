@@ -408,3 +408,6 @@ The primary inventory (core, sessions and fixed coordination journals) and regis
 ### Interrupted checkpoint recovery plan
 
 The managed profile status and dashboard now distinguish dirty primary state, an exact published but unanchored checkpoint, excess retention, and ambiguous retention requiring independent review. The plan exposes only aggregate counts and a fixed action, never paths, record contents, automatic retries or activation. The exact primary and vault generations are rechecked after projection. The checkpoint also retains the identity of every existing archive through publication and anchor/retention; an equal-byte replacement preserves the old copies rather than pruning them. These remain cooperative-lock/optimistic checks, not physical power-loss proof.
+
+
+Independent export, import, restore and reference comparison retain the named archive generation across the operation. A same-byte replacement cannot yield a successful receipt; copies already written remain preserved and restoration remains quarantined if the source changed before completion. A pending, invalid or clock-held schedule takes precedence over the generic recovery plan. The coordination-status CLI uses the same bounded strict reader as the dashboard, never treating ambiguous bytes as a clean journal.

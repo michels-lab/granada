@@ -83,7 +83,7 @@ function renderCoordination(d){
  if(pr.checkpoint_current===true)add(rc,'small','Copia coincide con el estado observado; no equivale a autoridad.');
  const cp=pr.checkpoint_plan;
  if(cp&&typeof cp==='object'){
-  const actions={none:'Sin deuda de respaldo',checkpoint_current_state:'Guardar estado actual (checkpoint explícito)',reconcile_published_checkpoint:'Reconciliar respaldo publicado sin repetir trabajo',reconcile_retention:'Reconciliar retención pendiente',independent_review:'Preservar copias y revisar antes de continuar'};
+  const actions={none:'Sin deuda de respaldo',checkpoint_current_state:'Guardar estado actual (checkpoint explícito)',reconcile_published_checkpoint:'Reconciliar respaldo publicado sin repetir trabajo',reconcile_retention:'Reconciliar retención pendiente',review_schedule:'Revisar programación pendiente o inválida antes de continuar',independent_review:'Preservar copias y revisar antes de continuar'};
   if(Object.hasOwn(actions,cp.action))add(rc,'div',actions[cp.action]);
   if(Number.isInteger(cp.unanchored_generations))add(rc,'small','Generaciones sin ancla: '+cp.unanchored_generations);
   if(Number.isInteger(cp.changed_records)&&Number.isInteger(cp.new_records))add(rc,'small','Registros modificados: '+cp.changed_records+' · nuevos: '+cp.new_records);

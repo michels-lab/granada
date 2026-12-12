@@ -378,6 +378,18 @@ class RecoveryProfileTests(unittest.TestCase):
         recovery.checkpoint(self.root,cfg)
         self.assertEqual(profile.status(self.root,cfg)["checkpoint_plan"]["action"],"none")
 
+    def test_recovery_plan_prioritizes_pending_schedule_over_replay(self):
+        paths=[Path("initial"),Path("published")]
+        for status in ("schedule_pending_review","schedule_invalid","schedule_clock_review"):
+            plan=profile.checkpoint_plan(paths,{"generation":"initial"},{"ledger":b"current"},
+                                         {"ledger":b"current"},schedule=status)
+            self.assertEqual(plan["action"],"review_schedule")
+            self.assertEqual(plan["unanchored_generations"],1)
+            self.assertFalse(plan["automatic_retry_allowed"])
+        plan=profile.checkpoint_plan(paths,{"generation":"initial"},{"ledger":b"current"},
+                                    {"ledger":b"current"},schedule="schedule_ready")
+        self.assertEqual(plan["action"],"reconcile_published_checkpoint")
+
     def test_profile_status_withholds_plan_on_equal_byte_replacement(self):
         cfg=self.create()
         state=config.state_dir(self.root,cfg)

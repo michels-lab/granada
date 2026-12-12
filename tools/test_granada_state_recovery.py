@@ -403,6 +403,70 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual((dest / name).read_bytes(), before)
         self.assertEqual(source.read_bytes(), before + b" ")
 
+    def test_export_withholds_receipt_if_source_replaced_by_equal_bytes(self):
+        name=self.checkpoint()
+        source=self.vault/name
+        dest=self.base/"export"
+        dest.mkdir(mode=0o700)
+        before=source.read_bytes()
+        publish=recovery._publish
+        def change(*args,**kwargs):
+            target=publish(*args,**kwargs)
+            temp=self.vault/"replacement.tmp"
+            temp.write_bytes(before)
+            temp.replace(source)
+            return target
+        with patch.object(recovery,"_publish",side_effect=change):
+            with self.assertRaisesRegex(ValueError,"archive changed"):
+                recovery.export_generation(self.root,self.config,name,dest)
+        self.assertEqual((dest/name).read_bytes(),before)
+        self.assertEqual(source.read_bytes(),before)
+
+    def test_restore_equal_byte_source_replacement_preserves_incomplete_quarantine(self):
+        name=self.checkpoint()
+        source=self.vault/name
+        dest=self.base/"review"
+        before=source.read_bytes()
+        raw=recovery._raw
+        changed=[]
+        def replace(path,limit):
+            data=raw(path,limit)
+            if path==dest/"data"/"ledger.json" and not changed:
+                temp=self.vault/"replacement.tmp"
+                temp.write_bytes(before)
+                temp.replace(source)
+                changed.append(True)
+            return data
+        with patch.object(recovery,"_raw",side_effect=replace):
+            with self.assertRaisesRegex(ValueError,"archive changed"):
+                recovery.restore_review(self.root,self.config,name,dest)
+        self.assertEqual(json.loads((dest/recovery.REVIEW_MARKER).read_text())["status"],"incomplete")
+        self.assertEqual(source.read_bytes(),before)
+
+    def test_reference_equal_byte_replacement_during_publication_is_not_adopted(self):
+        first=self.checkpoint()
+        dest=self.base/"independent"
+        dest.mkdir(mode=0o700)
+        receipt=recovery.export_generation(self.root,self.config,first,dest)
+        ref=dest/first
+        before=ref.read_bytes()
+        for ident in ("two","three"):
+            self.add_task(ident)
+            self.checkpoint()
+        self.add_task("four")
+        real=recovery._write_generation
+        def competing(*args,**kwargs):
+            result=real(*args,**kwargs)
+            temp=dest/"replacement.tmp"
+            temp.write_bytes(before)
+            temp.replace(ref)
+            return result
+        with patch.object(recovery,"_write_generation",side_effect=competing):
+            with self.assertRaisesRegex(ValueError,"independent reference changed"):
+                recovery.checkpoint(self.root,self.config,reference_archive=ref,reference_sha256=receipt["archive_sha256"])
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),4)
+        self.assertTrue((self.vault/first).exists())
+
     def test_recovery_read_rejects_different_retained_file(self):
         source = self.state / "ledger.json"
         other = self.base / "different-ledger.json"

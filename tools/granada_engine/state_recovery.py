@@ -336,6 +336,34 @@ def _archive_snapshot(path, profile, expected_sha256=None):
     return payload, _decode_bytes(payload, path.name, profile), digest
 
 
+def _retain_archive(path,profile,expected_sha256=None):
+    """Bind a validated archive to its named generation for the whole operation."""
+    from . import store
+    try:
+        retained=store.retain_state(path,MAX_ARCHIVE)
+        payload,info=retained
+        if payload is None or not NAME.fullmatch(path.name):
+            raise ValueError("missing or invalid generation")
+        digest=_hash(payload)
+        if expected_sha256 is not None and (not isinstance(expected_sha256,str)
+                or not re.fullmatch(r"[0-9a-f]{64}",expected_sha256) or digest!=expected_sha256):
+            raise ValueError("independent archive digest mismatch")
+        snapshot=(payload,_decode_bytes(payload,path.name,profile),digest)
+        store.verify_retained_state(path,MAX_ARCHIVE,retained)
+        return snapshot,info
+    except (OSError,ValueError,RecursionError) as exc:
+        raise RecoveryError("missing, invalid or changing archive; preserve original") from exc
+
+
+def _verify_retained_archive(path,snapshot,info):
+    from . import store
+    try:
+        store.verify_retained_state(path,MAX_ARCHIVE,(snapshot[0],info))
+    except (OSError,ValueError) as exc:
+        raise RecoveryError("archive changed; preserve original and any published copies") from exc
+    return True
+
+
 def _decode(path, profile):
     return _archive_snapshot(path, profile)[1]
 
@@ -449,15 +477,18 @@ def _reference(root, config, directory, archive, expected):
     source = _external(root, config, archive)
     if _overlaps(source.parent, directory):
         raise RecoveryError("reference must be independent of the vault")
-    return source, _archive_snapshot(source, _profile(config), expected)
+    exact,info=_retain_archive(source,_profile(config),expected)
+    return source,exact,info
 
 
 def _reference_guard(reference, paths, snapshots, profile):
     if reference is None:
         return
-    source, exact = reference
-    if _archive_snapshot(source, profile, exact[2]) != exact:
-        raise RecoveryError("independent reference changed")
+    source,exact,info=reference
+    try:
+        _verify_retained_archive(source,exact,info)
+    except RecoveryError as exc:
+        raise RecoveryError("independent reference changed") from exc
     if not paths or paths[-1].name < source.name:
         raise RecoveryError("vault is older than independent reference")
     for path, sample in zip(paths, snapshots):
@@ -466,6 +497,7 @@ def _reference_guard(reference, paths, snapshots, profile):
     if not set(exact[1]).issubset(snapshots[-1][1]):
         raise RecoveryError("independent reference records lost")
     _guard_continuity(exact[1], snapshots[-1][1])
+    _verify_retained_archive(source,exact,info)
 
 
 def compare_reference(root, config, archive, archive_sha256):
@@ -480,11 +512,11 @@ def compare_reference(root, config, archive, archive_sha256):
               "dispatch_allowed":False,"activation_allowed":False,"overwrite_allowed":False,
               "claim_mutation_allowed":False,"source_authenticity_verified":False}
     try:
-        first = _generation_chain(directory, profile)
-        _reference_guard(reference, *first, profile)
-        if _generation_chain(directory, profile) != first:
-            return result
-        _reference_guard(reference, *first, profile)
+        paths,snapshots,generation=_generation_chain(directory,profile,with_generation=True)
+        _reference_guard(reference,paths,snapshots,profile)
+        _verify_archive_chain(directory,paths,snapshots,generation)
+        _reference_guard(reference,paths,snapshots,profile)
+        _verify_archive_chain(directory,paths,snapshots,generation)
         result.update(status="reference_history_retained",history_retained=True)
     except (OSError, ValueError, RuntimeError, RecursionError):
         pass
@@ -809,12 +841,17 @@ def export_generation(root, config, generation, destination):
     if os.name != "nt" and dest.stat().st_mode & 0o077:
         raise RecoveryError("export directory must be owner-private (0700)")
     with try_file_lock(directory / ".vault.lock"), try_file_lock(dest / ".vault.lock"):
-        before = _archive_snapshot(source, profile)
+        before,source_info=_retain_archive(source,profile)
         payload, records, digest = before
+        source_dir,target_dir=_vault_identity(directory),_vault_identity(dest)
         target = _publish(dest, generation, payload, records, profile)
-        if (_archive_snapshot(source, profile, digest) != before
-                or _archive_snapshot(target, profile, digest) != before):
+        copied,target_info=_retain_archive(target,profile,digest)
+        if copied!=before:
             raise RecoveryError("export changed during publication; preserve both records")
+        _verify_retained_archive(source,before,source_info)
+        _verify_retained_archive(target,copied,target_info)
+        if (_vault_identity(directory)!=source_dir or _vault_identity(dest)!=target_dir):
+            raise RecoveryError("export directory changed; preserve both records")
     return {"status": "export_verified", "generation": generation, "files": len(records),
             "archive_sha256": digest, "dispatch_allowed": False, "overwrite_allowed": False}
 
@@ -831,10 +868,10 @@ def import_review(root, config, archive, destination, *, archive_sha256=None):
     if isinstance(location, str) and location:
         excluded += (_external(root, config, location),)
     profile = _profile(config)
-    snapshot = _archive_snapshot(source, profile, archive_sha256)
+    snapshot,info=_retain_archive(source,profile,archive_sha256)
     return _restore_records(root, config, source.name, snapshot[1], destination, excluded,
                             archive_sha256=snapshot[2], independent_digest_checked=archive_sha256 is not None,
-                            source_guard=lambda: _archive_snapshot(source, profile, archive_sha256) == snapshot)
+                            source_guard=lambda: _verify_retained_archive(source,snapshot,info))
 
 
 def review_source(root, config, generation, archive):
@@ -977,10 +1014,10 @@ def restore_review(root, config, generation, destination):
         raise RecoveryError("invalid generation selector")
     source = directory / generation
     profile = _profile(config)
-    snapshot = _archive_snapshot(source, profile)
+    snapshot,info=_retain_archive(source,profile)
     return _restore_records(root, config, generation, snapshot[1], destination, (directory,),
                             archive_sha256=snapshot[2],
-                            source_guard=lambda: _archive_snapshot(source, profile) == snapshot)
+                            source_guard=lambda: _verify_retained_archive(source,snapshot,info))
 
 
 def _read_review_marker(path):
@@ -1030,6 +1067,8 @@ def _restore_records(root, config, generation, records, destination, excluded, *
             raise RecoveryError("archive changed; preserve incomplete review")
         if _review_inventory(dest, records) != actual or _read_review_marker(marker) != report:
             raise RecoveryError("review changed before commit; preserve incomplete review")
+        if source_guard is not None and source_guard() is not True:
+            raise RecoveryError("archive changed; preserve incomplete review")
         report["status"] = "review_ready"
         save_json(marker, report)
     return report
@@ -1096,7 +1135,7 @@ def verify_review(root, config, destination, *, generation=None, archive=None, a
         if not isinstance(generation, str) or not NAME.fullmatch(generation):
             raise RecoveryError("invalid generation selector")
         source = excluded / generation
-    snapshot = _archive_snapshot(source, profile, archive_sha256)
+    snapshot,source_info=_retain_archive(source,profile,archive_sha256)
     records = snapshot[1]
     dest = _external(root, config, destination)
     if _overlaps(dest, excluded):
@@ -1130,8 +1169,9 @@ def verify_review(root, config, destination, *, generation=None, archive=None, a
         return marker, actual, unexpected
     try:
         first = inventory()
-        if inventory() != first or _archive_snapshot(source, profile, archive_sha256) != snapshot:
+        if inventory() != first:
             return result
+        _verify_retained_archive(source,snapshot,source_info)
         _, actual, unexpected = first
         result["unexpected"] = unexpected
         for name, data in records.items():
@@ -1143,6 +1183,7 @@ def verify_review(root, config, destination, *, generation=None, archive=None, a
                 result["matching"] += 1
             else:
                 result["changed"] += 1
+        _verify_retained_archive(source,snapshot,source_info)
         if result["matching"] == len(records) and not unexpected:
             result["status"] = "review_bytes_verified"
     except (OSError, ValueError, RuntimeError, RecursionError):
