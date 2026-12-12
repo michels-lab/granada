@@ -71,13 +71,20 @@ class PrivateInputIdentityTests(unittest.TestCase):
             raw=json.dumps(fx.SEL).encode("utf-8")
             path.write_bytes(raw)
             foreign.write_bytes(raw)
-            original=Path.open
+            original=os.open
             def redirected(p,*args,**kwargs):
                 return original(foreign if p==path else p,*args,**kwargs)
-            with patch.object(Path,"open",redirected):
-                with self.assertRaises(ValueError):
-                    req.read_selector(path)
+            # The shared state reader now acquires a raw descriptor. The
+            # fault must be injected at that boundary, before any decode.
+            with patch.object(os,"open",side_effect=redirected) as opened, \
+                 patch.object(store.strict_json,"loads",side_effect=AssertionError("must not decode replacement")):
+                for reader in self.readers():
+                    with self.subTest(reader=reader.__module__), self.assertRaises(ValueError):
+                        reader(path)
+                self.assertEqual(opened.call_count,len(self.readers()))
             self.assertEqual(req.read_selector(path),fx.SEL)
+            self.assertEqual(path.read_bytes(),raw)
+            self.assertEqual(foreign.read_bytes(),raw)
 
     def test_private_inputs_reject_missing_and_directory(self):
         with tempfile.TemporaryDirectory() as tmp:

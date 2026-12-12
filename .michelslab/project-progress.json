@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Exact checkout restored on Windows; native Orca receipt deadline and shared capture chronology; full candidate CI and physical acceptance pending.",
+  "current_phase": "Windows checkout preparation restored; custody regression fault injection aligned with shared raw descriptor acquisition, native chronology successor pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
