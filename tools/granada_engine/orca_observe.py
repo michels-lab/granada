@@ -184,6 +184,35 @@ def runtime_identity(payload):
     return (runtime_id, version, pid)
 
 
+# worker-show is classified as a read in the public RPC, but the pinned
+# handler may reconcile a starting/stopping worker. Never deliberately
+# query a missing, transitioning, remote or contradictory worker row.
+OBSERVABLE_WORKER_STATES = frozenset({"ready", "failed", "succeeded", "stopped", "abandoned"})
+
+
+def worker_show_stage(row):
+    if not isinstance(row, dict) or row.get("server") is not None or row.get("coordinatedFrom") or row.get("handedOnTo"):
+        return None
+    projection = row.get("projection")
+    if not isinstance(projection, dict):
+        return None
+    stage = projection.get("stage")
+    host = projection.get("host")
+    state = stage.get("worker") if isinstance(stage, dict) else None
+    if (not isinstance(state, str) or state not in OBSERVABLE_WORKER_STATES
+            or ("workerState" in row and row["workerState"] != state)
+            or not isinstance(host, dict) or host.get("kind") != "local"
+            or host.get("id") not in (None, "local")):
+        return None
+    return state
+
+
+def worker_show_matches(payload, state):
+    result = payload.get("result") if isinstance(payload, dict) else None
+    worker = result.get("worker") if isinstance(result, dict) else None
+    return isinstance(worker, dict) and worker.get("state") == state
+
+
 def worker_observation(row):
     """Inspect the upstream fleet projection, independent of task outcome.
 
@@ -396,6 +425,7 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
     runtime_stable = False
     run_payload = None
     terminal_payload = worker_payload = None
+    direct_inventory = None
     for label, args in commands:
         remaining = min(20, deadline-time.monotonic())
         if remaining <= 0:
@@ -411,6 +441,17 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
             row["finished_at"] = iso()
             observations.append(row)
             continue
+        stage = None
+        if label.startswith("worker_show_"):
+            # Broad diagnostics do not page or infer missing custody. Only
+            # targeted observers may traverse bounded native cursor pages.
+            matches = ([v for v in direct_inventory if v.get("dispatchId") == args[3]]
+                       if direct_inventory is not None else [])
+            stage = worker_show_stage(matches[0]) if len(matches) == 1 else None
+            if stage is None:
+                row.update(status="worker_show_withheld", finished_at=iso())
+                observations.append(row)
+                continue
         try:
             proc = runner(resolve_command(observation_scope.local_args(["orca", *args], scope)), capture_output=True,
                           text=True, encoding="utf-8", errors="strict", timeout=remaining,
@@ -459,8 +500,17 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
                                 if scope == observation_scope.LOCAL_OBSERVER:
                                     worker_payload = payload
                                 row["worker_liveness"] = worker_summary(payload)
+                                if opening_identity[1] == SOURCE_VERSION and not row["inventory_flags"]:
+                                    rows = payload["result"]["workers"]
+                                    ids = [v.get("dispatchId") if isinstance(v, dict) else None for v in rows]
+                                    if (all(isinstance(i, str) and DISPATCH_ID.fullmatch(i) for i in ids)
+                                            and len(ids) == len(set(ids))):
+                                        direct_inventory = rows
                             elif label.startswith("worker_show_"):
-                                row["worker_liveness"] = worker_summary(payload, dispatch=args[3])
+                                if not worker_show_matches(payload, stage):
+                                    row["status"] = "worker_stage_changed_during_observation"
+                                else:
+                                    row["worker_liveness"] = worker_summary(payload, dispatch=args[3])
             if (row.get("status") == "json_observed" and opening_identity
                     and label != "host_list"):
                 row["runtime_alias"] = identity_alias(opening_identity[0], salt)

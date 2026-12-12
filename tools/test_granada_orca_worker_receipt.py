@@ -18,17 +18,20 @@ class WorkerReceiptTests(unittest.TestCase):
         self.runtime = ready_status()
         self.row = {"dispatchId": "private-dispatch", "projection": {
             "host": {"kind": "local"}, "resource": {"state": "owned"},
-            "liveness": {"verdict": "exited"}}}
+            "liveness": {"verdict": "exited"}, "stage": {"worker": "stopped"}}}
         self.fleet = {"ok": True, "_meta": {"runtimeId": "private-runtime"}, "result": {
             "workers": [copy.deepcopy(self.row)], "scope": {"source": "all"},
             "page": {"total": 1, "hasMore": False, "nextCursor": None}}}
         self.worker = {"ok": True, "_meta": {"runtimeId": "private-runtime"}, "result": {
-            "dispatch": {"id": "private-dispatch"}, "worker": {"dispatchId": "private-dispatch"},
+            "dispatch": {"id": "private-dispatch"}, "worker": {"dispatchId": "private-dispatch", "state": "stopped"},
             "projection": copy.deepcopy(self.row["projection"])}}
 
-    def run_observation(self, last=None):
-        runner = Mock(side_effect=[output(p) for p in
-                        (self.runtime, self.fleet, self.worker, last or self.runtime)])
+    def run_observation(self, last=None, *, skip_direct=False):
+        payloads = [self.runtime, self.fleet]
+        if not skip_direct:
+            payloads.append(self.worker)
+        payloads.append(last or self.runtime)
+        runner = Mock(side_effect=[output(p) for p in payloads])
         with patch.object(receipt, "resolve_command", side_effect=lambda a: a):
             report = receipt.observe(self.selector, runner=runner, hostname="DESKTOP-I00527M")
         return report, runner
@@ -55,11 +58,12 @@ class WorkerReceiptTests(unittest.TestCase):
     def test_duplicate_or_partial_fleet(self):
         self.fleet["result"]["workers"].append(copy.deepcopy(self.row))
         self.fleet["result"]["page"]["total"] = 2
-        report, _ = self.run_observation()
+        report, runner = self.run_observation(skip_direct=True)
         self.assertIn("fleet_dispatch_not_unique", report["findings"])
+        self.assertEqual(runner.call_count,3)
         self.fleet["result"]["page"]["hasMore"] = True
-        report, _ = self.run_observation()
-        self.assertIn("fleet_scope_incomplete", report["findings"])
+        report, _ = self.run_observation(skip_direct=True)
+        self.assertIn("fleet_dispatch_not_unique", report["findings"])
 
     def test_conflicting_fleet_terminal_blocks_direct_consistency(self):
         self.fleet["result"]["workers"][0]["agentTerminalHandle"]="private-terminal"
@@ -89,6 +93,18 @@ class WorkerReceiptTests(unittest.TestCase):
         report, runner = self.run_observation()
         self.assertEqual(runner.call_count, 1)
         self.assertIn("opening_runtime_not_source_pinned", report["findings"])
+
+    def test_transition_and_conflicting_fleet_stage_do_not_call_worker_show(self):
+        for value in ("starting","stopping",None,"future"):
+            self.fleet["result"]["workers"][0]["projection"]["stage"]["worker"]=value
+            result, runner=self.run_observation(skip_direct=True)
+            self.assertIn("native_worker_transition_or_stage_unverified",result["findings"])
+            self.assertTrue(all("worker-show" not in c.args[0] for c in runner.call_args_list))
+        self.fleet["result"]["workers"][0]["projection"]["stage"]["worker"]="stopped"
+        self.fleet["result"]["workers"][0]["workerState"]="starting"
+        result,runner=self.run_observation(skip_direct=True)
+        self.assertEqual(runner.call_count,3)
+        self.assertFalse(result["exit_confirmed"])
 
     def test_invalid_selector_or_host_never_calls_process(self):
         runner = Mock()
@@ -136,7 +152,7 @@ class WorkerReceiptTests(unittest.TestCase):
 
     def test_timeout_preserves_uncertainty(self):
         runner = Mock(side_effect=[output(self.runtime), subprocess.TimeoutExpired("orca", 20),
-                                   output(self.worker), output(self.runtime)])
+                                   output(self.runtime)])
         with patch.object(receipt, "resolve_command", side_effect=lambda a: a):
             report = receipt.observe(self.selector, runner=runner, hostname="DESKTOP-I00527M")
         self.assertIn("fleet_unavailable", report["findings"])

@@ -25,12 +25,12 @@ def fixture():
                    "taskId":SEL["task_id"],"dispatchId":DISPATCH,"state":"ready",
                    "mutation":{"requestId":SEL["request_id"],"replayed":False}}})
     projection = {"liveness":{"verdict":"live"},"host":{"kind":"local"},
-                  "resource":{"state":"owned"}}
+                  "resource":{"state":"owned"},"stage":{"worker":"ready"}}
     fleet = env({"scope":{"source":"all"},"page":{"hasMore":False,"nextCursor":None,"total":1},
                  "workers":[{"dispatchId":DISPATCH,"taskId":SEL["task_id"],
                  "runId":SEL["run_id"],"projection":projection}]})
     direct = env({"dispatch":{"id":DISPATCH,"taskId":SEL["task_id"],"runId":SEL["run_id"]},
-                  "worker":{"dispatchId":DISPATCH},"projection":projection})
+                  "worker":{"dispatchId":DISPATCH,"state":"ready"},"projection":projection})
     return [status,request,fleet,direct,copy.deepcopy(request),copy.deepcopy(status)]
 
 
@@ -112,7 +112,24 @@ class RequestTests(unittest.TestCase):
             else:
                 data[2]["result"]["workers"] *= 2
                 data[2]["result"]["page"]["total"] = 2
-            self.assertFalse(self.observe(data)["request_binding_observed"])
+            self.assertFalse(self.observe([*data[:3],*data[4:]])["request_binding_observed"])
+
+    def test_worker_show_withheld_for_unverified_or_transitional_stage(self):
+        for state in ("starting", "stopping", None, "future_state"):
+            data=fixture()
+            data[2]["result"]["workers"][0]["projection"]["stage"]["worker"]=state
+            runner=run_payloads([*data[:3],*data[4:]])
+            out=req.observe(SEL,runner=runner,hostname=LAB)
+            self.assertIn("native_worker_transition_or_stage_unverified",out["findings"])
+            self.assertFalse(out["request_binding_observed"])
+            self.assertTrue(all("worker-show" not in call.args[0] for call in runner.call_args_list))
+
+    def test_worker_show_stage_change_between_fleet_and_direct_holds(self):
+        data=fixture()
+        data[3]["result"]["worker"]["state"]="stopping"
+        out=self.observe(data)
+        self.assertIn("native_worker_stage_changed_during_observation",out["findings"])
+        self.assertFalse(out["request_binding_observed"])
 
     def test_worker_identity_and_runtime_bookends(self):
         for idx in (3,4,5):

@@ -32,12 +32,12 @@ class ObserveTests(unittest.TestCase):
                                  id="secret-id", message="secret-prompt")
         runner = Mock(return_value=output(payload))
         result = self.inspect(runner, dispatch_ids=["dispatch_abc"])
-        self.assertEqual(runner.call_count, 11)  # No verified Run; no unscoped task-list.
+        self.assertEqual(runner.call_count, 10)  # No verified Run or worker; no unscoped query.
         self.assertTrue(result["runtime_bookends_match"])
         self.assertTrue(result["source_contract"]["observed_version_matches"])
         self.assertEqual(runner.call_args_list[0].args[0], ["orca","status","--json","--environment","local"])
-        self.assertEqual(runner.call_args_list[-2].args[0],
-            ["orca","orchestration","worker-show","--dispatch","dispatch_abc","--full","--json","--environment","local"])
+        self.assertTrue(all("worker-show" not in call.args[0] for call in runner.call_args_list))
+        self.assertEqual(result["observations"][-2]["status"],"worker_show_withheld")
         self.assertEqual(runner.call_args_list[-1].args[0], ["orca","status","--json","--environment","local"])
         for command in (["orca","agent","list","--json"], ["orca","agent","installed","--json"],
                         ["orca","terminal","list","--json"], ["orca","automations","list","--json"]):
@@ -45,6 +45,28 @@ class ObserveTests(unittest.TestCase):
         self.assertNotIn("secret", json.dumps(result))
         self.assertFalse(result["scope_complete"])
         self.assertFalse(result["dispatch_allowed"])
+
+    def test_worker_show_requires_stable_local_stage(self):
+        base=ready_status()
+        row={"dispatchId":"dispatch_abc","workerState":"ready","projection":{
+             "host":{"kind":"local","id":"local"},"stage":{"worker":"ready"},
+             "resource":{"state":"owned"},"liveness":{"verdict":"live"}}}
+        fleet={"ok":True,"_meta":{"runtimeId":"private-runtime"},"result":{
+               "scope":{"source":"all"},"page":{"total":1,"hasMore":False,"nextCursor":None},
+               "workers":[row]}}
+        direct={"ok":True,"_meta":{"runtimeId":"private-runtime"},"result":{
+                "dispatch":{"id":"dispatch_abc"},"worker":{"dispatchId":"dispatch_abc","state":"ready"},
+                "projection":row["projection"]}}
+        def respond(args,**kwargs):
+            return output(fleet if "worker-list" in args else direct if "worker-show" in args else base)
+        runner=Mock(side_effect=respond)
+        self.inspect(runner,dispatch_ids=["dispatch_abc"])
+        self.assertTrue(any("worker-show" in c.args[0] for c in runner.call_args_list))
+        row["workerState"]="stopping"
+        runner=Mock(side_effect=respond)
+        result=self.inspect(runner,dispatch_ids=["dispatch_abc"])
+        self.assertTrue(all("worker-show" not in c.args[0] for c in runner.call_args_list))
+        self.assertEqual(result["observations"][-2]["status"],"worker_show_withheld")
 
     def test_private_capture_identity_requires_stable_pinned_bookends(self):
         for version,expected in (("1.4.286",("private-runtime","1.4.286",42)),

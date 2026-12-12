@@ -22,10 +22,8 @@ from .util import iso
 
 UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 MAX_DURATION = 165
-# Pinned worker-show internally reconciles starting/stopping rows. Avoid
-# the call in those or unknown states on the strict package path. This is
-# not an atomic no-write guarantee: Orca may change state after the list.
-OBSERVABLE_WORKER_STATES = frozenset({"ready","failed","succeeded","stopped","abandoned"})
+# The common Orca observer holds starting/stopping and unverified stages.
+# A pre-check cannot exclude internal reconciliation if the runtime races.
 
 
 def validate_selector(doc):
@@ -160,9 +158,8 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
                 else:
                     fleet_row = matches[0]
                     fleet_state = orca.worker_observation(fleet_row)
-            stage = orca_custody._row(orca_custody._row(
-                orca_custody._row(fleet_row).get("projection")).get("stage")).get("worker")
-            if expected_worktree is not None and (not isinstance(stage,str) or stage not in OBSERVABLE_WORKER_STATES):
+            stage = orca.worker_show_stage(fleet_row)
+            if stage is None:
                 findings.append("native_worker_transition_or_stage_unverified")
                 direct = None
             else:
@@ -174,7 +171,7 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
                         and row.get("runId") == expected["run_id"]):
                     direct_row = result
                     direct_state = orca.worker_summary(direct, dispatch=dispatch)["status"]
-                    if expected_worktree is not None and orca_custody._row(result.get("worker")).get("state")!=stage:
+                    if not orca.worker_show_matches(direct, stage):
                         findings.append("native_worker_stage_changed_during_observation")
                 else:
                     findings.append("direct_task_run_mismatch")
