@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Current native watch admission and two-pass multi-repository source/authority continuity; exact successor CI pending.",
+  "current_phase": "Current native watch admission, two-pass campaign source continuity, independent published QA acceptance window; exact successor CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,

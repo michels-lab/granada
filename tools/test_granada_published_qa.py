@@ -38,6 +38,50 @@ class ExactAttemptMetadataTests(unittest.TestCase):
         return qa._jobs({"total_count":1,"jobs":[self.job if job is None else job]},
                          self.policy,self.opening(),self.sha,self.branch)
 
+
+    def test_future_run_completion_cannot_be_current_evidence(self):
+        from datetime import datetime,timezone
+        now=datetime(2026,12,10,19,59,59,tzinfo=timezone.utc)
+        with self.assertRaisesRegex(ValueError,"newer than its observation"):
+            qa._run(self.run,self.repo,self.branch,self.sha,123,self.workflow,observed_at=now)
+        now=now.replace(hour=20,minute=0,second=0)
+        self.assertEqual(qa._run(self.run,self.repo,self.branch,self.sha,123,self.workflow,
+                                 observed_at=now),self.opening())
+
+    def test_api_command_resolution_and_decode_share_review_budget(self):
+        from datetime import datetime,timezone
+        now=datetime(2026,12,12,tzinfo=timezone.utc)
+        for stage in ("resolve","decode"):
+            clock=[0]
+            budget=qa.ReviewBudget(monotonic=lambda:clock[0],wall_clock=lambda:now)
+            runner=Mock(return_value=SimpleNamespace(returncode=0,stdout="{}"))
+            original=qa.strict_json.loads
+            def resolve(args):
+                if stage=="resolve":
+                    clock[0]=qa.MAX_REVIEW_SECONDS
+                return args
+            def decode(raw):
+                result=original(raw)
+                if stage=="decode":
+                    clock[0]=qa.MAX_REVIEW_SECONDS
+                return result
+            with patch.object(qa,"resolve_command",side_effect=resolve), \
+                 patch.object(qa.strict_json,"loads",side_effect=decode):
+                with self.assertRaisesRegex(ValueError,"budget exhausted"):
+                    qa._get("repos/fixture/repo/actions/runs/123",runner,budget=budget)
+            self.assertEqual(runner.call_count,0 if stage=="resolve" else 1)
+
+    def test_wall_clock_rollback_expires_review_before_api(self):
+        from datetime import datetime,timezone,timedelta
+        now=datetime(2026,12,12,tzinfo=timezone.utc)
+        clock=[now]
+        budget=qa.ReviewBudget(monotonic=lambda:0,wall_clock=lambda:clock[0])
+        clock[0]=now-timedelta(seconds=1)
+        runner=Mock()
+        with self.assertRaisesRegex(ValueError,"wall window invalid"):
+            qa._get("repos/fixture/repo/actions/runs/123",runner,budget=budget)
+        runner.assert_not_called()
+
     def test_run_attempt_identity_and_branch_are_mandatory(self):
         self.assertEqual(len(self.jobs()),1)
         for field,value in (("run_attempt",1),("run_attempt",True),("run_attempt",None),
@@ -283,6 +327,24 @@ class PublishedQATests(unittest.TestCase):
         with self.assertRaises(ValueError):
             helper.review(self.sha,observe,qa_options=self._qa_options(),qa_runner=self._runner())
         self.assertEqual(helper.journal.read_bytes(),raw)
+
+
+    def test_late_candidate_review_does_not_start_github_observation(self):
+        from datetime import datetime,timezone
+        clock=[0]
+        now=datetime(2026,12,12,tzinfo=timezone.utc)
+        budget=qa.ReviewBudget(monotonic=lambda:clock[0],wall_clock=lambda:now)
+        runner=self._runner()
+        def candidate(*args,**kwargs):
+            clock[0]=qa.MAX_REVIEW_SECONDS
+            return {"base_sha":self.fx.contract.base_sha}
+        f=self.fx
+        with patch.object(qa,"ReviewBudget",return_value=budget), \
+             patch.object(package,"review_candidate",side_effect=candidate):
+            with self.assertRaisesRegex(ValueError,"budget exhausted"):
+                qa.review(f.authority,f.app.root,f.dest,f.envelope,
+                        expected_digest=f.digest,candidate_sha=self.sha,runner=runner,**self._qa_options())
+        runner.assert_not_called()
 
     def test_qa_bookend_detects_git_change_after_final_run(self):
         runner=self._runner()

@@ -391,3 +391,7 @@ A current native capture (including a negative custody contradiction) must belon
 ### Multi-repository intake source continuity
 
 Each first-pass source review is repeated after the entire first pass and before the closing authority read. A changed source or branch is blocked individually; the exact four authority documents and revision must remain consistent across both passes. This is bounded sequential observation, not an atomic global snapshot or proof of writer exclusion. Current source evidence never authorizes dispatch.
+
+### Independent published QA acceptance window
+
+One 600-second monotonic budget and non-regressing UTC wall window cover candidate/source/authority validation and the entire GitHub Actions run/attempt/job observation. Expiry prevents another API command or evidence commitment; the run's updated timestamp must not postdate its observation. Required policy, ordered required steps, exact attempt and deterministic digest remain unchanged. No instant interruption of independently running Git calls or functional/runtime acceptance is implied.

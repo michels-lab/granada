@@ -1,5 +1,9 @@
 # Granada - Project Audit Log
 
+## 2026-12-12 — P0: independent published QA acceptance window
+
+**33% → 33% (4/12).** Independent exact published-candidate QA now uses one 600-second monotonic acceptance window and non-regressing offset-aware wall bookend across source/authority review, workflow blob checks, gh API command resolution, invocation, decoding, matrix validation and final commitment. A run completed after its actual observation or evidence arriving at the deadline cannot be retained as verified. No artificial timestamp enters the deterministic evidence digest. Four new regression methods. The boundary discards late results; it does not forcibly interrupt an independently running Git call. No live worker or production authority. Prior exact 21e706a 6/6; successor CI pending. Central progress uses validated receipt.
+
 ## 2026-12-12 — P0: complete multi-repository source bookends
 
 **33% → 33% (4/12).** Campaign intake now performs a second complete source/branch pass after every first-pass observation, before the final authority bookend. A moved repository is withheld without starving independently stable work; stale source proof/time is removed. The exact four retained authority documents must agree, not merely a claimed SHA. Three new regression methods and existing call-count assertions updated. This is bounded sequential evidence, not simultaneous exclusivity, a remote transaction, or dispatch authorization. Prior exact 21e706a 6/6. Current successor QA pending; central progress via validated receipt PR.
