@@ -1,5 +1,19 @@
 # Granada - Project Progress
 
+## 2026-12-11 — P0 GRANADA GRANDE: source-shaped Orca custody, bounded fleet pagination and transition-safe observation
+
+**33% → 33% (4/12).** Prior exact candidate `9df8ebc44a3426c295fc347a96be0a11eb2420c8` passed Windows 3.12/3.14 and Ubuntu 3.12/3.14 (4/4, [CI 48925162139](https://github.com/michels-lab/granada/actions/runs/48925162139)); Ubuntu 3.12 log: 1199 discovered, 10 skipped. This certifies the prior offline candidate only.
+
+- `8332fd3`: upstream Orca v1.4.286 worker-list emits ownership state inside projection.resource and actual resource identity in row.resource. Normalize both representations without hiding conflicts, compare owner/release/handle/worktree identity, include both sources in fleet collision detection and preserve the same durable custody digest. Five new repository test methods.
+- `4e6f6ce` + `bd4271d`: targeted native request and worker observers share a bounded cursor traversal (maximum four 100-row pages). Exact source pagination warning, v1/v2 cursor snapshot/inventory, same runtime and all-Run scope, unique identities and cardinality, stable cursor boundary, no extra command on invalid/overlimit input. Bound projection allows only ordered contiguous page labels; raw cursors stay private. Fixtures now independently copy fleet and direct projection and model exact page size.
+- `4c73036` + `5145047`: common admission for worker-show in broad, direct and request observation: only a unique observed local stable-stage row can be queried. Starting/stopping/unknown, missing, duplicate, incomplete or contradictory rows are withheld. Post-read state mismatch holds correlation. All three reports explicitly say native internal reconciliation is not excluded; this is not atomic with Orca. Explicit four-page success and >400 refusal tests.
+
+QA: 18 added repository regression methods across custody, fleet traversal and worker-show admission. Local Linux Python 3.13: 21/21 directed checks passed (8 exact published pure pagination tests, 13 independent custody cases). Exact code blobs orca_fleet_pages.py 3167455a0fa31ef5748c6708a932f6acebe749f0, orca_custody.py 69e7cacd918cfc6b949ac497b8a904258366a20e, strict_json.py 6f85790cabf4b072c07acc14f9198c30e117e865 and pagination suite a3612ebcf7cf799fe32293fb1a436ccaf6f1b70f verified with git hash-object. Minimal unused import fixtures for the pure pagination tests; request-integration case and Windows suite not executed locally. Functional candidate `514504789d20b48195506e5d615a7be9884edfa0` [CI 48928517716](https://github.com/michels-lab/granada/actions/runs/48928517716) pending at checkpoint. No new real worker, paid provider, merge, release or physical lab access.
+
+Source review pinned Orca upstream `761f5274edab678710c2a97e797de6f827b9e301`: worker-list-method.ts, worker-list-cursor.ts, worker-terminal-handlers.ts, worker-control.ts and worker-terminal-resource-presentation.ts. Public resource and PTY correlation is not independent provider-root ownership, complete descendant exit or authorization. Real native acceptance remains pending.
+
+MASTER_SYNC_BLOCKED: master main `6f80024b065894956ade52dbc7ff78cd9c44509e` still 33%/4 of 12 with older evidence. Local GitHub clone DNS unavailable and connector does not expose canonical progress receipt workflow_dispatch; do not bypass the required fingerprint/receipt validator. Administrative reconciliation deferred; safe product work continued. P0 #4 stays open. Next: exact successor matrix, independent source/fixture review, authenticated physical Orca ownership and process-exit evidence.
+
 ## 2026-12-11 — P0 GRANADA GRANDE: provider exhaustion continuity, correlated receipts and bounded operator observation
 
 **33% → 33% (4/12).** Three functional blocks and a CI fixture correction in draft PR #1, with non-force expected-head publication.

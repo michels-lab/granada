@@ -1,5 +1,9 @@
 # Multi-repository task ledger
 
+## Native Orca observation contract (2026-12-11)
+
+Targeted request and worker observers traverse at most 400 worker-list rows via pinned native v1/v2 cursors. Require complete all-Run membership, source-shaped page warnings, stable snapshot/inventory and unique dispatch identities. Native resource custody is represented in both projection.resource and row.resource; compare, never overwrite contradictory evidence. A worker-show requires a unique stable local worker stage and its returned state must agree. Partial observation never clears a pending request or permits redispatch. Public custody is not authenticated Windows process-tree ownership. No new dispatch or production path.
+
 ## Supervisor continuity and operator observation (2026-12-11)
 
 Provider quota/billing holds are historical evidence, not reservations or proof of live quota status. Verified fresh same-runtime observations and direct receipts use the same alias-closure policy; unverified aliases cannot create durable holds. A contradictory receipt or incomplete census preserves the pending state rather than permitting duplicate dispatch. The dashboard uses the shared bounded session inventory validator and reports unknown capacity when observations are incomplete or unstable. These development paths do not establish native ownership or authorize real dispatch.
