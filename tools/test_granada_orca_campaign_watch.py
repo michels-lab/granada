@@ -243,6 +243,79 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(self.calls,["task-photo","task-history"])
         self.assertEqual([s["ticks"] for s in result["slots"]],[1,1])
 
+    def test_exception_after_sealed_sample_commits_without_repolling(self):
+        def interrupted(*args,**kwargs):
+            result=self.watcher(*args,**kwargs)
+            if len(self.calls)==1:
+                raise OSError("fixture failure after durable publication")
+            return result
+        result=self.run_campaign(samples=2,watcher=interrupted)
+        self.assertEqual(self.calls,["task-photo","task-history"])
+        self.assertEqual([s["ticks"] for s in result["slots"]],[1,1])
+        self.assertEqual([s["state"] for s in result["slots"]],["observed","observed"])
+        self.assertIsNone(json.loads((self.state/"request-campaign.json").read_bytes())["inflight"])
+        self.assertEqual(campaign.review(campaign.decode(self.doc),self.state)["status"],"structural_review")
+
+    def test_exception_after_unsealed_foreign_sample_is_not_adopted(self):
+        def foreign(*args,**kwargs):
+            plain={k:v for k,v in kwargs.items() if k not in ("sample_token","expected_snapshot")}
+            self.watcher(*args,**plain)
+            raise OSError("fixture")
+        result=self.run_campaign(watcher=foreign)
+        self.assertEqual(result["slots"][0]["state"],"journal_review")
+        self.assertEqual(result["slots"][0]["ticks"],0)
+        self.assertEqual(self.calls,["task-photo"])
+
+    def test_busy_commit_guard_preserves_intent_for_exact_reentry(self):
+        from granada_engine.store import LockHeldError
+        with patch.object(campaign,"_slot_guard",side_effect=LockHeldError("fixture busy")):
+            with self.assertRaises(LockHeldError):
+                self.run_campaign()
+        before=(self.state/"request-slot-1.json").read_bytes()
+        self.assertEqual(self.calls,["task-photo"])
+        report=campaign.review(campaign.decode(self.doc),self.state)
+        self.assertTrue(report["sample_checkpoint_pending"])
+        self.assertEqual(report["slots"][0]["checkpoint_proof"],"sealed_pending")
+        result=self.run_campaign(samples=2)
+        self.assertEqual([s["ticks"] for s in result["slots"]],[1,1])
+        self.assertEqual(self.calls,["task-photo","task-history"])
+        self.assertEqual((self.state/"request-slot-1.json").read_bytes(),before)
+
+    def test_unexpected_slot_namespace_holds_existing_campaign_before_poll(self):
+        self.run_campaign()
+        summary=self.state/"request-campaign.json"
+        before=summary.read_bytes()
+        for name in ("request-slot-3.json","request-slot-99.json","REQUEST-SLOT-2.JSON"):
+            with self.subTest(name=name):
+                foreign=self.state/name
+                foreign.write_bytes(b"private foreign slot")
+                observer=Mock()
+                with self.assertRaisesRegex(ValueError,"unexpected campaign slot"):
+                    self.run_campaign(watcher=observer)
+                observer.assert_not_called()
+                self.assertEqual(summary.read_bytes(),before)
+                report=campaign.review(campaign.decode(self.doc),self.state)
+                self.assertEqual(report["status"],"review_required")
+                self.assertFalse(report["slot_inventory_valid"])
+                self.assertNotIn(name,json.dumps(report))
+                self.assertEqual(foreign.read_bytes(),b"private foreign slot")
+                foreign.unlink()
+
+    def test_new_unexpected_slot_during_native_sample_preserves_pending_proof(self):
+        foreign=self.state/"request-slot-3.json"
+        def competing(*args,**kwargs):
+            result=self.watcher(*args,**kwargs)
+            foreign.write_bytes(b"foreign")
+            return result
+        with self.assertRaisesRegex(ValueError,"unexpected campaign slot"):
+            self.run_campaign(samples=2,watcher=competing)
+        self.assertEqual(self.calls,["task-photo"])
+        summary=json.loads((self.state/"request-campaign.json").read_bytes())
+        self.assertEqual(summary["steps"],0)
+        self.assertIsNotNone(summary["inflight"])
+        self.assertEqual(foreign.read_bytes(),b"foreign")
+        self.assertFalse(campaign.review(campaign.decode(self.doc),self.state)["slot_inventory_valid"])
+
     def test_report_without_durable_slot_is_quarantined(self):
         fake={"dispatch_allowed":False,"exit_confirmed":False,"retry_allowed":False,
               "total_ticks":1,"ticks_this_run":1,"identity_quarantined":False,

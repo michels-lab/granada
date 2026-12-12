@@ -382,3 +382,7 @@ The managed vault generation anchor is published only against the previously ver
 ## Common create-only storage boundary (2026-12-12)
 
 An initially absent snapshot or first append is published from a flushed, verified independent staging file with the existing no-overwrite link primitive. A competing empty or nonempty destination is preserved, not adopted or replaced. The returned file identity is the final single-link observation after staging retirement. Existing-file replacements and appends retain their exact-preimage and cooperative guard requirements; this does not guarantee atomic compare-and-replace of existing files against arbitrary noncooperative writers. Unsupported link publication fails closed; no silent overwrite fallback.
+
+## Campaign sample and inventory convergence (2026-12-12)
+
+A thrown watcher exception does not prove absence of a saved sample. Exact sealed checkpoint evidence (nonce, original baseline, retained identity, history prefix and seal) is reconstructed under the same slot writer guard and committed without another native read. Busy guard or remaining owner marker preserves the pending intent. Unsealed samples still require review. The reserved request-slot JSON namespace is checked consistently by campaign observation/review and primary/external archive collection; unknown or case-aliased slots are preserved and held, not omitted. Cooperative locks cannot prove an arbitrary external writer will not change state after return.

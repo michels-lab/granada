@@ -226,6 +226,7 @@ def _collect(state, *, legacy_queue=False):
         total += len(data)
         records[name] = data
 
+    inventory = runtime_journals.slot_inventory(state)
     for name in (*CORE, *runtime_journals.NAMES):
         path = state / name
         if path.exists() or path.is_symlink():
@@ -236,6 +237,9 @@ def _collect(state, *, legacy_queue=False):
             raise RecoveryError("unsafe sessions inventory")
         for path in directory.glob("*.json"):
             add("sessions/" + path.name, path)
+    if (runtime_journals.slot_inventory(state) != inventory
+            or runtime_journals.slot_names(records) != inventory):
+        raise RecoveryError("campaign inventory changed during collection")
     return _validate_files(records, legacy_queue=legacy_queue)
 
 

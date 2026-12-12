@@ -12,10 +12,11 @@ import socket
 import secrets
 import time
 from pathlib import Path
+from contextlib import ExitStack
 
 from . import orca_bound_watch as bound, orca_task_binding as binding
 from . import orca_request_receipt as native, source_contract, orca_request_watch as journal_module
-from .store import EngineLock, save_json, _read_state_bytes, _json_bytes
+from .store import EngineLock, save_json, _read_state_bytes, _json_bytes, try_file_lock
 from . import strict_json
 from .supervisor import LAB, SupervisorError
 
@@ -275,6 +276,29 @@ def _result(report, old_ticks):
     return {"state":state,"ticks":report["total_ticks"]}
 
 
+def _checkpoint_update(intent, slot, observed):
+    """Reconstruct only an exact sealed sample, never repeat its native read."""
+    if not _matches_checkpoint(intent,observed):
+        raise SupervisorError("unowned or unsealed advanced slot; preserve for review")
+    updated=_result({"dispatch_allowed":False,"exit_confirmed":False,"retry_allowed":False,
+                     "total_ticks":observed["ticks"],"ticks_this_run":1,
+                     "identity_quarantined":observed["quarantined"],
+                     "exit_review_required":observed["exit_seen"],
+                     "last":observed["history"][-1]},slot["ticks"])
+    updated["journal_digest"]=journal_module.snapshot_digest(observed)
+    return updated
+
+
+def _slot_guard(journal):
+    return try_file_lock(journal.with_name(journal.name+".owner.guard"))
+
+
+def _require_slot_unowned(journal):
+    marker=journal.with_name(journal.name+".owner")
+    if marker.exists() or marker.is_symlink():
+        raise SupervisorError("slot ownership marker remains; preserve sample intent")
+
+
 def review(rows, directory):
     """Inspect existing private journals without Orca, Git, or file changes.
 
@@ -294,6 +318,11 @@ def review(rows, directory):
     doc, before = _load(path, fingerprint, len(rows), with_raw=True)
     if before is None:
         raise SupervisorError("existing campaign journal required")
+    from .runtime_journals import slot_inventory
+    try:
+        inventory=slot_inventory(root,len(rows))
+    except (OSError,ValueError,RuntimeError):
+        inventory=None
     slots=[]
     bookends=[]
     eligible=[(doc["cursor"]+i)%len(rows) for i in range(len(rows))
@@ -336,8 +365,10 @@ def review(rows, directory):
         slots.append({"slot":i+1,"status":status,"recorded_ticks":slot["ticks"],
                       "observed_ticks":count,"checkpoint_proof":proof})
     try:
-        stable = _read_raw(path, MAX_STATE) == before
-    except (OSError, ValueError):
+        inventory_valid = inventory is not None and slot_inventory(root,len(rows)) == inventory
+        stable = inventory_valid and _read_raw(path, MAX_STATE) == before
+    except (OSError, ValueError, RuntimeError):
+        inventory_valid = False
         stable = False
     for journal, expected in bookends:
         try:
@@ -352,7 +383,8 @@ def review(rows, directory):
     return {"schema":1,"mode":"development_request_campaign_review",
             "status":"structural_review" if stable and intent is None and not any(s["status"] in ("journal_review","checkpoint_recovery_required") for s in slots) else "review_required",
             "sample_checkpoint_pending":intent is not None,
-            "bookends_match":stable,"slots":slots,"dispatch_allowed":False,
+            "bookends_match":stable,"slot_inventory_valid":inventory_valid,
+            "slots":slots,"dispatch_allowed":False,
             "retry_allowed":False,"exit_confirmed":False,"claim_mutation_allowed":False,
             "production_hold":True,"authenticity_verified":False}
 
@@ -379,7 +411,7 @@ def run(authority, rows, directory, *, samples=12, interval=30,
     path=root/"request-campaign.json"
     if path.is_symlink():
         raise SupervisorError("unsafe campaign state path")
-    from .runtime_journals import require_writable
+    from .runtime_journals import require_writable, slot_inventory
     require_writable(path)
     watcher=watcher or bound.watch
     sleep=sleep or time.sleep
@@ -388,6 +420,7 @@ def run(authority, rows, directory, *, samples=12, interval=30,
         doc, baseline = _load(path,fingerprint,len(rows),with_raw=True)
 
         def require_current():
+            slot_inventory(root,len(rows))
             if _read_raw(path, MAX_STATE) != baseline:
                 raise SupervisorError("campaign preimage changed; preserve journal")
 
@@ -398,8 +431,9 @@ def run(authority, rows, directory, *, samples=12, interval=30,
 
         # Record manifest binding before any native read; interruption cannot
         # silently substitute another campaign in the same directory.
+        inventory=slot_inventory(root,len(rows))
         if baseline is None:
-            if any(root.glob("request-slot-*.json")):
+            if inventory:
                 raise SupervisorError("orphaned slot journals; preserve for review")
             persist()
         # Terminal records also need consistency: never silently advertise a
@@ -439,21 +473,17 @@ def run(authority, rows, directory, *, samples=12, interval=30,
             slot=doc["slots"][idx]
             c,a,s=rows[idx]
             journal=root/f"request-slot-{idx+1}.json"
+            intent=doc.get("inflight")
+            reported=None
+            watch_error=False
+            checkpoint=False
+            recovered=False
             try:
                 existing=_verify_slot(journal,slot,c,a,s)
-                # Only a journal sample with the persisted nonce and history
-                # prefix belongs to this interrupted campaign.
-                intent=doc.get("inflight")
                 if existing is not None and existing["ticks"]>slot["ticks"]:
-                    if not _matches_checkpoint(intent,existing):
-                        raise SupervisorError("unowned advanced slot; preserve for review")
-                    report={"dispatch_allowed":False,"exit_confirmed":False,"retry_allowed":False,
-                            "total_ticks":existing["ticks"],"ticks_this_run":1,
-                            "identity_quarantined":existing["quarantined"],
-                            "exit_review_required":existing["exit_seen"],
-                            "last":existing["history"][-1]}
-                    updated=_result(report,slot["ticks"])
-                    updated["journal_digest"]=journal_module.snapshot_digest(existing)
+                    # A prior crash may already have published this exact sample.
+                    checkpoint=True
+                    recovered=True
                 else:
                     if intent is None:
                         intent=_intent(idx,slot,existing)
@@ -464,24 +494,48 @@ def run(authority, rows, directory, *, samples=12, interval=30,
                     elif "prior" not in intent and existing is not None:
                         raise SupervisorError("legacy interrupted sample requires independent review")
                     require_current()
-                    report=watcher(authority,c,a,s,journal,ticks=1,interval=interval,hostname=host,
-                                   sample_token=intent["token"],expected_snapshot=intent["baseline"])
-                    updated=_result(report,slot["ticks"])
-                    saved=_verify_slot(journal,slot,c,a,s)
-                    if (not _matches_checkpoint(intent,saved) or saved["ticks"]!=updated["ticks"]
-                            or saved["quarantined"]!=report["identity_quarantined"]
-                            or saved["exit_seen"]!=report["exit_review_required"]
-                            or (saved["history"][-1] if saved["history"] else None)!=report.get("last")):
-                        raise SupervisorError("watch result does not match durable slot")
-                    updated["journal_digest"]=journal_module.snapshot_digest(saved)
+                    try:
+                        reported=watcher(authority,c,a,s,journal,ticks=1,interval=interval,hostname=host,
+                                         sample_token=intent["token"],expected_snapshot=intent["baseline"])
+                    except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
+                        # An exception is not proof that publication failed.
+                        # Inspect the exact durable sample under the slot guard.
+                        watch_error=True
+                    checkpoint=True
             except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
-                updated={**slot,"state":"journal_review"}
-            require_current()
-            doc["slots"][idx]=updated
-            doc["inflight"]=None
-            doc["cursor"]=(idx+1)%len(rows)
-            doc["steps"]+=1
-            persist()
+                checkpoint=False
+
+            def commit(updated):
+                require_current()
+                doc["slots"][idx]=updated
+                doc["inflight"]=None
+                doc["cursor"]=(idx+1)%len(rows)
+                doc["steps"]+=1
+                validate(doc,fingerprint=fingerprint,count=len(rows))
+                persist()
+
+            # The native writer has returned or raised. Acquire its existing
+            # nonblocking OS guard BEFORE reading and committing the summary.
+            # A busy guard or retained owner marker preserves the intent; it
+            # is not a reason to consume an unverified sample or retry it.
+            with _slot_guard(journal):
+                _require_slot_unowned(journal)
+                if checkpoint:
+                    try:
+                        saved, raw=_verify_slot(journal,slot,c,a,s,with_raw=True)
+                        updated=_checkpoint_update(intent,slot,saved)
+                        if not watch_error and not recovered:
+                            report_update=_result(reported,slot["ticks"])
+                            if (report_update!={k:v for k,v in updated.items() if k!="journal_digest"}
+                                    or saved["history"][-1]!=reported.get("last")):
+                                raise SupervisorError("watch result does not match durable slot")
+                        if _read_raw(journal,journal_module.MAX_JOURNAL)!=raw:
+                            raise SupervisorError("slot preimage changed before summary")
+                    except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
+                        updated={**slot,"state":"journal_review"}
+                else:
+                    updated={**slot,"state":"journal_review"}
+                commit(updated)
             attempted+=1
             if attempted<samples and any(s["state"] not in TERMINAL for s in doc["slots"]):
                 sleep(interval)
@@ -490,34 +544,40 @@ def run(authority, rows, directory, *, samples=12, interval=30,
         # summary as current evidence. Inspect all remaining slot anchors,
         # then bookend those reads before returning. Preserve foreign bytes.
         require_current()
-        verified = []
-        changed = False
-        for idx, slot in enumerate(doc["slots"]):
-            if slot["state"] == "journal_review":
-                continue
-            c,a,s=rows[idx]
-            journal=root/f"request-slot-{idx+1}.json"
-            try:
-                found, raw=_verify_slot(journal,slot,c,a,s,with_raw=True)
-                if found is not None and found["ticks"] != slot["ticks"]:
-                    raise SupervisorError("unowned slot advancement before campaign return")
-                verified.append((idx,journal,raw))
-            except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
-                slot["state"]="journal_review"
-                changed=True
-        for idx,journal,raw in verified:
-            try:
-                stable=_read_raw(journal,journal_module.MAX_JOURNAL)==raw
-            except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
-                stable=False
-            if not stable:
-                doc["slots"][idx]["state"]="journal_review"
-                changed=True
-        require_current()
-        if changed:
-            validate(doc,fingerprint=fingerprint,count=len(rows))
-            persist()
-        require_current()
+        with ExitStack() as guards:
+            for idx,slot in enumerate(doc["slots"]):
+                if slot["state"] != "journal_review":
+                    journal=root/f"request-slot-{idx+1}.json"
+                    guards.enter_context(_slot_guard(journal))
+                    _require_slot_unowned(journal)
+            verified = []
+            changed = False
+            for idx, slot in enumerate(doc["slots"]):
+                if slot["state"] == "journal_review":
+                    continue
+                c,a,s=rows[idx]
+                journal=root/f"request-slot-{idx+1}.json"
+                try:
+                    found, raw=_verify_slot(journal,slot,c,a,s,with_raw=True)
+                    if found is not None and found["ticks"] != slot["ticks"]:
+                        raise SupervisorError("unowned slot advancement before campaign return")
+                    verified.append((idx,journal,raw))
+                except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
+                    slot["state"]="journal_review"
+                    changed=True
+            for idx,journal,raw in verified:
+                try:
+                    stable=_read_raw(journal,journal_module.MAX_JOURNAL)==raw
+                except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
+                    stable=False
+                if not stable:
+                    doc["slots"][idx]["state"]="journal_review"
+                    changed=True
+            require_current()
+            if changed:
+                validate(doc,fingerprint=fingerprint,count=len(rows))
+                persist()
+            require_current()
         return {"schema":1,"mode":"development_request_campaign_watch",
                 "attempts_this_run":attempted,"total_attempts":doc["steps"],
                 "slots":[{"slot":i+1,"state":s["state"],"ticks":s["ticks"]} for i,s in enumerate(doc["slots"])],

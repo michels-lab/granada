@@ -133,6 +133,19 @@ class RuntimeRecoveryTests(unittest.TestCase):
                 self.assertTrue((self.vault/original).exists())
                 self.assertEqual((self.state/j.WATCH).read_bytes(),before)
 
+    def test_reserved_unknown_slot_cannot_be_silently_omitted_from_primary_or_external(self):
+        name=self.checkpoint()
+        for foreign_name in ("request-slot-99.json","REQUEST-SLOT-1.JSON"):
+            foreign=self.state/foreign_name
+            foreign.write_bytes(b"private unknown slot")
+            with self.assertRaisesRegex(ValueError,"unexpected campaign slot"):
+                self.checkpoint()
+            with self.assertRaisesRegex(ValueError,"unexpected campaign slot"):
+                j.collect(self.state)
+            self.assertEqual(foreign.read_bytes(),b"private unknown slot")
+            self.assertTrue((self.vault/name).exists())
+            foreign.unlink()
+
     def test_campaign_rejects_orphan_missing_or_unowned_advanced_slot(self):
         self.put(j.SLOTS[0],watch_doc())
         with self.assertRaises(ValueError):

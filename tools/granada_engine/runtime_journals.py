@@ -35,6 +35,31 @@ def _fail(reason):
     raise RecoveryError(reason)
 
 
+def slot_names(names, count=None):
+    """Reserved campaign namespace: never silently ignore an extra slot."""
+    allowed = set(SLOTS if count is None else SLOTS[:count])
+    observed = set()
+    for name in names:
+        folded = name.casefold()
+        if folded.startswith("request-slot-") and folded.endswith(".json"):
+            if name not in allowed:
+                _fail("unexpected campaign slot inventory; preserve originals")
+            observed.add(name)
+    return frozenset(observed)
+
+
+def slot_inventory(directory, count=None):
+    # A case alias must be detected even on case-insensitive Windows.
+    # Unrelated files are never opened or adopted.
+    names = []
+    if directory.exists():
+        for index, path in enumerate(directory.iterdir()):
+            if index >= 4096:
+                _fail("campaign inventory exceeds scan bound")
+            names.append(path.name)
+    return slot_names(names, count)
+
+
 def require_writable(path):
     """Direct writer entrypoints must not consume restored or managed evidence."""
     from pathlib import Path
@@ -161,6 +186,7 @@ def validate_set(docs):
         if any(name in docs for name in SLOTS):
             _fail("orphan campaign slot; preserve original")
         return
+    slot_names(docs, len(c["slots"]))
     intent = c.get("inflight")
     for idx, name in enumerate(SLOTS):
         w = docs.get(name)
@@ -320,6 +346,7 @@ def collect(state):
     records, docs = {}, {}
     if state.is_symlink() or (state.exists() and not state.is_dir()):
         _fail("unsafe coordination source")
+    inventory = slot_inventory(state)
     for name in NAMES:
         path = state / name
         if path.exists() or path.is_symlink():
@@ -328,6 +355,8 @@ def collect(state):
             validate(name, doc)
             r._no_secrets(secret_projection(name, doc))
             records[name], docs[name] = data, doc
+    if slot_inventory(state) != inventory or slot_names(records) != inventory:
+        _fail("campaign inventory changed during collection")
     validate_set(docs)
     validate_result_binding(records)
     return records
