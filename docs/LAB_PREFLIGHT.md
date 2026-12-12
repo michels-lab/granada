@@ -97,3 +97,7 @@ The real Ollama transport inherits the capture's absolute monotonic deadline, ca
 ### Independent evidence intake
 
 `--include-providers` requires explicit `--include-capture`; incomplete combinations are rejected before native access, rather than silently exporting additional evidence. Optional expected-claim input uses the same bounded single-link snapshot reader as independent reports. Offline review rejects unknown top-level fields and contradicting supplied findings/advisories; absence of optional historical projections does not invent new authority. No raw values are echoed.
+
+### Native receipt chronology
+
+The primary Orca collector discards native success responses that arrive after its absolute capture deadline, including per-Run task responses. The producer and independent reviewer share offset-aware chronology validation. An invalid wall-clock window or expired monotonic budget cannot return the private runtime identity for correlation with provider observations. Previously collected sanitized partial evidence is retained; no authority is granted.

@@ -371,6 +371,49 @@ class CaptureBudgetAndParsingTests(unittest.TestCase):
         self.assertEqual(report["observations"][-1]["status"],"capture_budget_exhausted")
         self.assertFalse(report["runtime_bookends_match"])
 
+
+    def test_late_native_status_is_not_private_runtime_evidence(self):
+        clock=[0]
+        def invoke(*args,**kwargs):
+            clock[0]=301
+            return output(ready_status())
+        runner=Mock(side_effect=invoke)
+        with patch.object(orca_observe.time,"monotonic",side_effect=lambda:clock[0]):
+            report,identity=orca_observe.inspect(hostname="DESKTOP-I00527M",
+                                                  runner=runner,_private=True)
+        runner.assert_called_once()
+        self.assertIsNone(identity)
+        self.assertEqual(report["observations"][0]["status"],"capture_budget_exhausted")
+        self.assertNotIn("shape",report["observations"][0])
+        self.assertFalse(report["runtime_bookends_match"])
+
+    def test_wall_clock_rollback_withholds_private_identity(self):
+        runner=Mock(return_value=output(ready_status()))
+        ticks=iter(["2026-12-08T18:00:01Z","2026-12-08T18:00:00Z"])
+        with patch.object(orca_observe,"iso",side_effect=lambda:next(ticks,"2026-12-08T18:00:02Z")):
+            report,identity=orca_observe.inspect(hostname="DESKTOP-I00527M",
+                                                  runner=runner,_private=True)
+        self.assertIsNone(identity)
+        self.assertFalse(report["runtime_bookends_match"])
+        self.assertIn("observation_time_invalid",orca_observe.capture_window_findings(
+            report["observations"],report["observed_at"]))
+
+    def test_late_scoped_task_is_not_counted_and_no_followup_runs(self):
+        fixture=ScopedTaskTests()
+        clock=[0]
+        def invoke(*args,**kwargs):
+            clock[0]=10
+            return output(fixture.task_payload("run_one"))
+        runner=Mock(side_effect=invoke)
+        with patch.object(orca_observe.time,"monotonic",side_effect=lambda:clock[0]):
+            row=orca_observe.observe_scoped_tasks(runner,
+                fixture.run_payload(["run_one","run_two"]),"private-runtime",b"x"*32,deadline=10)
+        runner.assert_called_once()
+        self.assertEqual(row["task_run_coverage"]["observed"],0)
+        self.assertEqual(row["task_run_coverage"]["observed_aliases"],[])
+        self.assertIn("task_capture_budget_exhausted",row["inventory_flags"])
+        self.assertNotEqual(row["status"],"json_observed")
+
     def test_scoped_tasks_budget_exhaustion_never_retries(self):
         fixture=ScopedTaskTests()
         runner=Mock()

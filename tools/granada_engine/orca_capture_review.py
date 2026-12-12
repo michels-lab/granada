@@ -13,20 +13,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import strict_json, store
-from .orca_observe import COMMANDS, SOURCE_VERSION, SOURCE_COMMIT, MAX_TASK_RUNS, MAX_CAPTURE_SECONDS
+from .orca_observe import (COMMANDS, SOURCE_VERSION, SOURCE_COMMIT, MAX_TASK_RUNS,
+                           MAX_CAPTURE_SECONDS, observation_stamp as _stamp,
+                           capture_window_findings)
 
 MAX_CAPTURE_BYTES = 4_000_000
 MAX_DISPATCH_SHOW = 8
-
-
-def _stamp(value):
-    if not isinstance(value, str):
-        return None
-    try:
-        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        return dt.astimezone(timezone.utc) if dt.tzinfo else None
-    except (ValueError, OverflowError):
-        return None
 
 
 ALIAS = re.compile(r"^[0-9a-f]{24}$")
@@ -139,7 +131,6 @@ def review(report, *, local_observer=False):
     if local_observer and count != 0:
         flag("local_observer_dispatch_selector_not_allowed")
 
-    first = previous = None
     runtime_alias = None
     run_aliases = None
     for row in rows:
@@ -150,13 +141,6 @@ def review(report, *, local_observer=False):
             flag("command_not_successfully_observed")
         if not isinstance(row.get("shape"), dict):
             flag("structural_evidence_missing")
-        start, end = _stamp(row.get("started_at")), _stamp(row.get("finished_at"))
-        if start is None or end is None or end < start or (previous is not None and start < previous):
-            flag("observation_time_invalid")
-        else:
-            first = first or start
-            previous = end
-
         name = row.get("command")
         if name == "host_list":
             if not _local_catalog_valid(row):
@@ -234,10 +218,8 @@ def review(report, *, local_observer=False):
             elif liveness.get("status") != "exit_reported_not_authorized":
                 flag("worker_receipt_unverified")
 
-    captured = _stamp(report.get("observed_at"))
-    if (first is None or previous is None or captured is None or captured < previous
-            or (captured - first).total_seconds() > MAX_CAPTURE_SECONDS):
-        flag("capture_window_invalid")
+    for finding in capture_window_findings(rows,report.get("observed_at")):
+        flag(finding)
 
     binding = None
     if local_observer:

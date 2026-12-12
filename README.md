@@ -1,5 +1,7 @@
 # Granada
 
+> **Orca observation continuity (2026-12-12):** late native receipts and invalid capture chronology cannot supply private runtime correlation. Four Windows preparation gates passed on `c20edb9`; complete successor QA pending. See [lab preflight](docs/LAB_PREFLIGHT.md).
+
 > **Windows CI checkout convergence (2026-12-12):** exact `1666cdd` failed all four Windows jobs before functional testing with a dirty-checkout diagnostic. Initial checkout and hermetic verification now pin the same line-ending policy and expose bounded change counts. The original clean-tree gate remains mandatory; successor hosted QA pending.
 
 > **State read continuity (2026-12-12):** shared recovery and evidence reads now validate the raw retained descriptor before buffering; POSIX late FIFO swaps cannot block on a peer. Hosted QA pending, physical durability unaccepted. See [state recovery](docs/STATE_RECOVERY.md).

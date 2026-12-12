@@ -179,6 +179,14 @@ class CaptureReviewTests(unittest.TestCase):
         report["observed_at"] = "2026-12-08T18:05:01Z"
         self.check_hold(report, "capture_window_invalid")
 
+
+    def test_offset_aware_chronology_and_invalid_capture_shared(self):
+        report=fixture()
+        report["observations"][0]["started_at"]="2026-12-08T12:00:00-06:00"
+        self.assertNotIn("observation_time_invalid",orca_capture_review.review(report)["findings"])
+        report["observations"][0]["started_at"]="2026-12-08T18:00:00"
+        self.check_hold(report,"observation_time_invalid")
+
     def test_invalid_worker_count(self):
         report = fixture()
         row = next(r for r in report["observations"] if r["command"] == "worker_list")

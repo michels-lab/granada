@@ -13,6 +13,7 @@ import re
 import socket
 import subprocess
 import time
+from datetime import datetime, timezone
 from . import quiet_process, strict_json, orca_custody
 from .config import resolve_command
 from .supervisor import LAB, SupervisorError
@@ -386,6 +387,40 @@ def task_run_scope(payload, runtime_id):
     return ids[:MAX_TASK_RUNS], flags
 
 
+def observation_stamp(value):
+    """Strict offset-aware wall time; never infer UTC for a naive timestamp."""
+    if not isinstance(value,str):
+        return None
+    try:
+        dt=datetime.fromisoformat(value.replace("Z","+00:00"))
+        return dt.astimezone(timezone.utc) if dt.utcoffset() is not None else None
+    except (TypeError,ValueError,OverflowError):
+        return None
+
+
+def capture_window_findings(rows, observed_at):
+    """Shared producer/reviewer chronology: preserve partial rows, reject clock jumps."""
+    first=previous=None
+    invalid=False
+    for row in rows:
+        if not isinstance(row,dict):
+            invalid=True
+            continue
+        start=observation_stamp(row.get("started_at"))
+        end=observation_stamp(row.get("finished_at"))
+        if start is None or end is None or end<start or (previous is not None and start<previous):
+            invalid=True
+            continue
+        first=first or start
+        previous=end
+    captured=observation_stamp(observed_at)
+    findings=["observation_time_invalid"] if invalid else []
+    if (first is None or previous is None or captured is None or captured<previous
+            or (captured-first).total_seconds()>MAX_CAPTURE_SECONDS):
+        findings.append("capture_window_invalid")
+    return findings
+
+
 def observe_scoped_tasks(runner, run_payload, runtime_id, salt, *, deadline=None,
                          scope=observation_scope.LAB_ONLY):
     """Never use caller-bound task-list; preserve bounded per-Run evidence."""
@@ -402,6 +437,9 @@ def observe_scoped_tasks(runner, run_payload, runtime_id, salt, *, deadline=None
                 ["orca", "orchestration", "task-list", "--run", ident, "--full", "--brief", "--json"], scope)),
                           capture_output=True, text=True, encoding="utf-8", errors="strict",
                           timeout=remaining, stdin=subprocess.DEVNULL)
+            if deadline is not None and time.monotonic()>=deadline:
+                flags.append("task_capture_budget_exhausted")
+                break
             if proc.returncode != 0:
                 flags.append("task_run_command_failed")
                 continue
@@ -421,6 +459,9 @@ def observe_scoped_tasks(runner, run_payload, runtime_id, salt, *, deadline=None
                     or result["count"] != len(tasks)):
                 flags.append("task_run_inventory_unverified")
                 continue
+            if deadline is not None and time.monotonic()>=deadline:
+                flags.append("task_capture_budget_exhausted")
+                break
             successful += 1
             responses.append({"runId": ident, "tasks": tasks})
         except subprocess.TimeoutExpired:
@@ -494,6 +535,12 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
             proc = runner(resolve_command(observation_scope.local_args(["orca", *args], scope)), capture_output=True,
                           text=True, encoding="utf-8", errors="strict", timeout=remaining,
                           stdin=subprocess.DEVNULL)
+            if time.monotonic()>=deadline:
+                # subprocess timeouts do not necessarily include every part
+                # of process creation; late successful payloads are not evidence.
+                row.update(status="capture_budget_exhausted",finished_at=iso())
+                observations.append(row)
+                break
             row["returncode"] = proc.returncode
             if proc.returncode != 0:
                 row["status"] = "command_failed"
@@ -560,11 +607,12 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
         observations.append(row)
         if label == "status" and row["status"] != "json_observed":
             break
-    if time.monotonic() > deadline:
+    observed_at=iso()
+    if time.monotonic()>=deadline or capture_window_findings(observations,observed_at):
         runtime_stable = False
     report = {"mode": ("development_local_diagnostics" if scope == observation_scope.LOCAL_OBSERVER
                        else "development_diagnostics"), "host": host,
-            "observed_at": iso(), "scope_complete": False,
+            "observed_at": observed_at, "scope_complete": False,
             "dispatch_allowed": False, "observations": observations,
             "diagnostic_only": True,
             "native_internal_reconciliation_excluded": False,
