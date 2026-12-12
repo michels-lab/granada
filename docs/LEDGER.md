@@ -1,5 +1,9 @@
 # Multi-repository task ledger
 
+## Supervisor continuity and operator observation (2026-12-11)
+
+Provider quota/billing holds are historical evidence, not reservations or proof of live quota status. Verified fresh same-runtime observations and direct receipts use the same alias-closure policy; unverified aliases cannot create durable holds. A contradictory receipt or incomplete census preserves the pending state rather than permitting duplicate dispatch. The dashboard uses the shared bounded session inventory validator and reports unknown capacity when observations are incomplete or unstable. These development paths do not establish native ownership or authorize real dispatch.
+
 The ledger is the durable coordination layer above the engine queue. It lives at
 `.michelslab/granada-engine/ledger.json` and is written atomically under a
 cross-process OS lock. It never calls a provider, starts a worker or publishes

@@ -1,5 +1,18 @@
 # Granada - Project Progress
 
+## 2026-12-11 — P0 GRANADA GRANDE: provider exhaustion continuity, correlated receipts and bounded operator observation
+
+**33% → 33% (4/12).** Three functional blocks and a CI fixture correction in draft PR #1, with non-force expected-head publication.
+
+- `9b33942`: the previous Windows-first CI (`48923535564`, also `48923268898`) exposed two recovery fault-injection fixture errors: the mocks did not accept the newly required expected_raw keyword, so the intended interrupted ledger write was never reached. Both fixtures now assert and forward the preimage and inject the intended OSError only at the ledger target. No transaction protection removed.
+- `00b8b32`: persist verified, fresh, same-runtime negative quota/billing observations even before dispatch and across idle/manual/pending states; use the same alias closure in preview and durable supervisor; preserve direct receipt binding and refuse unverified alias propagation. Five added regression methods. Existing no-extra-cost and local Ollama resource restrictions remain.
+- `82ca8de`: shared runtime census for planner and schema-2 receipts, bounded timestamps, unique request/dispatch IDs, no-effect rejection contradiction detection (including stopped matching workers), identity conflict rejection on acceptance/settlement, and independent running worker fence. Six added fixture regression methods. Synthetic evidence only.
+- `a6006e8`: dashboard and engine share the bounded exact-byte session inventory reader. Monitor requires two matching complete snapshots; missing, changing, aliased or oversized inventory reports unknown capacity and recovery guidance, without writing state. Displays historical quota/billing reasons without account identifiers; schema-2 quota history requires prefix continuity. Four added regression methods.
+
+QA: 18/18 independent directed provider-policy/census checks on exact Git module blobs (minimal authority stubs, unused in tested paths), 13/13 existing directed session transaction cases on exact session/store/test blobs with minimal unmanaged configuration, and 5/5 additional local observer cases (stable read, hardlink, concurrent byte change, byte bound, missing directory); Linux Python 3.13. These 36 case executions do not constitute the full suite or real provider/Orca validation. 15 new repository regression methods, two existing fixtures repaired. Last full confirmed green remains c94d9699 (4/4, run 48880903373). At checkpoint the repair-only candidate 9b33942 run 48924129883 is in progress; functional candidate a6006e8 run 48924859071 is pending. Intermediate runs cancelled by workflow concurrency. Prior Windows failures are not retrospectively green.
+
+Production hold remains. No worker launch, provider charge, merge, release or actual lab access. Next: full Windows-first matrix, native Orca ownership/receipt and lab acceptance, independent review of supervisor continuity. Master synchronization blocked: local GitHub DNS unavailable and canonical validated receipt workflow_dispatch not exposed by connector; no central mutation or fabricated acceptance. Observed master main 1f33e1eb3e29803a38fc8e0e62708ea6d53ffa59.
+
 ## 2026-12-11 — P0 GRANADA GRANDE: transaction continuity and forced-interruption custody
 
 **33% → 33% (4/12).** Three connected functional deliveries in existing draft PR #1, no new branch, release, worker, or production activation.
