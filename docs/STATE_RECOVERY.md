@@ -386,3 +386,7 @@ An initially absent snapshot or first append is published from a flushed, verifi
 ## Campaign sample and inventory convergence (2026-12-12)
 
 A thrown watcher exception does not prove absence of a saved sample. Exact sealed checkpoint evidence (nonce, original baseline, retained identity, history prefix and seal) is reconstructed under the same slot writer guard and committed without another native read. Busy guard or remaining owner marker preserves the pending intent. Unsealed samples still require review. The reserved request-slot JSON namespace is checked consistently by campaign observation/review and primary/external archive collection; unknown or case-aliased slots are preserved and held, not omitted. Cooperative locks cannot prove an arbitrary external writer will not change state after return.
+
+### Retained read descriptor boundary
+
+All common state, archive and evidence snapshot reads acquire a raw read-only descriptor, reject a non-regular or changed single-link identity before buffering, enforce the byte bound and recheck retained and named metadata after reading. POSIX uses no-follow/nonblocking flags where available so a replacement FIFO does not wait for a peer. Windows retains native identity checks and binary mode; this is not an adversarial filesystem transaction or physical acceptance.

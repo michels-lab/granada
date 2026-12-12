@@ -172,10 +172,10 @@ class CaptureReadIdentityTests(unittest.TestCase):
             foreign = Path(tmp) / "foreign.json"
             path.write_bytes(b"{}")
             foreign.write_bytes(b"{}")
-            original = Path.open
+            original = os.open
             def redirected(p, *args, **kwargs):
                 return original(foreign if p == path else p, *args, **kwargs)
-            with patch.object(Path, "open", redirected):
+            with patch.object(os, "open", side_effect=redirected):
                 self.assert_rejected(path)
 
     def test_valid_independent_bytes_are_hashed_even_if_schema_invalid(self):

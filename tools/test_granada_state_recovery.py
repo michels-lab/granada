@@ -383,10 +383,10 @@ class RecoveryTests(unittest.TestCase):
         source = self.state / "ledger.json"
         other = self.base / "different-ledger.json"
         other.write_bytes(source.read_bytes())
-        real_open = Path.open
+        real_open = os.open
         def redirected(path, *args, **kwargs):
             return real_open(other if path == source else path, *args, **kwargs)
-        with patch.object(Path, "open", redirected):
+        with patch.object(os, "open", side_effect=redirected):
             with self.assertRaises(ValueError):
                 recovery._raw(source, recovery.MAX_STATE_BYTES)
 

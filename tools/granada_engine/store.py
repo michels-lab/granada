@@ -148,17 +148,32 @@ def _read_state_bytes(path, limit):
     before = _state_stat(path)
     if before is None:
         return None
+    # As for lock acquisition, a pathname can become a FIFO or symlink
+    # after lstat. Open a raw descriptor without following or waiting on
+    # such a replacement where the platform supports those flags.
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = None
     try:
-        with path.open("rb") as stream:
-            opened = os.fstat(stream.fileno())
-            if not _same_file(before, opened) or not _same_snapshot(before, _state_stat(path)):
-                raise ValueError("state changed during open")
+        fd = os.open(path, flags)
+        opened = os.fstat(fd)
+        if (not stat.S_ISREG(opened.st_mode)
+                or not _same_file(before, opened)
+                or not _same_snapshot(before, _state_stat(path))):
+            raise ValueError("state changed during open")
+        if opened.st_size > limit:
+            raise ValueError("state file exceeds size bound")
+        # The descriptor remains ours even if buffering setup fails.
+        with os.fdopen(fd, "rb", closefd=False) as stream:
             raw = stream.read(limit + 1)
-            if (not _same_snapshot(opened, os.fstat(stream.fileno()))
-                    or not _same_snapshot(before, _state_stat(path))):
-                raise ValueError("state changed during read")
+        if (not _same_snapshot(opened, os.fstat(fd))
+                or not _same_snapshot(before, _state_stat(path))):
+            raise ValueError("state changed during read")
     except FileNotFoundError as exc:
         raise ValueError("state disappeared during read; preserve for review") from exc
+    finally:
+        if fd is not None:
+            os.close(fd)
     if len(raw) > limit:
         raise ValueError("state file exceeds size bound")
     if len(raw) != opened.st_size:

@@ -1,5 +1,7 @@
 # Granada
 
+> **State read continuity (2026-12-12):** shared recovery and evidence reads now validate the raw retained descriptor before buffering; POSIX late FIFO swaps cannot block on a peer. Hosted QA pending, physical durability unaccepted. See [state recovery](docs/STATE_RECOVERY.md).
+
 > **Lab evidence intake (2026-12-12):** correlated provider evidence requires its included primary capture; independent claim input and bundle envelope/projections are now checked without echoing private values. Hosted QA pending. See [lab preflight](docs/LAB_PREFLIGHT.md).
 
 > **Provider observation deadline (2026-12-12):** native calls, Ollama loopback transport and memory sampling now share the absolute capture budget; late observations are withheld. Independent wall-clock review agrees with the producer. Hosted candidate QA pending; no provider or production authorization. See [lab preflight](docs/LAB_PREFLIGHT.md).

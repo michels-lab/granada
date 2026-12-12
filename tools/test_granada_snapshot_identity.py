@@ -31,12 +31,12 @@ class SnapshotIdentityTests(unittest.TestCase):
     def test_absence_is_default_but_disappearance_during_open_is_not(self):
         self.assertEqual(store.load_json(self.path, {"empty":True}), {"empty":True})
         self.path.write_bytes(b'{"v":1}')
-        original = Path.open
+        original = os.open
         def disappearing(path, *args, **kwargs):
             if path == self.path:
                 path.unlink()
             return original(path, *args, **kwargs)
-        with patch.object(Path, "open", disappearing):
+        with patch.object(os, "open", side_effect=disappearing):
             with self.assertRaises(ValueError):
                 store.load_json(self.path, {})
 
@@ -132,12 +132,51 @@ class SnapshotIdentityTests(unittest.TestCase):
         self.path.write_bytes(b'{"v":1}')
         other = self.root / "other.json"
         other.write_bytes(self.path.read_bytes())
-        real_open = Path.open
+        real_open = os.open
         def redirected(path, *args, **kwargs):
             return real_open(other if path == self.path else path, *args, **kwargs)
-        with patch.object(Path, "open", redirected):
+        with patch.object(os, "open", side_effect=redirected):
             with self.assertRaises(ValueError):
                 store.load_json(self.path, {})
+
+
+    @unittest.skipUnless(hasattr(os,"mkfifo"),"POSIX FIFO fixture")
+    def test_snapshot_fifo_swap_is_rejected_before_buffering(self):
+        self.path.write_bytes(b'{"v":1}')
+        original=self.root/"original.json"
+        real_open=os.open
+        def swapped(path,flags,*args,**kwargs):
+            if path==self.path:
+                self.assertTrue(flags & os.O_NONBLOCK)
+                self.path.rename(original)
+                os.mkfifo(self.path)
+            return real_open(path,flags,*args,**kwargs)
+        with patch.object(os,"open",side_effect=swapped), patch.object(os,"fdopen") as buffered:
+            with self.assertRaises(ValueError):
+                store.read_existing_bytes(self.path,100)
+            buffered.assert_not_called()
+        self.assertEqual(original.read_bytes(),b'{"v":1}')
+        self.assertTrue(self.path.exists())
+
+    def test_snapshot_link_added_after_stat_is_not_read(self):
+        self.path.write_bytes(b'{"v":1}')
+        alias=self.root/"alias.json"
+        real_open=os.open
+        descriptors=[]
+        def linked(path,flags,*args,**kwargs):
+            if path==self.path:
+                os.link(self.path,alias)
+            fd=real_open(path,flags,*args,**kwargs)
+            descriptors.append(fd)
+            return fd
+        with patch.object(os,"open",side_effect=linked), patch.object(os,"fdopen") as buffered:
+            with self.assertRaises(ValueError):
+                store.read_existing_bytes(self.path,100)
+            buffered.assert_not_called()
+        self.assertEqual(len(descriptors),1)
+        with self.assertRaises(OSError):
+            os.fstat(descriptors[0])
+        self.assertEqual(self.path.read_bytes(),alias.read_bytes())
 
     def test_no_overwrite_publication_preserves_existing_file(self):
         self.path.write_bytes(b"existing")
