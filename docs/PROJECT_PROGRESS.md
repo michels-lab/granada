@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-12 — P0: process cohort sample, repair and independent bundle custody
+
+**33% → 33% (4/12).** The fixed primary/origin/witness inventory now retains exact file identities and absence across initialization, sample publication, read-only status, missing/lagging primary repair and independent reference export/comparison. Every write advances only its own retained generation; an equal-byte replacement between witness and primary leaves a reviewable interruption, never an adopted successor. Three regression methods cover all three member substitutions and interrupted repair. No actual process inspection or dispatch. Exact successor CI pending; MASTER_SYNC_BLOCKED pending canonical receipt.
+
 ## 2026-12-12 — P0: retain native request-watch generations through observation
 
 **33% → 33% (4/12).** Watch now retains named journal and immutable result generation (including absence) through each observation, durable sample, interval and final projection. Shared store fence rejects equal-byte journal replacement before publication and reports post-publication substitutions without adopting them. Two new filesystem regressions. No native calls, dispatch or activation. Exact successor CI pending; MASTER_SYNC_BLOCKED until central receipt validation.

@@ -299,6 +299,44 @@ class CohortTests(unittest.TestCase):
                              {**before,name:original+b" "})
             target.write_bytes(original)
 
+    def test_cohort_same_byte_replacement_of_each_member_is_not_adopted(self):
+        from unittest.mock import patch
+        self.sample(Reader({101:1},{101:1000}))
+        real=c._sample
+        for name in (c.NAME,c.ORIGIN,c.WITNESS):
+            with self.subTest(name=name):
+                target=self.root/name
+                original=target.read_bytes()
+                def changed(*args,**kwargs):
+                    result=real(*args,**kwargs)
+                    other=self.root/"replacement.tmp"
+                    other.write_bytes(original)
+                    other.replace(target)
+                    return result
+                with patch.object(c,"_sample",side_effect=changed):
+                    with self.assertRaises(ValueError):
+                        self.sample(Reader({101:1,102:101},{101:1000,102:1001}))
+                self.assertEqual(target.read_bytes(),original)
+                self.assertEqual(len(c.read(self.path)["history"]),1)
+
+    def test_same_byte_primary_swap_after_witness_keeps_interrupted_generation(self):
+        from unittest.mock import patch
+        self.sample(Reader({101:1},{101:1000}))
+        original=c.save_json
+        before=self.path.read_bytes()
+        def changed(path,doc,**kwargs):
+            published=original(path,doc,**kwargs)
+            if path.name==c.WITNESS:
+                other=self.root/"replacement.tmp"
+                other.write_bytes(before)
+                other.replace(self.path)
+            return published
+        with patch.object(c,"save_json",side_effect=changed):
+            with self.assertRaises(ValueError):
+                self.sample(Reader({101:1,102:101},{101:1000,102:1001}))
+        self.assertEqual(self.path.read_bytes(),before)
+        self.assertEqual(c.status(self.path)["status"],"witness_ahead_review")
+
     def test_primary_change_after_witness_publication_is_preserved(self):
         from unittest.mock import patch
         self.sample(Reader({101:1},{101:1000}))
@@ -306,9 +344,10 @@ class CohortTests(unittest.TestCase):
         old=self.path.read_bytes()
         origin=(self.root/c.ORIGIN).read_bytes()
         def changed(path,doc,**kwargs):
-            real(path,doc,**kwargs)
+            published=real(path,doc,**kwargs)
             if path.name==c.WITNESS:
                 self.path.write_bytes(old+b" ")
+            return published
         with patch.object(c,"save_json",side_effect=changed):
             with self.assertRaises(ValueError):
                 self.sample(Reader({101:1,102:101},{101:1000,102:1001}))
@@ -323,7 +362,7 @@ class CohortTests(unittest.TestCase):
         def stop(path,doc,**kwargs):
             if path==self.path:
                 raise OSError("fixture interrupted after witness publication")
-            original(path,doc,**kwargs)
+            return original(path,doc,**kwargs)
         before=self.path.read_bytes()
         with patch.object(c,"save_json",side_effect=stop):
             with self.assertRaises(OSError):
@@ -332,6 +371,27 @@ class CohortTests(unittest.TestCase):
         self.assertEqual(before,self.path.read_bytes())
         with self.assertRaises(ValueError):
             c.read(self.path)
+
+    def test_recovery_cannot_adopt_equal_byte_witness_substitution(self):
+        from unittest.mock import patch
+        from granada_engine import cohort_recovery as r
+        self.sample(Reader({101:1},{101:1000}))
+        self.path.unlink()
+        plan=r.review(self.path,SELECTOR)
+        witness=self.root/c.WITNESS
+        original=witness.read_bytes()
+        real=r._plan
+        def replace(*args,**kwargs):
+            result=real(*args,**kwargs)
+            other=self.root/"replacement.tmp"
+            other.write_bytes(original)
+            other.replace(witness)
+            return result
+        with patch.object(r,"_plan",side_effect=replace):
+            with self.assertRaises(ValueError):
+                r.recover(self.path,SELECTOR,plan["review_digest"])
+        self.assertFalse(self.path.exists())
+        self.assertEqual(witness.read_bytes(),original)
 
     def test_recovery_missing_primary_preserves_exact_witness_and_all_samples(self):
         from granada_engine import cohort_recovery as r

@@ -14,6 +14,7 @@ import os
 
 from . import process_cohort as c, cohort_recovery as recovery, strict_json
 from .runtime_journals import require_writable
+from .store import retain_state, verify_retained_state
 
 MAX_BUNDLE = 3_000_000
 
@@ -61,13 +62,26 @@ def _decode(raw,selector=None):
     return records,recovery.decode(records,selector)
 
 
-def _read(path,expected,selector=None):
+def require_custody(path, retained):
+    try:
+        verify_retained_state(path,MAX_BUNDLE,retained)
+    except (OSError,ValueError,TypeError):
+        c._fail()
+
+
+def _read(path,expected,selector=None,*,with_custody=False):
     if not c._hex(expected):
         c._fail()
-    raw=c._raw(path,MAX_BUNDLE)
-    if hashlib.sha256(raw).hexdigest()!=expected:
+    try:
+        retained=retain_state(path,MAX_BUNDLE)
+        raw=retained[0]
+        if raw is None or hashlib.sha256(raw).hexdigest()!=expected:
+            c._fail()
+        result=(raw,_decode(raw,selector))
+        require_custody(path,retained)
+    except (OSError,ValueError,TypeError,RecursionError):
         c._fail()
-    return raw,_decode(raw,selector)
+    return (result,retained) if with_custody else result
 
 
 def _report(records,decoded,sha):
@@ -84,26 +98,29 @@ def export(journal,destination):
     require_writable(target)
     if target.exists() or target.is_symlink():
         c._fail()
-    first=recovery.snapshot(source)
+    first,custody=recovery.snapshot(source,with_custody=True)
     records,decoded=first
-    if not records or recovery.snapshot(source)!=first:
+    if not records:
         c._fail()
-    c._publish_new(target,_envelope(records))
-    raw=c._raw(target,MAX_BUNDLE)
+    recovery.require_custody(source,custody)
+    published=c._publish_new(target,_envelope(records))
+    raw=published[0]
     actual=_decode(raw)
-    if actual!=first or recovery.snapshot(source)!=first:
-        # Preserve any published review file; never replace or remove it on
-        # uncertainty. No successful receipt is emitted for a changing source.
+    if actual!=first:
         c._fail()
-    return _report(records,decoded,hashlib.sha256(raw).hexdigest())
+    result=_report(records,decoded,hashlib.sha256(raw).hexdigest())
+    require_custody(target,published)
+    recovery.require_custody(source,custody)
+    require_custody(target,published)
+    return result
 
 
 def verify(bundle,expected_sha256):
     path=_path(bundle)
-    first=_read(path,expected_sha256)
-    if _read(path,expected_sha256)!=first:
-        c._fail()
-    return _report(*first[1],expected_sha256)
+    first,custody=_read(path,expected_sha256,with_custody=True)
+    result=_report(*first[1],expected_sha256)
+    require_custody(path,custody)
+    return result
 
 
 def compare_records(current,reference):
@@ -129,11 +146,12 @@ def compare(journal,bundle,expected_sha256):
     source=c._private_path(journal,journal=True)
     target=_path(bundle)
     _separate(source,target)
-    first=_read(target,expected_sha256)
-    current=recovery.snapshot(source)
+    first,reference_custody=_read(target,expected_sha256,with_custody=True)
+    current,source_custody=recovery.snapshot(source,with_custody=True)
     status=compare_records(current[1],first[1][1])
-    if recovery.snapshot(source)!=current or _read(target,expected_sha256)!=first:
-        c._fail()
+    recovery.require_custody(source,source_custody)
+    require_custody(target,reference_custody)
+    recovery.require_custody(source,source_custody)
     return {**c._missing_report(status),"reference_sha256":expected_sha256,
             "reference_history_retained":status=="reference_history_retained",
             "historical_only":True,"source_authenticity_verified":False}

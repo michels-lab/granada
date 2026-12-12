@@ -215,15 +215,11 @@ def _read_copy(path, selector=None):
 
 def read(path, selector=None):
     """Require both latest copies; a first-sample origin alone is insufficient."""
-    path=_private_path(path,journal=True)
-    origin=_read_origin(path)
-    doc=_read_copy(path,selector)
-    witness=_read_copy(path.with_name(WITNESS),selector)
-    validate_pair(doc,origin)
-    validate_pair(witness,origin)
-    if doc!=witness:
+    from .cohort_recovery import snapshot
+    _, (docs, _) = snapshot(path,selector)
+    if set(docs)!={NAME,ORIGIN,WITNESS} or docs[NAME]!=docs[WITNESS]:
         _fail()
-    return doc
+    return docs[NAME]
 
 
 def inventory_projection(primary, origin, witness):
@@ -271,17 +267,16 @@ def _inventory(path, selector=None):
 
 def status(journal):
     """Read-only classification, not a recovery authorization."""
+    from .cohort_recovery import snapshot, require_custody
     path=_private_path(journal,journal=True)
-    first=_inventory(path)
-    result=inventory_projection(*first)
-    if _inventory(path)!=first:
-        _fail()
+    (_, (_, result)), custody=snapshot(path,with_custody=True)
+    require_custody(path,custody)
     return result or _missing_report("not_observed")
 
 
 def _publish_bytes_new(path, raw):
     """Flush a complete independent file; never replace evidence."""
-    publish_new_bytes(path, raw, prefix=".cohort-")
+    return raw, publish_new_bytes(path, raw, prefix=".cohort-")
 
 
 def _initial_bytes(doc, limit):
@@ -292,7 +287,7 @@ def _initial_bytes(doc, limit):
 
 
 def _publish_new(path, doc):
-    _publish_bytes_new(path,_initial_bytes(doc,4096 if path.name==ORIGIN else MAX_BYTES))
+    return _publish_bytes_new(path,_initial_bytes(doc,4096 if path.name==ORIGIN else MAX_BYTES))
 
 
 def _new(selector):
@@ -450,16 +445,15 @@ def _write_sample(selector,journal,*,initializing,hostname=None,reader=None,now=
     require_writable(witness)
     reader=reader or win.WindowsProcesses()
     with try_file_lock(path.with_name(GUARD)):
+        from .cohort_recovery import snapshot, require_custody
+        before,custody=snapshot(path,selector,with_custody=True)
+        records,(docs,_)=before
         if initializing:
-            if any(p.exists() or p.is_symlink() for p in (path,origin,witness)):
+            if records:
                 _fail()
             doc=_new(selector)
         else:
-            # Retain exact bytes for every member of the existing generation.
-            # Structural equality alone would adopt a substituted preimage.
-            from .cohort_recovery import snapshot
-            before=snapshot(path,selector)
-            records,(docs,_)=before
+            # All three fixed names retain identity as well as exact bytes.
             if set(records)!={NAME,ORIGIN,WITNESS} or docs[NAME]!=docs[WITNESS]:
                 _fail()
             doc=docs[NAME]
@@ -469,6 +463,7 @@ def _write_sample(selector,journal,*,initializing,hostname=None,reader=None,now=
                 or doc["history"] and now<_stamp(doc["history"][-1]["at"])):
             _fail()
         proposed=_sample(reader,doc,now)
+        require_custody(path,custody)
         if initializing:
             # Publish immutable initialization evidence first. Interruption
             # after this boundary is unresolved, not permission to recreate.
@@ -476,29 +471,24 @@ def _write_sample(selector,journal,*,initializing,hostname=None,reader=None,now=
             # Check all sizes before the first immutable publication.
             _initial_bytes(initial,4096)
             _initial_bytes(proposed,MAX_BYTES)
-            _publish_new(origin,initial)
-            if _read_origin(path)!=initial:
-                _fail()
-            _publish_new(witness,proposed)
-            _publish_new(path,proposed)
+            custody[1][ORIGIN]=_publish_new(origin,initial)
+            require_custody(path,custody)
+            custody[1][WITNESS]=_publish_new(witness,proposed)
+            require_custody(path,custody)
+            custody[1][NAME]=_publish_new(path,proposed)
         else:
-            if snapshot(path,selector)!=before:
-                _fail()
             validate_pair(proposed,original_origin)
-            from .store import _json_bytes
-            raw=_json_bytes(proposed,max_bytes=MAX_BYTES)
             # A crash after witness publication leaves a reviewable successor.
-            # Never overwrite a changed primary, witness or origin on retry.
-            save_json(witness,proposed,expected_raw=records[WITNESS],max_bytes=MAX_BYTES)
-            expected={**records,WITNESS:raw}
-            if snapshot(path,selector)[0]!=expected:
-                _fail()
-            save_json(path,proposed,expected_raw=records[NAME],max_bytes=MAX_BYTES)
-            if snapshot(path,selector)[0]!={**expected,NAME:raw}:
-                _fail()
+            # Never overwrite or silently adopt a changed primary or origin.
+            custody[1][WITNESS]=save_json(witness,proposed,expected_retained=custody[1][WITNESS],max_bytes=MAX_BYTES)
+            require_custody(path,custody)
+            custody[1][NAME]=save_json(path,proposed,expected_retained=custody[1][NAME],max_bytes=MAX_BYTES)
+        require_custody(path,custody)
         if read(path,selector)!=proposed:
             _fail()
-        return projection(proposed)
+        result=projection(proposed)
+        require_custody(path,custody)
+        return result
 
 
 def initialize(selector,journal,*,hostname=None,reader=None,now=None):
