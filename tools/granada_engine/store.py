@@ -47,9 +47,25 @@ def _open_guard(path):
     flags |= getattr(os, "O_NONBLOCK", 0)
     fd = os.open(path, flags, 0o600)
     try:
-        handle = os.fdopen(fd, "a+b")
+        opened = os.fstat(fd)
+        named = _guard_stat(path)
+        if (named is None or not stat.S_ISREG(opened.st_mode)
+                or opened.st_nlink != 1 or not os.path.samestat(named, opened)
+                or (before is not None and not os.path.samestat(before, opened))):
+            raise ValueError("lock identity changed during open")
     except BaseException:
         os.close(fd)
+        raise
+    # Only a verified regular descriptor reaches the buffered seekable
+    # wrapper. A FIFO swap otherwise raises during fdopen and may already
+    # close the descriptor before the caller can handle the error.
+    try:
+        handle = os.fdopen(fd, "a+b")
+    except BaseException:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
         raise
     try:
         _verify_guard(path, handle)

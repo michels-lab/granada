@@ -171,6 +171,18 @@ class SnapshotIdentityTests(unittest.TestCase):
         store.save_json(self.path, {"v": 3}, expected_raw=newer)
         self.assertEqual(store.load_json(self.path, {}), {"v": 3})
 
+    def test_exact_append_detects_same_length_corruption_after_flush(self):
+        before = b'{"event":"old"}\n'
+        self.path.write_bytes(before)
+        fsync = os.fsync
+        def changed(fd):
+            fsync(fd)
+            self.path.write_bytes(self.path.read_bytes().replace(b"old", b"bad"))
+        with patch.object(store.os, "fsync", side_effect=changed):
+            with self.assertRaisesRegex(ValueError, "progress append bytes changed"):
+                store.append_jsonl(self.path, {"event": "new"}, expected_raw=before)
+        self.assertEqual(self.path.read_bytes(), b'{"event":"bad"}\n{"event": "new"}\n')
+
     def test_normal_snapshot_and_append(self):
         store.save_json(self.path, {"v":1})
         self.assertEqual(store.load_json(self.path, {}), {"v":1})
