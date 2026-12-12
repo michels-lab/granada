@@ -34,11 +34,15 @@ def read_journal(path, default, *, with_raw=False, with_custody=False):
     return (doc, retained) if with_custody else (doc, raw) if with_raw else doc
 
 
+class JournalCustodyError(SupervisorError):
+    """Storage uncertainty is not an invalid observation or a safe idle."""
+
+
 def require_custody(path, retained):
     try:
         verify_retained_state(path, MAX_JOURNAL_BYTES, retained)
-    except (OSError, ValueError) as exc:
-        raise SupervisorError("journal preimage changed; preserve for review") from exc
+    except (OSError, ValueError, TypeError) as exc:
+        raise JournalCustodyError("journal preimage changed; preserve for review") from exc
 
 
 def stamp(value):

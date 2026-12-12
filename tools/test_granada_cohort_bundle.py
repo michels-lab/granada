@@ -81,6 +81,34 @@ class CohortBundleTests(unittest.TestCase):
         self.assertEqual(before,self.bundle.read_bytes())
         self.assertEqual(self.path.read_bytes(),old)
 
+    def test_export_uses_bundle_not_individual_journal_limit(self):
+        from unittest.mock import patch
+        envelope=b._envelope(r.snapshot(self.path)[0])
+        expected=c._initial_bytes(envelope,b.MAX_BUNDLE)
+        # Existing files remain valid; only the old export serialization
+        # limit would incorrectly reject this exact envelope.
+        with patch.object(c,"MAX_BYTES",len(expected)-1):
+            report=b.export(self.path,self.bundle)
+        self.assertEqual(self.bundle.read_bytes(),expected)
+        self.assertTrue(b.verify(self.bundle,report["bundle_sha256"])["bundle_verified"])
+
+    def test_same_byte_source_replacement_during_export_withholds_receipt(self):
+        from unittest.mock import patch
+        original=c._publish_bytes_new
+        witness=self.source/c.WITNESS
+        before=witness.read_bytes()
+        def swapped(path,raw):
+            published=original(path,raw)
+            other=self.source/"replacement.tmp"
+            other.write_bytes(before)
+            other.replace(witness)
+            return published
+        with patch.object(c,"_publish_bytes_new",side_effect=swapped):
+            with self.assertRaises(ValueError):
+                b.export(self.path,self.bundle)
+        self.assertTrue(self.bundle.exists())
+        self.assertEqual(witness.read_bytes(),before)
+
     def test_bundle_hash_tamper_and_unrelated_files_refused(self):
         report=b.export(self.path,self.bundle)
         self.bundle.write_bytes(self.bundle.read_bytes()+b" ")

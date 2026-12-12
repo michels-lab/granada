@@ -103,7 +103,10 @@ def export(journal,destination):
     if not records:
         c._fail()
     recovery.require_custody(source,custody)
-    published=c._publish_new(target,_envelope(records))
+    # The envelope contains two bounded journals plus an origin; its
+    # base64 expansion has a separate reader limit, not the journal limit.
+    payload=c._initial_bytes(_envelope(records),MAX_BUNDLE)
+    published=c._publish_bytes_new(target,payload)
     raw=published[0]
     actual=_decode(raw)
     if actual!=first:

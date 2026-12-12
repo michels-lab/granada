@@ -577,6 +577,29 @@ class PackageCycleTests(unittest.TestCase):
         self.assertEqual(journal["last"]["request_id"],row["request_id"])
         self.assertEqual(self.tick()["intent"]["task_id"],"fixture-b")
 
+    def test_same_byte_substitution_after_settlement_does_not_propose_successor(self):
+        from unittest.mock import patch
+        row=self.accept()
+        receipt=self.settle(row)
+        real=supervisor_cycle.save_json
+        calls=[]
+        def swapped(path,doc,**kwargs):
+            published=real(path,doc,**kwargs)
+            calls.append(1)
+            if len(calls)==1:
+                other=path.with_suffix(".replacement")
+                other.write_bytes(path.read_bytes())
+                other.replace(path)
+            return published
+        with patch.object(supervisor_cycle,"save_json",side_effect=swapped):
+            with self.assertRaisesRegex(ValueError,"preimage changed"):
+                supervisor_cycle.tick(self.path,self.s,receipt=receipt,now=NOW,
+                    next_snapshot=copy.deepcopy(self.s))
+        self.assertEqual(len(calls),1)
+        journal=json.loads(self.path.read_bytes())
+        self.assertIsNone(journal["pending"])
+        self.assertEqual(journal["last"]["request_id"],row["request_id"])
+
     def test_interrupted_successor_write_retains_settlement_and_restarts(self):
         from unittest.mock import patch
         row=self.accept()

@@ -715,7 +715,10 @@ def tick(path, snapshot, *, receipt=None, now=None, next_snapshot=None):
         # absence of a new proposal. Restart from the retained journal.
         try:
             following = _propose(path, committed, published, next_snapshot, now)
+        except supervisor_intent.JournalCustodyError:
+            raise
         except supervisor.SupervisorError:
+            supervisor_intent.require_custody(path, published)
             following = _output("hold", reason="invalid continuation observation")
         return _output("reconciled", reason=result["reason"], settlement=result,
                        continuation=following)

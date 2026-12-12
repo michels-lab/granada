@@ -1049,6 +1049,8 @@ def _verify_review_generation(generation):
 def _restore_records(root, config, generation, records, destination, excluded, *, finalize=True,
                      archive_sha256=None, independent_digest_checked=False, source_guard=None,
                      with_custody=False):
+    if with_custody and finalize:
+        raise RecoveryError("custody handoff requires incomplete quarantine")
     if any(not _safe_name(name) for name in records):
         raise RecoveryError("unsafe recovery member path")
     dest = _external(root, config, destination)
@@ -1083,8 +1085,6 @@ def _restore_records(root, config, generation, records, destination, excluded, *
         written[target] = (MAX_STATE_BYTES, retained)
         if _vault_identity(dest) != root_identity:
             raise RecoveryError("restore directory changed; preserve quarantine")
-    if with_custody and finalize:
-        raise RecoveryError("custody handoff requires incomplete quarantine")
     if finalize:
         # Per-member writes are not a commit point: an earlier member may
         # change while a later member is being written. Recheck the entire

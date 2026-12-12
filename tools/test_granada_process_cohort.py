@@ -242,7 +242,7 @@ class CohortTests(unittest.TestCase):
         def stop(path,doc):
             if path.name==c.NAME:
                 raise OSError("fixture interrupted after origin")
-            original(path,doc)
+            return original(path,doc)
         with patch.object(c,"_publish_new",side_effect=stop):
             with self.assertRaises(OSError):
                 c.initialize(SELECTOR,self.path,reader=Reader({101:1},{101:1000}),hostname=LAB,now=STAMP)
