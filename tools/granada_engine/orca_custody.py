@@ -36,7 +36,7 @@ def _row(value):
 
 
 def _identity(value):
-    return isinstance(value, str) and 0 < len(value) <= 512 and value == value.strip() and not any(ord(c) < 32 for c in value)
+    return isinstance(value, str) and 0 < len(value) <= 512 and value == value.strip() and not any(ord(c) < 32 or 0xD800 <= ord(c) <= 0xDFFF for c in value)
 
 
 def _identity_conflict(*values):

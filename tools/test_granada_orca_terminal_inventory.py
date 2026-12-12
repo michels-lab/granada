@@ -1,6 +1,7 @@
 """Public terminal/worker identity correlation, never process-tree proof."""
 import copy
 import json
+import random
 import unittest
 from unittest.mock import Mock,patch
 from granada_engine import orca_terminal_inventory as inventory
@@ -211,6 +212,66 @@ class InventoryTests(unittest.TestCase):
         evidence["terminals"][1]["process_incarnation"]=evidence["terminals"][0]["process_incarnation"]
         self.assertIsNone(inventory.recompute(evidence,terminal_count=2,worker_count=0,
             source_stable=True,partial=False))
+
+    def test_malformed_workspace_is_not_missing_when_terminal_absent(self):
+        for value in (42, [], " ", "\ud800"):
+            worker=copy.deepcopy(WORKER)
+            worker["projection"]["workspace"]["id"]=value
+            t,w=receipts([],[worker])
+            out=inventory.correlate(t,w,RUNTIME,stable=True)
+            self.assertEqual(out["workers"]["ambiguous_worker"],1)
+            evidence=inventory.project(t,w,RUNTIME,b"fixture",stable=True)
+            self.assertIs(evidence["workers"][0]["workspace"],False)
+            self.assertEqual(inventory.recompute(evidence,terminal_count=0,worker_count=1,
+                source_stable=True,partial=False),out)
+
+    def test_non_scalar_unicode_custody_identity_does_not_escape_or_crash(self):
+        worker=copy.deepcopy(WORKER)
+        worker["resource"]["id"]="\ud800"
+        t,w=receipts([TERMINAL],[worker])
+        out=inventory.correlate(t,w,RUNTIME,stable=True)
+        self.assertEqual(out["workers"]["ambiguous_worker"],1)
+        evidence=inventory.project(t,w,RUNTIME,b"fixture",stable=True)
+        self.assertIs(evidence["workers"][0]["resource_id"],False)
+        self.assertEqual(inventory.recompute(evidence,terminal_count=1,worker_count=1,
+            source_stable=True,partial=False),out)
+
+    def test_deterministic_malformed_and_incarnation_projection_parity(self):
+        rng=random.Random(20261212)
+        terminal=dict(TERMINAL,incarnationId="01234567-1234-1234-1234-0123456789ab")
+        key=terminal["ptyId"]+":"+terminal["incarnationId"]
+        values=[None,False,0,42,{},[],""," wrong ","private-worktree","private-resource",
+                "private-dispatch","private-handle","owned","released","not_requested","retained","\ud800"]
+        for i in range(500):
+            worker=copy.deepcopy(WORKER)
+            term=dict(terminal)
+            for target,state in ((worker,"ownershipState"),(worker["projection"],"state")):
+                if rng.randrange(10)==0:
+                    target["resource"]=rng.choice([None,False,[],42])
+                else:
+                    target.setdefault("resource",{})
+                    for field in ("id","ownerDispatchId","terminalHandle","worktreeId","releaseState",state):
+                        if rng.randrange(3)==0:
+                            target["resource"][field]=rng.choice(values)
+            if rng.randrange(2)==0:
+                worker["projection"]["workspace"]["id"]=rng.choice(values)
+            if rng.randrange(2)==0:
+                worker["processIncarnation"]=rng.choice(values+[key])
+            if rng.randrange(2)==0:
+                worker["projection"]["processIncarnation"]=rng.choice(values+[key])
+            if rng.randrange(2)==0:
+                term["incarnationId"]=rng.choice(values+[terminal["incarnationId"]])
+            trows=[term] if i%3 else []
+            t,w=receipts(trows,[worker])
+            partial=bool(i%2)
+            t["result"]["truncated"]=partial
+            with self.subTest(case=i):
+                out=inventory.correlate(t,w,RUNTIME,stable=True)
+                evidence=inventory.project(t,w,RUNTIME,b"fixture",stable=True)
+                self.assertNotIn("private-",json.dumps(evidence))
+                self.assertEqual(inventory.recompute(evidence,terminal_count=len(trows),worker_count=1,
+                    source_stable=True,partial=partial),out)
+                self.assertTrue(all(out[k] is False for k in inventory.NEGATIVE))
 
     def test_malformed_durable_resource_and_handoff_are_preserved(self):
         for changed in (dict(WORKER,resource=[]),dict(WORKER,resource="private-value"),

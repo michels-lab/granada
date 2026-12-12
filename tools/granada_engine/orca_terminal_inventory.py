@@ -224,7 +224,7 @@ def project(terminal_payload, worker_payload, runtime, salt, *, stable):
         return {"local": host.get("id") == "local" and host.get("kind") == "local",
                 "dispatchId": alias(row.get("dispatchId")),
                 "agentTerminalHandle": alias(row.get("agentTerminalHandle")),
-                "workspace": alias(_obj(projection.get("workspace")).get("id")),
+                "workspace": nullable_alias(_obj(projection.get("workspace")), "id"),
                 "resource": None if resource is None else (alias(resource) or False),
                 "server_present": row.get("server") is not None,
                 "coordinated": bool(row.get("coordinatedFrom")),
@@ -301,7 +301,7 @@ def recompute(evidence, *, terminal_count, worker_count, source_stable, partial)
         if (not isinstance(r, dict)
                 or set(r) != {*WORKER_IDS, *WORKER_FLAGS, *WORKER_OPTIONAL_IDS, *WORKER_STATES, "resource"}
                 or any(type(r[k]) is not bool for k in WORKER_FLAGS)
-                or not all(valid_alias(r[k]) for k in WORKER_IDS)
+                or not all(valid_alias(r[k]) or (k == "workspace" and r[k] is False) for k in WORKER_IDS)
                 or not all(r[k] is False or valid_alias(r[k]) for k in (*WORKER_OPTIONAL_IDS, "resource"))
                 or any(r[k] is not None and r[k] is not False and r[k] not in allowed
                        for k, allowed in (("projected_state", ("owned",)),

@@ -119,7 +119,8 @@ class RequestTests(unittest.TestCase):
                 ({"state":"owned","worktreeId":"one"},{"worktreeId":"two"}),
                 ({"state":"owned","ownerDispatchId":"other"},{}),
                 ({"state":"owned","terminalHandle":42},{}),
-                ({},{"worktreeId":" "})):
+                ({},{"worktreeId":" "}),
+                ({},{"id":"\ud800"})):
             with self.subTest(projected=projected,durable=durable):
                 data=fixture()
                 row=data[2]["result"]["workers"][0]
