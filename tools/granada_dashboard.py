@@ -181,19 +181,33 @@ def coordination(state, root):
     marker=state / "promotion-intent.json"
     # Presence only: dashboard never opens or exposes the private intent.
     promotion_pending=marker.exists() or marker.is_symlink()
-    def read(name, project):
+    from granada_engine import store, runtime_journals, lab_provider_probe, lab_evidence_review
+    def read(name, project, limit):
+        path=state/name
         try:
-            return project(read_json(safe_inside(state / name, root), strict=True))
+            resolved=safe_inside(path,root)
+            # Do not resolve away an alias before the retained-descriptor
+            # reader validates the original directory entry.
+            raw=store._read_state_bytes(path,limit)
+            result=project(None if raw is None else strict_json.loads(raw))
+            if safe_inside(path,root)!=resolved or store._read_state_bytes(path,limit)!=raw:
+                return project({})
+            return result
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
             return project({})
     return {"promotion":{"state":"recovery_required" if promotion_pending else "no_intent_observed",
                          "dispatch_allowed":False,"historical_only":True},
-            "cluster": read("cluster-journal.json", coordination_status.cluster),
-            "supervisor": read("supervisor-cycle.json", coordination_status.supervisor),
-            "request_watch": read("request-watch.json", coordination_status.request_watch),
+            "cluster": read(runtime_journals.CLUSTER, coordination_status.cluster,
+                            runtime_journals.byte_limit(runtime_journals.CLUSTER)),
+            "supervisor": read(runtime_journals.SUPERVISOR, coordination_status.supervisor,
+                               runtime_journals.byte_limit(runtime_journals.SUPERVISOR)),
+            "request_watch": read(runtime_journals.WATCH, coordination_status.request_watch,
+                                  runtime_journals.byte_limit(runtime_journals.WATCH)),
             "request_campaign": coordination_status.request_campaign_snapshot(safe_inside(state,root)),
-            "provider_observation": read("provider-observation.json", coordination_status.provider_observation),
-            "lab_bundle": read("lab-preflight.json", coordination_status.lab_bundle),
+            "provider_observation": read("provider-observation.json", coordination_status.provider_observation,
+                                         lab_provider_probe.MAX_BYTES),
+            "lab_bundle": read("lab-preflight.json", coordination_status.lab_bundle,
+                               lab_evidence_review.MAX_BYTES),
             "production_hold": True, "dispatch_allowed": False}
 
 

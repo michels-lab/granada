@@ -106,6 +106,13 @@ function renderCoordination(d){
  const reasons={quota_exhausted:'Cuota agotada',billing_required:'Requiere facturación'};
  for(const item of supervisor?.provider_holds||[])add(s,'div',item.agent+': '+item.reasons.map(reason=>reasons[reason]||'Revisión necesaria').join(' · '));
  if(supervisor?.provider_holds?.length)add(s,'small','Bloqueos históricos del ensayo; no se liberan por una lectura ready.');
+ const cap=supervisor?.journal_capacity;
+ if(cap){
+  add(s,'div','Diario normalizado: '+cap.normalized_bytes+' / '+cap.byte_limit+' bytes');
+  add(s,'small','Historial restante: '+cap.history_remaining+' · exclusiones: '+cap.exclusion_remaining+' · bloqueos de cuenta: '+cap.quota_hold_remaining+' · relaciones de cuenta: '+cap.account_edge_remaining);
+  if(cap.pending_terminal_capacity===false)add(s,'div','Capacidad de cierre insuficiente · conservar registro y revisar.');
+  add(s,'small','Capacidad de almacenamiento; no autoriza otro despacho.');
+ }
  add(s,'div',nextActionLabels[supervisor?.next_action]||'No demuestra estado real de proveedores.','muted');
  const w=add(root,'article',null,'card');add(w,'strong','Observación de solicitud Orca');
  const watch=d.coordination?.request_watch;

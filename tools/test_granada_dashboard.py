@@ -300,6 +300,39 @@ class DashboardTests(unittest.TestCase):
         after = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
         self.assertEqual(before, after)
 
+
+    def test_coordination_reader_rejects_alias_and_changes_during_projection(self):
+        import os
+        from granada_engine import coordination_status, supervisor_cycle
+        path=self.state/"supervisor-cycle.json"
+        self.write(path,supervisor_cycle._empty(2))
+        raw=path.read_bytes()
+        alias=self.state/"supervisor-alias.json"
+        os.link(path,alias)
+        self.assertEqual(dashboard.snapshot(self.root)["coordination"]["supervisor"]["state"],"invalid")
+        self.assertEqual(alias.read_bytes(),raw)
+        alias.unlink()
+        actual=coordination_status.supervisor
+        def change(doc):
+            result=actual(doc)
+            if doc and path.read_bytes()==raw:
+                path.write_bytes(raw+b" ")
+            return result
+        with patch.object(coordination_status,"supervisor",side_effect=change):
+            projection=dashboard.snapshot(self.root)["coordination"]["supervisor"]
+        self.assertEqual(projection["state"],"invalid")
+        self.assertEqual(path.read_bytes(),raw+b" ")
+
+    def test_coordination_reader_uses_specialized_byte_limit(self):
+        from granada_engine import supervisor_cycle, supervisor_intent
+        path=self.state/"supervisor-cycle.json"
+        self.write(path,supervisor_cycle._empty(2))
+        raw=path.read_bytes()
+        with patch.object(supervisor_intent,"MAX_JOURNAL_BYTES",len(raw)-1):
+            result=dashboard.snapshot(self.root)["coordination"]["supervisor"]
+        self.assertEqual(result["state"],"invalid")
+        self.assertEqual(path.read_bytes(),raw)
+
     def test_missing_or_corrupt_coordination_never_says_idle(self):
         result = dashboard.snapshot(self.root)["coordination"]
         self.assertEqual(result["cluster"]["state"], "not_observed")
@@ -601,6 +634,11 @@ class DashboardTests(unittest.TestCase):
                          [{"agent":"grok","reasons":["billing_required","quota_exhausted"]}])
         self.assertNotIn("private-account",json.dumps(projection))
         self.assertFalse(projection["dispatch_allowed"])
+        capacity=projection["journal_capacity"]
+        self.assertEqual(capacity["quota_hold_remaining"],supervisor_cycle.LIMIT-2)
+        self.assertEqual(capacity["history_remaining"],supervisor_cycle.LIMIT)
+        self.assertIsNone(capacity["pending_terminal_capacity"])
+        self.assertFalse(capacity["new_admission_verified"])
         self.assertEqual(path.read_bytes(),before)
 
     def test_corrupt_or_truncated_session_inventory_never_reports_free_capacity(self):

@@ -92,6 +92,11 @@ def supervisor(doc):
         supervisor_cycle.validate(doc)
     except (planner.SupervisorError, TypeError, KeyError, RecursionError):
         return {**_base("invalid", "preserve_journal"), "fixture_only": True}
+    from . import supervisor_intent, store
+    try:
+        normalized_bytes=len(store._json_bytes(doc))
+    except (ValueError,TypeError,RecursionError):
+        return {**_base("invalid","preserve_journal"),"fixture_only":True}
     pending = doc["pending"]
     accepted = pending is not None and pending.get("status") == "accepted"
     state = ("fixture_accepted" if accepted else "fixture_pending" if pending else
@@ -107,6 +112,15 @@ def supervisor(doc):
             "account_edge_count": len(doc.get("account_edges", [])),
             "account_edge_history_present": "account_edges" in doc,
             "history": len(doc["history"]), "excluded": len(doc["excluded"]),
+            "journal_capacity":{"normalized_bytes":normalized_bytes,
+                "byte_limit":supervisor_intent.MAX_JOURNAL_BYTES,
+                "history_remaining":supervisor_cycle.LIMIT-len(doc["history"]),
+                "exclusion_remaining":supervisor_cycle.LIMIT-len(doc["excluded"]),
+                "quota_hold_remaining":supervisor_cycle.LIMIT-len(doc["quota_holds"]),
+                "account_edge_remaining":supervisor_cycle.LIMIT-len(doc.get("account_edges",[])),
+                "pending_terminal_capacity":(supervisor_cycle._terminal_headroom(doc,pending)
+                    if pending is not None else None),
+                "new_admission_verified":False},
             "exit_confirmed": False, "historical_only": True}
 
 

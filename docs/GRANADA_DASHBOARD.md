@@ -67,3 +67,7 @@ The redacted dashboard distinguishes missing primary, missing witness, witness a
 ## Capacity inventory (2026-12-09)
 
 The local historical campaign view separates running journals from interrupted/settlement-held capacity reservations. The `capacity` projection reports bounded inventory completeness, recorded reservations, held count, declared local reservations and MiB only when the corresponding fields are known. Invalid/duplicate/oversized inventories never show zero capacity as a free-host claim. The UI shows held cards separately and keeps unknown RAM unknown; no new mutation, worker launch, actual exit or idle-host proof. Managed/quarantined profiles remain excluded from legacy selection.
+
+## Coordination evidence integrity
+
+The dashboard uses the same bounded retained-descriptor reader as recovery for cluster, supervisor, request, provider and lab evidence. It compares exact bytes before and after structural projection. Aliased, changed and out-of-bound evidence is invalid, never idle. The supervisor panel reports normalized serialized size and remaining durable count capacity, including a terminal capacity diagnostic for an existing fixture intent; no account identifiers or permission to launch are derived.

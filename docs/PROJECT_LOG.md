@@ -1,5 +1,9 @@
 # Granada - Project Audit Log
 
+## 2026-12-12 — P0: dashboard shared evidence reader and journal capacity
+
+**33% → 33% (4/12).** Dashboard previously read coordination files through a generic 4 MiB pathname reader, diverging from dedicated limits and retained identity checks. Use the shared raw descriptor reader and exact-byte bookend around projection, with source-specific limits for cluster, supervisor, request watch, provider and lab evidence; invalid/changed/aliased state is withheld. Expose normalized serialized byte usage, remaining history/account counts and outstanding terminal capacity (not runtime capacity or admission). Two new tests plus capacity projection assertions. No private account names or actual state mutation; browser UI and exact successor CI unverified. Central sync remains blocked.
+
 ## 2026-12-12 — P0: verified provider graph and rejection capacity
 
 **33% → 33% (4/12).** Provider preview now uses only the verified graph closure for schema 2 instead of adding a second legacy group propagation from unverified rows. A foreign/stale negative observation withholds itself, not a verified independent provider; verified shared account negatives and all durable holds remain binding. Admission headroom now also models quota and billing terminal rejection on the entire known graph, retaining existing reasons and count/byte limits before a new pending record is published. Two new regression methods, synthetic only. Current graph closure is bounded; future account graph growth can still require review. No billing, provider execution, real state mutation or release. Successor canonical QA pending. Central progress receipt dispatch unavailable.
