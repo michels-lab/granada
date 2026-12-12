@@ -429,8 +429,21 @@ def _watch_progress(old, new):
         _fail("terminal watch changed")
     if old["history"] and new["history"]:
         from .orca_request_watch import _timestamp
-        if _timestamp(new["history"][-1]["at"]) < _timestamp(old["history"][-1]["at"]):
+        # A bounded suffix may have no overlapping row. It is still usable
+        # when the two retained generations join at adjacent ticks; an
+        # unobserved gap cannot establish continuity of irreversible state.
+        last, first = old["history"][-1], new["history"][0]
+        if first["tick"] > last["tick"] + 1:
+            _fail("watch history gap across generations; independent review required")
+        if (_timestamp(new["history"][-1]["at"]) < _timestamp(last["at"])
+                or (first["tick"] > last["tick"] and _timestamp(first["at"]) < _timestamp(last["at"]))):
             _fail("watch clock regressed across generations")
+        if old["completed_seen"] and any(row["tick"] > old["ticks"]
+                and row["status"] != "identity_conflict"
+                and (row["binding"] and row["state"] == "pending_accepted"
+                     or not row["binding"] and row["state"] in ("absent","pending"))
+                for row in new["history"]):
+            _fail("watch request completion regressed across generations")
     retained = {row["tick"]: row for row in new["history"]}
     if any(retained[row["tick"]] != row for row in old["history"] if row["tick"] in retained):
         _fail("watch overlapping history changed")

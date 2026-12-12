@@ -113,6 +113,9 @@ def validate(doc, *, selector=None):
         raise SupervisorError("watch selector changed; preserve existing journal")
     previous = None
     terminal = False
+    completed_in_history = False
+    correlated_in_history = False
+    retained_pending = False
     for i,row in enumerate(doc["history"],doc["ticks"]-len(doc["history"])+1):
         if (terminal or not isinstance(row,dict) or set(row) not in ({"tick","at","state","liveness","binding","status"},
                                   {"tick","at","state","liveness","binding","status","sample_token"},
@@ -139,6 +142,16 @@ def validate(doc, *, selector=None):
                 or status == "authority_review_required" and (bound or state != "unverifiable" or live != "unverifiable")
                 or status == "review_required" and bound):
             raise SupervisorError("contradictory observation history")
+        # Reconstruct the same irreversible transitions enforced by _record.
+        # A correlated regression cannot be restored as ordinary progress.
+        if status != "identity_conflict":
+            if (bound and state == "pending_accepted" and completed_in_history
+                    or not bound and state in ("absent","pending") and correlated_in_history):
+                raise SupervisorError("watch request state regressed without quarantine")
+            if bound:
+                correlated_in_history = True
+                completed_in_history |= state == "completed"
+                retained_pending |= state == "pending_accepted"
         terminal = status in ("identity_conflict","exit_review_required","authority_review_required")
     if doc["history"]:
         last_row = doc["history"][-1]
@@ -150,7 +163,14 @@ def validate(doc, *, selector=None):
             raise SupervisorError("terminal watch marker disagrees with history")
     elif doc["quarantined"] or doc["exit_seen"] or doc["completed_seen"] or doc["dispatch_digest"]:
         raise SupervisorError("empty watch has durable observation markers")
-    completed=any(r["binding"] and r["state"]=="completed" and r["status"]!="identity_conflict" for r in doc["history"])
+    completed=completed_in_history
+    if doc["completed_seen"] and not completed and retained_pending:
+        # The only possible completion is before this truncated history.
+        raise SupervisorError("watch request state regressed after retained completion")
+    if doc["completed_seen"] and not completed and any(
+            not row["binding"] and row["state"] in ("absent","pending")
+            and row["status"]!="identity_conflict" for row in doc["history"]):
+        raise SupervisorError("watch lost completed request without quarantine")
     if completed and not doc["completed_seen"] or (doc["ticks"]<=MAX_HISTORY and doc["completed_seen"]!=completed):
         raise SupervisorError("completion marker disagrees with retained history")
     if any(r["status"]=="authority_review_required" for r in doc["history"]) and not doc["quarantined"]:

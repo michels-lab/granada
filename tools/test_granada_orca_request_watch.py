@@ -203,6 +203,38 @@ class WatchTests(unittest.TestCase):
         observer.assert_not_called()
         self.assertEqual(self.path.read_bytes(),before)
 
+    def test_reader_rejects_unquarantined_request_regressions_before_poll(self):
+        self.run_watch(Mock(return_value=obs()),ticks=2)
+        original=json.loads(self.path.read_bytes())
+        for changed in (
+                {"state":"pending_accepted"},
+                {"state":"absent","binding":False,"liveness":"unverifiable","status":"review_required"},
+                {"state":"pending","binding":False,"liveness":"unverifiable","status":"review_required"}):
+            with self.subTest(changed=changed):
+                doc=json.loads(json.dumps(original))
+                doc["history"][-1].update(changed)
+                self.path.write_text(json.dumps(doc),encoding="utf-8")
+                before=self.path.read_bytes()
+                observer=Mock()
+                with self.assertRaisesRegex(ValueError,"regressed without quarantine"):
+                    self.run_watch(observer,ticks=1)
+                observer.assert_not_called()
+                self.assertEqual(self.path.read_bytes(),before)
+
+    def test_truncated_completion_cannot_be_followed_by_correlated_pending(self):
+        self.run_watch(Mock(return_value=obs()),ticks=watch.MAX_HISTORY+1)
+        doc=json.loads(self.path.read_bytes())
+        self.assertTrue(doc["completed_seen"])
+        for row in doc["history"]:
+            row["state"]="pending_accepted"
+        self.path.write_text(json.dumps(doc),encoding="utf-8")
+        before=self.path.read_bytes()
+        observer=Mock()
+        with self.assertRaisesRegex(ValueError,"regressed after retained completion"):
+            self.run_watch(observer,ticks=1)
+        observer.assert_not_called()
+        self.assertEqual(self.path.read_bytes(),before)
+
     def test_unbound_diagnostic_not_persisted_as_correlated_liveness(self):
         report,_=obs("pending")
         report["direct_liveness"]="live"

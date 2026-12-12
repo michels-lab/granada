@@ -17,7 +17,7 @@ def watch_doc(ticks=1):
             "history": [{"tick": i, "at": "2026-12-09T12:00:00+00:00",
                          "state": "pending_accepted", "liveness": "live",
                          "binding": True, "status": "correlated"}
-                        for i in range(1, ticks+1)]}
+                        for i in range(max(1,ticks-watch.MAX_HISTORY+1), ticks+1)]}
 
 class RuntimeRecoveryTests(unittest.TestCase):
     def setUp(self):
@@ -69,6 +69,51 @@ class RuntimeRecoveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.checkpoint()
         self.assertTrue((self.vault/name).exists())
+
+    def test_checkpoint_accepts_adjacent_bounded_watch_history(self):
+        self.put(j.WATCH,watch_doc(2))
+        original=self.checkpoint()
+        self.put(j.WATCH,watch_doc(2+watch.MAX_HISTORY))
+        successor=self.checkpoint()
+        self.assertNotEqual(original,successor)
+        self.assertTrue((self.vault/original).exists())
+
+    def test_checkpoint_refuses_unobserved_watch_gap_preserving_generation(self):
+        self.put(j.WATCH,watch_doc(2))
+        original=self.checkpoint()
+        current=watch_doc(3+watch.MAX_HISTORY)
+        self.put(j.WATCH,current)
+        before=(self.state/j.WATCH).read_bytes()
+        with self.assertRaisesRegex(ValueError,"watch history gap"):
+            self.checkpoint()
+        self.assertTrue((self.vault/original).exists())
+        self.assertEqual((self.state/j.WATCH).read_bytes(),before)
+
+    def test_adjacent_history_cannot_hide_clock_rollback_before_last_tick(self):
+        self.put(j.WATCH,watch_doc(2))
+        original=self.checkpoint()
+        current=watch_doc(2+watch.MAX_HISTORY)
+        current["history"][0]["at"]="2026-12-09T11:59:59+00:00"
+        self.put(j.WATCH,current)
+        with self.assertRaisesRegex(ValueError,"watch clock regressed"):
+            self.checkpoint()
+        self.assertTrue((self.vault/original).exists())
+
+    def test_checkpoint_refuses_request_regression_after_prior_completion(self):
+        previous=watch_doc(2)
+        previous["history"][-1]["state"]="completed"
+        previous["completed_seen"]=True
+        self.put(j.WATCH,previous)
+        original=self.checkpoint()
+        current=watch_doc(2+watch.MAX_HISTORY)
+        # The next suffix appears self-consistent (a later completion),
+        # but its first accepted-pending samples follow the archived completion.
+        current["history"][-1]["state"]="completed"
+        current["completed_seen"]=True
+        self.put(j.WATCH,current)
+        with self.assertRaisesRegex(ValueError,"completion regressed across generations"):
+            self.checkpoint()
+        self.assertTrue((self.vault/original).exists())
 
     def test_campaign_rejects_orphan_missing_or_unowned_advanced_slot(self):
         self.put(j.SLOTS[0],watch_doc())
