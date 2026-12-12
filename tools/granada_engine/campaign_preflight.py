@@ -142,6 +142,14 @@ def plan(authority, entries, *, source_check=None, branch_check=None):
             {**r, **({"last_handoff": latest[k]} if k in latest else {})}
             for k, r in rows.items()]}
         planned = {r["id"]: r for r in bridge.plan(queue, snap["claims"], snap["registry"], approved=tuple(by_id))}
+    def inspect(package):
+        path, contract = package[:2]
+        binding = package[2] if len(package) == 3 else None
+        proof = source_check(path,contract) if binding is None else branch_check(path,contract,binding)
+        if proof != contract.source_proof():
+            raise CampaignError("source_proof_mismatch")
+        return proof
+
     result = []
     for ident, package in by_id.items():
         path, contract = package[:2]
@@ -162,9 +170,7 @@ def plan(authority, entries, *, source_check=None, branch_check=None):
             entry["reason"] = row["reason"]
         else:
             try:
-                proof = source_check(path, contract) if binding is None else branch_check(path, contract, binding)
-                if proof != contract.source_proof():
-                    raise CampaignError("source_proof_mismatch")
+                proof = inspect(package)
                 entry.update(status="source_reviewed", reason="scope_and_base_observed")
                 if binding is not None:
                     entry.update(branch=binding["branch"], expected_head=binding["expected_head"],
@@ -173,14 +179,34 @@ def plan(authority, entries, *, source_check=None, branch_check=None):
             except (OSError, ValueError, TypeError, RecursionError, subprocess.SubprocessError):
                 entry["reason"] = "source_review_required"
         result.append(entry)
-    # Re-read authority at the end: a concurrent queue/claim change
-    # invalidates all prior eligibility observations, even for another repo.
+    # Each independently observed source must survive a second pass after
+    # the last first-pass check. A late movement in one repository does not
+    # discard another repository's current evidence.
+    for entry in result:
+        if entry["status"]!="source_reviewed":
+            continue
+        try:
+            proof=inspect(by_id[entry["task_id"]])
+            entry["source_bookends_match"]=True
+            if "source_proof" in entry:
+                entry.update(source_proof=proof,source_observed_at=datetime.now(timezone.utc).isoformat())
+        except (OSError,ValueError,TypeError,RecursionError,subprocess.SubprocessError):
+            entry.update(status="blocked",reason="source_changed_during_campaign",
+                         source_bookends_match=False)
+            entry.pop("source_proof",None)
+            entry.pop("source_observed_at",None)
+    # The authority bookends enclose both source passes. Same SHA but
+    # contradictory retained document contents is also not stable evidence.
     final = lab_preflight.authority_snapshot(authority, development=True)
-    stable = final["sha"] == snap["sha"]
+    stable = (final["sha"] == snap["sha"] and
+              all(final.get(key)==snap.get(key) for key in ("queue","claims","registry","handoffs")))
+    if not reservation_free and final.get("pending_legacy_transaction")!=snap.get("pending_legacy_transaction"):
+        stable=False
     if not stable:
         for entry in result:
             entry.update(status="blocked", reason="master_changed_during_campaign")
             entry.pop("source_proof", None)
+            entry.pop("source_observed_at", None)
     priority = {r["id"]: bridge.PRIORITY.get(r["priority"], 9) for r in planned.values()}
     result.sort(key=lambda r: (priority.get(r["task_id"], 9), r["task_id"]))
     seen_repos = set()

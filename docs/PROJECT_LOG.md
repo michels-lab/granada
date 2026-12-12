@@ -1,5 +1,9 @@
 # Granada - Project Audit Log
 
+## 2026-12-12 — P0: complete multi-repository source bookends
+
+**33% → 33% (4/12).** Campaign intake now performs a second complete source/branch pass after every first-pass observation, before the final authority bookend. A moved repository is withheld without starving independently stable work; stale source proof/time is removed. The exact four retained authority documents must agree, not merely a claimed SHA. Three new regression methods and existing call-count assertions updated. This is bounded sequential evidence, not simultaneous exclusivity, a remote transaction, or dispatch authorization. Prior exact 21e706a 6/6. Current successor QA pending; central progress via validated receipt PR.
+
 ## 2026-12-12 — P0: current native watch evidence admission
 
 **33% → 33% (4/12).** Prior `166c010` run [48995706902](https://github.com/michels-lab/granada/actions/runs/48995706902) failed both native Windows core custody shards; 118 tests with one reported error on 3.12: cached native report generated before watch poll. Correct all five custody regressions to run the actual adapter inside each poll. Root consistency: both positive and negative current native evidence now require the same pinned source, full caller time window and unexpired budget; positive direct and package-bound results independently verify exact ordered bookends with or without required native task spec. Stale contradiction and exhausted budget cannot advance/quarantine a journal. Three new regressions. No live workers or production authorization. Prior exact 21e706a 6/6; successor QA pending. Central receipt prior PR #249 merged, source 166c010 synchronized.

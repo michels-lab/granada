@@ -387,3 +387,7 @@ Current native receipt reports include capture start and completion, using a sha
 ### Native poll evidence admission
 
 A current native capture (including a negative custody contradiction) must belong to its caller poll, with pinned source, valid offset-aware interval and no expired monotonic budget. Positive receipts also require the exact ordered read sequence, with a native task spec mandatory for package-bound context and optional for a direct request watch. Stale or exhausted evidence is withheld without modifying the journal. Historical injected fixture reports remain compatible; native custody regressions now invoke the adapter within each poll.
+
+### Multi-repository intake source continuity
+
+Each first-pass source review is repeated after the entire first pass and before the closing authority read. A changed source or branch is blocked individually; the exact four authority documents and revision must remain consistent across both passes. This is bounded sequential observation, not an atomic global snapshot or proof of writer exclusion. Current source evidence never authorizes dispatch.

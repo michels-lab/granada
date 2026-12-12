@@ -64,7 +64,9 @@ class CampaignTests(unittest.TestCase):
                               source_check=check)
         self.assertEqual([r["status"] for r in out["tasks"]],["blocked","source_reviewed"])
         self.assertEqual(out["tasks"][0]["reason"],"existing evidence requires reconciliation")
-        check.assert_called_once_with("other",contract("other",OTHER))
+        self.assertEqual(check.call_count,2)
+        self.assertEqual([call.args for call in check.call_args_list],
+                         [("other",contract("other",OTHER))]*2)
         self.assertFalse(out["dispatch_allowed"])
 
     def test_version_two_branch_observation_is_not_concurrency_clearance(self):
@@ -77,7 +79,10 @@ class CampaignTests(unittest.TestCase):
         check=Mock(return_value=c.source_proof())
         with patch.object(campaign.lab_preflight,"authority_snapshot",return_value=s):
             out=campaign.plan(Mock(),[("private-path",c,binding)],branch_check=check)
-        check.assert_called_once_with("private-path",c,binding)
+        self.assertEqual(check.call_count,2)
+        self.assertEqual([call.args for call in check.call_args_list],
+                         [("private-path",c,binding)]*2)
+        self.assertTrue(out["tasks"][0]["source_bookends_match"])
         self.assertEqual(out["tasks"][0]["git_conflict_state"],"unknown")
         self.assertEqual(out["tasks"][0]["expected_head"],c.base_sha)
         self.assertFalse(out["dispatch_allowed"])
@@ -117,6 +122,51 @@ class CampaignTests(unittest.TestCase):
                                 source_check=source)
         self.assertEqual([r["status"] for r in out["tasks"]], ["blocked", "source_reviewed"])
         self.assertNotIn("secret-path", json.dumps(out))
+
+
+    def test_late_source_movement_preserves_independent_repository(self):
+        calls=[]
+        def source(path,c):
+            calls.append(c.task_id)
+            if c.task_id=="one" and calls.count("one")==2:
+                raise OSError("private remote moved")
+            return proof(path,c)
+        with patch.object(campaign.lab_preflight,"authority_snapshot",return_value=snapshot()):
+            out=campaign.plan(Mock(),[("a",contract("one")),("b",contract("other",OTHER))],
+                              source_check=source)
+        self.assertEqual(calls,["one","other","one","other"])
+        self.assertEqual([row["status"] for row in out["tasks"]],["blocked","source_reviewed"])
+        self.assertEqual(out["tasks"][0]["reason"],"source_changed_during_campaign")
+        self.assertFalse(out["tasks"][0]["source_bookends_match"])
+        self.assertTrue(out["tasks"][1]["source_bookends_match"])
+        self.assertEqual(out["reviewed_count"],1)
+        self.assertNotIn("private remote",json.dumps(out))
+
+    def test_same_authority_sha_with_changed_documents_withholds_all(self):
+        s=snapshot()
+        changed=copy.deepcopy(s)
+        changed["queue"]["items"][0]["priority"]="P2"
+        with patch.object(campaign.lab_preflight,"authority_snapshot",side_effect=[s,changed]):
+            out=campaign.plan(Mock(),[("a",contract("one"))],source_check=proof)
+        self.assertFalse(out["master_bookends_match"])
+        self.assertEqual(out["reviewed_count"],0)
+
+    def test_branch_second_pass_failure_withholds_proof_and_timestamp(self):
+        s=snapshot()
+        s["claims"]["reservation_mode"]="disabled"
+        s["handoffs"]["history"]=[]
+        c=contract("one")
+        binding={"authority_mode":campaign.supervisor_authority.MODE,"repository":REPO,
+                 "contract_sha256":c.digest,"base_sha":c.base_sha,"branch":"granada/one",
+                 "expected_head":c.base_sha}
+        check=Mock(side_effect=[c.source_proof(),campaign.CampaignError("candidate branch moved")])
+        with patch.object(campaign.lab_preflight,"authority_snapshot",return_value=s):
+            out=campaign.plan(Mock(),[("private-path",c,binding)],branch_check=check)
+        self.assertEqual(out["reviewed_count"],0)
+        row=out["tasks"][0]
+        self.assertNotIn("source_proof",row)
+        self.assertNotIn("source_observed_at",row)
+        self.assertFalse(row["source_bookends_match"])
 
     def test_master_movement_invalidates_all(self):
         s = snapshot()
