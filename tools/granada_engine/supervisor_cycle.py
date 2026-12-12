@@ -188,8 +188,14 @@ def _receipt_census(snapshot, row, receipt, now):
     the durable request. Active independent work never becomes a retry
     authorization merely because the target is settled.
     """
-    census = supervisor.runtime_census(snapshot, row["runtime_id"], now, schema=2)
     status = receipt.get("status")
+    # Terminal no-effect/exit claims require observations at or after the
+    # receipt, not merely TTL-fresh observations from before it. Acceptance
+    # itself does not release capacity and may retain partial observations.
+    boundary = (_stamp(receipt["observed_at"])
+                if status in ("rejected_no_effect", "settled_no_live_worker") else None)
+    census = supervisor.runtime_census(snapshot, row["runtime_id"], now, schema=2,
+                                      not_before=boundary)
     if status == "rejected_no_effect":
         if (not census["manual_complete"] or census["uncertain_dispatches"]
                 or census["uncertain_sessions"]):
@@ -206,6 +212,23 @@ def _receipt_census(snapshot, row, receipt, now):
             if session.get("request_id") == row["request_id"]:
                 raise supervisor.SupervisorError("rejection contradicts observed manual session")
     elif status in ("accepted", "settled_no_live_worker"):
+        if status == "settled_no_live_worker":
+            if (not census["manual_complete"] or census["uncertain_dispatches"]
+                    or census["uncertain_sessions"]):
+                raise supervisor.SupervisorError("settlement requires complete unambiguous census")
+            # The target's exit is insufficient if another active writer can
+            # still be touching that task or repository. Known independent
+            # work is preserved and is not an obstacle to recording closure.
+            def conflicts(value):
+                repository = value.get("repository")
+                task = value.get("task_id")
+                return (value.get("request_id") == row["request_id"]
+                        or task == row["task_id"]
+                        or repository is None
+                        or repository.casefold() == row["repository"].casefold())
+            if (any(conflicts(census["workers"][ident]) for ident in census["active_dispatches"])
+                    or any(conflicts(census["sessions"][ident]) for ident in census["active_sessions"])):
+                raise supervisor.SupervisorError("settlement scope still has active or unbound work")
         dispatch = receipt.get("dispatch_id")
         for ident, worker in census["workers"].items():
             if ident == dispatch or worker.get("request_id") == row["request_id"]:

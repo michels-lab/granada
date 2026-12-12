@@ -576,6 +576,70 @@ class PackageCycleTests(unittest.TestCase):
             self.tick(receipt)
         self.assertEqual(self.path.read_bytes(), before)
 
+
+    def test_no_effect_rejection_requires_post_receipt_census(self):
+        from datetime import timedelta
+        row = self.tick()["intent"]
+        before = self.path.read_bytes()
+        previous = (NOW-timedelta(seconds=1)).isoformat()
+        receipt = self.receipt(row,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted")
+        for key,record in (
+            ("workers",{"dispatch_id":"independent","state":"stopped","exit_confirmed":True}),
+            ("manual_sessions",{"session_id":"manual","state":"stopped","exit_confirmed":True})):
+            self.s[key]=[{**record,"runtime_id":row["runtime_id"],"observed_at":previous}]
+            with self.assertRaisesRegex(supervisor.SupervisorError,"complete unambiguous census"):
+                self.tick(receipt)
+            self.assertEqual(self.path.read_bytes(),before)
+            self.s[key]=[]
+        self.assertEqual(self.tick(receipt)["decision"],"reconciled")
+        self.assertEqual(self.tick()["intent"]["coordinator"],"antigravity")
+
+    def test_settlement_requires_complete_manual_and_current_census(self):
+        from datetime import timedelta
+        row=self.accept()
+        receipt=self.settle(row)
+        before=self.path.read_bytes()
+        self.s["manual_inventory_complete"]=False
+        with self.assertRaisesRegex(supervisor.SupervisorError,"settlement requires complete"):
+            self.tick(receipt)
+        self.assertEqual(self.path.read_bytes(),before)
+        self.s["manual_inventory_complete"]=True
+        self.s["manual_sessions"]=[{"session_id":"m","state":"stopped","exit_confirmed":True,
+            "runtime_id":row["runtime_id"],"observed_at":(NOW-timedelta(seconds=1)).isoformat()}]
+        with self.assertRaisesRegex(supervisor.SupervisorError,"settlement requires complete"):
+            self.tick(receipt)
+        self.assertEqual(self.path.read_bytes(),before)
+        self.s["manual_sessions"]=[]
+        self.assertEqual(self.tick(receipt)["decision"],"reconciled")
+
+    def test_settlement_preserves_active_same_scope_and_unbound_work(self):
+        row=self.accept()
+        receipt=self.settle(row)
+        before=self.path.read_bytes()
+        base={"state":"running","runtime_id":row["runtime_id"],"observed_at":NOW.isoformat()}
+        for key,identity in (("workers",{"dispatch_id":"another"}),("manual_sessions",{"session_id":"manual"})):
+            prior=copy.deepcopy(self.s[key])
+            for scope in ({},{"repository":row["repository"].upper()},
+                          {"repository":"other/repo","task_id":row["task_id"]},
+                          {"repository":"other/repo","request_id":row["request_id"]}):
+                self.s[key]=prior+[{**base,**identity,**scope}]
+                with self.assertRaises(supervisor.SupervisorError):
+                    self.tick(receipt)
+                self.assertEqual(self.path.read_bytes(),before)
+            self.s[key]=prior
+        self.s["manual_sessions"]=[{**base,"session_id":"independent","repository":"other/repo"}]
+        result=supervisor_cycle.tick(self.path,self.s,receipt=receipt,now=NOW,
+                                    next_snapshot=copy.deepcopy(self.s))
+        self.assertEqual(result["settlement"]["decision"],"reconciled")
+        self.assertEqual(result["continuation"]["decision"],"preserve")
+        self.assertIsNone(json.loads(self.path.read_bytes())["pending"])
+
+    def test_manual_binding_invalid_never_settles_or_proposes(self):
+        self.s["manual_sessions"]=[{"session_id":"manual","state":"stopped","exit_confirmed":True,
+            "runtime_id":"fixture-runtime","observed_at":NOW.isoformat(),"repository":{"bad":"shape"}}]
+        with self.assertRaisesRegex(supervisor.SupervisorError,"manual session repository"):
+            supervisor.evaluate(self.s,now=NOW)
+
     def test_receipt_dispatch_collision_does_not_change_pending(self):
         row = self.tick()["intent"]
         before = self.path.read_bytes()

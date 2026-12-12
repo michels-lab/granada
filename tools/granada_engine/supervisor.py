@@ -58,7 +58,7 @@ def _result(decision, reason, **details):
             "decision": decision, "reason": reason, **details}
 
 
-def runtime_census(snapshot, runtime, now, *, schema):
+def runtime_census(snapshot, runtime, now, *, schema, not_before=None):
     """One census validator for proposal and receipt paths.
 
     Keep unknown or changing observations distinct from an empty inventory.
@@ -68,10 +68,13 @@ def runtime_census(snapshot, runtime, now, *, schema):
     """
     from .supervisor_intent import stamp
     cutoff = stamp(snapshot["observed_at"]) if schema == 2 else None
+    if not_before is not None and (schema != 2 or cutoff is None or not_before > cutoff):
+        raise SupervisorError("invalid census evidence boundary")
 
     def fresh(row):
         return (row.get("runtime_id") == runtime and _fresh(row.get("observed_at"), now)
-                and (cutoff is None or stamp(row["observed_at"]) <= cutoff))
+                and (cutoff is None or stamp(row["observed_at"]) <= cutoff)
+                and (not_before is None or stamp(row["observed_at"]) >= not_before))
 
     workers, active, uncertain, requests = {}, [], [], set()
     for value in _array(snapshot.get("workers"), "workers"):
@@ -107,6 +110,10 @@ def runtime_census(snapshot, runtime, now, *, schema):
             ident = _id(row.get("session_id"), "manual session id")
             if ident in sessions:
                 raise SupervisorError("duplicate manual session id")
+            if schema == 2:
+                for key in ("request_id", "task_id", "repository"):
+                    if row.get(key) is not None:
+                        _id(row[key], "manual session " + key)
             sessions[ident] = row
             state = row.get("state")
             if (not fresh(row) or state not in ("running", "waiting", "stopped")
