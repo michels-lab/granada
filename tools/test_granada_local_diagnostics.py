@@ -44,17 +44,45 @@ class LocalDiagnosticsTests(unittest.TestCase):
         expected=fixture()
         identity=("private-runtime","1.4.286",42)
         with patch.object(local.orca_observe,"inspect",return_value=(expected["orca_capture"],identity)) as a, \
-             patch.object(local.lab_provider_probe,"observe",return_value=expected["provider_capture"]) as b:
+             patch.object(local.lab_provider_probe,"observe",return_value=expected["provider_capture"]) as b, \
+             patch.object(local.orca_observe,"confirm_runtime",return_value=self.closing()) as c:
             observed=local.observe(hostname="private-laptop")
         deadline=a.call_args.kwargs["observation_deadline"]
         a.assert_called_once_with(hostname="private-laptop",scope=observation_scope.LOCAL_OBSERVER,
-                                  _private=True,observation_deadline=deadline)
+                                  _private=True,observation_deadline=deadline,identity_salt=a.call_args.kwargs["identity_salt"])
+        salt=a.call_args.kwargs["identity_salt"]
+        self.assertEqual(len(salt),32)
+        c.assert_called_once_with(identity,salt,hostname="private-laptop",
+                                  scope=observation_scope.LOCAL_OBSERVER,observation_deadline=deadline)
+        self.assertEqual(observed["runtime_closing"],self.closing())
         b.assert_called_once_with(hostname="private-laptop",scope=observation_scope.LOCAL_OBSERVER,
                                   expected_runtime=identity,observation_deadline=deadline)
         self.assertNotIn("private-runtime",json.dumps(observed))
         self.assertNotIn("private-laptop",json.dumps(observed))
         self.assertFalse(observed["lab_admission"])
 
+
+    @staticmethod
+    def closing():
+        return {"status":"matched","runtime_alias":"a"*24,
+                "started_at":"2026-12-08T18:00:04Z","completed_at":"2026-12-08T18:00:05Z"}
+
+    def test_current_local_closing_receipt_and_replacement(self):
+        doc=fixture()
+        doc.update(budget_exhausted=False,runtime_closing=self.closing())
+        self.assertEqual(local.review(doc,now=NOW)["structural_status"],"structural_checks_passed")
+        for change,reason in (
+                ({"runtime_alias":"f"*24},"closing_runtime_continuity_unverified"),
+                ({"status":"changed","runtime_alias":None},"closing_runtime_continuity_unverified"),
+                ({"started_at":"2026-12-08T18:00:03Z"},"closing_runtime_time_invalid"),
+                ({"completed_at":"2026-12-08T18:00:06Z"},"closing_runtime_time_invalid")):
+            bad=copy.deepcopy(doc)
+            bad["runtime_closing"].update(change)
+            out=local.review(bad,now=NOW)
+            self.assertIn(reason,out["findings"])
+            self.assertFalse(out["lab_admission"])
+        del doc["runtime_closing"]
+        self.assertIn("closing_runtime_contract_invalid",local.review(doc,now=NOW)["findings"])
 
     def test_expired_local_capture_is_not_structurally_current(self):
         doc=fixture()

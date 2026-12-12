@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-12 — P0: local observer end-to-end runtime continuity
+
+**33% → 33% (4/12).** The local observer now closes native identity after provider observation using the same scoped read-only status receipt and private correlation salt as lab preflight. Shared independent closing validation rejects a missing/current, changed, late or mismatched receipt in both paths; old reports without budget/closing evidence remain inspectable. Prior exact 5ab43b2 run 48999379717 passed all six jobs (Windows core/package and Linux). Successor canonical CI pending; no actual runtime calls, release or new milestone.
+
 ## 2026-12-12 — P0: end-to-end composed runtime closing receipt
 
 **33% → 33% (4/12).** Complete opt-in lab bundles now close native runtime after provider and master observations using one bounded read-only status command. The final status must match opening runtime ID, pinned version and PID; only a shared report-local alias is exported. Independent review requires exact alias agreement with native status_end and chronological inclusion after providers/master; changed/unverified/missing current closing evidence holds. Dashboard exposes runtime-review category and rejects malformed/exhausted captures. Three new regression methods and composed-call assertions; historical captures remain readable. This is still structural not authentication, no worker or provider launch, no real lab access. Exact successor CI pending.

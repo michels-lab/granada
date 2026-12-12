@@ -940,3 +940,8 @@ Third block: deterministic reviewed native task specification, full task-list ex
 Fourth block: native pending accepted checkpoint and monotonic completion handling, exact private task spec materialization without clobber or task launch, fresh authority bookends. New combined CI pending.
 
 Fifth block: explicit lab-only local worktree preparation at reviewed base and reserved branch; unique Git registration, no clobber, source and master bookends, preserve dirty source and any partial effects, quiet one-step Git creation. Real disposable Git worktree tests; no real lab mutation or agent launch. Combined CI pending.
+
+
+## 2026-12-12 — Local observer runtime continuity
+
+Shared lab/local closing receipt validation and scoped local read-only runtime status. Regression covers current missing/changed/late/mismatched receipts and exact shared salt/deadline. Prior exact 5ab43b2 CI 6/6; successor pending. Hold unchanged. No physical execution or provider cost.

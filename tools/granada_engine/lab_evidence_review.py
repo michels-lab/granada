@@ -88,6 +88,28 @@ def master_summary(master):
     return findings, advisories
 
 
+def closing_findings(close, rows, completed, provider_end, master_at=None):
+    """Shared structural continuity rule; no raw identity or authority."""
+    if (not isinstance(close,dict)
+            or set(close)!={"status","started_at","completed_at","runtime_alias"}
+            or close.get("status") not in ("matched","changed","unverified","budget_exhausted")
+            or (close["status"]!="matched" and close["runtime_alias"] is not None)):
+        return ["closing_runtime_contract_invalid"]
+    findings=[]
+    cs=orca_capture_review._stamp(close["started_at"])
+    ce=orca_capture_review._stamp(close["completed_at"])
+    if (None in (cs,ce,provider_end,completed) or not provider_end<=cs<=ce<=completed
+            or (ce-cs).total_seconds()>20
+            or (master_at is not None and master_at>cs)):
+        findings.append("closing_runtime_time_invalid")
+    last=rows[-1] if isinstance(rows,list) and rows else None
+    if (close["status"]!="matched" or not orca_capture_review._alias(close["runtime_alias"])
+            or not isinstance(last,dict) or last.get("command")!="status_end"
+            or close["runtime_alias"]!=last.get("runtime_alias")):
+        findings.append("closing_runtime_continuity_unverified")
+    return findings
+
+
 def review(document, *, now=None):
     now = now or datetime.now(timezone.utc)
     findings = []
@@ -201,31 +223,14 @@ def review(document, *, now=None):
         else:
             add("provider_bundle_time_correlation_unverified")
 
-    # Current composed reports must retain the final native status after
-    # both provider and master observations. Legacy exports remain historical
-    # structural evidence, not proof that this final read happened.
+    # Current composed evidence must close after all required observations.
     if "runtime_closing" in document or ("budget_exhausted" in document and "provider_capture" in document):
-        close=document.get("runtime_closing")
         provider_doc=document.get("provider_capture")
-        if (not isinstance(close,dict)
-                or set(close)!={"status","started_at","completed_at","runtime_alias"}
-                or close.get("status") not in ("matched","changed","unverified","budget_exhausted")
-                or (close["status"]!="matched" and close["runtime_alias"] is not None)):
-            add("closing_runtime_contract_invalid")
-        else:
-            cs=orca_capture_review._stamp(close["started_at"])
-            ce=orca_capture_review._stamp(close["completed_at"])
-            pe=(orca_capture_review._stamp(provider_doc.get("completed_at"))
-                if isinstance(provider_doc,dict) else None)
-            if (None in (cs,ce,pe,completed) or not pe<=cs<=ce<=completed
-                    or (ce-cs).total_seconds()>20
-                    or (master_at is not None and master_at>cs)):
-                add("closing_runtime_time_invalid")
-            last=rows[-1] if isinstance(rows,list) and rows else None
-            if (close["status"]!="matched" or not orca_capture_review._alias(close["runtime_alias"])
-                    or not isinstance(last,dict) or last.get("command")!="status_end"
-                    or close["runtime_alias"]!=last.get("runtime_alias")):
-                add("closing_runtime_continuity_unverified")
+        pe=(orca_capture_review._stamp(provider_doc.get("completed_at"))
+            if isinstance(provider_doc,dict) else None)
+        for reason in closing_findings(document.get("runtime_closing"), rows,
+                                       completed, pe, master_at):
+            add(reason)
 
     return {
         "mode": "offline_lab_bundle_review",

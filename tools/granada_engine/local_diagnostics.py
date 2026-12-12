@@ -6,6 +6,7 @@ mutation. Distinct evidence contracts cannot pass the lab bundle reviews.
 from __future__ import annotations
 
 import hashlib
+import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -25,10 +26,14 @@ def observe(*, hostname=None):
     from . import observation_budget
     started = datetime.now(timezone.utc)
     deadline=observation_budget.deadline(MAX_SECONDS)
+    salt=secrets.token_bytes(32)
     capture, runtime = orca_observe.inspect(hostname=hostname,
-        scope=observation_scope.LOCAL_OBSERVER, _private=True,observation_deadline=deadline)
+        scope=observation_scope.LOCAL_OBSERVER, _private=True,observation_deadline=deadline,
+        identity_salt=salt)
     providers = lab_provider_probe.observe(hostname=hostname,
         scope=observation_scope.LOCAL_OBSERVER, expected_runtime=runtime,observation_deadline=deadline)
+    closing=orca_observe.confirm_runtime(runtime,salt,hostname=hostname,
+        scope=observation_scope.LOCAL_OBSERVER,observation_deadline=deadline)
     try:
         observation_budget.remaining(deadline)
         exhausted=False
@@ -38,6 +43,7 @@ def observe(*, hostname=None):
             "started_at": started.isoformat(),
             "completed_at": datetime.now(timezone.utc).isoformat(),
             "orca_capture": capture, "provider_capture": providers,"budget_exhausted":exhausted,
+            "runtime_closing":closing,
             **dict.fromkeys(NEGATIVE, False)}
 
 
@@ -46,7 +52,7 @@ def review(doc, *, now=None):
     findings = []
     if not isinstance(doc, dict):
         doc = {}
-    if (set(doc) not in (FIELDS,FIELDS|{"budget_exhausted"}) or type(doc.get("schema")) is not int
+    if (not FIELDS <= set(doc) <= FIELDS|{"budget_exhausted","runtime_closing"} or type(doc.get("schema")) is not int
             or doc.get("schema") != 1 or doc.get("mode") != MODE
             or doc.get("production_hold") is not True
             or any(doc.get(k) is not False for k in NEGATIVE)):
@@ -82,6 +88,11 @@ def review(doc, *, now=None):
         findings.append("local_observation_clock_invalid")
     else:
         freshness = "fresh" if (now-end).total_seconds() <= 300 else "historical"
+    # Legacy exports remain inspectable. A current composed report may
+    # not claim structural continuity without a closing native receipt.
+    if "runtime_closing" in doc or "budget_exhausted" in doc:
+        from .lab_evidence_review import closing_findings
+        findings.extend(closing_findings(doc.get("runtime_closing"),rows,end,pe))
     # Only validated, allowlisted provider state is exposed; no raw host
     # name, runtime identity, process identifier, or account value.
     local = providers.get("ollama") if isinstance(providers,dict) else None

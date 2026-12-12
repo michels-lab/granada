@@ -653,14 +653,15 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
     return report
 
 
-def confirm_runtime(expected, salt, *, hostname=None, runner=None, observation_deadline=None):
-    """Close a composed lab capture with one fresh, read-only status receipt.
+def confirm_runtime(expected, salt, *, hostname=None, runner=None, observation_deadline=None,
+                    scope=observation_scope.LAB_ONLY):
+    """Close a composed capture with one fresh, read-only local status receipt.
 
     PID, runtime ID and version must all match the opening private identity.
     Export only the existing report-local alias, never the raw identity.
     """
     from . import observation_budget
-    observation_scope.admit(hostname, observation_scope.LAB_ONLY)
+    observation_scope.admit(hostname, scope)
     if not isinstance(salt,bytes) or len(salt)!=32:
         raise SupervisorError("invalid private capture correlation context")
     deadline=observation_budget.deadline(20,observation_deadline)
@@ -674,7 +675,7 @@ def confirm_runtime(expected, salt, *, hostname=None, runner=None, observation_d
         try:
             observation_budget.remaining(deadline)
             command=resolve_command(observation_scope.local_args(
-                ["orca","status","--json"],observation_scope.LAB_ONLY))
+                ["orca","status","--json"],scope))
             proc=runner(command,capture_output=True,text=True,encoding="utf-8",errors="strict",
                         stdin=subprocess.DEVNULL,timeout=observation_budget.remaining(deadline,20))
             observation_budget.remaining(deadline)
