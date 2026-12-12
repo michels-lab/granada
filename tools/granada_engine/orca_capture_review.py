@@ -16,7 +16,7 @@ from . import strict_json, store, orca_custody
 from .orca_observe import (COMMANDS, SOURCE_VERSION, SOURCE_COMMIT, MAX_TASK_RUNS,
                            MAX_CAPTURE_SECONDS, observation_stamp as _stamp,
                            capture_window_findings, OBSERVABLE_WORKER_STATES,
-                           classify_worker_liveness)
+                           classify_worker_liveness, inventory_scope_partial, WORKER_IDENTITY_FINDING)
 
 MAX_CAPTURE_BYTES = 4_000_000
 MAX_DISPATCH_SHOW = 8
@@ -298,8 +298,11 @@ def review(report, *, local_observer=False):
             flags = row.get("inventory_flags")
             if not isinstance(flags, list):
                 flag("inventory_flags_missing")
-            elif flags:
-                flag("inventory_scope_requires_review")
+            else:
+                if inventory_scope_partial(flags):
+                    flag("inventory_scope_requires_review")
+                if WORKER_IDENTITY_FINDING in flags:
+                    flag("worker_census_identity_unverified")
         if name == "task_list":
             coverage = row.get("task_run_coverage")
             if not isinstance(coverage, dict):
@@ -388,7 +391,7 @@ def review(report, *, local_observer=False):
             node = _field(_field(selected[0].get("shape"),"result"),key)
             flags = selected[0].get("inventory_flags")
             count = node.get("count") if isinstance(node,dict) and node.get("type")=="array" else None
-            return count, bool(flags) if isinstance(flags,list) else None
+            return count, inventory_scope_partial(flags) if isinstance(flags,list) else None
         tc, tf = observed("terminal_list","terminals")
         wc, wf = observed("worker_list","workers")
         stable = (report.get("runtime_bookends_match") is True

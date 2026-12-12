@@ -91,8 +91,8 @@ def _correlate(terminal_payload, worker_payload, runtime, *, stable, terminal_ke
         return _report(counts,terminals,findings,False)
     # Both lists must be reviewed as observations. Truncation, omitted hosts
     # or warnings do not make any observed terminal reusable.
-    if (orca_observe.inventory_flags("terminal_list",terminal_payload)
-            or orca_observe.inventory_flags("worker_list",worker_payload)):
+    if (orca_observe.inventory_scope_partial(orca_observe.inventory_flags("terminal_list",terminal_payload))
+            or orca_observe.inventory_scope_partial(orca_observe.inventory_flags("worker_list",worker_payload))):
         findings.append("cross_census_scope_partial")
     scope=_obj(_obj(terminal_payload.get("result")).get("hostScope"))
     if not isinstance(scope.get("hostIds"),list) or "local" not in scope["hostIds"]:
@@ -255,8 +255,8 @@ def project(terminal_payload, worker_payload, runtime, salt, *, stable):
     hosts = scope.get("hostIds")
     return {"schema": EVIDENCE_SCHEMA,
             "local_scope": isinstance(hosts, list) and "local" in hosts,
-            "partial": bool(orca_observe.inventory_flags("terminal_list", terminal_payload)
-                            or orca_observe.inventory_flags("worker_list", worker_payload)),
+            "partial": (orca_observe.inventory_scope_partial(orca_observe.inventory_flags("terminal_list", terminal_payload))
+                        or orca_observe.inventory_scope_partial(orca_observe.inventory_flags("worker_list", worker_payload))),
             "terminals": [terminal(r) for r in trows],
             "workers": [worker(r) for r in wrows]}
 

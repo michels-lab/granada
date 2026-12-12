@@ -347,6 +347,19 @@ def correlate_worker(rows, selected, payload, dispatch, stage):
             "consistent": consistent}
 
 
+WORKER_IDENTITY_FINDING = "worker_inventory_identity_unverified"
+
+
+def inventory_scope_partial(flags):
+    """Identity disagreement is not a pagination/coverage gap.
+
+    Both require review, but the cross-census evidence separately recomputes
+    identity ambiguity and must not infer missing rows from that finding.
+    Unknown flags stay conservative.
+    """
+    return any(flag != WORKER_IDENTITY_FINDING for flag in flags)
+
+
 def inventory_flags(label, payload):
     """Report source-contract gaps, not a complete-scope verdict."""
     result = payload.get("result") if isinstance(payload, dict) else None
@@ -394,7 +407,7 @@ def inventory_flags(label, payload):
                            and "dispatchId" in row["projection"]
                            and row["projection"]["dispatchId"] != row["dispatchId"]
                            for row in rows if isinstance(row, dict) and "dispatchId" in row)):
-                flags.append("worker_inventory_identity_unverified")
+                flags.append(WORKER_IDENTITY_FINDING)
         if "counts" in result and fleet_counts(result["counts"], page.get("total") if isinstance(page, dict) else None) is None:
             flags.append("worker_inventory_warning")
         if (result.get("partialHostErrors") or result.get("warnings")) and "worker_inventory_warning" not in flags:

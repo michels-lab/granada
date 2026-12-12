@@ -109,6 +109,24 @@ class InventoryTests(unittest.TestCase):
             self.assertEqual(inventory.recompute(evidence,terminal_count=1,worker_count=1,
                 source_stable=True,partial=False),out)
 
+    def test_identity_conflict_and_partial_scope_are_independent(self):
+        worker=copy.deepcopy(WORKER)
+        worker["projection"]["dispatchId"]="other-dispatch"
+        t,w=receipts([TERMINAL],[worker])
+        for partial in (False,True):
+            with self.subTest(partial=partial):
+                w["result"]["page"]["hasMore"]=partial
+                flags=orca.inventory_flags("worker_list",w)
+                self.assertIn(orca.WORKER_IDENTITY_FINDING,flags)
+                self.assertEqual(orca.inventory_scope_partial(flags),partial)
+                out=inventory.correlate(t,w,RUNTIME,stable=True)
+                self.assertIn("cross_census_identity_ambiguous",out["findings"])
+                self.assertEqual("cross_census_scope_partial" in out["findings"],partial)
+                evidence=inventory.project(t,w,RUNTIME,b"fixture",stable=True)
+                self.assertEqual(evidence["partial"],partial)
+                self.assertEqual(inventory.recompute(evidence,terminal_count=1,worker_count=1,
+                    source_stable=True,partial=partial),out)
+
     def test_split_resource_contradictions_match_shared_custody_and_offline_review(self):
         from granada_engine import orca_custody
         for projected,durable in (

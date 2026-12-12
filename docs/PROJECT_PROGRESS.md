@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-12 — P0: separate scope completeness from identity disagreement
+
+**33% → 33% (4/12).** First fleet candidate 2d775cf run 49022335793 Windows 3.14 core failed 1/103 in cross-census custody projection: the new identity flag was incorrectly counted as partial coverage. Native collection, cross-census projection and offline review now share the scope-only classification while preserving the independent identity hold. Added regression for contradictory identity with both complete and partial coverage. Successor exact CI pending; no operational acceptance. MASTER_SYNC_BLOCKED until central receipt validation.
+
 ## 2026-12-12 — P0: retained quarantine identity and standalone capture bounds
 
 **33% → 33% (4/12).** Issue #4: restore now retains each written member and initial incomplete marker, binds the new file to its write handle, and verifies full directory/file generations before the ready marker. Independent review retains marker, member and directory identities through the archive bookend; equal-byte replacements are held, not adopted. Standalone native captures share the exact 4 MB offline reader publication bound. Three new real filesystem regression methods. Optimistic checks are not an OS-wide transaction; migration-specific normalized output remains a separate gate. Successor CI pending; no real state activation, dispatch or release. MASTER_SYNC_BLOCKED until the central receipt is validated.

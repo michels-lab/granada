@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Independent native fleet and runtime evidence; retained quarantine identities and capture publication limits; successor CI pending.",
+  "current_phase": "Complete fleet and runtime evidence, retained quarantine identity, scope-vs-identity correction; successor CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -30,7 +30,7 @@
     "run_url": "https://github.com/michels-lab/granada/actions/runs/49015070655",
     "successful_jobs": 6,
     "total_jobs": 6,
-    "qualification": "Parent exact 08e6628 passed 6/6; successor not yet verified."
+    "qualification": "Parent exact 08e6628 passed 6/6; 2d775cf Windows core 3.14 failed one cross-census regression, corrected in successor pending CI."
   },
   "milestones": [
     {
