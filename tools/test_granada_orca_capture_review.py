@@ -32,6 +32,16 @@ def fixture():
                    started_at=stamp, finished_at=stamp,
                    shape=obj(_meta=obj(runtimeId=alias(runtime))),
                    runtime_alias=runtime, inventory_flags=[])
+        if name in ("status", "status_end"):
+            boolean = {"type": "boolean", "value": True}
+            ready = {"type": "string", "enum": "ready"}
+            row["shape"]["fields"].update(ok=boolean.copy(),
+                result=obj(app=obj(running=boolean.copy(),pid=alias("9"*24)),
+                           runtime=obj(runtimeId=alias(runtime), reachable=boolean.copy(),
+                                       state=ready.copy(),
+                                       appVersion={"type":"string","version":SOURCE_VERSION}),
+                           graph=obj(state=ready.copy()),
+                           target=obj(kind={"type":"string","enum":"local"})))
         if name == "host_list":
             local = "e"*24
             row.pop("runtime_alias")
@@ -259,6 +269,37 @@ class CaptureReviewTests(unittest.TestCase):
         row = next(r for r in report["observations"] if r["command"] == "worker_list")
         row["worker_liveness"]["counts"]["exit_reported_not_authorized"] = 2
         self.check_hold(report, "worker_census_count_mismatch")
+
+    def test_status_bookends_recompute_readiness_version_and_process_identity(self):
+        for field, key, bad in (
+                ("app","pid",{"type":"string","alias":"8"*24}),
+                ("app","running",{"type":"boolean","value":False}),
+                ("runtime","runtimeId",{"type":"string","alias":"f"*24}),
+                ("runtime","reachable",{"type":"boolean","value":1}),
+                ("runtime","appVersion",{"type":"string","version":"9.9.9"}),
+                ("runtime","state",{"type":"string","enum":"idle"}),
+                ("graph","state",{"type":"string","enum":"starting"}),
+                ("target","kind",{"type":"string","enum":"remote"})):
+            with self.subTest(field=field,key=key):
+                report = fixture()
+                status = report["observations"][-1]
+                status["shape"]["fields"]["result"]["fields"][field]["fields"][key] = bad
+                self.check_hold(report,"runtime_status_bookends_unverified")
+
+    def test_legacy_or_malformed_bookend_cannot_certify_current_runtime(self):
+        for bad in (None, {"type":"number"}, {"type":"string","alias":[]},
+                    {"type":"string","alias":"9"*24,"value":42}):
+            report = fixture()
+            app = report["observations"][0]["shape"]["fields"]["result"]["fields"]["app"]
+            if bad is None:
+                app["fields"].pop("pid")
+            else:
+                app["fields"]["pid"] = bad
+            if isinstance(bad, dict) and "value" in bad:
+                # Additional keys are not an allowed PID evidence projection.
+                self.check_hold(report,"runtime_status_bookends_unverified")
+            else:
+                self.check_hold(report,"runtime_status_bookends_unverified")
 
     def test_source_and_runtime(self):
         report = fixture()

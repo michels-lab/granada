@@ -30,7 +30,7 @@ def _alias(value):
 
 
 def _field(node, name):
-    fields = node.get("fields") if isinstance(node, dict) else None
+    fields = node.get("fields") if isinstance(node, dict) and node.get("type") == "object" else None
     return fields.get(name) if isinstance(fields, dict) else None
 
 
@@ -102,6 +102,34 @@ def _alias_node(node):
 def _enum_node(node):
     value = node.get("enum") if isinstance(node, dict) and node.get("type") == "string" else None
     return value if isinstance(value, str) else None
+
+
+def _true_node(node):
+    return isinstance(node, dict) and node.get("type") == "boolean" and node.get("value") is True
+
+
+def _runtime_bookend(row):
+    """Reconstruct the public status identity from the redacted receipt."""
+    root = row.get("shape")
+    result = _field(root, "result")
+    app, runtime, graph, target = (_field(result, key) for key in ("app", "runtime", "graph", "target"))
+    alias = _alias_node(_field(runtime, "runtimeId"))
+    pid = _field(app, "pid")
+    pid_alias = _alias_node(pid) if isinstance(pid, dict) and set(pid) == {"type", "alias"} else None
+    version = _field(runtime, "appVersion")
+    if (not _true_node(_field(root, "ok"))
+            or not _true_node(_field(app, "running"))
+            or not _true_node(_field(runtime, "reachable"))
+            or _enum_node(_field(runtime, "state")) != "ready"
+            or _enum_node(_field(graph, "state")) != "ready"
+            or _enum_node(_field(target, "kind")) != "local"
+            or not _alias(alias) or not _alias(pid_alias)
+            or alias != row.get("runtime_alias")
+            or _alias_node(_field(_field(root, "_meta"), "runtimeId")) != alias
+            or not isinstance(version, dict) or version.get("type") != "string"
+            or version.get("version") != SOURCE_VERSION):
+        return None
+    return alias, pid_alias
 
 
 def _remote_marker(*nodes):
@@ -231,6 +259,8 @@ def review(report, *, local_observer=False):
         flag("local_observer_dispatch_selector_not_allowed")
 
     runtime_alias = None
+    opening_bookend = None
+    closing_bookend = None
     run_aliases = None
     fleet_sample = None
     direct_aliases = set()
@@ -256,6 +286,10 @@ def review(report, *, local_observer=False):
                 meta = _field(_field(row.get("shape"), "_meta"), "runtimeId")
                 if not isinstance(meta, dict) or meta.get("alias") != alias:
                     flag("receipt_runtime_shape_mismatch")
+        if name == "status":
+            opening_bookend = _runtime_bookend(row)
+        elif name == "status_end":
+            closing_bookend = _runtime_bookend(row)
         if name == "run_list":
             run_aliases = _run_aliases(row)
             if run_aliases is None:
@@ -337,6 +371,9 @@ def review(report, *, local_observer=False):
                     flag("live_worker_reported")
                 elif liveness.get("status") != "exit_reported_not_authorized":
                     flag("worker_receipt_unverified")
+
+    if opening_bookend is None or closing_bookend is None or opening_bookend != closing_bookend:
+        flag("runtime_status_bookends_unverified")
 
     for finding in capture_window_findings(rows,report.get("observed_at")):
         flag(finding)

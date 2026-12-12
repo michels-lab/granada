@@ -284,6 +284,21 @@ class ObserveTests(unittest.TestCase):
         self.assertEqual(orca_observe.inventory_flags("run_list", {"result": {
             "runs": [], "nextCursor": "private"}}), ["more_runs"])
 
+    def test_status_shape_process_alias_is_private_and_report_local(self):
+        salt = b"x"*32
+        def project(pid, salt):
+            node = orca_observe.shape({"pid":pid,"running":True},salt=salt)
+            self.assertEqual(node["fields"]["running"],{"type":"boolean","value":True})
+            return node["fields"]["pid"]
+        first = project(123456789,salt)
+        self.assertEqual(set(first),{"type","alias"})
+        self.assertEqual(first,project(123456789,salt))
+        self.assertNotEqual(first,project(123456790,salt))
+        self.assertNotEqual(first,project(123456789,b"y"*32))
+        self.assertNotIn("123456789",json.dumps(first))
+        for invalid in (True,0,-1,2**64,"123456789"):
+            self.assertEqual(project(invalid,salt),{"type":"invalid"})
+
     def test_complete_worker_page_still_requires_unique_consistent_identity(self):
         for rows in ([{"dispatchId":"a"},{"dispatchId":"a"}],
                      [{"dispatchId":[]}], [{}],

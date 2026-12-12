@@ -70,7 +70,7 @@ KNOWN = frozenset(("ok", "result", "data", "status", "state", "scope", "coverage
     "agentTerminalHandle", "workerState", "dispatchStatus", "terminalState",
     "projection", "verdict", "resource", "releaseState", "agentIdentity",
     "exitCause", "connected", "orphaned", "stage", "activity", "agentWait",
-    "observation", "terminalResource", "dispatchIds", "caller",
+    "observation", "terminalResource", "dispatchIds", "caller", "pid", "running",
     "handedOnTo", "coordinatedFrom", "server", "backgroundWait"))
 IDENTITIES = frozenset(("id", "runtimeId", "runtime_id", "hostId",
     "executionHostId", "environmentId", "sessionId", "agentId", "taskId",
@@ -107,6 +107,12 @@ def shape(value, depth=0, *, key="", salt=None, budget=None):
             sample.append(shape(v, depth+1, key=key, salt=salt, budget=budget))
         return {"type": "array", "count": len(value),
                 "truncated": len(sample) < len(value), "sample": sample}
+    if key == "pid":
+        # A positive PID is correlated only inside this capture. Never
+        # export the numeric identifier or make it a stable cross-report ID.
+        if type(value) is int and 0 < value <= 2**64 - 1:
+            return {"type": "string", "alias": identity_alias("runtime-pid:" + str(value), salt)}
+        return {"type": "invalid"}
     if type(value) is bool:
         return {"type": "boolean", "value": value}
     if isinstance(value, str):
@@ -177,7 +183,7 @@ def runtime_identity(payload):
             or runtime.get("reachable") is not True or runtime.get("state") != "ready"
             or graph.get("state") != "ready" or not isinstance(runtime_id, str)
             or not runtime_id or not isinstance(version, str) or not VERSION.fullmatch(version)
-            or type(pid) is not int or pid <= 0):
+            or type(pid) is not int or not 0 < pid <= 2**64 - 1):
         return None
     meta = payload.get("_meta")
     if not isinstance(meta, dict) or meta.get("runtimeId") != runtime_id:

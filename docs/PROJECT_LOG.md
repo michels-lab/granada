@@ -1,5 +1,9 @@
 # Granada - Project Audit Log
 
+## 2026-12-12 — P0: reconstruct native status bookends offline
+
+**33% → 33% (4/12).** Native status evidence now includes an unlinkable report-local PID alias and the observed running flag, never the raw PID. Offline review independently checks both typed status envelopes, exact source version, local target, application/runtime/graph readiness, runtime identity and process-alias continuity; a historical report missing these fields remains readable but requires review. Three regression methods exercise changed PID/version/readiness/scope, malformed legacy evidence and alias privacy. Exact successor CI pending; no actual Orca runtime or activation. Central receipt pending.
+
 ## 2026-12-12 — P0: independent full-fleet liveness and identity
 
 **33% → 33% (4/12).** Native fleet intake now rejects missing, duplicated or conflicting dispatch identities; the offline evidence gate independently reconstructs the complete bounded fleet liveness census, including unselected workers, and uses the same conservative classifier for raw and redacted fleet/direct evidence. Opaque remote/handoff markers cannot certify local exit. Four new regression methods cover false clean counts, unselected live/unknown workers, identity conflicts without direct selectors and remote markers. Parent exact 08e6628 CI run 49015070655 passed all six jobs; successor CI pending. No live runtime, production, release or new milestone. Central receipt pending.
