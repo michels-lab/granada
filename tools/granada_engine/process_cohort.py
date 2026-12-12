@@ -455,8 +455,15 @@ def _write_sample(selector,journal,*,initializing,hostname=None,reader=None,now=
                 _fail()
             doc=_new(selector)
         else:
-            doc=read(path,selector)
-            original_origin=_read_origin(path)
+            # Retain exact bytes for every member of the existing generation.
+            # Structural equality alone would adopt a substituted preimage.
+            from .cohort_recovery import snapshot
+            before=snapshot(path,selector)
+            records,(docs,_)=before
+            if set(records)!={NAME,ORIGIN,WITNESS} or docs[NAME]!=docs[WITNESS]:
+                _fail()
+            doc=docs[NAME]
+            original_origin=docs[ORIGIN]
         now=now or datetime.now(timezone.utc)
         if (not isinstance(now,datetime) or now.tzinfo is None or len(doc["history"])>=MAX_SAMPLES
                 or doc["history"] and now<_stamp(doc["history"][-1]["at"])):
@@ -475,15 +482,20 @@ def _write_sample(selector,journal,*,initializing,hostname=None,reader=None,now=
             _publish_new(witness,proposed)
             _publish_new(path,proposed)
         else:
-            if read(path,selector)!=doc or _read_origin(path)!=original_origin:
+            if snapshot(path,selector)!=before:
                 _fail()
             validate_pair(proposed,original_origin)
-            # A crash after witness publication leaves a reviewable successor,
-            # never a silently accepted older primary.
-            save_json(witness,proposed,max_bytes=MAX_BYTES)
-            if _read_copy(witness,selector)!=proposed or _read_copy(path,selector)!=doc:
+            from .store import _json_bytes
+            raw=_json_bytes(proposed,max_bytes=MAX_BYTES)
+            # A crash after witness publication leaves a reviewable successor.
+            # Never overwrite a changed primary, witness or origin on retry.
+            save_json(witness,proposed,expected_raw=records[WITNESS],max_bytes=MAX_BYTES)
+            expected={**records,WITNESS:raw}
+            if snapshot(path,selector)[0]!=expected:
                 _fail()
-            save_json(path,proposed,max_bytes=MAX_BYTES)
+            save_json(path,proposed,expected_raw=records[NAME],max_bytes=MAX_BYTES)
+            if snapshot(path,selector)[0]!={**expected,NAME:raw}:
+                _fail()
         if read(path,selector)!=proposed:
             _fail()
         return projection(proposed)

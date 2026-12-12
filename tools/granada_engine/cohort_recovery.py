@@ -109,9 +109,10 @@ def recover(journal, selector, expected_digest, *, reference_bundle=None, refere
         if snapshot(path,selector)!=before:
             c._fail()
         if c.NAME in docs:
-            save_json(path,witness)
+            save_json(path,witness,expected_raw=records[c.NAME],max_bytes=c.MAX_BYTES)
         else:
-            c._publish_new(path,witness)
+            # Copy the retained witness exactly; do not reserialize it.
+            c._publish_bytes_new(path,records[c.WITNESS])
         after, (current,report)=snapshot(path,selector)
         if (current.get(c.NAME)!=witness or after.get(c.ORIGIN)!=records[c.ORIGIN]
                 or after.get(c.WITNESS)!=records[c.WITNESS] or c.read(path,selector)!=witness):

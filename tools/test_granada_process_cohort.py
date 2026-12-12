@@ -279,6 +279,43 @@ class CohortTests(unittest.TestCase):
             self.sample(Reader({},{}))
         self.assertFalse((self.root/c.WITNESS).exists())
 
+
+    def test_cohort_reformatted_preimage_is_not_adopted_during_sampling(self):
+        from unittest.mock import patch
+        self.sample(Reader({101:1},{101:1000}))
+        real=c._sample
+        for name in (c.NAME,c.ORIGIN,c.WITNESS):
+            target=self.root/name
+            original=target.read_bytes()
+            before={n:(self.root/n).read_bytes() for n in (c.NAME,c.ORIGIN,c.WITNESS)}
+            def changed(*args,**kwargs):
+                result=real(*args,**kwargs)
+                target.write_bytes(original+b" ")
+                return result
+            with patch.object(c,"_sample",side_effect=changed):
+                with self.assertRaises(ValueError):
+                    self.sample(Reader({101:1,102:101},{101:1000,102:1001}))
+            self.assertEqual({n:(self.root/n).read_bytes() for n in before},
+                             {**before,name:original+b" "})
+            target.write_bytes(original)
+
+    def test_primary_change_after_witness_publication_is_preserved(self):
+        from unittest.mock import patch
+        self.sample(Reader({101:1},{101:1000}))
+        real=c.save_json
+        old=self.path.read_bytes()
+        origin=(self.root/c.ORIGIN).read_bytes()
+        def changed(path,doc,**kwargs):
+            real(path,doc,**kwargs)
+            if path.name==c.WITNESS:
+                self.path.write_bytes(old+b" ")
+        with patch.object(c,"save_json",side_effect=changed):
+            with self.assertRaises(ValueError):
+                self.sample(Reader({101:1,102:101},{101:1000,102:1001}))
+        self.assertEqual(self.path.read_bytes(),old+b" ")
+        self.assertEqual((self.root/c.ORIGIN).read_bytes(),origin)
+        self.assertEqual(c.status(self.path)["status"],"witness_ahead_review")
+
     def test_interrupted_append_preserves_newer_witness_and_blocks_sampling(self):
         from unittest.mock import patch
         self.sample(Reader({101:1},{101:1000}))

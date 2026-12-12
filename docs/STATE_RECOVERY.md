@@ -394,3 +394,7 @@ All common state, archive and evidence snapshot reads acquire a raw read-only de
 ### Reader/writer byte budget and exact cluster preimage
 
 Specialized journal writers now check the same serialized-byte budget as their readers before replacing evidence; recovery uses the same constants. Cohort initialization checks all file bounds before publishing the immutable origin. Cluster transitions also fence the exact retained bytes, including changes that leave the decoded JSON semantically equal. The storage layer does not trim, rotate or discard historical state to meet a bound; exhaustion is a review boundary.
+
+### Cohort generation publication
+
+Existing cohort sampling retains the exact origin, witness and primary bytes through the native observation. Witness-first publication and the primary successor both require their original byte preimages. A changed generation is held, including semantically equal formatting changes. A missing-primary repair publishes the retained witness bytes exactly; existing-primary repair fences its reviewed preimage. Interrupted witness-ahead generations remain reviewable, never authorization to resume work.

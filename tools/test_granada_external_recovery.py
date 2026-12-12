@@ -541,8 +541,10 @@ from granada_engine.supervisor import LAB
 from test_granada_process_cohort import SELECTOR,STAMP,Reader
 path=Path(sys.argv[1])
 original=c.save_json
-def crash(target,doc):
-    original(target,doc)
+def crash(target,doc,**kwargs):
+    assert kwargs.get("max_bytes")==c.MAX_BYTES
+    assert kwargs.get("expected_raw")==target.read_bytes()
+    original(target,doc,**kwargs)
     if target.name==c.WITNESS:
         os._exit(37)
 c.save_json=crash
