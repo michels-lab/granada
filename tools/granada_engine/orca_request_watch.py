@@ -92,6 +92,12 @@ def _read(path, selector, *, with_raw=False):
     return (doc, raw) if with_raw else doc
 
 
+def request_regression(state, bound, *, dispatch_seen, completed_seen):
+    """Shared irreversible transition rule for recording, replay and recovery."""
+    return ((bound and state == "pending_accepted" and completed_seen)
+            or (not bound and state in ("absent", "pending") and dispatch_seen))
+
+
 def validate(doc, *, selector=None):
     """Shared structural validation. Without selector, no identity proof."""
     fields = {"schema","salt","selector_digest","dispatch_digest","ticks","history",
@@ -145,8 +151,8 @@ def validate(doc, *, selector=None):
         # Reconstruct the same irreversible transitions enforced by _record.
         # A correlated regression cannot be restored as ordinary progress.
         if status != "identity_conflict":
-            if (bound and state == "pending_accepted" and completed_in_history
-                    or not bound and state in ("absent","pending") and correlated_in_history):
+            if request_regression(state, bound, dispatch_seen=correlated_in_history,
+                                  completed_seen=completed_in_history):
                 raise SupervisorError("watch request state regressed without quarantine")
             if bound:
                 correlated_in_history = True
@@ -163,6 +169,18 @@ def validate(doc, *, selector=None):
             raise SupervisorError("terminal watch marker disagrees with history")
     elif doc["quarantined"] or doc["exit_seen"] or doc["completed_seen"] or doc["dispatch_digest"]:
         raise SupervisorError("empty watch has durable observation markers")
+    # With the entire history retained, a durable dispatch must have been
+    # established by a non-conflicting bound observation. With a truncated
+    # history lacking such an observation, the anchor necessarily predates
+    # the suffix: an ordinary absent/pending row cannot follow it.
+    if doc["dispatch_digest"] is not None and not correlated_in_history:
+        if doc["ticks"] <= MAX_HISTORY:
+            raise SupervisorError("dispatch anchor lacks establishing observation")
+        if any(row["status"] != "identity_conflict"
+               and request_regression(row["state"], row["binding"],
+                                      dispatch_seen=True, completed_seen=doc["completed_seen"])
+               for row in doc["history"]):
+            raise SupervisorError("watch lost bound request without quarantine")
     completed=completed_in_history
     if doc["completed_seen"] and not completed and retained_pending:
         # The only possible completion is before this truncated history.
@@ -234,7 +252,8 @@ def _record(doc, report, dispatch):
         ident = digest(doc["salt"], dispatch)
         custody_ident = digest(doc["salt"], private_identity) if private_identity is not None else None
         if (doc["dispatch_digest"] not in (None,ident)
-                or (doc["completed_seen"] and state=="pending_accepted")
+                or request_regression(state, bound, dispatch_seen=doc["dispatch_digest"] is not None,
+                                      completed_seen=doc["completed_seen"])
                 or (doc.get("custody_digest") is not None and doc["custody_digest"] != custody_ident)):
             doc["quarantined"] = True
             status = "identity_conflict"
@@ -246,8 +265,9 @@ def _record(doc, report, dispatch):
             if live == "exit_reported_not_authorized":
                 status = "exit_review_required"
                 doc["exit_seen"] = True
-    elif doc["dispatch_digest"] is not None and state in ("absent","pending"):
-        # A durable completed request regressed or was pruned. Never forget
+    elif request_regression(state, bound, dispatch_seen=doc["dispatch_digest"] is not None,
+                            completed_seen=doc["completed_seen"]):
+        # A durable accepted or completed request regressed or was pruned. Never forget
         # the earlier identity or authorize a new request.
         doc["quarantined"] = True
         status = "identity_conflict"

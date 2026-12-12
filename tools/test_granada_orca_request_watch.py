@@ -235,6 +235,40 @@ class WatchTests(unittest.TestCase):
         observer.assert_not_called()
         self.assertEqual(self.path.read_bytes(),before)
 
+    def test_full_history_cannot_invent_dispatch_anchor(self):
+        self.run_watch(Mock(return_value=obs("pending")), ticks=1)
+        doc=json.loads(self.path.read_bytes())
+        doc["dispatch_digest"]="a"*64
+        self.path.write_text(json.dumps(doc),encoding="utf-8")
+        before=self.path.read_bytes()
+        observer=Mock()
+        with self.assertRaisesRegex(ValueError,"anchor lacks establishing observation"):
+            self.run_watch(observer,ticks=1)
+        observer.assert_not_called()
+        self.assertEqual(self.path.read_bytes(),before)
+
+    def test_truncated_accepted_anchor_refuses_unbound_request_regression(self):
+        self.run_watch(Mock(return_value=obs("pending_accepted")),ticks=1)
+        self.run_watch(Mock(return_value=obs("unverifiable")),ticks=watch.MAX_HISTORY)
+        doc=json.loads(self.path.read_bytes())
+        self.assertFalse(doc["completed_seen"])
+        self.assertTrue(doc["dispatch_digest"])
+        self.assertFalse(any(row["binding"] for row in doc["history"]))
+        for state in ("absent","pending"):
+            with self.subTest(state=state):
+                changed=json.loads(json.dumps(doc))
+                changed["history"][-1]["state"]=state
+                self.path.write_text(json.dumps(changed),encoding="utf-8")
+                before=self.path.read_bytes()
+                observer=Mock()
+                with self.assertRaisesRegex(ValueError,"lost bound request"):
+                    self.run_watch(observer,ticks=1)
+                observer.assert_not_called()
+                self.assertEqual(self.path.read_bytes(),before)
+        self.path.write_text(json.dumps(doc),encoding="utf-8")
+        result=self.run_watch(Mock(return_value=obs("absent")),ticks=1)
+        self.assertTrue(result["identity_quarantined"])
+
     def test_unbound_diagnostic_not_persisted_as_correlated_liveness(self):
         report,_=obs("pending")
         report["direct_liveness"]="live"

@@ -11,13 +11,13 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Windows package lifecycle convergence, redacted pre-query custody through durable quarantine, shared request-watch/vault continuity implemented; parent directed local checks 24/24 PASS; exact Windows-first CI and physical acceptance pending.",
+  "current_phase": "Shared irreversible request transitions across writer, reader and vault; reject malformed single-source fleet custody before native query; earlier Windows-first CI green, successor QA and physical acceptance pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "066b561ffacb925d4a63c2afdccb616140c5b2a8",
+  "source_sha": "1a2d315dd94b22d5200260452d1405980865215d",
   "exact_head_ci": {
-    "status": "failure",
+    "status": "success",
     "workflow": "granada-ci",
     "matrix": [
       "windows-latest/py3.12",
@@ -25,10 +25,10 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48930753897",
-    "successful_jobs": 0,
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48936396088",
+    "successful_jobs": 4,
     "total_jobs": 4,
-    "qualification": "Exact parent 066b561: Windows 3.12/3.14 failed package-bound gate, Linux skipped. Windows 3.14: 137 tests, 12 failures, 9 errors, 1 skipped. Last confirmed full green 9df8ebc; successor unverified."
+    "qualification": "Earlier exact 1a2d315 Windows-first matrix succeeded; parent 50a5226 in progress at intake, successor pending. Not live acceptance."
   },
   "milestones": [
     {

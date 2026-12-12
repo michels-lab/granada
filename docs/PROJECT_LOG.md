@@ -1,5 +1,9 @@
 # Granada - Project Audit Log
 
+## 2026-12-11 — P0: shared irreversible request transitions and pre-query resource field validation
+
+**33% → 33% (4/12).** Exact earlier candidate `1a2d315dd94b22d5200260452d1405980865215d` [CI 48936396088](https://github.com/michels-lab/granada/actions/runs/48936396088) succeeded (Windows-first matrix); parent `50a5226ca201ea37ae5c2d0d1e0327e60e04e423` [CI 48937116027](https://github.com/michels-lab/granada/actions/runs/48937116027) still running at intake. Unify the bound-request regression rule across writer, durable reader and recovery generation comparison. Reject a fabricated dispatch anchor in complete history and unquarantined loss of an accepted (not yet completed) binding after truncation or between backup generations, including when a later valid binding hides the loss. Preserve original bytes and terminal quarantine. Validate independent fleet resource field shapes and state enums before native worker-show, even if the other representation is absent; missing evidence alone remains incomplete. Three new regression methods and seven negative pre-query fixture cases. No direct local checkout required: use existing hosted Windows-first CI; no live Orca, provider billing, production, merge or release. MASTER_SYNC_BLOCKED: canonical parameterized receipt dispatch not exposed by connector, no bypass; issue #4 remains open.
+
 ## 2026-12-11 — P0 GRANADA GRANDE: source-shaped Orca custody, bounded fleet pagination and transition-safe observation
 
 **33% → 33% (4/12).** Prior exact candidate `9df8ebc44a3426c295fc347a96be0a11eb2420c8` passed Windows 3.12/3.14 and Ubuntu 3.12/3.14 (4/4, [CI 48925162139](https://github.com/michels-lab/granada/actions/runs/48925162139)); Ubuntu 3.12 log: 1199 discovered, 10 skipped. This certifies the prior offline candidate only.

@@ -63,6 +63,17 @@ def fleet_resource(row):
         first, second = projected.get(field), durable.get(source)
         if first is not None and second is not None and first != second:
             findings.append(label)
+        # Validate each representation independently, not just equality.
+        # A single malformed value is evidence even when its peer is absent.
+        for value in (first, second):
+            if value is None:
+                continue
+            if field in ("id", "ownerDispatchId") and not _identity(value):
+                findings.append(label)
+            elif field == "releaseState" and value not in RELEASE_STATES:
+                findings.append("custody_release_state_invalid")
+            elif field == "state" and value not in OWNERSHIP_STATES + ("absent",):
+                findings.append("custody_ownership_state_invalid")
         if field != "state" and first is None and second is not None:
             combined[field] = second
     # A missing projected state is not materialized proof, even if the

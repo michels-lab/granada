@@ -115,6 +115,24 @@ class RuntimeRecoveryTests(unittest.TestCase):
             self.checkpoint()
         self.assertTrue((self.vault/original).exists())
 
+    def test_checkpoint_refuses_lost_accepted_identity_even_with_later_binding(self):
+        self.put(j.WATCH,watch_doc(2))
+        original=self.checkpoint()
+        for state in ("absent","pending"):
+            with self.subTest(state=state):
+                current=watch_doc(2+watch.MAX_HISTORY)
+                current["history"][0].update(state=state, binding=False,
+                    liveness="unverifiable", status="review_required")
+                # The bounded suffix alone permits unbound -> bound; the
+                # previous generation proves that binding preceded this loss.
+                watch.validate(current)
+                self.put(j.WATCH,current)
+                before=(self.state/j.WATCH).read_bytes()
+                with self.assertRaisesRegex(ValueError,"bound request regressed across generations"):
+                    self.checkpoint()
+                self.assertTrue((self.vault/original).exists())
+                self.assertEqual((self.state/j.WATCH).read_bytes(),before)
+
     def test_campaign_rejects_orphan_missing_or_unowned_advanced_slot(self):
         self.put(j.SLOTS[0],watch_doc())
         with self.assertRaises(ValueError):

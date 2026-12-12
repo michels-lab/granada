@@ -107,7 +107,14 @@ class RequestTests(unittest.TestCase):
                 ({"state":"owned"},{"ownershipState":"released"}),
                 ({"state":"absent"},{"id":"one"}),
                 ("owned",{"id":"one"}),
-                ({"state":"owned"},"bad")):
+                ({"state":"owned"},"bad"),
+                ({"state":"owned","id":42},{}),
+                ({"state":"owned","ownerDispatchId":" "},{}),
+                ({"state":"owned","releaseState":"future"},{}),
+                ({"state":"future"},{}),
+                ({"state":"owned"},{"id":[]}),
+                ({"state":"owned"},{"releaseState":{}}),
+                ({},{"ownershipState":"future"})):
             with self.subTest(projected=projected,durable=durable):
                 data=fixture()
                 row=data[2]["result"]["workers"][0]
