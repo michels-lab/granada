@@ -170,10 +170,9 @@ def run(*, master_checkout=None, expected=None, dispatch_ids=(), include_capture
         return result
     try:
         checkout = master_bridge.MasterCheckout(master_checkout)
-        snapshot = authority_snapshot(checkout)
-        claims = master_bridge.validate_claims(snapshot["claims"])
-        # Preserve older evidence capture shape for historical snapshots;
-        # the current machine-readable disabled mode has a separate report.
+        snapshot = authority_snapshot(checkout, development=True)
+        # Current reservation-free authority is read-only. Legacy
+        # transactions remain advisory; never reconcile or adopt them.
         if snapshot["claims"].get("reservation_mode") == "disabled":
             from .development_plan import project
             plan = project(snapshot["queue"], snapshot["claims"], snapshot["registry"], snapshot["handoffs"])
@@ -181,10 +180,16 @@ def run(*, master_checkout=None, expected=None, dispatch_ids=(), include_capture
                           observed_at=snapshot["observed_at"],
                           supported_tasks=len(plan["tasks"]),
                           human_candidates=sum(row["human_candidate"] for row in plan["tasks"]),
-                          historical_reservation_records=len(claims),
+                          historical_reservation_records=plan["historical_records_count"],
+                          historical_records_status=plan["historical_records_status"],
+                          pending_legacy_transaction=snapshot["pending_legacy_transaction"],
                           reservation_mode="disabled", legacy_launches_disabled=True,
                           approved_tasks=0)
         else:
+            # Preserve strict legacy semantics for historical authority.
+            if snapshot["pending_legacy_transaction"] != "none":
+                raise PreflightError("master_transaction_unresolved")
+            claims = master_bridge.validate_claims(snapshot["claims"])
             rows = master_bridge.plan(snapshot["queue"], snapshot["claims"],
                                       snapshot["registry"], approved=())
             master = dict(status="revision_observed", sha=snapshot["sha"],
@@ -193,8 +198,15 @@ def run(*, master_checkout=None, expected=None, dispatch_ids=(), include_capture
                           approved_tasks=0)
         if expected is not None:
             master["claim_review"] = authority_review.review(expected, snapshot)
-        else:
+        elif master.get("reservation_mode") != "disabled":
             result["findings"].append("expected_claim_not_supplied")
+        from .lab_evidence_review import master_summary
+        structural, advisory = master_summary(master)
+        if "master_summary_invalid" in structural:
+            raise PreflightError("master_document_invalid")
+        result["findings"].extend(structural)
+        if advisory:
+            result["master_advisories"] = advisory
         result["master"] = master
     except PreflightError as exc:
         # Only internally generated, fixed strings reach this branch.

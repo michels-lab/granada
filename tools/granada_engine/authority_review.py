@@ -62,6 +62,12 @@ def review(expected, snapshot, *, now=None):
 
     queue = snapshot.get("queue")
     claims = snapshot.get("claims")
+    if isinstance(claims, dict) and claims.get("reservation_mode") == "disabled":
+        # Legacy claims are historical in the current authority contract.
+        # A matching historical claim must not produce a current match.
+        return {"mode": "offline_authority_review", "status": "review_required",
+                "findings": ["reservations_disabled"], "authenticity_verified": False,
+                "dispatch_allowed": False, "claim_mutation_allowed": False}
     registry = snapshot.get("registry")
     handoffs = snapshot.get("handoffs")
     try:

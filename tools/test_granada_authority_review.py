@@ -42,6 +42,11 @@ class AuthorityReviewTests(unittest.TestCase):
         for key in ("authenticity_verified", "dispatch_allowed", "claim_mutation_allowed"):
             self.assertIs(result[key], False)
 
+    def test_matching_historical_claim_is_not_current_reservation_authority(self):
+        e,s=fixture()
+        s["claims"]["reservation_mode"]="disabled"
+        self.hold(e,s,"reservations_disabled")
+
     def test_reactivated_source_requires_current_admission(self):
         e,s=fixture()
         repo="michels-lab/LouderMe"

@@ -20,6 +20,65 @@ MAX_AGE_SECONDS = 300
 SHA = re.compile(r"^[0-9a-f]{40}$")
 
 
+def master_summary(master):
+    """Common producer/reviewer contract; distinguish historical advisories."""
+    if not isinstance(master,dict) or master.get("status") != "revision_observed":
+        return ["master_revision_not_observed"], []
+    common={"status","sha","supported_tasks","approved_tasks","observed_at"}
+    disabled={"reservation_mode","legacy_launches_disabled","human_candidates",
+              "historical_reservation_records"}
+    advisory_fields={"historical_records_status","pending_legacy_transaction"}
+    fields=set(master)-{"claim_review"}
+    findings, advisories = [], []
+    def count(value):
+        return type(value) is int and value >= 0
+    valid=(isinstance(master.get("sha"),str) and SHA.fullmatch(master["sha"]) is not None
+           and count(master.get("supported_tasks")) and type(master.get("approved_tasks")) is int
+           and master["approved_tasks"] == 0
+           and orca_capture_review._stamp(master.get("observed_at")) is not None)
+    current=master.get("reservation_mode") == "disabled"
+    if current:
+        history=master.get("historical_records_status")
+        pending=master.get("pending_legacy_transaction")
+        historical=master.get("historical_reservation_records")
+        valid=(valid and master.get("legacy_launches_disabled") is True
+               and count(master.get("human_candidates"))
+               and master["human_candidates"]<=master["supported_tasks"])
+        if fields == common | disabled:
+            # Already exported historical shape lacks the new advisory
+            # bookends. Preserve it; do not pretend they were observed.
+            valid=valid and count(historical)
+            findings.append("master_legacy_advisory_state_unobserved")
+        else:
+            valid=(valid and fields == common | disabled | advisory_fields
+                   and ((history=="observed" and count(historical))
+                        or (history=="review_required" and historical is None))
+                   and pending in ("none","present","review_required"))
+            if history=="review_required":
+                advisories.append("historical_reservation_records_require_review")
+            if pending in ("present","review_required"):
+                advisories.append("legacy_transaction_requires_review")
+    else:
+        valid=(valid and fields == common | {"active_reservations"}
+               and count(master.get("active_reservations")))
+    if not valid:
+        findings.append("master_summary_invalid")
+    if "claim_review" in master:
+        claim=master["claim_review"]
+        expected_status="review_required" if current else "structural_match"
+        expected_findings=["reservations_disabled"] if current else []
+        if (not isinstance(claim,dict)
+                or set(claim)!={"mode","status","findings","authenticity_verified","dispatch_allowed","claim_mutation_allowed"}
+                or any(claim.get(k) is not False for k in
+                       ("authenticity_verified","dispatch_allowed","claim_mutation_allowed"))
+                or claim.get("mode")!="offline_authority_review"
+                or claim.get("status")!=expected_status or claim.get("findings")!=expected_findings):
+            findings.append("claim_review_requires_attention")
+        elif current:
+            advisories.append("legacy_claim_not_current_authority")
+    return findings, advisories
+
+
 def review(document, *, now=None):
     now = now or datetime.now(timezone.utc)
     findings = []
@@ -51,35 +110,21 @@ def review(document, *, now=None):
         add("orca_review_requires_attention")
 
     master = document.get("master")
-    master_at = None
-    if not isinstance(master, dict) or master.get("status") != "revision_observed":
-        add("master_revision_not_observed")
-    else:
-        sha = master.get("sha")
-        counts = [master.get(k) for k in ("supported_tasks", "active_reservations", "approved_tasks")]
-        if (set(master)-{"status","sha","supported_tasks","active_reservations","approved_tasks","observed_at","claim_review"}
-                or not isinstance(sha, str) or SHA.fullmatch(sha) is None
-                or any(type(n) is not int or n < 0 for n in counts)
-                or counts[2] != 0):
-            add("master_summary_invalid")
-        master_at = orca_capture_review._stamp(master.get("observed_at"))
-        claim = master.get("claim_review")
-        if "claim_review" in master:
-            if (not isinstance(claim, dict)
-                    or set(claim)!={"mode","status","findings","authenticity_verified","dispatch_allowed","claim_mutation_allowed"}
-                    or any(claim.get(k) is not False for k in
-                           ("authenticity_verified", "dispatch_allowed", "claim_mutation_allowed"))
-                    or claim.get("mode") != "offline_authority_review"
-                    or claim.get("status") != "structural_match"
-                    or claim.get("findings") != []):
-                add("claim_review_requires_attention")
+    master_findings, advisories = master_summary(master)
+    for reason in master_findings:
+        add(reason)
+    master_at = (orca_capture_review._stamp(master.get("observed_at"))
+                 if isinstance(master,dict) and master.get("status")=="revision_observed" else None)
 
     started = orca_capture_review._stamp(document.get("started_at"))
     completed = orca_capture_review._stamp(document.get("completed_at"))
     orca_at = orca_capture_review._stamp(capture.get("observed_at")) if isinstance(capture, dict) else None
+    rows = capture.get("observations") if isinstance(capture,dict) else None
+    first = orca_capture_review._stamp(rows[0].get("started_at")) if (
+        isinstance(rows,list) and rows and isinstance(rows[0],dict)) else None
     freshness = "unknown"
-    if (started is None or completed is None or orca_at is None
-            or not started <= orca_at <= completed
+    if (None in (started,first,completed,orca_at)
+            or not started <= first <= orca_at <= completed
             or (completed-started).total_seconds() > MAX_BUNDLE_SECONDS):
         add("preflight_time_window_invalid")
     elif now.tzinfo is not None:
@@ -126,6 +171,7 @@ def review(document, *, now=None):
         "structural_status": "review_required" if findings else "structural_checks_passed",
         "freshness": freshness,
         "findings": findings,
+        **({"master_advisories":advisories} if advisories else {}),
         "orca_findings": recomputed["findings"],
         **({"provider_review":provider_review} if provider_review is not None else {}),
         "authenticity_verified": False,

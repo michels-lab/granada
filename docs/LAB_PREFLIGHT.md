@@ -16,8 +16,13 @@ selectors remain available.
 
 The command uses the read-only Orca collector, capture review and master
 bridge. It reads four Git documents by one full commit SHA with remote
-bookends; a fetch that observes a different revision or any unresolved
-transaction results in a hold. The fetch updates Git metadata in the chosen
+bookends; a fetch that observes a different revision results in a hold.
+Under the current reservation-free master contract, legacy transactions and
+malformed historical reservations are advisory only: their fixed status is
+retained, never reconciled or adopted. The legacy reservation-enabled capture
+still refuses unresolved transactions. The shared producer/reviewer master
+summary distinguishes these formats, exposes historical count only when
+validated, and never treats an old claim match as current authority. The fetch updates Git metadata in the chosen
 clone but never checks out files, clears transactions or pushes. No task is
 implicitly approved. Only aggregate task/reservation counts, revision and
 fixed findings are printed from the master; `--include-capture` includes the
@@ -60,7 +65,7 @@ On any review machine (no Orca or master checkout required):
 python -B tools/granada.py supervisor-review-lab PATH_TO_REPORT.json
 ```
 
-This recomputes the Orca structural review, correlates Run/task alias coverage, worker counts, and runtime receipt identity, checks the master summary and observation timestamps, distinguishes fresh from historical evidence, and returns a SHA-256 of the exact input bytes for handoff. The fingerprint is not authentication. Exit 2 is always intentional; no dispatch, claims, provider, or production authorization. A live worker or incomplete scope remains a blocker. Older reports lacking the new fields require recapture. Never commit private captures.
+This recomputes the Orca structural review, correlates Run/task alias coverage, worker counts, and runtime receipt identity, checks the shared master summary and observation timestamps (including first native observation inside the bundle), distinguishes fresh from historical evidence, and returns a SHA-256 of the exact input bytes for handoff. The fingerprint is not authentication. Exit 2 is always intentional; no dispatch, claims, provider, or production authorization. A live worker or incomplete scope remains a blocker. Older reports lacking the new fields require recapture. Never commit private captures.
 
 
 ## Single combined capture including provider evidence

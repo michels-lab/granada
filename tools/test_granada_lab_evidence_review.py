@@ -36,6 +36,62 @@ class LabBundleReviewTests(unittest.TestCase):
         for key in ("authenticity_verified", "dispatch_allowed", "claim_mutation_allowed"):
             self.assertIs(result[key], False)
 
+    def current_bundle(self):
+        report=bundle()
+        master=report["master"]
+        master.pop("active_reservations")
+        master.update(reservation_mode="disabled",legacy_launches_disabled=True,
+                      human_candidates=1,historical_reservation_records=2,
+                      historical_records_status="observed",pending_legacy_transaction="none")
+        return report
+
+    def test_current_master_contract_and_legacy_advisories(self):
+        report=self.current_bundle()
+        self.assertEqual(review.review(report,now=NOW)["structural_status"],"structural_checks_passed")
+        report["master"].update(historical_reservation_records=None,historical_records_status="review_required",
+                                pending_legacy_transaction="present")
+        result=review.review(report,now=NOW)
+        self.assertEqual(result["structural_status"],"structural_checks_passed")
+        self.assertEqual(result["master_advisories"],[
+            "historical_reservation_records_require_review","legacy_transaction_requires_review"])
+        self.assertFalse(result["dispatch_allowed"])
+
+    def test_current_master_summary_rejects_mixed_or_forged_fields(self):
+        for updates in ({"active_reservations":0},{"legacy_launches_disabled":False},
+                        {"human_candidates":3},{"human_candidates":True},
+                        {"historical_reservation_records":None},{"pending_legacy_transaction":"unknown"},
+                        {"historical_records_status":"review_required"},{"approved_tasks":1},
+                        {"reservation_mode":"enabled"}):
+            report=self.current_bundle()
+            report["master"].update(updates)
+            self.assertIn("master_summary_invalid",review.review(report,now=NOW)["findings"])
+
+    def test_old_disabled_summary_cannot_invent_unobserved_advisory_state(self):
+        report=self.current_bundle()
+        for field in ("historical_records_status","pending_legacy_transaction"):
+            report["master"].pop(field)
+        out=review.review(report,now=NOW)
+        self.assertIn("master_legacy_advisory_state_unobserved",out["findings"])
+        self.assertEqual(out["structural_status"],"review_required")
+        self.assertNotIn("master_summary_invalid",out["findings"])
+
+    def test_current_master_never_accepts_legacy_structural_match(self):
+        report=self.current_bundle()
+        claim={"mode":"offline_authority_review","status":"structural_match","findings":[],
+               "authenticity_verified":False,"dispatch_allowed":False,"claim_mutation_allowed":False}
+        report["master"]["claim_review"]=claim
+        self.assertIn("claim_review_requires_attention",review.review(report,now=NOW)["findings"])
+        claim.update(status="review_required",findings=["reservations_disabled"])
+        out=review.review(report,now=NOW)
+        self.assertEqual(out["structural_status"],"structural_checks_passed")
+        self.assertIn("legacy_claim_not_current_authority",out["master_advisories"])
+
+    def test_preflight_start_must_precede_first_native_observation(self):
+        report=bundle()
+        report["capture"]["observations"][0]["started_at"]="2026-12-08T17:59:54Z"
+        report["orca"]=orca_capture_review.review(report["capture"])
+        self.assertIn("preflight_time_window_invalid",review.review(report,now=NOW)["findings"])
+
     def test_missing_master_and_capture_never_pass(self):
         report = bundle()
         report.pop("capture")

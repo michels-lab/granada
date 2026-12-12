@@ -157,6 +157,50 @@ class LabPreflightTests(unittest.TestCase):
         self.assertNotIn("private-owner",json.dumps(out))
         self.assertFalse(out["dispatch_allowed"])
 
+    def test_current_reservation_free_capture_roundtrips_offline_with_advisories(self):
+        from granada_engine import lab_evidence_review as review
+        d=docs()
+        d[bridge.CLAIMS]["reservation_mode"]="disabled"
+        d[bridge.CLAIMS]["claims"]["private-task"]=None
+        d[bridge.HANDOFFS]["history"]=[]
+        obj=checkout_fixture(documents=d)
+        obj.pending_transaction.side_effect=bridge.BridgeError("private invalid legacy transaction")
+        capture=capture_fixture()
+        now=datetime.now(timezone.utc).isoformat()
+        capture["observed_at"]=now
+        for row in capture["observations"]:
+            row["started_at"]=row["finished_at"]=now
+        # Start must precede fixture observation; use an explicit UTC clock
+        # value for the collector start without mutating the native adapter.
+        with patch.object(preflight.orca_observe,"inspect",return_value=capture), \
+             patch.object(bridge,"MasterCheckout",return_value=obj), \
+             patch.object(preflight,"datetime",wraps=datetime) as clock:
+            clock.now.side_effect=[datetime.fromisoformat(now),datetime.fromisoformat(now),
+                                   datetime.fromisoformat(now)]
+            out=preflight.run(master_checkout="unused",hostname=LAB,include_capture=True,
+                              expected={"task_id":"private-task"})
+        result=review.review(out,now=datetime.fromisoformat(now))
+        self.assertEqual(result["structural_status"],"structural_checks_passed",result)
+        self.assertEqual(out["master"]["historical_records_status"],"review_required")
+        self.assertIsNone(out["master"]["historical_reservation_records"])
+        self.assertEqual(result["master_advisories"],[
+            "historical_reservation_records_require_review","legacy_transaction_requires_review",
+            "legacy_claim_not_current_authority"])
+        self.assertFalse(result["dispatch_allowed"])
+        self.assertNotIn("private-task",json.dumps(out))
+        obj.reconcile_pending.assert_not_called()
+        obj.claim.assert_not_called()
+
+    def test_legacy_mode_unresolved_transaction_still_holds(self):
+        obj=checkout_fixture()
+        obj.pending_transaction.return_value={"commit":SHA}
+        with patch.object(preflight.orca_observe,"inspect",return_value=capture_fixture()), \
+             patch.object(bridge,"MasterCheckout",return_value=obj):
+            out=preflight.run(master_checkout="unused",hostname=LAB)
+        self.assertEqual(out["master"],{"status":"hold","reason":"master_transaction_unresolved"})
+        obj.reconcile_pending.assert_not_called()
+        obj.claim.assert_not_called()
+
     def test_expected_claim_review_does_not_create_claim(self):
         expected = dict(task_id="private-task", repository="michels-lab/FoamLens",
                         owner="granada-unique", branch="granada/test", claim_commit=SHA)
