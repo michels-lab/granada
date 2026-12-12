@@ -264,11 +264,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("capture", type=Path)
     args = parser.parse_args(argv)
-    try:
-        raw = store.read_existing_bytes(args.capture, MAX_CAPTURE_BYTES)
-        result = review(strict_json.loads(raw))
-    except (OSError, ValueError, UnicodeError, RecursionError):
-        result = review(None)
+    from .capture_io import review_snapshot
+    result = review_snapshot(args.capture,MAX_CAPTURE_BYTES,review,
+                             failure=None,fingerprint=False)
     print(json.dumps(result, sort_keys=True))
     return 0 if result["status"] == "structural_checks_passed" else 2
 

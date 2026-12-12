@@ -117,6 +117,27 @@ class CaptureOutputTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertEqual(path.read_text(encoding="utf-8"), "old")
 
+
+    def test_known_capture_output_respects_reader_limit_before_publication(self):
+        from granada_engine import lab_provider_probe
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            for module,mode in ((lab_provider_probe,"development_provider_observation"),
+                                (lab_provider_probe,"development_local_provider_observation"),
+                                (local_diagnostics,"development_local_observer"),
+                                (lab_evidence_review,"development_lab_preflight")):
+                report={"mode":mode,"dispatch_allowed":False,"note":"á"}
+                raw=(json.dumps(report,indent=2,ensure_ascii=False)+"\n").encode("utf-8")
+                path=root/"report.json"
+                with patch.object(module,"MAX_BYTES",len(raw)-1):
+                    with self.assertRaises(ValueError):
+                        lab_preflight.save_capture(path,report)
+                    self.assertEqual(list(root.iterdir()),[])
+                with patch.object(module,"MAX_BYTES",len(raw)):
+                    lab_preflight.save_capture(path,report)
+                self.assertEqual(path.read_bytes(),raw)
+                path.unlink()
+
     def test_unsafe_report_not_written(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "report.json"
@@ -191,6 +212,51 @@ class CaptureReadIdentityTests(unittest.TestCase):
             self.assertEqual(store.read_existing_bytes(path, 2), raw)
             with self.assertRaises(ValueError):
                 store.read_existing_bytes(path, 1)
+
+
+    def test_review_rejects_equal_bytes_from_replaced_generation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            path=root/"report.json"
+            foreign=root/"replacement.json"
+            for module in (local_diagnostics,lab_provider_review,lab_evidence_review,orca_capture_review):
+                path.write_bytes(b"{}")
+                foreign.write_bytes(b"{}")
+                original=module.review
+                def replaced(doc,**kwargs):
+                    result=original(doc,**kwargs)
+                    if doc is not None:
+                        os.replace(foreign,path)
+                    return result
+                with patch.object(module,"review",side_effect=replaced):
+                    if module is orca_capture_review:
+                        with redirect_stdout(io.StringIO()) as output:
+                            self.assertEqual(module.main([str(path)]),2)
+                        result=json.loads(output.getvalue())
+                        self.assertIn("invalid_report",result["findings"])
+                    else:
+                        result=module.review_file(path)
+                        self.assertTrue(any("unreadable_or_oversized" in x for x in result["findings"]))
+                        self.assertNotIn("sha256",result)
+                    self.assertFalse(result["dispatch_allowed"])
+                self.assertEqual(path.read_bytes(),b"{}")
+
+    def test_review_rejects_changed_bytes_and_withholds_old_digest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"report.json"
+            for module in (local_diagnostics,lab_provider_review,lab_evidence_review):
+                path.write_bytes(b"{}")
+                original=module.review
+                def changed(doc,**kwargs):
+                    result=original(doc,**kwargs)
+                    if doc is not None:
+                        path.write_bytes(b'{"foreign":true}')
+                    return result
+                with patch.object(module,"review",side_effect=changed):
+                    result=module.review_file(path)
+                self.assertNotIn("sha256",result)
+                self.assertFalse(result["dispatch_allowed"])
+                self.assertEqual(path.read_bytes(),b'{"foreign":true}')
 
     def test_duplicate_key_not_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -128,11 +128,6 @@ def review(doc, *, now=None, local_observer=False):
 
 
 def review_file(path, *, now=None):
-    try:
-        raw=store.read_existing_bytes(Path(path), probe.MAX_BYTES)
-        doc=probe._json(raw)
-    except (OSError,ValueError,TypeError,RecursionError):
-        result=review(None,now=now)
-        result["findings"].append("provider_report_unreadable_or_oversized")
-        return result
-    return {**review(doc,now=now),"sha256":hashlib.sha256(raw).hexdigest()}
+    from .capture_io import review_snapshot
+    return review_snapshot(path,probe.MAX_BYTES,lambda doc: review(doc,now=now),
+                           decode=probe._json,failure="provider_report_unreadable_or_oversized")

@@ -101,3 +101,7 @@ The real Ollama transport inherits the capture's absolute monotonic deadline, ca
 ### Native receipt chronology
 
 The primary Orca collector discards native success responses that arrive after its absolute capture deadline, including per-Run task responses. The producer and independent reviewer share offset-aware chronology validation. An invalid wall-clock window or expired monotonic budget cannot return the private runtime identity for correlation with provider observations. Previously collected sanitized partial evidence is retained; no authority is granted.
+
+### Shared capture publication and offline review
+
+The common export path enforces the dedicated local observer, provider and lab bundle byte limits before creating a file. All four independent capture review entrypoints compare retained bytes and named file identity across the review operation. A changed generation, including an equal-byte replacement, withholds the old verdict and fingerprint; no input is repaired. The fingerprint remains a structural commitment, not authentication or launch permission.

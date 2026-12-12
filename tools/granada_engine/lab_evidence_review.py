@@ -212,13 +212,6 @@ def review(document, *, now=None):
 
 
 def review_file(path, *, now=None):
-    try:
-        raw = store.read_existing_bytes(Path(path), MAX_BYTES)
-        document = strict_json.loads(raw.decode("utf-8"))
-    except (OSError, ValueError, UnicodeError, RecursionError):
-        report = review(None, now=now)
-        report["findings"].append("bundle_unreadable_or_oversized")
-        return report
-    report = review(document, now=now)
-    report["sha256"] = hashlib.sha256(raw).hexdigest()
-    return report
+    from .capture_io import review_snapshot
+    return review_snapshot(path, MAX_BYTES, lambda doc: review(doc,now=now),
+                           failure="bundle_unreadable_or_oversized")

@@ -85,11 +85,6 @@ def review(doc, *, now=None):
 
 
 def review_file(path, *, now=None):
-    try:
-        raw = store.read_existing_bytes(Path(path), MAX_BYTES)
-        doc = strict_json.loads(raw.decode("utf-8"))
-    except (OSError, ValueError, TypeError, RecursionError):
-        out = review(None, now=now)
-        out["findings"].append("local_report_unreadable_or_oversized")
-        return out
-    return {**review(doc, now=now), "sha256": hashlib.sha256(raw).hexdigest()}
+    from .capture_io import review_snapshot
+    return review_snapshot(path,MAX_BYTES,lambda doc: review(doc,now=now),
+                           failure="local_report_unreadable_or_oversized")

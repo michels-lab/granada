@@ -130,11 +130,8 @@ def save_capture(path, report):
     """Create a new UTF-8 report only; never overwrite an existing file."""
     if not isinstance(report, dict) or report.get("dispatch_allowed") is not False:
         raise PreflightError("unsafe_capture_report")
-    encoded = json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
-    # Refuse keys which JSON serialization would collapse, before publication.
-    strict_json.loads(encoded)
-    store.publish_new_bytes(Path(path), encoded.encode("utf-8"),
-                            prefix=".granada-capture-")
+    from .capture_io import publish
+    publish(path,report)
 
 
 def run(*, master_checkout=None, expected=None, dispatch_ids=(), include_capture=False,

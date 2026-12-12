@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Native receipt shared deadline and chronology; final watch preimage fence; exact Windows-first successor QA pending.",
+  "current_phase": "Shared native receipt deadline and chronology, final watch return fencing, generation-stable evidence publication/review; latest canonical CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,

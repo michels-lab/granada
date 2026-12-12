@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-12 — P0: unified capture publication and generation-stable review
+
+**33% → 33% (4/12).** Shared capture I/O now enforces the dedicated reader byte budgets before any publication, preserving generic capture compatibility. Independent local, provider, lab and Orca capture reviewers validate exact retained bytes AND named file identity before and after structural projection, preventing a substituted or changed generation from returning an earlier verdict or digest. Three new filesystem regressions cover UTF-8 exact limit, same-byte replacement, and changed bytes across review. No live runtime, no release. Dashboard candidate `21e706a` CI core Windows 2/2 passed at checkpoint; package jobs pending. Current successor matrix pending. MASTER_SYNC_BLOCKED: canonical receipt workflow dispatch unavailable.
+
 ## 2026-12-12 — P0: native receipt chronology and final watch preimage
 
 **33% → 33% (4/12).** Native receipt reader now publishes capture start/end and shares offset-aware wall-window validation with package-bound projection review; monotonic exhaustion or a wall-clock rollback/jump withholds private request identity. Watch validates current native capture window before a durable sample and compares retained journal bytes even on the last tick or a held return. Historical injected projections without the added start field remain fixture-compatible; native reader always emits it. Four new regression methods cover request rollback, direct jump, stale capture and post-save substitution. No live provider, mutation or release. Exact successor CI pending; canonical progress dispatch unavailable.
