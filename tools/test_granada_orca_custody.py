@@ -42,6 +42,32 @@ class CustodyTests(unittest.TestCase):
         self.assertTrue(orca_request_receipt.observe(SEL, runner=run_payloads(data), hostname=LAB)
                         ["request_binding_observed"])
 
+    def test_projected_handle_and_worktree_are_checked_in_both_receipt_paths(self):
+        for field,finding in (("terminalHandle","custody_handle_mismatch"),
+                              ("worktreeId","custody_worktree_mismatch")):
+            _,fleet,direct=complete()
+            fleet["projection"]["resource"][field]="other"
+            self.assertIn(finding,orca_custody.compare(fleet,direct,DISPATCH)["findings"])
+            self.assertIsNone(orca_custody.private_identity(fleet,direct,DISPATCH))
+            _,fleet,direct=complete()
+            direct["projection"]["resource"][field]="other"
+            self.assertIn(finding,orca_custody.compare(fleet,direct,DISPATCH)["findings"])
+
+    def test_competing_projected_only_handle_and_worktree_remain_conflicts(self):
+        _,fleet,direct=complete()
+        other={"dispatchId":"other","projection":{"resource":{"terminalHandle":"private-handle",
+                   "worktreeId":"private-worktree","state":"owned"}}}
+        result=orca_custody.compare_fleet([fleet,other],fleet,direct,DISPATCH)
+        self.assertIn("fleet_terminal_custody_conflict",result["findings"])
+        self.assertIn("fleet_worktree_custody_conflict",result["findings"])
+
+    def test_terminal_incarnation_shared_source_helper(self):
+        _,fleet,direct=complete()
+        self.assertEqual(orca_custody.terminal_incarnation(direct["terminal"]),
+                         direct["dispatch"]["processIncarnation"])
+        for changes in ({"incarnationId":"old"},{"ptyId":None},{"ptyId":" "},{"ptyId":"x"*510}):
+            self.assertIsNone(orca_custody.terminal_incarnation({**direct["terminal"],**changes}))
+
     def test_source_shaped_split_fleet_retains_same_custody_identity(self):
         data, fleet, direct = complete()
         expected = orca_custody.private_identity(fleet, direct, DISPATCH)

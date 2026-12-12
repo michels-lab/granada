@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Shared split-resource custody validation across local terminal census and offline schema-3 evidence; resource collisions held; prior storage CI 4/4, successor and physical acceptance pending.",
+  "current_phase": "Shared Orca split custody, prequery identity, minted terminal incarnation and offline schema-4 census correlation; prior storage CI 4/4, exact successor and physical acceptance pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,

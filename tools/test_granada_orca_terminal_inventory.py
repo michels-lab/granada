@@ -167,6 +167,51 @@ class InventoryTests(unittest.TestCase):
             terminal_count=1,worker_count=1,source_stable=True,partial=False),
             inventory.correlate(t,w,RUNTIME,stable=True))
 
+    def test_explicit_process_incarnation_must_match_current_terminal(self):
+        terminal=dict(TERMINAL,incarnationId="01234567-1234-1234-1234-0123456789ab")
+        key=terminal["ptyId"]+":"+terminal["incarnationId"]
+        for row_key,projection_key,expected in (
+                (key,key,1),(key,None,1),(None,key,1),(None,None,1),
+                ("old",None,0),(key,"other",0),(42,None,0),(None,[],0)):
+            worker=copy.deepcopy(WORKER)
+            worker["processIncarnation"]=row_key
+            worker["projection"]["processIncarnation"]=projection_key
+            t,w=receipts([terminal],[worker])
+            out=inventory.correlate(t,w,RUNTIME,stable=True)
+            self.assertEqual(out["workers"]["tracked_unique_local_pty"],expected)
+            evidence=inventory.project(t,w,RUNTIME,b"fixture",stable=True)
+            self.assertNotIn("private-",json.dumps(evidence))
+            self.assertEqual(inventory.recompute(evidence,terminal_count=1,worker_count=1,
+                source_stable=True,partial=False),out)
+        worker=copy.deepcopy(WORKER)
+        worker["processIncarnation"]=key
+        t,w=receipts([dict(terminal,incarnationId="ffffffff-ffff-ffff-ffff-ffffffffffff")],[worker])
+        self.assertEqual(inventory.correlate(t,w,RUNTIME,stable=True)["workers"]["ambiguous_worker"],1)
+
+    def test_other_worker_claiming_terminal_incarnation_holds_unbound_row(self):
+        terminal=dict(TERMINAL,incarnationId="01234567-1234-1234-1234-0123456789ab")
+        key=terminal["ptyId"]+":"+terminal["incarnationId"]
+        other=copy.deepcopy(WORKER)
+        other.update(dispatchId="other-dispatch",agentTerminalHandle="other-handle",processIncarnation=key)
+        other["projection"]["workspace"]["id"]="other-worktree"
+        other["resource"]["worktreeId"]="other-worktree"
+        t,w=receipts([terminal],[WORKER,other])
+        out=inventory.correlate(t,w,RUNTIME,stable=True)
+        self.assertEqual(out["workers"]["ambiguous_worker"],1)
+        self.assertEqual(out["workers"]["tracked_unique_local_pty"],0)
+        self.assertEqual(out["workers"]["unmatched_worker"],1)
+        evidence=inventory.project(t,w,RUNTIME,b"fixture",stable=True)
+        self.assertEqual(inventory.recompute(evidence,terminal_count=1,worker_count=2,
+            source_stable=True,partial=False),out)
+
+    def test_forged_composite_alias_mapping_is_unreviewable(self):
+        terminal=dict(TERMINAL,incarnationId="01234567-1234-1234-1234-0123456789ab")
+        t,w=receipts([terminal,dict(terminal,ptyId="other-pty",handle="other-handle")],[])
+        evidence=inventory.project(t,w,RUNTIME,b"fixture",stable=True)
+        evidence["terminals"][1]["process_incarnation"]=evidence["terminals"][0]["process_incarnation"]
+        self.assertIsNone(inventory.recompute(evidence,terminal_count=2,worker_count=0,
+            source_stable=True,partial=False))
+
     def test_malformed_durable_resource_and_handoff_are_preserved(self):
         for changed in (dict(WORKER,resource=[]),dict(WORKER,resource="private-value"),
                         dict(WORKER,handedOnTo="private-next")):
@@ -184,7 +229,7 @@ class InventoryTests(unittest.TestCase):
         def recompute(doc):
             return inventory.recompute(doc,terminal_count=1,worker_count=1,source_stable=True,partial=False)
         legacy=copy.deepcopy(evidence)
-        for schema in (1,2):
+        for schema in (1,2,3):
             legacy["schema"]=schema
             self.assertIsNone(recompute(legacy))
         for field,value in (("resource_owner","private-id"),("resource_state",True),

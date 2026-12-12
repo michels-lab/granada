@@ -39,6 +39,22 @@ def _identity(value):
     return isinstance(value, str) and 0 < len(value) <= 512 and value == value.strip() and not any(ord(c) < 32 for c in value)
 
 
+def _identity_conflict(*values):
+    observed = [value for value in values if value is not None]
+    return (any(not _identity(value) for value in observed)
+            or any(value != observed[0] for value in observed[1:]))
+
+
+def terminal_incarnation(terminal):
+    """Pinned native PTY + minted incarnation identity; never an OS PID."""
+    terminal = _row(terminal)
+    pty, generation = terminal.get("ptyId"), terminal.get("incarnationId")
+    if not _identity(pty) or not _identity(generation):
+        return None
+    candidate = pty + ":" + generation
+    return candidate if _identity(candidate) and MINTED.fullmatch(candidate) else None
+
+
 def fleet_resource(row):
     """Read Orca v1.4.286's split worker-list resource representation.
 
@@ -58,6 +74,8 @@ def fleet_resource(row):
     for field, source, label in (
             ("id", "id", "custody_resource_mismatch"),
             ("ownerDispatchId", "ownerDispatchId", "custody_owner_mismatch"),
+            ("terminalHandle", "terminalHandle", "custody_handle_mismatch"),
+            ("worktreeId", "worktreeId", "custody_worktree_mismatch"),
             ("releaseState", "releaseState", "custody_release_state_mismatch"),
             ("state", "ownershipState", "custody_projection_state_mismatch")):
         first, second = projected.get(field), durable.get(source)
@@ -68,7 +86,7 @@ def fleet_resource(row):
         for value in (first, second):
             if value is None:
                 continue
-            if field in ("id", "ownerDispatchId") and not _identity(value):
+            if field in ("id", "ownerDispatchId", "terminalHandle", "worktreeId") and not _identity(value):
                 findings.append(label)
             elif field == "releaseState" and value not in RELEASE_STATES:
                 findings.append("custody_release_state_invalid")
@@ -80,10 +98,18 @@ def fleet_resource(row):
     # durable row exists. An explicitly absent projection cannot carry
     # a materialized identity without requiring review.
     if projected.get("state") == "absent" and (durable or any(
-            projected.get(k) is not None for k in ("id", "ownerDispatchId", "releaseState"))):
+            projected.get(k) is not None for k in ("id", "ownerDispatchId", "terminalHandle", "worktreeId", "releaseState"))):
         findings.append("custody_projection_state_mismatch")
     if row.get("resource") is not None and not isinstance(row["resource"], dict):
         findings.append("custody_resource_mismatch")
+    for label, values in (
+            ("custody_owner_mismatch", (row.get("dispatchId"), projected.get("ownerDispatchId"), durable.get("ownerDispatchId"))),
+            ("custody_handle_mismatch", (row.get("agentTerminalHandle"), projected.get("terminalHandle"), durable.get("terminalHandle"))),
+            ("custody_worktree_mismatch", (row.get("worktreeId"), _row(projection.get("workspace")).get("id"),
+                                           projected.get("worktreeId"), durable.get("worktreeId"))),
+            ("custody_incarnation_mismatch_or_legacy", (row.get("processIncarnation"), projection.get("processIncarnation")))):
+        if _identity_conflict(*values):
+            findings.append(label)
     return combined, list(dict.fromkeys(findings))
 
 
@@ -123,7 +149,7 @@ def compare(fleet, direct, dispatch):
 
     def same(label, *values):
         observed = [v for v in values if v is not None]
-        if any(not _identity(v) for v in observed) or any(v != observed[0] for v in observed[1:]):
+        if _identity_conflict(*observed):
             if label not in findings:
                 findings.append(label)
         return len(observed) == len(values) and bool(observed) and label not in findings
@@ -171,8 +197,9 @@ def compare(fleet, direct, dispatch):
     # must never contradict the direct worker/terminal identity when present.
     same("custody_handle_mismatch", fleet.get("agentTerminalHandle"),
          dp.get("assigneeHandle"), dw.get("agentTerminalHandle"), tr.get("terminalHandle"),
-         durable.get("terminalHandle"))
+         durable.get("terminalHandle"), fr.get("terminalHandle"), sr.get("terminalHandle"))
     same("custody_worktree_mismatch", fleet.get("worktreeId"), durable.get("worktreeId"),
+         fr.get("worktreeId"), sr.get("worktreeId"),
          _row(fp.get("workspace")).get("id"), _row(sp.get("workspace")).get("id"),
          dw.get("worktreeId"), tr.get("worktreeId"))
     incarnation = dp.get("processIncarnation")
@@ -180,8 +207,8 @@ def compare(fleet, direct, dispatch):
          fleet.get("processIncarnation"), fp.get("processIncarnation"),
          dw.get("processIncarnation"), sp.get("processIncarnation"))
     pty, generation = terminal.get("ptyId"), terminal.get("incarnationId")
-    exact = (_identity(incarnation) and MINTED.fullmatch(incarnation) is not None
-             and _identity(pty) and _identity(generation) and incarnation == pty + ":" + generation)
+    terminal_key = terminal_incarnation(terminal)
+    exact = terminal_key is not None and incarnation == terminal_key
     if incarnation is not None and not _identity(incarnation):
         findings.append("custody_incarnation_invalid")
     if incarnation is not None and pty is not None and generation is not None and not exact:
@@ -210,11 +237,13 @@ def _identities(row, direct=None):
     return (
         observed(resource.get("id"), durable.get("id"), tr.get("id")),
         observed(resource.get("ownerDispatchId"), durable.get("ownerDispatchId"), tr.get("ownerDispatchId")),
-        observed(row.get("agentTerminalHandle"), durable.get("terminalHandle"), dp.get("assigneeHandle"),
-                 dw.get("agentTerminalHandle"), tr.get("terminalHandle"), terminal.get("handle")),
-        observed(row.get("worktreeId"), durable.get("worktreeId"), _row(projection.get("workspace")).get("id"),
-                 dw.get("worktreeId"), tr.get("worktreeId"), terminal.get("worktreeId"),
-                 _row(_row(direct.get("projection")).get("workspace")).get("id")),
+        observed(row.get("agentTerminalHandle"), durable.get("terminalHandle"), resource.get("terminalHandle"),
+                 dp.get("assigneeHandle"), dw.get("agentTerminalHandle"), tr.get("terminalHandle"), terminal.get("handle"),
+                 _row(_row(direct.get("projection")).get("resource")).get("terminalHandle")),
+        observed(row.get("worktreeId"), durable.get("worktreeId"), resource.get("worktreeId"),
+                 _row(projection.get("workspace")).get("id"), dw.get("worktreeId"), tr.get("worktreeId"), terminal.get("worktreeId"),
+                 _row(_row(direct.get("projection")).get("workspace")).get("id"),
+                 _row(_row(direct.get("projection")).get("resource")).get("worktreeId")),
         observed(row.get("processIncarnation"), projection.get("processIncarnation"),
                  dp.get("processIncarnation"), dw.get("processIncarnation"),
                  _row(direct.get("projection")).get("processIncarnation")),

@@ -39,7 +39,7 @@ def _worker_identity_conflict(row):
     projection = _obj(row.get("projection"))
     resource = _obj(row.get("resource"))
     projected_resource = _obj(projection.get("resource"))
-    combined, conflicts = orca_custody.fleet_resource(row)
+    _, conflicts = orca_custody.fleet_resource(row)
     if conflicts:
         return True
     for key in ("dispatchId", "runId", "taskId"):
@@ -49,16 +49,7 @@ def _worker_identity_conflict(row):
         for key, target in (("ownerDispatchId", "dispatchId"), ("terminalHandle", "agentTerminalHandle")):
             if key in source and (not _id(source[key]) or source[key] != row.get(target)):
                 return True
-    # Explicit identities in either representation must be well formed,
-    # including when the other side is absent.
-    for source in (resource, projected_resource):
-        if "id" in source and source["id"] is not None and not _id(source["id"]):
-            return True
-    workspace = _obj(projection.get("workspace")).get("id")
-    for value in (row.get("worktreeId"), resource.get("worktreeId"),
-                  projected_resource.get("worktreeId")):
-        if value is not None and (not _id(value) or value != workspace):
-            return True
+
     # Do not classify an explicitly absent, transferred, released, unknown
     # or releasing resource as tracked current custody. Missing legacy fields
     # remain observations only and never prove ownership.
@@ -79,7 +70,17 @@ def _resource_ids(row):
                                 _obj(projection.get("resource")).get("id")) if _id(value)}
 
 
+def _incarnation_ids(row):
+    return {value for value in (row.get("processIncarnation"),
+                                _obj(row.get("projection")).get("processIncarnation")) if _id(value)}
+
+
 def correlate(terminal_payload, worker_payload, runtime, *, stable=False):
+    return _correlate(terminal_payload, worker_payload, runtime, stable=stable,
+                      terminal_key=orca_custody.terminal_incarnation)
+
+
+def _correlate(terminal_payload, worker_payload, runtime, *, stable, terminal_key):
     counts=dict.fromkeys(BUCKETS,0)
     terminals=dict.fromkeys(TERMINAL_BUCKETS,0)
     findings=[]
@@ -100,6 +101,7 @@ def correlate(terminal_payload, worker_payload, runtime, *, stable=False):
     worker_by_handle={}
     dispatches=Counter(r["dispatchId"] for r in wrows if _id(r.get("dispatchId")))
     resources=Counter(ident for row in wrows for ident in _resource_ids(row))
+    incarnations=Counter(ident for row in wrows for ident in _incarnation_ids(row))
     ptys=Counter((r["ptyId"],r["incarnationId"]) for r in trows
         if r.get("executionHostId")=="local" and _id(r.get("ptyId")) and _id(r.get("incarnationId")))
     for row in trows:
@@ -134,7 +136,16 @@ def correlate(terminal_payload, worker_payload, runtime, *, stable=False):
         pty=terminal.get("ptyId")
         incarnation=terminal.get("incarnationId")
         worktree=terminal.get("worktreeId")
-        if (len(candidates)!=1 or not _id(pty) or not _id(incarnation)
+        exact_key = terminal_key(terminal)
+        observed_keys = _incarnation_ids(row)
+        # A reused handle may now name another incarnation. Even if this row
+        # omits its key, another worker explicitly claiming the terminal's
+        # current incarnation makes the association ambiguous.
+        incarnation_conflict = ((bool(observed_keys) and
+                                 (exact_key is None or observed_keys != {exact_key}))
+                                or (exact_key is not None and
+                                    incarnations[exact_key] > int(exact_key in observed_keys)))
+        if (incarnation_conflict or len(candidates)!=1 or not _id(pty) or not _id(incarnation)
                 or ptys[(pty,incarnation)]!=1 or not _id(worktree)
                 or not _id(workspace) or workspace!=worktree
                 or (resource is not None and resource!=worktree)):
@@ -168,14 +179,14 @@ ALIAS = re.compile(r"[0-9a-f]{24}")
 TERMINAL_IDS = ("handle", "ptyId", "incarnationId", "worktreeId")
 WORKER_IDS = ("dispatchId", "agentTerminalHandle", "workspace")
 WORKER_FLAGS = ("local", "server_present", "coordinated", "handed_on", "resource_shape_valid", "projected_shape_valid")
-# Schema 3 retains both split resource identities and all workspace claims.
-# False denotes a malformed present value, None an absent optional value.
-# Earlier schemas cannot reconstruct the stronger classifier.
-EVIDENCE_SCHEMA = 3
+# Schema 4 also retains an alias of the compound terminal incarnation,
+# not a self-reported equality flag. Earlier schemas lack this evidence.
+# False denotes a malformed present value; None an absent optional value.
+EVIDENCE_SCHEMA = 4
 WORKER_OPTIONAL_IDS = ("row_run", "row_task", "projection_dispatch",
                        "projection_run", "projection_task", "resource_owner", "resource_handle",
                        "resource_id", "projected_id", "projected_owner", "projected_handle",
-                       "row_worktree", "projected_worktree")
+                       "row_worktree", "projected_worktree", "row_incarnation", "projection_incarnation")
 WORKER_STATES = ("projected_state", "resource_state", "release_state", "projected_release")
 
 
@@ -201,7 +212,8 @@ def project(terminal_payload, worker_payload, runtime, salt, *, stable):
 
     def terminal(row):
         return {"local": row.get("executionHostId") == "local",
-                **{k: alias(row.get(k)) for k in TERMINAL_IDS}}
+                **{k: alias(row.get(k)) for k in TERMINAL_IDS},
+                "process_incarnation": alias(orca_custody.terminal_incarnation(row))}
 
     def worker(row):
         projection = _obj(row.get("projection"))
@@ -232,6 +244,8 @@ def project(terminal_payload, worker_payload, runtime, salt, *, stable):
                 "projected_handle": optional_alias(projected, "terminalHandle"),
                 "row_worktree": nullable_alias(row, "worktreeId"),
                 "projected_worktree": nullable_alias(projected, "worktreeId"),
+                "row_incarnation": nullable_alias(row, "processIncarnation"),
+                "projection_incarnation": nullable_alias(projection, "processIncarnation"),
                 "projected_release": state(projected, "releaseState", ("not_requested", "retained")),
                 "projected_state": state(projected, "state", ("owned",)),
                 "resource_state": state(durable, "ownershipState", ("owned",)),
@@ -265,12 +279,24 @@ def recompute(evidence, *, terminal_count, worker_count, source_stable, partial)
             or not isinstance(ws, list) or len(ws) != worker_count):
         return None
     terminals, workers = [], []
+    pairs, composite = {}, {}
     for r in ts:
-        if (not isinstance(r, dict) or set(r) != {"local", *TERMINAL_IDS}
-                or type(r["local"]) is not bool or not all(valid_alias(r[k]) for k in TERMINAL_IDS)):
+        if (not isinstance(r, dict) or set(r) != {"local", *TERMINAL_IDS, "process_incarnation"}
+                or type(r["local"]) is not bool
+                or not all(valid_alias(r[k]) for k in (*TERMINAL_IDS, "process_incarnation"))):
             return None
+        pair = (r["ptyId"], r["incarnationId"])
+        key = r["process_incarnation"]
+        if key is not None and (None in pair or (key in composite and composite[key] != pair)):
+            return None
+        if None not in pair:
+            if pair in pairs and pairs[pair] != key:
+                return None
+            pairs[pair] = key
+        if key is not None:
+            composite[key] = pair
         terminals.append({"executionHostId": "local" if r["local"] else "remote",
-                          **{k: r[k] for k in TERMINAL_IDS}})
+                          **{k: r[k] for k in TERMINAL_IDS}, "processIncarnation": key})
     for r in ws:
         if (not isinstance(r, dict)
                 or set(r) != {*WORKER_IDS, *WORKER_FLAGS, *WORKER_OPTIONAL_IDS, *WORKER_STATES, "resource"}
@@ -287,7 +313,7 @@ def recompute(evidence, *, terminal_count, worker_count, source_stable, partial)
         projection = {"host": {"id": "local", "kind": "local"} if r["local"] else {},
                       "workspace": {"id": r["workspace"]},
                       **present((("dispatchId", "projection_dispatch"), ("runId", "projection_run"),
-                                 ("taskId", "projection_task"))),
+                                 ("taskId", "projection_task"), ("processIncarnation", "projection_incarnation"))),
                       "resource": present((("state", "projected_state"), ("id", "projected_id"),
                                            ("ownerDispatchId", "projected_owner"),
                                            ("terminalHandle", "projected_handle"),
@@ -306,7 +332,8 @@ def recompute(evidence, *, terminal_count, worker_count, source_stable, partial)
                 return None
             resource = False
         workers.append({"dispatchId": r["dispatchId"], "agentTerminalHandle": r["agentTerminalHandle"],
-            **present((("runId", "row_run"), ("taskId", "row_task"), ("worktreeId", "row_worktree"))),
+            **present((("runId", "row_run"), ("taskId", "row_task"), ("worktreeId", "row_worktree"),
+                       ("processIncarnation", "row_incarnation"))),
             "projection": projection, "resource": resource,
             "server": {} if r["server_present"] else None, "coordinatedFrom": r["coordinated"],
             "handedOnTo": r["handed_on"]})
@@ -320,7 +347,7 @@ def recompute(evidence, *, terminal_count, worker_count, source_stable, partial)
                                "omittedHostIds": []}})
     w = receipt({"workers": workers, "scope": {"source": "all"},
                  "page": {"hasMore": False, "nextCursor": None, "total": worker_count}})
-    return correlate(t, w, runtime, stable=True)
+    return _correlate(t, w, runtime, stable=True, terminal_key=lambda row: row.get("processIncarnation"))
 
 
 def _report(workers,terminals,findings,observed):

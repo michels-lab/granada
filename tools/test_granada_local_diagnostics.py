@@ -76,7 +76,7 @@ class LocalDiagnosticsTests(unittest.TestCase):
             self.assertTrue(all(out[k] is False for k in local.NEGATIVE))
 
     def test_old_or_changed_census_projection_requires_review(self):
-        for change in ("missing","scope","legacy","schema2"):
+        for change in ("missing","scope","legacy","schema2","schema3"):
             doc=fixture()
             cap=doc["orca_capture"]
             if change=="missing":
@@ -84,7 +84,7 @@ class LocalDiagnosticsTests(unittest.TestCase):
             elif change=="scope":
                 cap["terminal_binding_evidence"]["local_scope"]=False
             else:
-                cap["terminal_binding_evidence"]["schema"]=2 if change=="schema2" else 1
+                cap["terminal_binding_evidence"]["schema"]={"schema2":2,"schema3":3}.get(change,1)
             out=local.review(doc,now=NOW)
             self.assertEqual(out["structural_status"],"review_required")
             self.assertIn("local_terminal_binding_evidence_unverified",out["orca"]["findings"])
