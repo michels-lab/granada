@@ -68,9 +68,11 @@ def validate(doc):
                 or r.get("agent") not in supervisor.ORDER
                 or not isinstance(r.get("group"), str) or not supervisor.SAFE_ID.fullmatch(r["group"])
                 or r.get("reason") not in ("quota_exhausted", "billing_required")
-                or (r["agent"], r["group"]) in held):
+                or ((r["agent"], r["group"], r["reason"]) if package_bound else
+                    (r["agent"], r["group"])) in held):
             raise supervisor.SupervisorError("invalid quota hold journal")
-        held.add((r["agent"], r["group"]))
+        held.add((r["agent"], r["group"], r["reason"]) if package_bound else
+                 (r["agent"], r["group"]))
     if (any(not isinstance(v, str) or not supervisor.SAFE_ID.fullmatch(v) for v in doc["excluded"])
             or len(set(doc["excluded"])) != len(doc["excluded"])):
         raise supervisor.SupervisorError("invalid exclusion journal")
@@ -351,7 +353,9 @@ def _receipt(doc, snapshot, receipt, now):
         # A later inventory rename must not restore an already held agent.
         new = supervisor_provider_policy.rejection_holds(
             snapshot.get("providers"), row["coordinator"], row["quota_group"],
-            receipt["reason"], doc["quota_holds"])
+            receipt["reason"], doc["quota_holds"],
+            **({"runtime": row["runtime_id"], "now": now,
+                "snapshot_at": snapshot["observed_at"]} if package_bound else {}))
         if len(doc["quota_holds"]) + len(new) > LIMIT:
             raise supervisor.SupervisorError("quota history full")
         doc["quota_holds"].extend(new)
@@ -365,6 +369,25 @@ def _receipt(doc, snapshot, receipt, now):
     return _output("reconciled", reason=status)
 
 
+def _observe_quota(doc, snapshot, now):
+    if (doc["version"] != 2 or snapshot.get("source") != "verified_fixture"
+            or str(snapshot.get("host", "")).casefold() != supervisor.LAB
+            or snapshot.get("scope_complete") is not True
+            or not supervisor._fresh(snapshot.get("observed_at"), now)):
+        return []
+    runtime = supervisor._id(snapshot.get("runtime_id"), "runtime id")
+    pending = doc["pending"]
+    if pending is not None and (runtime != pending["runtime_id"]
+            or _stamp(snapshot["observed_at"]) < _stamp(pending["created_at"])):
+        return []
+    expanded = supervisor_provider_policy.expand_holds(
+        snapshot.get("providers"), runtime, now, snapshot["observed_at"], doc["quota_holds"])
+    if len(doc["quota_holds"]) + len(expanded) > LIMIT:
+        raise supervisor.SupervisorError("quota alias history full")
+    doc["quota_holds"].extend(expanded)
+    return expanded
+
+
 def _propose(path, doc, raw, snapshot, now):
     """Plan from one fresh observation and commit at most one proposal."""
     version = doc["version"]
@@ -372,6 +395,12 @@ def _propose(path, doc, raw, snapshot, now):
             or type(snapshot.get("schema")) is not int or snapshot["schema"] != version):
         raise supervisor.SupervisorError("development fixture adapter/version required")
     if doc["pending"] is not None:
+        # Negative observations can be retained while a request is pending;
+        # they cannot clear its identity or authorize a substitute.
+        expanded = _observe_quota(doc, snapshot, now)
+        if expanded:
+            validate(doc)
+            save_json(path, doc, expected_raw=raw)
         return _output("hold", reason="outstanding intent; no duplicate proposal",
                        request_id=doc["pending"]["request_id"])
 
@@ -401,17 +430,9 @@ def _propose(path, doc, raw, snapshot, now):
         master["excluded"] = master["excluded"] + doc["excluded"]
     decision = supervisor.evaluate(observed, now=now, quota_holds=doc["quota_holds"],
                                    retry_bindings=_retry_bindings(doc))
-    # Only a decision that reached the validated provider inventory may
-    # extend the durable alias graph. Retain new edges even while waiting:
-    # otherwise an alias could disappear and reappear under a new group.
-    expanded = []
-    if version == 2 and decision["decision"] in ("wait","propose_coordinator"):
-        expanded = supervisor_provider_policy.expand_holds(
-            observed["providers"], observed["runtime_id"], now,
-            observed["observed_at"], doc["quota_holds"])
-        if len(doc["quota_holds"])+len(expanded)>LIMIT:
-            raise supervisor.SupervisorError("quota alias history full")
-        doc["quota_holds"].extend(expanded)
+    # Account evidence is independent of whether a task happens to be ready.
+    # Preview uses the same closure before selecting a candidate.
+    expanded = _observe_quota(doc, observed, now)
     if decision["decision"] != "propose_coordinator":
         if expanded:
             validate(doc)
@@ -460,6 +481,7 @@ def tick(path, snapshot, *, receipt=None, now=None, next_snapshot=None):
         if replay is not None:
             return replay
         result = _receipt(doc, snapshot, receipt, now)
+        _observe_quota(doc, snapshot, now)
         validate(doc)
         save_json(path, doc, expected_raw=raw)
         if next_snapshot is None:

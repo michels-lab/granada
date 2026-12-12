@@ -534,6 +534,70 @@ class PackageCycleTests(unittest.TestCase):
         self.assertEqual(supervisor_cycle.tick(self.path,stale,now=NOW)["decision"],"hold")
         self.assertEqual(self.tick()["intent"]["task_id"],"fixture-b")
 
+    def test_negative_health_is_durable_before_first_attempt_and_after_restart(self):
+        first = self.s["providers"][0]
+        first["state"] = "quota_exhausted"
+        self.s["providers"][1]["quota_group"] = first["quota_group"]
+        self.s["providers"][2]["state"] = "unavailable"
+        self.assertEqual(self.tick()["decision"], "wait")
+        retained = json.loads(self.path.read_bytes())
+        self.assertIsNone(retained["pending"])
+        self.assertEqual(retained["history"], [])
+        self.assertEqual({row["agent"] for row in retained["quota_holds"]}, {"grok", "antigravity"})
+        first["state"] = "ready"
+        self.s["providers"][1]["quota_group"] = "renamed"
+        self.assertEqual(self.tick()["decision"], "wait")
+
+    def test_idle_and_manual_work_do_not_lose_negative_observations(self):
+        self.s["master"]["queue"]["items"] = []
+        self.s["providers"][0]["state"] = "billing_required"
+        result = self.tick()
+        self.assertIn(result["decision"], ("idle", "hold"))
+        self.assertEqual(json.loads(self.path.read_bytes())["quota_holds"],
+                         [{"agent": "grok", "group": "grok", "reason": "billing_required"}])
+        self.s["manual_sessions"] = [{"session_id": "manual", "runtime_id": "fixture-runtime",
+                                      "state": "running", "observed_at": NOW.isoformat()}]
+        self.s["providers"][1]["state"] = "quota_exhausted"
+        self.assertEqual(self.tick()["decision"], "preserve")
+        self.assertIn({"agent": "antigravity", "group": "antigravity", "reason": "quota_exhausted"},
+                      json.loads(self.path.read_bytes())["quota_holds"])
+
+    def test_pending_negative_health_cannot_clear_intent_and_billing_is_append_only(self):
+        row = self.tick()["intent"]
+        self.s["providers"][0]["state"] = "quota_exhausted"
+        self.assertEqual(self.tick()["decision"], "hold")
+        before = json.loads(self.path.read_bytes())
+        self.assertEqual(before["pending"], row)
+        receipt = self.receipt(row, "rejected_no_effect", no_effect_confirmed=True,
+                               reason="billing_required")
+        self.tick(receipt)
+        after = json.loads(self.path.read_bytes())
+        self.assertEqual(after["quota_holds"][:len(before["quota_holds"])], before["quota_holds"])
+        self.assertIn({"agent": "grok", "group": "grok", "reason": "billing_required"}, after["quota_holds"])
+        self.assertIsNone(after["pending"])
+        self.assertEqual(self.tick()["intent"]["coordinator"], "antigravity")
+
+    def test_unverified_negative_health_does_not_become_durable_authority(self):
+        from datetime import timedelta
+        from granada_engine import supervisor_provider_policy as policy
+        base = {**self.s["providers"][0], "state": "billing_required"}
+        for fields in ({"runtime_id": "foreign"}, {"coordinator_verified": False},
+                       {"checked_at": (NOW-timedelta(seconds=301)).isoformat()},
+                       {"checked_at": (NOW+timedelta(seconds=1)).isoformat()}):
+            rows = [{**base, **fields}]
+            self.assertEqual(policy.expand_holds(rows, "fixture-runtime", NOW, NOW.isoformat(), []), [])
+
+    def test_rejection_does_not_permanently_bind_unverified_alias(self):
+        row = self.tick()["intent"]
+        alias = self.s["providers"][1]
+        alias.update(quota_group=row["quota_group"], runtime_id="foreign")
+        self.tick(self.receipt(row, "rejected_no_effect", no_effect_confirmed=True,
+                               reason="quota_exhausted"))
+        held = json.loads(self.path.read_bytes())["quota_holds"]
+        self.assertEqual({h["agent"] for h in held}, {"grok"})
+        alias.update(quota_group="independent", runtime_id="fixture-runtime")
+        self.assertEqual(self.tick()["intent"]["coordinator"], "antigravity")
+
     def test_new_alias_discovered_while_waiting_remains_held_after_rename(self):
         row=self.tick()["intent"]
         self.tick(self.receipt(row,"rejected_no_effect",no_effect_confirmed=True,reason="quota_exhausted"))

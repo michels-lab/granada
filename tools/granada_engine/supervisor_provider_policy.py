@@ -43,12 +43,26 @@ def local_ready(row, runtime, now, snapshot_at):
     return None
 
 
+def _verified(row, runtime, now, snapshot_at):
+    """A durable negative observation requires the same verified census."""
+    from .supervisor import _fresh
+    from .supervisor_intent import stamp
+    return (row.get("runtime_id") == runtime and row.get("coordinator_verified") is True
+            and _fresh(row.get("checked_at"), now)
+            and stamp(row["checked_at"]) <= stamp(snapshot_at))
+
+
 def choose(values, runtime, now, *, schema=1, snapshot_at=None, durable_holds=()):
     from . import supervisor as s
     from .supervisor_intent import stamp
     rows = inventory(values)
-    held_agents = {hold["agent"] for hold in durable_holds}
-    held_groups = {hold["group"] for hold in durable_holds}
+    # Use exactly the same closure as the durable supervisor. Preview cannot
+    # select an alias that a subsequent journal commit would quarantine.
+    holds = list(durable_holds)
+    if schema == 2:
+        holds += expand_holds(values, runtime, now, snapshot_at, holds)
+    held_agents = {hold["agent"] for hold in holds}
+    held_groups = {hold["group"] for hold in holds}
     # Close the equivalence relation over previously held agents and current
     # groups. A renamed alias still holds the account now associated with it.
     held_groups.update(row["quota_group"] for agent, row in rows.items() if agent in held_agents)
@@ -81,60 +95,80 @@ def choose(values, runtime, now, *, schema=1, snapshot_at=None, durable_holds=()
     return next((agent for agent in s.ORDER if agent in eligible), None), eligible, withheld
 
 
-def rejection_holds(values, agent, group, reason, existing):
-    """Persist the exact observed equivalence set before advancing a request."""
+def rejection_holds(values, agent, group, reason, existing, *, runtime=None,
+                    now=None, snapshot_at=None):
+    """Seed a confirmed request rejection, then close verified account edges.
+
+    The receipt binds the direct agent/group even if the agent is missing
+    from the new census. A different group for that agent is a conflict.
+    Version-1 fixtures retain their original alias semantics.
+    """
     from . import supervisor as s
     rows = inventory(values)
-    agents = {agent} | {name for name, row in rows.items() if row["quota_group"] == group}
     if agent in rows and rows[agent]["quota_group"] != group:
         raise s.SupervisorError("rejection account identity changed")
-    known = {(hold["agent"], hold["group"]) for hold in existing}
-    return [{"agent": name, "group": group, "reason": reason}
-            for name in sorted(agents) if (name, group) not in known]
+    if runtime is None:
+        known = {(hold["agent"], hold["group"]) for hold in existing}
+        agents = {agent} | {name for name, row in rows.items() if row["quota_group"] == group}
+        return [{"agent": name, "group": group, "reason": reason}
+                for name in sorted(agents) if (name, group) not in known]
+    direct = {"agent": agent, "group": group, "reason": reason}
+    new = [] if direct in existing else [direct]
+    return new + expand_holds(values, runtime, now, snapshot_at, list(existing) + new)
 
 
 def expand_holds(values, runtime, now, snapshot_at, existing):
-    """Retain fresh account-alias edges discovered after an explicit rejection.
+    """Append durable quota evidence and propagate it across verified aliases.
 
-    A held agent renamed to a new group, or a new alias joining a held group,
-    remains quarantined even after the original agent disappears from a later
-    inventory. Only same-runtime, chronologically valid observations extend
-    durable history; an unverified row cannot add a persistent account edge.
-    No automatic reset, billing, or readiness assertion.
+    Fresh negative health is evidence even before any attempt. Both quota
+    and billing causes may be retained for one edge; never replace an older
+    record with a newer cause. Current ready status is not a reset receipt.
+    Stale/foreign/unverified observations never add durable account edges.
     """
-    from . import supervisor as s
-    from .supervisor_intent import stamp
     rows = inventory(values)
-    known = {(hold["agent"],hold["group"]) for hold in existing}
+    known = {(hold["agent"], hold["group"], hold["reason"]) for hold in existing}
     agents, groups = {}, {}
-    def remember(mapping, key, reason):
-        if key not in mapping or reason=="billing_required":
-            mapping[key]=reason
-    for hold in existing:
-        remember(agents,hold["agent"],hold["reason"])
-        remember(groups,hold["group"],hold["reason"])
-    valid = {agent:row["quota_group"] for agent,row in rows.items()
-             if row.get("runtime_id")==runtime and row.get("coordinator_verified") is True
-             and s._fresh(row.get("checked_at"),now)
-             and stamp(row["checked_at"])<=stamp(snapshot_at)}
+    valid = {agent: row for agent, row in rows.items()
+             if _verified(row, runtime, now, snapshot_at)}
     new = []
-    # At most one edge per known agent; the fixed point also carries an
-    # earlier billing hold through aliases without discarding old edges.
-    for _ in range(len(valid)+1):
+
+    def remember(mapping, key, reason):
+        if key not in mapping or reason == "billing_required":
+            mapping[key] = reason
+
+    def add(agent, group, reason):
+        key = (agent, group, reason)
+        if key in known:
+            return False
+        new.append({"agent": agent, "group": group, "reason": reason})
+        known.add(key)
+        return True
+
+    for hold in existing:
+        remember(agents, hold["agent"], hold["reason"])
+        remember(groups, hold["group"], hold["reason"])
+    for agent, row in sorted(valid.items()):
+        reason = row["state"]
+        group = row["quota_group"]
+        if reason in ("quota_exhausted", "billing_required"):
+            add(agent, group, reason)
+            remember(agents, agent, reason)
+            remember(groups, group, reason)
+    # Agent/account relations can connect previous holds through a renamed
+    # agent. Iterate to a fixed point; the graph is bounded by known agents.
+    for _ in range(len(valid) + 1):
         changed = False
-        for agent,group in sorted(valid.items()):
-            reasons = [r for r in (agents.get(agent),groups.get(group)) if r is not None]
+        for agent, row in sorted(valid.items()):
+            group = row["quota_group"]
+            reasons = [r for r in (agents.get(agent), groups.get(group)) if r is not None]
             if not reasons:
                 continue
             reason = "billing_required" if "billing_required" in reasons else "quota_exhausted"
-            if (agent,group) not in known:
-                new.append({"agent":agent,"group":group,"reason":reason})
-                known.add((agent,group))
-                changed=True
-            before=(agents.get(agent),groups.get(group))
-            remember(agents,agent,reason)
-            remember(groups,group,reason)
-            changed = changed or before!=(agents.get(agent),groups.get(group))
+            changed = add(agent, group, reason) or changed
+            before = (agents.get(agent), groups.get(group))
+            remember(agents, agent, reason)
+            remember(groups, group, reason)
+            changed = changed or before != (agents.get(agent), groups.get(group))
         if not changed:
             break
     return new
