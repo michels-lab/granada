@@ -132,13 +132,14 @@ def collect(call, first):
     return None, "fleet_scope_incomplete"
 
 
-def bound_observations(value):
+def bound_observations(value, *, require_spec=True):
     """Allow only ordered, bounded fleet pages inside the exact read sequence."""
     if not isinstance(value, list):
         return False
     for pages in range(1, MAX_PAGES + 1):
         expected = ["status", "request", "fleet"] + [
             "fleet_page_" + str(i) for i in range(2, pages + 1)]
-        if value == expected + ["worker", "native_task", "request_end", "status_end"]:
+        tail = ["worker"] + (["native_task"] if require_spec else []) + ["request_end", "status_end"]
+        if value == expected + tail:
             return True
     return False

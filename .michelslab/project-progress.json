@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Shared native receipt deadline and chronology, final watch return fencing, generation-stable evidence publication/review; latest canonical CI pending.",
+  "current_phase": "Current native watch evidence admission, source-pinned positive/negative chronology, custody regression corrected; successor CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "49e7f8be1103fdf175edde1ddd99398da8503ff7",
+  "source_sha": "21e706af47a256aebbd8bdb86d903618d120b647",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -27,10 +27,10 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48992388261",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48992632470",
     "successful_jobs": 6,
     "total_jobs": 6,
-    "qualification": "Prior candidate 49e7f8b only; later dashboard and successor evidence commits not certified."
+    "qualification": "Prior exact 21e706a only; successor 166c010 custody regression and current fix not certified."
   },
   "milestones": [
     {

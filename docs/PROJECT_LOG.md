@@ -1,5 +1,9 @@
 # Granada - Project Audit Log
 
+## 2026-12-12 — P0: current native watch evidence admission
+
+**33% → 33% (4/12).** Prior `166c010` run [48995706902](https://github.com/michels-lab/granada/actions/runs/48995706902) failed both native Windows core custody shards; 118 tests with one reported error on 3.12: cached native report generated before watch poll. Correct all five custody regressions to run the actual adapter inside each poll. Root consistency: both positive and negative current native evidence now require the same pinned source, full caller time window and unexpired budget; positive direct and package-bound results independently verify exact ordered bookends with or without required native task spec. Stale contradiction and exhausted budget cannot advance/quarantine a journal. Three new regressions. No live workers or production authorization. Prior exact 21e706a 6/6; successor QA pending. Central receipt prior PR #249 merged, source 166c010 synchronized.
+
 ## 2026-12-12 — P0: unified capture publication and generation-stable review
 
 **33% → 33% (4/12).** Shared capture I/O now enforces the dedicated reader byte budgets before any publication, preserving generic capture compatibility. Independent local, provider, lab and Orca capture reviewers validate exact retained bytes AND named file identity before and after structural projection, preventing a substituted or changed generation from returning an earlier verdict or digest. Three new filesystem regressions cover UTF-8 exact limit, same-byte replacement, and changed bytes across review. No live runtime, no release. Dashboard candidate `21e706a` CI core Windows 2/2 passed at checkpoint; package jobs pending. Current successor matrix pending. MASTER_SYNC_BLOCKED: canonical receipt workflow dispatch unavailable.

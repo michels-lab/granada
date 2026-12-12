@@ -383,3 +383,7 @@ Request and direct worker observation use the same bounded local command reader.
 ### Targeted native chronology and final watch return
 
 Current native receipt reports include capture start and completion, using a shared offset-aware wall-window validator in addition to monotonic deadlines. Package-bound review checks the complete reported interval inside its caller bookends. Native samples that predate the watch poll cannot advance its journal. The last watch tick and held-return path verify exact retained bytes before returning; concurrent changes are preserved. Historical injected fixture projections lacking the additional start field remain compatible, not authenticated evidence.
+
+### Native poll evidence admission
+
+A current native capture (including a negative custody contradiction) must belong to its caller poll, with pinned source, valid offset-aware interval and no expired monotonic budget. Positive receipts also require the exact ordered read sequence, with a native task spec mandatory for package-bound context and optional for a direct request watch. Stale or exhausted evidence is withheld without modifying the journal. Historical injected fixture reports remain compatible; native custody regressions now invoke the adapter within each poll.

@@ -211,7 +211,25 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
     return report
 
 
-def fresh_bound_projection(report, opening, closing):
+def fresh_native_window(report, opening, closing):
+    """A current native capture, positive or negative, belongs to this poll.
+
+    A deadline/clock failure must not be promoted into a durable contradiction.
+    Legacy injected fixture projections are handled by their callers, not here.
+    """
+    if (not isinstance(report,dict) or type(report.get("schema")) is not int
+            or report["schema"]!=1 or report.get("mode")!="development_request_correlation"
+            or report.get("source_contract")!=orca.SOURCE_COMMIT
+            or not isinstance(report.get("findings"),list)
+            or any(not isinstance(item,str) for item in report["findings"])
+            or any(item=="observation_wall_window_invalid" or item=="observation_window_exceeded"
+                   or item.endswith("_budget_exhausted") for item in report["findings"])):
+        return False
+    return native_receipt_reader.valid_window(report.get("capture_started_at"),
+        report.get("observed_at"),MAX_DURATION,opening=opening,closing=closing)
+
+
+def fresh_bound_projection(report, opening, closing, *, require_spec=True):
     """Validate a positive bound read, never authenticate native exit or dispatch.
 
     All consumers use the same pinned source, exact ordered bookends, explicit
@@ -223,10 +241,12 @@ def fresh_bound_projection(report, opening, closing):
             or report.get("source_contract") != orca.SOURCE_COMMIT
             or report.get("status") != "correlated_observation"
             or report.get("findings") != []
-            or not orca_fleet_pages.bound_observations(report.get("observations"))
+            or type(report.get("native_task_spec_observed")) is not bool
+            or not orca_fleet_pages.bound_observations(report.get("observations"),
+                    require_spec=report["native_task_spec_observed"])
             or report.get("request_state") not in ("completed", "pending_accepted")
             or report.get("request_binding_observed") is not True
-            or report.get("native_task_spec_observed") is not True
+            or (require_spec and report.get("native_task_spec_observed") is not True)
             or report.get("direct_liveness") not in ("live", "exit_reported_not_authorized")
             or report.get("fleet_liveness") != report.get("direct_liveness")
             or report.get("production_hold") is not True
@@ -234,8 +254,9 @@ def fresh_bound_projection(report, opening, closing):
                    ("authenticity_verified", "contract_binding_verified", "claim_mutation_allowed",
                     "exit_confirmed", "retry_allowed", "dispatch_allowed"))):
         return False
-    if "custody" in report and (not orca_custody.valid_report(report["custody"])
-                                or report["custody"]["status"] == "contradictory"):
+    if ("custody" in report and (require_spec or report["custody"] is not None)
+            and (not orca_custody.valid_report(report["custody"])
+                 or report["custody"]["status"] == "contradictory")):
         return False
     stamp = report.get("observed_at")
     if not isinstance(stamp, str):
@@ -247,8 +268,7 @@ def fresh_bound_projection(report, opening, closing):
         # Older injected fixture projections have no opening timestamp;
         # the current native reader always provides one.
         if "capture_started_at" in report:
-            return native_receipt_reader.valid_window(report["capture_started_at"],stamp,
-                        MAX_DURATION,opening=opening,closing=closing)
+            return fresh_native_window(report,opening,closing)
         return True
     except (ValueError, TypeError, OverflowError):
         return False

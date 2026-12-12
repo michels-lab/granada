@@ -345,12 +345,14 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
                               "request_binding_observed":False,"dispatch_allowed":False,
                               "exit_confirmed":False,"retry_allowed":False}
                     dispatch = None
-                if (isinstance(report,dict) and report.get("request_binding_observed") is True
-                        and "capture_started_at" in report
-                        and not receipt.native_receipt_reader.valid_window(
-                            report["capture_started_at"],report.get("observed_at"),
-                            receipt.MAX_DURATION,opening=opening,closing=_timestamp(iso()))):
-                    raise SupervisorError("native receipt outside watch observation window; preserve journal")
+                if isinstance(report,dict) and "capture_started_at" in report:
+                    closing = _timestamp(iso())
+                    if not receipt.fresh_native_window(report,opening,closing):
+                        raise SupervisorError("native receipt outside watch observation window; preserve journal")
+                    if (report.get("request_binding_observed") is True
+                            and not receipt.fresh_bound_projection(report,opening,closing,
+                                                                  require_spec=binding_context is not None)):
+                        raise SupervisorError("native receipt projection invalid; preserve journal")
                 row = _record(doc,report,dispatch)
                 if sample_token is not None:
                     seal_sample(doc,sample_token,expected_snapshot)

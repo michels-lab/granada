@@ -309,19 +309,62 @@ class WatchTests(unittest.TestCase):
         self.assertTrue(result["identity_quarantined"])
 
 
+    def native_observer(self, runner, check=None):
+        """Invoke the native adapter inside the poll, never replay a cached report."""
+        def observe(selector):
+            result=native.observe(selector,runner=runner,hostname=LAB,_private=True)
+            if check is not None:
+                check(result)
+            return result
+        return observe
+
+
+    def test_cached_negative_custody_cannot_quarantine_current_watch(self):
+        from test_granada_orca_custody import complete
+        self.run_watch(self.native_observer(fx.run_payloads(complete()[0])),ticks=1)
+        before=self.path.read_bytes()
+        data,_,direct=complete()
+        direct["terminalResource"]["ownerDispatchId"]="other"
+        report,identity=native.observe(fx.SEL,runner=fx.run_payloads(data),hostname=LAB,_private=True)
+        self.assertEqual(report["custody"]["status"],"contradictory")
+        with patch.object(watch,"iso",return_value="2099-01-01T00:00:00+00:00"):
+            with self.assertRaisesRegex(ValueError,"outside watch observation window"):
+                self.run_watch(Mock(return_value=(report,identity)),ticks=1)
+        self.assertEqual(self.path.read_bytes(),before)
+
+    def test_current_native_receipt_malformed_bookends_cannot_advance(self):
+        def observe(selector):
+            report,identity=native.observe(selector,runner=fx.run_payloads(fx.fixture()),
+                                           hostname=LAB,_private=True)
+            self.assertTrue(report["request_binding_observed"])
+            report["observations"].remove("status_end")
+            return report,identity
+        with self.assertRaisesRegex(ValueError,"projection invalid"):
+            self.run_watch(observe,ticks=1)
+        self.assertFalse(self.path.exists())
+
+    def test_native_deadline_failure_cannot_advance_watch(self):
+        def observe(selector):
+            report,identity=native.observe(selector,runner=fx.run_payloads(fx.fixture()),
+                                           hostname=LAB,_private=True)
+            report.update(request_binding_observed=False,status="review_required",
+                          findings=["observation_window_exceeded"])
+            return report,None
+        with self.assertRaisesRegex(ValueError,"outside watch observation window"):
+            self.run_watch(observe,ticks=1)
+        self.assertFalse(self.path.exists())
+
     def test_native_custody_change_quarantines_across_restart(self):
         from test_granada_orca_custody import complete
         data, _, _ = complete()
-        first = native.observe(fx.SEL,runner=fx.run_payloads(data),hostname=LAB,_private=True)
-        self.run_watch(Mock(return_value=first),ticks=1)
+        self.run_watch(self.native_observer(fx.run_payloads(data)),ticks=1)
         prior=json.loads(self.path.read_text())["custody_digest"]
         data,_,direct=complete()
         generation="ffffffff-ffff-ffff-ffff-ffffffffffff"
         direct["terminal"]["incarnationId"]=generation
         direct["dispatch"]["processIncarnation"]="pty:private:"+generation
-        second=native.observe(fx.SEL,runner=fx.run_payloads(data),hostname=LAB,_private=True)
-        self.assertTrue(second[0]["request_binding_observed"])
-        out=self.run_watch(Mock(return_value=second),ticks=1)
+        out=self.run_watch(self.native_observer(fx.run_payloads(data),
+            lambda result:self.assertTrue(result[0]["request_binding_observed"])),ticks=1)
         self.assertTrue(out["identity_quarantined"])
         self.assertEqual(json.loads(self.path.read_text())["custody_digest"],prior)
         observer=Mock()
@@ -331,8 +374,7 @@ class WatchTests(unittest.TestCase):
     def test_custody_missing_after_anchor_holds_and_preserves_digest(self):
         from test_granada_orca_custody import complete
         data,_,_=complete()
-        first=native.observe(fx.SEL,runner=fx.run_payloads(data),hostname=LAB,_private=True)
-        self.run_watch(Mock(return_value=first),ticks=1)
+        self.run_watch(self.native_observer(fx.run_payloads(data)),ticks=1)
         prior=json.loads(self.path.read_text())["custody_digest"]
         out=self.run_watch(Mock(return_value=obs()),ticks=1)
         self.assertTrue(out["identity_quarantined"])
@@ -342,8 +384,7 @@ class WatchTests(unittest.TestCase):
         from test_granada_orca_custody import complete
         import copy
         data,fleet,_=complete()
-        first=native.observe(fx.SEL,runner=fx.run_payloads(data),hostname=LAB,_private=True)
-        self.run_watch(Mock(return_value=first),ticks=1)
+        self.run_watch(self.native_observer(fx.run_payloads(data)),ticks=1)
         before=json.loads(self.path.read_text())["custody_digest"]
         data,fleet,_=complete()
         other=copy.deepcopy(fleet)
@@ -352,10 +393,10 @@ class WatchTests(unittest.TestCase):
         other["projection"]["resource"]["ownerDispatchId"]="other-dispatch"
         data[2]["result"]["workers"].append(other)
         data[2]["result"]["page"]["total"]=2
-        observation=native.observe(fx.SEL,runner=fx.run_payloads(data),hostname=LAB,_private=True)
-        self.assertEqual(observation[0]["custody"]["status"],"contradictory")
-        self.assertIsNone(observation[1])
-        out=self.run_watch(Mock(return_value=observation),ticks=4)
+        def check(observation):
+            self.assertEqual(observation[0]["custody"]["status"],"contradictory")
+            self.assertIsNone(observation[1])
+        out=self.run_watch(self.native_observer(fx.run_payloads(data),check),ticks=4)
         self.assertTrue(out["identity_quarantined"])
         self.assertEqual(out["ticks_this_run"],1)
         self.assertEqual(json.loads(self.path.read_text())["custody_digest"],before)
@@ -366,17 +407,16 @@ class WatchTests(unittest.TestCase):
     def test_prequery_custody_conflict_quarantines_and_preserves_anchor(self):
         from test_granada_orca_custody import complete
         data,_,_=complete()
-        first=native.observe(fx.SEL,runner=fx.run_payloads(data),hostname=LAB,_private=True)
-        self.run_watch(Mock(return_value=first),ticks=1)
+        self.run_watch(self.native_observer(fx.run_payloads(data)),ticks=1)
         before=json.loads(self.path.read_text())["custody_digest"]
         data,fleet,_=complete()
         fleet["resource"]={"ownershipState":"released"}
         runner=fx.run_payloads([*data[:3],*data[4:]])
-        observation=native.observe(fx.SEL,runner=runner,hostname=LAB,_private=True)
-        self.assertEqual(observation[0]["custody"]["status"],"contradictory")
-        self.assertIsNone(observation[1])
-        self.assertTrue(all("worker-show" not in call.args[0] for call in runner.call_args_list))
-        out=self.run_watch(Mock(return_value=observation),ticks=3)
+        def check(observation):
+            self.assertEqual(observation[0]["custody"]["status"],"contradictory")
+            self.assertIsNone(observation[1])
+            self.assertTrue(all("worker-show" not in call.args[0] for call in runner.call_args_list))
+        out=self.run_watch(self.native_observer(runner,check),ticks=3)
         self.assertTrue(out["identity_quarantined"])
         self.assertEqual(out["ticks_this_run"],1)
         self.assertEqual(json.loads(self.path.read_text())["custody_digest"],before)
@@ -388,8 +428,7 @@ class WatchTests(unittest.TestCase):
         from test_granada_orca_custody import complete
         data,_,direct=complete()
         direct["terminalResource"]["ownerDispatchId"]="other"
-        observation=native.observe(fx.SEL,runner=fx.run_payloads(data),hostname=LAB,_private=True)
-        out=self.run_watch(Mock(return_value=observation),ticks=3)
+        out=self.run_watch(self.native_observer(fx.run_payloads(data)),ticks=3)
         self.assertTrue(out["identity_quarantined"])
         self.assertEqual(out["ticks_this_run"],1)
         self.assertIsNone(json.loads(self.path.read_text())["dispatch_digest"])
