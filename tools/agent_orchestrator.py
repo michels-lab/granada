@@ -110,6 +110,8 @@ def build_packet(item: dict, authority_repository: str) -> dict:
 
 
 def claim_task(item: dict, owner: str, branch: str, source: str) -> None:
+    from manage_task_claims import require_legacy_claim_mode
+    require_legacy_claim_mode(load_json(CLAIMS))
     if item.get("claim_status", "unclaimed") != "unclaimed":
         raise SystemExit(
             f"Refusing automatic claim: {item['id']} is {item.get('claim_status')}. "
@@ -168,6 +170,8 @@ def main() -> int:
     queue = load_json(QUEUE)
     registry = load_json(REGISTRY)
     claims = load_json(CLAIMS)
+    if (ROOT / ".michelslab" / "standalone-granada.json").exists() or claims.get("reservation_mode") is not None:
+        raise SystemExit("Legacy claim planner retired; use tools/granada_master_plan.py with a committed master checkout.")
     authority = registry["authority_repository"]
     items = queue.get("items", [])
 

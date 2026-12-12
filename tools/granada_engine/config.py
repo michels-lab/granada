@@ -31,6 +31,10 @@ def default_config() -> dict:
     return {
         "version": 1,
         "state_dir": DEFAULT_STATE_DIR,
+        "recovery_vault": None,
+        "recovery_profile_id": None,
+        "managed_recovery": False,
+        "external_recovery_sources": [],
         "worktree_root": DEFAULT_WORKTREE_ROOT,
         "engine": {
             "owner": "granada-engine",
@@ -120,6 +124,20 @@ def validate(config: dict) -> list[str]:
         errors.append("version must be 1")
     if not str(config.get("state_dir") or "").strip():
         errors.append("state_dir must be a non-empty path")
+    managed = config.get("managed_recovery", False)
+    if type(managed) is not bool:
+        errors.append("managed_recovery must be boolean")
+    vault = config.get("recovery_vault")
+    if managed is True and (vault is None or not isinstance(config.get("state_dir"), str)
+                            or not Path(config["state_dir"]).is_absolute()):
+        errors.append("managed recovery requires explicit absolute state and vault paths")
+    if vault is not None and (not isinstance(vault, str) or not vault.strip() or not Path(vault).is_absolute()):
+        errors.append("recovery_vault must be an explicit absolute private directory")
+    profile = config.get("recovery_profile_id")
+    if vault is not None and (not isinstance(profile, str) or not re.fullmatch(r"[0-9a-f]{32}", profile)):
+        errors.append("recovery_profile_id must be a stable 32-digit lowercase hex identity")
+    from .external_journals import config_errors
+    errors.extend(config_errors(config))
     if not str(config.get("worktree_root") or "").strip():
         errors.append("worktree_root must be a non-empty path")
 
@@ -191,6 +209,8 @@ def validate(config: dict) -> list[str]:
             errors.append(f"{where}.command must be a non-empty string array")
         if not isinstance(provider.get("enabled"), bool):
             errors.append(f"{where}.enabled must be a boolean")
+        elif managed is True and provider["enabled"]:
+            errors.append(f"{where} must be disabled for managed offline profiles")
         for key in ("cooldown_seconds", "timeout_seconds"):
             value = provider.get(key)
             if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
@@ -235,6 +255,8 @@ def validate(config: dict) -> list[str]:
     publish = github.get("publish")
     if publish not in ("off", "lifecycle"):
         errors.append("github.publish must be 'off' or 'lifecycle'")
+    elif managed is True and publish != "off":
+        errors.append("managed offline profiles cannot publish")
     interval = github.get("min_interval_seconds")
     if not isinstance(interval, int) or isinstance(interval, bool) or interval < 0:
         errors.append("github.min_interval_seconds must be a non-negative integer")
@@ -256,10 +278,11 @@ def load(root: Path | None = None, path: Path | None = None) -> dict:
     base = Path(root) if root else ROOT
     config_path = path or (base / DEFAULT_STATE_DIR / "config.json")
     config = default_config()
-    if config_path.exists():
+    if config_path.exists() or config_path.is_symlink():
+        from .store import load_json
         try:
-            raw = json.loads(config_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as error:
+            raw = load_json(config_path, None)
+        except (OSError, ValueError, RecursionError) as error:
             raise ConfigError(f"cannot read {config_path}: {error}") from error
         if not isinstance(raw, dict):
             raise ConfigError(f"{config_path} must contain a JSON object")
@@ -268,7 +291,7 @@ def load(root: Path | None = None, path: Path | None = None) -> dict:
         raise ConfigError(f"configuration not found: {config_path}")
 
     lab_url = os.environ.get("GRANADA_OLLAMA_URL", "").rstrip("/")
-    if lab_url:
+    if lab_url and not config.get("managed_recovery"):
         from urllib.parse import urlsplit
         endpoint = urlsplit(lab_url)
         if (endpoint.scheme not in ("http", "https") or not endpoint.hostname
@@ -290,7 +313,16 @@ def load(root: Path | None = None, path: Path | None = None) -> dict:
 
 
 def state_dir(root: Path, config: dict) -> Path:
-    return (Path(root) / config["state_dir"]).resolve()
+    candidate = (Path(root) / config["state_dir"]).resolve()
+    for directory in (candidate, *candidate.parents):
+        for name in (".granada-recovery-review.json", ".granada-profile-initializing.json"):
+            marker = directory / name
+            if marker.exists() or marker.is_symlink():
+                raise ConfigError("recovery export or incomplete profile is quarantined; never use as active state")
+    binding = candidate / ".granada-profile.json"
+    if not config.get("managed_recovery") and (binding.exists() or binding.is_symlink()):
+        raise ConfigError("managed profile cannot be opened with legacy settings")
+    return candidate
 
 
 def resolve_path(root: Path, value: str) -> Path:

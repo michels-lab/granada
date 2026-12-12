@@ -7,17 +7,18 @@ The queue survives process death: every transition is written atomically to
 from __future__ import annotations
 
 import copy
-import os
-from contextlib import contextmanager
+import hashlib
+import re
 from pathlib import Path
 
-from .config import state_dir
-from .store import load_json, save_json
+from .config import state_dir, REPO_RE
+from .store import file_lock, load_json_snapshot, save_json
 from .util import iso
 
-VERSION = 1
+VERSION = 2
 STATES = ("pending", "running", "done", "blocked", "failed", "cancelled")
 TERMINAL = ("done", "failed", "cancelled")
+DEPENDENCY_BLOCKING = ("failed", "cancelled", "blocked")
 PRIORITY_ORDER = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
 
 
@@ -29,36 +30,119 @@ def path(root: Path, config: dict) -> Path:
     return state_dir(root, config) / "queue.json"
 
 
-def load(root: Path, config: dict) -> dict:
-    doc = load_json(path(root, config), {"version": VERSION, "items": []})
-    if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
-        raise QueueError(f"corrupt queue at {path(root, config)}")
-    doc.setdefault("version", VERSION)
+class QueueSnapshot(dict):
+    """In-memory read baseline, never serialized into queue.json."""
+    def __init__(self, doc, source, raw):
+        super().__init__(doc)
+        self.source = source
+        self.raw = raw
+        self.baseline = copy.deepcopy(dict(doc))
+
+
+def validate(doc):
+    if (not isinstance(doc,dict) or type(doc.get("version")) is not int
+            or doc["version"] != VERSION or not isinstance(doc.get("items"),list)
+            or len(doc["items"])>20_000):
+        raise QueueError("invalid queue inventory")
+    rows={}
+    for row in doc["items"]:
+        if (not isinstance(row,dict) or not isinstance(row.get("id"),str)
+                or not row["id"].strip() or row["id"] in rows
+                or not isinstance(row.get("repository"),str) or not REPO_RE.fullmatch(row["repository"])
+                or not isinstance(row.get("title"),str) or not row["title"].strip()
+                or not isinstance(row.get("brief"),str) or not row["brief"].strip()
+                or row.get("state") not in STATES or not isinstance(row.get("priority"),str)
+                or row["priority"] not in PRIORITY_ORDER
+                or type(row.get("attempts")) is not int or row["attempts"]<0
+                or type(row.get("max_attempts")) is not int or row["max_attempts"]<1
+                or row.get("fingerprint")!=fingerprint(row["repository"],row["title"])
+                or not isinstance(row.get("depends_on"),list)
+                or any(not isinstance(dep,str) or not dep for dep in row["depends_on"])
+                or len(set(row["depends_on"]))!=len(row["depends_on"])):
+            raise QueueError("invalid or ambiguous queue row")
+        rows[row["id"]]=row
+    # Missing dependencies are retained for the blocking reconciliation path.
+    indegree={key:0 for key in rows}
+    children={key:[] for key in rows}
+    for key,row in rows.items():
+        for dep in row["depends_on"]:
+            if dep in rows:
+                indegree[key]+=1
+                children[dep].append(key)
+    ready=[key for key,n in indegree.items() if n==0]
+    count=0
+    while ready:
+        key=ready.pop()
+        count+=1
+        for child in children[key]:
+            indegree[child]-=1
+            if indegree[child]==0:
+                ready.append(child)
+    if count!=len(rows):
+        raise QueueError("cyclic queue dependency graph")
     return doc
 
 
+def load(root: Path, config: dict, *, allow_promotion=False) -> dict:
+    if not allow_promotion:
+        from .promotion_tx import require_clear
+        require_clear(root,config)
+    target=path(root,config)
+    if config.get("recovery_vault"):
+        from . import state_recovery
+        state_recovery.require_primary(root,config)
+    raw, doc = load_json_snapshot(target, {"version": VERSION, "items": []})
+    return QueueSnapshot(normalize_document(doc), target, raw)
+
+
+def normalize_document(doc):
+    """Pure legacy v1 -> v2 projection; never change the source document."""
+    if (not isinstance(doc,dict) or not isinstance(doc.get("items"),list)
+            or type(doc.get("version",1)) is not int or doc.get("version",1) not in (1,VERSION)):
+        raise QueueError("invalid queue schema; preserve for review")
+    doc=copy.deepcopy(doc)
+    if doc.get("version",1)==1:
+        doc["version"]=VERSION
+        for row in doc["items"]:
+            if isinstance(row,dict):
+                row.setdefault("depends_on",[])
+                if isinstance(row.get("repository"),str) and isinstance(row.get("title"),str):
+                    row.setdefault("fingerprint",fingerprint(row["repository"],row["title"]))
+    return validate(doc)
+
+
 def save(root: Path, config: dict, doc: dict) -> None:
-    # Only the coordinator updates existing items. CLI processes may append
-    # between its load and save, including while verification is running.
-    with _writer(root, config):
-        ids = {item["id"] for item in doc["items"]}
-        new = [i for i in load(root, config)["items"] if i["id"] not in ids]
-        save_json(path(root, config), {**doc, "items": doc["items"] + new})
+    """Compare existing rows against their read baseline; merge only appends."""
+    if not isinstance(doc,QueueSnapshot) or doc.source != path(root,config):
+        raise QueueError("queue save requires a loaded snapshot from this source")
+    validate(doc)
+    with _writer(root,config):
+        current=load(root,config)
+        base={row["id"]:row for row in doc.baseline["items"]}
+        live={row["id"]:row for row in current["items"]}
+        proposed={row["id"]:row for row in doc["items"]}
+        if ({k:v for k,v in current.items() if k!="items"}
+                != {k:v for k,v in doc.baseline.items() if k!="items"}):
+            raise QueueError("stale queue metadata; reload and repeat decision")
+        if any(key not in live or live[key]!=row or key not in proposed
+               for key,row in base.items()):
+            raise QueueError("stale queue snapshot; reload and repeat decision")
+        if any(key in live and key not in base for key in proposed):
+            raise QueueError("concurrent queue identity collision")
+        new=[row for row in current["items"] if row["id"] not in base]
+        merged={**doc,"items":doc["items"]+new}
+        validate(merged)
+        if config.get("managed_recovery"):
+            from .state_recovery import _no_secrets
+            _no_secrets(merged)
+        save_json(path(root,config),merged,expected_raw=current.raw)
+        # Keep references to caller-owned rows used by dispatch/finish.
+        doc["items"].extend(new)
+        doc.baseline=copy.deepcopy(dict(doc))
 
 
-@contextmanager
 def _writer(root: Path, config: dict):
-    lock = path(root, config).with_suffix(".lock")
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    with lock.open("a+b") as handle:
-        handle.seek(0)
-        if os.name == "nt":
-            import msvcrt
-            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(handle, fcntl.LOCK_EX)
-        yield  # Closing the handle releases the OS lock, also on process death.
+    return file_lock(path(root, config).with_suffix(".lock"))
 
 
 def append_items(root: Path, config: dict, items: list[dict]) -> dict:
@@ -66,8 +150,26 @@ def append_items(root: Path, config: dict, items: list[dict]) -> dict:
         doc = load(root, config)
         for item in items:
             add(doc, item)
-        save_json(path(root, config), doc)
+        validate(doc)
+        if config.get("managed_recovery"):
+            from .state_recovery import _no_secrets
+            _no_secrets(doc)
+        save_json(path(root, config), doc, expected_raw=doc.raw)
+        doc.baseline=copy.deepcopy(dict(doc))
     return doc
+
+
+def fingerprint(repository: str | None, title: str | None, source: str | None = None) -> str:
+    """Stable identity for duplicate prevention across task ids.
+
+    The repository plus the normalized title define the work. ``source`` is
+    accepted for call-site compatibility but does not weaken duplicate
+    detection, so the same work cannot bypass it via another tracking id.
+    """
+    normalized = re.sub(r"[^a-z0-9 ]+", "", (title or "").strip().lower())
+    normalized = re.sub(r"\s+", " ", normalized).strip()
+    material = f"{(repository or '').strip().lower()}|{normalized}"
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()[:24]
 
 
 def make_item(
@@ -83,6 +185,7 @@ def make_item(
     tracked_task_id: str | None = None,
     verify_command: list[str] | None = None,
     max_attempts: int = 3,
+    depends_on: list[str] | None = None,
 ) -> dict:
     if not item_id or not str(item_id).strip():
         raise QueueError("queue item id is required")
@@ -90,9 +193,15 @@ def make_item(
         raise QueueError(f"priority must be one of {sorted(PRIORITY_ORDER)}")
     if not brief or not str(brief).strip():
         raise QueueError(f"queue item {item_id} needs a non-empty brief")
+    dependencies = [str(dep) for dep in (depends_on or []) if str(dep).strip()]
+    if item_id in dependencies:
+        raise QueueError(f"queue item {item_id} cannot depend on itself")
+    if len(set(dependencies)) != len(dependencies):
+        raise QueueError(f"queue item {item_id} declares a duplicate dependency")
+    display = title or item_id
     return {
         "id": item_id,
-        "title": title or item_id,
+        "title": display,
         "repository": repository,
         "source": source,
         "branch": branch,
@@ -101,6 +210,8 @@ def make_item(
         "priority": priority,
         "tracked_task_id": tracked_task_id,
         "verify_command": list(verify_command) if verify_command else None,
+        "depends_on": dependencies,
+        "fingerprint": fingerprint(repository, display, source),
         "state": "pending",
         "attempts": 0,
         "max_attempts": max_attempts,
@@ -114,12 +225,70 @@ def make_item(
     }
 
 
-def add(doc: dict, item: dict) -> dict:
-    existing = {entry.get("id") for entry in doc.get("items", [])}
+def add(doc: dict, item: dict, *, allow_duplicate: bool = False) -> dict:
+    items = doc.setdefault("items", [])
+    existing = {entry.get("id") for entry in items}
     if item["id"] in existing:
         raise QueueError(f"queue item {item['id']} already exists")
-    doc.setdefault("items", []).append(item)
+    if not allow_duplicate:
+        item.setdefault("fingerprint", fingerprint(
+            item.get("repository"), item.get("title"), item.get("source")))
+        duplicate = next(
+            (entry for entry in items
+             if entry.get("state") not in TERMINAL
+             and entry.get("fingerprint") == item["fingerprint"]),
+            None,
+        )
+        if duplicate is not None:
+            raise QueueError(
+                f"queue item {item['id']} duplicates active item {duplicate['id']}"
+            )
+    missing = [dep for dep in item.get("depends_on", []) if dep not in existing]
+    if missing:
+        raise QueueError(
+            f"queue item {item['id']} depends on unknown item(s): {', '.join(missing)}"
+        )
+    items.append(item)
     return item
+
+
+def dependency_status(doc: dict, item: dict) -> tuple[str, list[str]]:
+    """Return ('ready'|'waiting'|'blocked', details) for an item's dependencies."""
+    waiting: list[str] = []
+    blocking: list[str] = []
+    for dep_id in item.get("depends_on", []) or []:
+        dependency = get(doc, dep_id)
+        if dependency is None:
+            blocking.append(f"{dep_id} is missing")
+            continue
+        state = dependency.get("state")
+        if state == "done":
+            continue
+        if state in DEPENDENCY_BLOCKING:
+            blocking.append(f"{dep_id} is {state}")
+        else:
+            waiting.append(f"{dep_id} is {state or 'pending'}")
+    if blocking:
+        return "blocked", blocking
+    if waiting:
+        return "waiting", waiting
+    return "ready", []
+
+
+def block_dependents(doc: dict, item_id: str, reason: str) -> list[str]:
+    """Mark pending dependents, including descendants, blocked."""
+    blocked: list[str] = []
+    frontier = [item_id]
+    while frontier:
+        parent = frontier.pop(0)
+        for entry in doc.get("items", []):
+            if entry.get("state") != "pending" or parent not in (entry.get("depends_on") or []):
+                continue
+            touch(entry, state="blocked", reason=f"dependency {item_id}: {reason}",
+                  outcome="dependency_failed")
+            blocked.append(entry["id"])
+            frontier.append(entry["id"])
+    return blocked
 
 
 def get(doc: dict, item_id: str) -> dict | None:
@@ -151,9 +320,45 @@ def pending(doc: dict, *, skip: set[str] | None = None) -> list[dict]:
     blocked = skip or set()
     return sorted(
         [entry for entry in doc.get("items", []) if entry.get("state") == "pending"
-         and entry.get("id") not in blocked],
+         and entry.get("id") not in blocked
+         and dependency_status(doc, entry)[0] == "ready"],
         key=order_key,
     )
+
+
+def waiting(doc: dict) -> list[dict]:
+    """Pending items held only by unfinished (non-terminal) dependencies."""
+    return sorted(
+        [entry for entry in doc.get("items", []) if entry.get("state") == "pending"
+         and dependency_status(doc, entry)[0] == "waiting"],
+        key=order_key,
+    )
+
+
+def blocked_by_dependency(doc: dict) -> list[dict]:
+    rows = []
+    for entry in doc.get("items", []):
+        if entry.get("state") not in ("pending", "blocked"):
+            continue
+        status, details = dependency_status(doc, entry)
+        if status == "blocked":
+            rows.append({"id": entry.get("id"), "details": details})
+    return rows
+
+
+def reconcile_dependencies(doc: dict) -> list[str]:
+    """Block pending items whose dependency can no longer succeed."""
+    changed = []
+    for entry in list(doc.get("items", [])):
+        if entry.get("state") != "pending":
+            continue
+        status, details = dependency_status(doc, entry)
+        if status == "blocked":
+            touch(entry, state="blocked",
+                  reason="dependency cannot complete: " + "; ".join(details),
+                  outcome="dependency_failed")
+            changed.append(entry["id"])
+    return changed
 
 
 def counts(doc: dict) -> dict[str, int]:

@@ -292,6 +292,55 @@ class QueuePersistence(unittest.TestCase):
         self.assertEqual(reloaded["items"][0]["state"], "pending")
         self.assertEqual(queue_module.counts(reloaded)["pending"], 1)
 
+    def test_stale_snapshot_cannot_restore_old_running_identity(self):
+        doc=queue_module.load(self.root,self.config)
+        queue_module.add(doc,make_item("one"))
+        queue_module.save(self.root,self.config,doc)
+        stale=queue_module.load(self.root,self.config)
+        doc["items"][0].update(state="running",session_id="new-owner")
+        queue_module.save(self.root,self.config,doc)
+        stale["items"][0]["state"]="done"
+        with self.assertRaisesRegex(queue_module.QueueError,"stale queue"):
+            queue_module.save(self.root,self.config,stale)
+        self.assertEqual(queue_module.load(self.root,self.config)["items"][0]["session_id"],"new-owner")
+
+    def test_persisted_duplicate_cycle_and_fingerprint_hold(self):
+        doc=queue_module.load(self.root,self.config)
+        queue_module.add(doc,make_item("one"))
+        queue_module.add(doc,make_item("two"))
+        queue_module.save(self.root,self.config,doc)
+        path=queue_module.path(self.root,self.config)
+        good=json.loads(path.read_bytes())
+        import copy
+        for case in ("duplicate","cycle","fingerprint"):
+            invalid=copy.deepcopy(good)
+            if case=="duplicate":
+                invalid["items"].append(invalid["items"][0])
+            elif case=="cycle":
+                invalid["items"][0]["depends_on"]=["two"]
+                invalid["items"][1]["depends_on"]=["one"]
+            else:
+                invalid["items"][0]["fingerprint"]="forged"
+            raw=json.dumps(invalid).encode()
+            path.write_bytes(raw)
+            with self.assertRaises(queue_module.QueueError):
+                queue_module.load(self.root,self.config)
+            self.assertEqual(path.read_bytes(),raw)
+
+    def test_repeated_save_keeps_concurrent_append_and_baseline(self):
+        doc=queue_module.load(self.root,self.config)
+        one=make_item("one")
+        queue_module.add(doc,one)
+        queue_module.save(self.root,self.config,doc)
+        queue_module.append_items(self.root,self.config,[make_item("two")])
+        one["last_reason"]="first"
+        queue_module.save(self.root,self.config,doc)
+        one["last_reason"]="second"
+        queue_module.save(self.root,self.config,doc)
+        reloaded=queue_module.load(self.root,self.config)
+        self.assertEqual(len(reloaded["items"]),2)
+        self.assertEqual(reloaded["items"][0]["last_reason"],"second")
+
     def test_duplicate_ids_are_rejected(self):
         doc = queue_module.load(self.root, self.config)
         queue_module.add(doc, make_item("dup"))
@@ -749,7 +798,7 @@ class EngineDispatch(unittest.TestCase):
 
     def test_native_model_retry_prefers_another_model(self):
         from types import SimpleNamespace
-        adapter = SimpleNamespace(name="ollama-native", enabled=True,
+        adapter = SimpleNamespace(name="ollama-native", enabled=True, spec={"cost_model":"free"},
             models=[{"id": "qwen"}, {"id": "deepseek"}])
         chosen = choose([adapter], {}, utc_now(), avoid_model="qwen")
         self.assertEqual(chosen[1]["id"], "deepseek")
@@ -903,6 +952,26 @@ class EngineDispatch(unittest.TestCase):
         self.assertTrue(
             (self.fixture.jobs / "Demo" / "block-1" / "WORKED.txt").exists()
         )
+
+    def test_quota_hold_applies_to_all_models_in_provider(self):
+        config = self.fixture.configure([
+            spec("codex", cooldown=600, models=[
+                {"id": "first", "local": False, "ram_mb": 0},
+                {"id": "second", "local": False, "ram_mb": 0}]),
+            spec("opencode", cooldown=600)])
+        adapters = [
+            StubAdapter(config["providers"][0], self.fixture.root, config, STUB_QUOTA),
+            StubAdapter(config["providers"][1], self.fixture.root, config, STUB_SUCCESS)]
+        engine = engine_module.Engine(self.fixture.root, config, adapters=adapters)
+        doc = queue_module.load(self.fixture.root, config)
+        queue_module.add(doc, make_item("block-1", verify_command=VERIFY_EXISTS))
+        queue_module.save(self.fixture.root, config, doc)
+        self.run_to_idle(engine, config, ticks=20)
+        state = engine_module.load_state(self.fixture.root, config)
+        self.assertIn("codex", state["cooldowns"]["providers"])
+        self.assertEqual(state["counters"]["quota_events"], 1)
+        self.assertEqual(queue_module.get(queue_module.load(self.fixture.root, config),
+                                          "block-1")["provider"], "opencode")
 
     def test_unavailable_model_is_cooled_per_model(self):
         config = self.fixture.configure(
@@ -1075,7 +1144,9 @@ class CliStateMachine(unittest.TestCase):
 
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(buffer):
-            code = cli_module.main(["--root", str(self.fixture.root), *argv])
+            # Exercise internal handlers only against the disposable test fixture.
+            args = cli_module.build_parser().parse_args(["--root", str(self.fixture.root), *argv])
+            code = int(args.func(args))
         return code, buffer.getvalue()
 
     def test_status_pause_stop_state_machine(self):
@@ -1148,25 +1219,9 @@ class CliStateMachine(unittest.TestCase):
         self.assertEqual(payload["enqueued"], ["tracked-task"])
 
     def test_bounded_start_recovers_and_finalizes(self):
-        completed = subprocess.run(
-            [
-                sys.executable,
-                str(ROOT / "tools" / "granada.py"),
-                "--root",
-                str(self.fixture.root),
-                "start",
-                "--foreground",
-                "--max-ticks",
-                "2",
-                "--exit-when-idle",
-                "--json",
-            ],
-            capture_output=True,
-            text=True,
-            cwd=str(ROOT),
-            timeout=120,
-        )
-        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        code, output = self.run_cli("start", "--foreground", "--max-ticks", "2",
+                                    "--exit-when-idle", "--json")
+        self.assertEqual(code, 0, output)
         state = engine_module.load_state(self.fixture.root, config_module.load(self.fixture.root))
         self.assertEqual(state["mode"], "stopped")
         self.assertFalse(pid_alive(state.get("pid")))

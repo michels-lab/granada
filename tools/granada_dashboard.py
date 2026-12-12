@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Read-only, loopback-only Granada dashboard. No provider calls or state mutations."""
+"""Loopback-only Granada dashboard.
+
+Journal reads stay read-only. The only mutation is a validated, non-destructive
+pause/resume request written to the engine control inbox; the dashboard never
+starts, stops, repairs or publishes anything itself.
+"""
 from __future__ import annotations
 
 import argparse
@@ -12,17 +17,22 @@ import os
 import urllib.request
 import time
 from contextlib import contextmanager
+from itertools import islice
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from granada_engine import resources
+from granada_engine import control as control_module
+from granada_engine import ledger as ledger_module
+from granada_engine import resources, coordination_status, strict_json, sessions as sessions_module
+from granada_engine import config as config_module, recovery_profile
 from granada_engine.util import pid_alive, redact
 
 MAX_JSON = 4 * 1024 * 1024
 MAX_SESSIONS = 500
 MIN_REFRESH_SECONDS = 2.0
+RECOVERY_REFRESH_SECONDS = 15.0
 STATES = ("pending", "running", "done", "blocked", "failed", "cancelled")
 HTML = Path(__file__).with_name("granada_dashboard.html")
 
@@ -34,7 +44,7 @@ def safe_inside(path, root):
     return path
 
 
-def read_json(path, default=None):
+def read_json(path, default=None, *, strict=False):
     try:
         with path.open("rb") as handle:
             data = handle.read(MAX_JSON + 1)
@@ -42,7 +52,7 @@ def read_json(path, default=None):
         return default
     if len(data) > MAX_JSON:
         raise ValueError("dashboard input too large")
-    return json.loads(data)
+    return strict_json.loads(data) if strict else json.loads(data)
 
 
 def clean(value, limit=400):
@@ -98,8 +108,11 @@ def discover(orca):
             else:
                 continue
             state = safe_inside(state, root)
-            if not state.is_dir():
+            if raw.get("managed_recovery") or not state.is_dir():
                 continue
+            # Never admit a quarantined restore or managed profile to the
+            # legacy campaign selector/control endpoint.
+            config_module.state_dir(root, {"state_dir": str(state)})
             key = str(state.relative_to(root)).replace("\\", "/")
             result[key] = (label, state, raw)
         except (OSError, ValueError, TypeError):
@@ -131,6 +144,131 @@ def recent_events(state, root, limit=60):
         except (ValueError, UnicodeError):
             continue
     return result
+
+
+def ledger_summary(state, root):
+    try:
+        source = state / "ledger.json"
+        intent = state / "promotion-intent.json"
+        if intent.exists() or intent.is_symlink():
+            return None
+        if source.is_symlink():
+            return None
+        doc = read_json(safe_inside(source, root), strict=True)
+    except (OSError, ValueError, TypeError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    try:
+        summary = ledger_module.summary(ledger_module.validate(doc))
+    except (KeyError, TypeError, ValueError):
+        return None
+    counts = summary.get("counts") or {}
+    return {
+        "counts": {key: int(counts.get(key, 0)) for key in ledger_module.STATES},
+        "total": summary.get("total", 0),
+        "ready": summary.get("ready", 0),
+        "waiting": summary.get("waiting", 0),
+        "repositories": summary.get("repositories", []),
+        "workers": summary.get("workers", 0),
+        "active_workers": summary.get("active_workers", 0),
+        "active_leases": summary.get("active_leases", 0),
+        "quarantined_leases": summary.get("quarantined_leases", 0),
+    }
+
+
+def coordination(state, root):
+    marker=state / "promotion-intent.json"
+    # Presence only: dashboard never opens or exposes the private intent.
+    promotion_pending=marker.exists() or marker.is_symlink()
+    from granada_engine import store, runtime_journals, lab_provider_probe, lab_evidence_review
+    def read(name, project, limit):
+        path=state/name
+        try:
+            resolved=safe_inside(path,root)
+            # Do not resolve away an alias before the retained-descriptor
+            # reader validates the original directory entry.
+            retained=store.retain_state(path,limit)
+            raw=retained[0]
+            result=project(None if raw is None else strict_json.loads(raw))
+            if safe_inside(path,root)!=resolved:
+                return project({})
+            store.verify_retained_state(path,limit,retained)
+            return result
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            return project({})
+    return {"promotion":{"state":"recovery_required" if promotion_pending else "no_intent_observed",
+                         "dispatch_allowed":False,"historical_only":True},
+            "cluster": read(runtime_journals.CLUSTER, coordination_status.cluster,
+                            runtime_journals.byte_limit(runtime_journals.CLUSTER)),
+            "supervisor": read(runtime_journals.SUPERVISOR, coordination_status.supervisor,
+                               runtime_journals.byte_limit(runtime_journals.SUPERVISOR)),
+            "request_watch": read(runtime_journals.WATCH, coordination_status.request_watch,
+                                  runtime_journals.byte_limit(runtime_journals.WATCH)),
+            "request_campaign": coordination_status.request_campaign_snapshot(safe_inside(state,root)),
+            "provider_observation": read("provider-observation.json", coordination_status.provider_observation,
+                                         lab_provider_probe.MAX_BYTES),
+            "lab_bundle": read("lab-preflight.json", coordination_status.lab_bundle,
+                               lab_evidence_review.MAX_BYTES),
+            "production_hold": True, "dispatch_allowed": False}
+
+
+def control_status(state, root):
+    try:
+        return control_module.status(state, {"state_dir": str(state)})
+    except (OSError, ValueError, TypeError):
+        return {"pending": 0, "recent": [], "actions": list(control_module.ACTIONS)}
+
+
+def recovery_hints(state, root, status, tasks, sessions):
+    """Read-only operator guidance; never repairs or restarts automatically."""
+    hints = []
+    recorded = status.get("recorded_mode")
+    if recorded in ("running", "paused") and not status.get("alive"):
+        hints.append({
+            "kind": "engine_interrupted",
+            "id": recorded,
+            "detail": "El estado dice running/paused pero el proceso no está vivo.",
+            "action": "Revisa la sesión y usa el CLI para recuperar; el dashboard no relanza.",
+        })
+    for session in sessions:
+        if session.get("capacity_reserved") is True and session.get("state") != "running":
+            hints.append({
+                "kind":"capacity_held",
+                "id":session.get("id"),
+                "detail":"Reserva conservada; no equivale a un proceso activo.",
+                "action":"Revisión independiente de identidad, salida y autoridad; no liberar ni repetir automáticamente.",
+            })
+        if session.get("state") == "running" and not session.get("alive"):
+            hints.append({
+                "kind": "orphan_session",
+                "id": session.get("id"),
+                "detail": f"Sesión {session.get('task_id')} sin proceso verificable.",
+                "action": "Confirma identidad y worktree antes de reanudar.",
+            })
+    for row in tasks:
+        if row.get("recorded_state") == "running" and row.get("state") in ("interrupted", "unconfirmed"):
+            hints.append({
+                "kind": "unconfirmed_task",
+                "id": row.get("id"),
+                "detail": row.get("last_reason") or "Trabajo en ejecución sin evidencia de proceso vivo.",
+                "action": "Verifica el worktree y el journal antes de reintentar.",
+            })
+    lock = state / "engine.lock"
+    if lock.is_file():
+        try:
+            owner = read_json(safe_inside(lock, root), {}) or {}
+        except (OSError, ValueError, TypeError):
+            owner = {}
+        pid = owner.get("pid") if isinstance(owner, dict) else None
+        if not (isinstance(pid, int) and pid_alive(pid)):
+            hints.append({
+                "kind": "stale_engine_lock",
+                "id": str(pid),
+                "detail": "Lock del motor sin proceso propietario vivo.",
+                "action": "El siguiente arranque verificado puede reclamarlo; no borres a mano.",
+            })
+    return hints[:20]
 
 
 def snapshot(orca, key=None):
@@ -169,24 +307,40 @@ def snapshot(orca, key=None):
         row["targets"] = [clean(target, 220) for target in targets[:3]]
         queue_rows.append(row)
     session_rows = []
-    session_dir = safe_inside(state / "sessions", root)
-    # Bound journal work on every refresh. Do not spawn any commands here.
-    for path in sorted(session_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:MAX_SESSIONS]:
-        try:
-            doc = read_json(safe_inside(path, root))
-            if not isinstance(doc, dict) or not doc.get("id"):
-                continue
-            row = select_fields(doc, ("id", "task_id", "repository", "provider", "model", "local",
-                                      "ram_mb", "dispatch_mode", "state", "started_at", "ended_at",
-                                      "outcome", "detail", "exit_code", "pid"))
-            pid = doc.get("pid")
-            row["alive"] = isinstance(pid, int) and pid_alive(pid) if doc.get("state") == "running" else False
-            session_rows.append(row)
-        except (OSError, ValueError, TypeError):
-            continue
+    session_path = state / "sessions"
+    # Keep the original pathname for alias checks; resolving is only a
+    # containment test. Use the engine's bounded, byte-stable inventory.
+    try:
+        safe_inside(session_path, root)
+        docs = sessions_module.inspect_directory(session_path, limit=MAX_SESSIONS)
+        complete = True
+    except (OSError, ValueError, TypeError, RecursionError):
+        docs, complete = [], False
+    for doc in docs:
+        row = select_fields(doc, ("id", "task_id", "repository", "provider", "model", "local",
+                                  "ram_mb", "dispatch_mode", "state", "started_at", "ended_at",
+                                  "outcome", "detail", "exit_code", "pid", "recovery_pending"))
+        pid = doc.get("pid")
+        row["alive"] = type(pid) is int and pid_alive(pid) if doc["state"]=="running" else False
+        row["capacity_hold"] = sessions_module.has_capacity_hold(doc)
+        row["capacity_reserved"] = sessions_module.capacity_reserved(doc)
+        row["owned_child_exit_recorded"] = doc.get("child_exit") is not None
+        row["descendants_confirmed"] = False
+        session_rows.append(row)
     session_rows.sort(key=lambda row: row.get("started_at") or "", reverse=True)
     active = [s for s in session_rows if s["state"] == "running"]
+    held = [s for s in session_rows if s["capacity_reserved"] and s["state"]!="running"]
     history = [s for s in session_rows if s["state"] != "running"][:30]
+    reserved = [s for s in session_rows if s["capacity_reserved"]]
+    fields_complete = complete and all(type(s["local"]) is bool and type(s["ram_mb"]) is int
+                                       and s["ram_mb"]>=0 for s in reserved)
+    capacity = {"inventory_complete":complete, "resource_fields_complete":fields_complete,
+                "observed_rows":len(session_rows),
+                "journal_reservations":len(reserved) if complete else None,
+                "held_reservations":len(held) if complete else None,
+                "local_reservations":sum(s["local"] for s in reserved) if fields_complete else None,
+                "declared_mb":sum(s["ram_mb"] for s in reserved) if fields_complete else None,
+                "host_idle_verified":False,"dispatch_allowed":False}
     status = select_fields(engine, ("mode", "pid", "started_at", "updated_at", "last_reason"))
     status["mode"] = status["mode"] or "not_started"
     pid = engine.get("pid")
@@ -217,10 +371,19 @@ def snapshot(orca, key=None):
         session["observed_state"] = ("interrupted" if not session["alive"] else
                                      "unconfirmed" if not status["alive"] or status["recorded_mode"] != "running" else "running")
     status["counters"] = select_fields(engine.get("counters") or {}, ("dispatched", "completed", "rotations", "recovered"))
+    control = control_status(state, root)
     result.update(engine=status, counts=counts, recorded_counts=recorded_counts, tasks=queue_rows, active=active,
-                  history=history, events=recent_events(state, root),
+                  history=history, capacity=capacity, capacity_holds=held, events=recent_events(state, root),
                   max_developers=(raw.get("engine") or {}).get("max_developers"),
-                  publication=(raw.get("github") or {}).get("publish", "off"))
+                  publication=(raw.get("github") or {}).get("publish", "off"),
+                  control={"pending": control.get("pending", 0),
+                           "actions": control.get("actions", list(control_module.ACTIONS)),
+                           "recent": control.get("recent", [])},
+                  recovery=([{"kind": "session_inventory_review", "id": "sessions",
+                              "detail": "Inventario incompleto, cambiado o inválido.",
+                              "action": "Conservar registros y verificar; capacidad desconocida."}]
+                            if not complete else []) + recovery_hints(state, root, status, queue_rows, session_rows),
+                  ledger=ledger_summary(state, root), coordination=coordination(state, root))
     return result
 
 
@@ -349,8 +512,36 @@ class BoundedHTTPServer(HTTPServer):
         return connection, address
 
 
-def handler_factory(orca, token, port):
+def recovery_projection(config_path):
+    """Explicit startup-only config; no HTTP-selected paths, raw data or mutation."""
+    empty = {"status": "not_configured", "verified_generations": 0,
+             "redundancy_ready": False, "checkpoint_current": False,
+             "dispatch_allowed": False, "activation_allowed": False}
+    if config_path is None:
+        result = empty
+    else:
+        try:
+            path = Path(config_path)
+            if not path.is_absolute():
+                raise ValueError("explicit absolute config required")
+            cfg = config_module.load(config_module.ROOT, path)
+            result = recovery_profile.status(config_module.ROOT, cfg)
+        except (OSError, ValueError, RuntimeError, TypeError, RecursionError):
+            result = {**empty, "status": "recovery_required"}
+    return {**result, "observed_at": datetime.now(timezone.utc).isoformat(),
+            "historical_only": True}
+
+
+def handler_factory(orca, token, port, *, recovery_config=None):
     last_request = {}
+    recovery_cache = {}
+    # Bound large archive reads. The UI always labels this a historical
+    # observation and never uses it as evidence of dispatch authority.
+    def observe_recovery(now):
+        if not recovery_cache or now - recovery_cache["monotonic"] >= RECOVERY_REFRESH_SECONDS:
+            recovery_cache.update(monotonic=now, report=recovery_projection(recovery_config))
+            return {**recovery_cache["report"], "cached": False}
+        return {**recovery_cache["report"], "cached": True}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -394,13 +585,54 @@ def handler_factory(orca, token, port):
                     data = lab_status()
                 else:
                     data = snapshot(orca, key)
+                    data["managed_recovery"] = observe_recovery(now)
                 return self.reply(200, "application/json; charset=utf-8",
                                   json.dumps(data, ensure_ascii=False).encode("utf-8"))
             except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
                 return self.reply(503, "application/json", b'{"error":"Journal unavailable or changing; retry shortly."}')
 
         def do_POST(self):
-            return self.reply(405, "text/plain", b"Read only")
+            if self.headers.get("Host") != f"127.0.0.1:{port}":
+                return self.reply(403, "text/plain", b"Forbidden")
+            origin = self.headers.get("Origin")
+            if origin and origin != f"http://127.0.0.1:{port}":
+                return self.reply(403, "text/plain", b"Forbidden origin")
+            uri = urlsplit(self.path)
+            if uri.path != f"/{token}/api/control":
+                return self.reply(404, "text/plain", b"Not found")
+            if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+                return self.reply(415, "text/plain", b"application/json required")
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return self.reply(400, "text/plain", b"Invalid length")
+            if length <= 0 or length > 4096:
+                return self.reply(413, "text/plain", b"Request too large")
+            now = time.monotonic()
+            if now - last_request.get("control", float("-inf")) < 1.5:
+                return self.reply(429, "application/json", b'{"error":"Control rate limited."}')
+            last_request["control"] = now
+            try:
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict):
+                    raise ValueError("body must be an object")
+                action = body.get("action")
+                campaign = body.get("campaign")
+                found = discover(orca)
+                if campaign is None:
+                    campaigns = list(found)
+                    campaign = campaigns[0] if campaigns else None
+                if campaign not in found:
+                    raise ValueError("unknown campaign")
+                entry = control_module.request_action(
+                    orca, {"state_dir": str(found[campaign][1])},
+                    action=action, actor="dashboard", campaign=campaign,
+                )
+                return self.reply(202, "application/json; charset=utf-8",
+                                  json.dumps({"requested": entry}).encode("utf-8"))
+            except (OSError, ValueError, TypeError, KeyError) as error:
+                return self.reply(400, "application/json",
+                                  json.dumps({"error": str(error)[:200]}).encode("utf-8"))
     return Handler
 
 
@@ -409,7 +641,10 @@ def main():
     parser.add_argument("--orca-root", type=Path, default=Path.home() / "Documents" / "MichelsLab" / "Orca")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--recovery-config", type=Path, help="explicit managed profile config, read-only recovery summary")
     args = parser.parse_args()
+    if args.recovery_config is not None and not args.recovery_config.is_absolute():
+        parser.error("--recovery-config must be an absolute path")
     if not 1024 <= args.port <= 65535:
         parser.error("port must be between 1024 and 65535")
     # The scheduled reviewer, not the dashboard, is the leading incident suspect.
@@ -418,10 +653,10 @@ def main():
     token = secrets.token_urlsafe(24)
     try:
         with dashboard_lock(root):
-            with BoundedHTTPServer(("127.0.0.1", args.port), handler_factory(root, token, args.port)) as server:
+            with BoundedHTTPServer(("127.0.0.1", args.port), handler_factory(root, token, args.port, recovery_config=args.recovery_config)) as server:
                 url = f"http://127.0.0.1:{args.port}/{token}/"
-                print(f"Granada Dashboard (SAFE MODE): {url}", flush=True)
-                print("Open the URL manually. No automatic browser or worker launch.", flush=True)
+                print(f"Granada Dashboard (SAFE MODE + control): {url}", flush=True)
+                print("Read-only journals; pause/resume requests only. No worker launch.", flush=True)
                 print("Ctrl+C stops dashboard only.", flush=True)
                 server.serve_forever()
     except KeyboardInterrupt:

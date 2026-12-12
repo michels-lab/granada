@@ -7,10 +7,13 @@
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,sans-serif}header{position:sticky;top:0;background:#111827f5;border-bottom:1px solid var(--line);z-index:2;padding:16px max(20px,calc((100vw - 1400px)/2));display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}h1,h2,h3,p{margin:0}h1{font-size:22px;letter-spacing:-.6px}h2{font-size:17px;margin:22px 0 12px}h3{font-size:15px}small,.muted{color:var(--muted)}main{max-width:1440px;margin:auto;padding:20px}.controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap}select,button{font:inherit;background:var(--card);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:8px 12px;max-width:100%}button{cursor:pointer}button:hover{border-color:var(--blue)}:focus-visible{outline:2px solid var(--blue)}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0;overflow-wrap:anywhere}.num{font-size:29px;font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:-1px}.pill{display:inline-block;border:1px solid currentColor;padding:2px 7px;border-radius:999px;font-size:12px}.running,.done,.finished{color:var(--green)}.pending,.blocked,.paused{color:var(--gold)}.failed,.interrupted,.terminated{color:var(--red)}.stopped,.cancelled,.not_started{color:var(--muted)}.row{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}.worker{min-height:185px}.worker h3{margin:8px 0}.bar{height:6px;background:#344052;border-radius:99px;overflow:hidden;margin-top:10px}.bar div{height:100%;background:var(--blue)}.tag{font:12px ui-monospace,monospace;color:var(--blue);display:block;margin-top:4px;overflow-wrap:anywhere}.scroll{overflow:auto}.table{width:100%;border-collapse:collapse;text-align:left;min-width:650px}.table th{color:var(--muted);font-size:12px;font-weight:600}.table th,.table td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}.table tr:last-child td{border:0}.events{max-height:420px;overflow:auto}.event{padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.event:last-child{border:0}.event time{font-size:12px;color:var(--muted)}.event strong{color:var(--blue);margin-left:10px}.notice{padding:10px 14px;background:var(--card);border:1px solid var(--line);border-radius:8px;margin:12px 0;color:var(--muted)}.notice.error{color:var(--red)}.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}footer{padding:20px 0;color:var(--muted);font-size:12px}#live{color:var(--green)}@media(max-width:850px){.two{grid-template-columns:1fr}header{position:static}.grid{grid-template-columns:repeat(auto-fit,minmax(145px,1fr))}}
 dialog{width:min(1050px,94vw);max-height:86vh;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:20px}dialog::backdrop{background:#0009}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 ui-monospace,monospace;background:var(--bg);padding:12px;border-radius:7px;max-height:50vh;overflow:auto}.diff-add{color:var(--green)}.diff-del{color:var(--red)}.diff-header{color:var(--blue)}button:disabled{opacity:.5;cursor:default}
 </style></head>
-<body><header><div><h1>GRANADA <span style="color:var(--blue);font-weight:400">/ Centro de operaciones</span></h1><small>Michel’s Lab · Modo seguro · Solo lectura</small></div><div class="controls"><label for="campaign">Campaña</label><select id="campaign" aria-label="Seleccionar campaña"></select><button id="refresh">Actualizar</button><button id="pause" aria-pressed="false">Pausar monitor</button></div></header>
+<body><header><div><h1>GRANADA <span style="color:var(--blue);font-weight:400">/ Centro de operaciones</span></h1><small>Michel’s Lab · Registros de solo lectura · Control pause/resume seguro</small></div><div class="controls"><label for="campaign">Campaña</label><select id="campaign" aria-label="Seleccionar campaña"></select><button id="refresh">Actualizar</button><button id="pause" aria-pressed="false">Pausar monitor</button><button id="engine-pause">Pausar motor</button><button id="engine-resume">Reanudar motor</button></div></header>
 <main><div class="row"><div><span id="live">● Conectando</span> <span id="updated" class="muted"></span></div><span id="host" class="muted"></span></div>
 <div class="notice" id="notice" role="status">Buscando campañas locales...</div>
+<div class="notice" id="control-notice" role="status">Control del motor: sin solicitudes pendientes.</div>
 <div class="grid" id="metrics"></div>
+<h2>Coordinación y continuidad</h2><div class="grid" id="coordination"></div>
+<h2>Recuperación y salud</h2><div class="grid" id="recovery"></div>
 <h2>Laboratorio · Ollama</h2><div class="card"><div class="row"><div id="lab-status" class="muted">Consulta bajo demanda; no genera inferencias.</div><button id="lab-refresh">Consultar laboratorio</button></div><div id="lab-models" class="grid" style="margin-top:10px"></div></div>
 <h2>Trabajadores y sesiones pendientes de recuperación</h2><div id="workers" class="grid"></div>
 <h2>Cola de tareas</h2><div class="card scroll" style="padding:0"><table class="table"><thead><tr><th>Aplicación / tarea</th><th>Estado</th><th>Modelo</th><th>Intentos</th><th>Archivos autorizados / resultado</th></tr></thead><tbody id="tasks"></tbody></table></div>
@@ -30,14 +33,160 @@ const time=t=>{const d=new Date(t);return t&&!Number.isNaN(d.getTime())?d.toLoca
 const duration=(a,b,now)=>{const x=Date.parse(a),y=Date.parse(b||now);if(!Number.isFinite(x)||!Number.isFinite(y))return '—';const sec=Math.max(0,Math.floor((y-x)/1000));return Math.floor(sec/3600)+'h '+Math.floor(sec%3600/60)+'m '+sec%60+'s'};
 function metric(name,val,detail){const c=add($('metrics'),'div',null,'card');add(c,'small',name);add(c,'div',val,'num');if(detail)add(c,'small',detail);return c}
 let selected=null,paused=false,busy=false,last=null,epoch=0,failures=0,lastRequest=0;
+const coordinationLabels={
+ not_observed:'Sin registro observado',invalid:'Registro inválido',
+ no_outstanding_record:'Sin solicitud registrada (no demuestra inactividad)',
+ claim_intent:'Reserva pendiente',claimed:'Reserva registrada',
+ executing:'Ejecución registrada (no confirmada)',review_required:'Revisión pendiente',
+ release_intent:'Entrega pendiente',released:'Entrega registrada',
+ reconcile:'Conciliación pendiente',fixture_pending:'Solicitud de ensayo pendiente',
+ fixture_accepted:'Solicitud de ensayo aceptada · salida pendiente',
+ fixture_no_outstanding_record:'Ensayo sin solicitud pendiente'
+};
+const nextActionLabels={
+ inspect_existing_journal:'Selecciona un journal existente; no inicia trabajo.',
+ preserve_journal:'Conserva el journal para revisión independiente.',
+ verify_runtime_and_authority:'Verifica Orca y el maestro antes de cualquier despacho.',
+ verify_worker_exit:'Confirma la salida del trabajador.',
+ independent_review_and_published_handoff:'Revisión funcional independiente y entrega publicada en el maestro.',
+ record_exact_candidate_review:'Revisa el commit exacto con cluster-review.',
+ reconcile_authority_and_worker:'Comprueba la entrega mediante cluster-reconcile; no repitas la tarea.',
+ verify_worker_and_preserve_claim:'Verifica trabajador y conserva reserva.',
+ no_fixture_journal:'No hay registro de ensayo disponible.',
+ fixture_receipt_required:'Solo ensayo: requiere recibo correlacionado.',
+ fixture_capacity_review_required:'Solo ensayo: evidencia de cuota incompleta; revisión independiente.',
+ fixture_exit_reconciliation_required:'Solo ensayo: exige salida y conciliación de autoridad.',
+ fixture_next_tick:'Solo ensayo: siguiente ciclo simulado.'
+};
+function renderCoordination(d){
+ const root=$('coordination');root.replaceChildren();
+ const cluster=d.coordination?.cluster;
+ const supervisor=d.coordination?.supervisor;
+ const hold=add(root,'article',null,'card');
+ add(hold,'strong','Producción bloqueada');
+ add(hold,'div','No se inicia ningún agente desde este panel.','muted');
+ const pr=d.managed_recovery||{};
+ const rc=add(root,'article',null,'card');add(rc,'strong','Perfil persistente · recuperación');
+ const recoveryLabels={not_configured:'Sin perfil seleccionado',not_managed:'Perfil sin gestión persistente',baseline_only:'Respaldo inicial · falta redundancia',protected:'Checkpoint verificado',checkpoint_pending:'Checkpoint pendiente · no repetir',promotion_pending:'Promoción interrumpida',runtime_review_required:'Runtime pendiente de revisión',schedule_pending_review:'Checkpoint programado interrumpido',schedule_invalid:'Programación requiere revisión',schedule_clock_review:'Reloj de programación requiere revisión',external_inventory_review_required:'Inventario externo parcial',retention_review_required:'Retención pendiente de revisión',inventory_review_required:'Inventario incompleto',recovery_required:'Recuperación necesaria'};
+ add(rc,'h3',recoveryLabels[pr.status]||'Sin evidencia');
+ if(Number.isInteger(pr.verified_generations))add(rc,'div','Generaciones verificadas: '+pr.verified_generations);
+ if(Number.isInteger(pr.external_source_count))add(rc,'div','Orígenes externos revisados: '+pr.external_source_count);
+ if(Number.isInteger(pr.external_journal_count))add(rc,'div','Registros externos: '+pr.external_journal_count);
+ if(Number.isInteger(pr.historical_package_result_count)&&pr.historical_package_result_count>0)add(rc,'div','Copias de resultados históricos: '+pr.historical_package_result_count+' · no certifican salida ni QA');
+ const ri=pr.cross_inventory||{};if(Number.isInteger(ri.distinct_result_commitments)&&ri.distinct_result_commitments>0)add(rc,'small','Resultados distintos por compromiso: '+ri.distinct_result_commitments);
+ if(ri.duplicated_result_identities>0)add(rc,'small','Identidades repetidas en respaldos: '+ri.duplicated_result_identities+' · no son agentes distintos.');
+ if(ri.multiple_results_per_envelope>0||ri.watch_envelope_overlaps>0)add(rc,'small','Resultados o contratos solapados · conservar todas las copias para revisión.');
+ const cohortLabels={known_members_observed:'Procesos conocidos observados',known_members_not_observed:'Procesos conocidos no observados · no prueba salida',process_review_required:'Identidades o censo requieren revisión',primary_missing_or_initialization_unresolved:'Registro principal ausente · no reiniciar',origin_missing_review:'Falta origen del registro · revisión',primary_missing_review:'Falta registro principal · copia de continuidad disponible',witness_missing_review:'Falta copia de continuidad · no adoptar',witness_ahead_review:'Copia de continuidad más reciente · revisión explícita',copies_divergent_review:'Copias divergentes · preservar ambas',not_observed:'Sin evidencia de procesos'};
+ if(pr.process_cohort){const pc=pr.process_cohort;add(rc,'div',cohortLabels[pc.status]||'Evidencia de procesos requiere revisión');if(Number.isInteger(pc.known_members))add(rc,'small','Identidades conocidas: '+pc.known_members);if(Number.isInteger(pc.observed_count))add(rc,'small','Observadas en última muestra: '+pc.observed_count);}
+ if(Number.isInteger(pr.external_process_cohort_count)&&pr.external_process_cohort_count>0){add(rc,'div','Registros de procesos externos: '+pr.external_process_cohort_count);if(Number.isInteger(pr.external_process_cohort_members))add(rc,'small','Identidades registradas (pueden repetirse): '+pr.external_process_cohort_members);const states=pr.external_process_cohort_states||{};for(const key of Object.keys(cohortLabels))if(Number.isInteger(states[key])&&states[key]>0)add(rc,'small',cohortLabels[key]+': '+states[key]);}
+ if(pr.process_cohort||pr.external_process_cohort_count>0)add(rc,'small','Evidencia histórica; no certifica árbol completo, salida ni permiso de reejecución.');
+ if(Number.isInteger(pr.external_unclassified_count))add(rc,'div','Registros externos excluidos: '+pr.external_unclassified_count);
+ if(pr.checkpoint_current===true)add(rc,'small','Copia coincide con el estado observado; no equivale a autoridad.');
+ const cp=pr.checkpoint_plan;
+ if(cp&&typeof cp==='object'){
+  const actions={none:'Sin deuda de respaldo',checkpoint_current_state:'Guardar estado actual (checkpoint explícito)',reconcile_published_checkpoint:'Reconciliar respaldo publicado sin repetir trabajo',reconcile_retention:'Reconciliar retención pendiente',review_schedule:'Revisar programación pendiente o inválida antes de continuar',independent_review:'Preservar copias y revisar antes de continuar'};
+  if(Object.hasOwn(actions,cp.action))add(rc,'div',actions[cp.action]);
+  if(Number.isInteger(cp.unanchored_generations))add(rc,'small','Generaciones sin ancla: '+cp.unanchored_generations);
+  if(Number.isInteger(cp.changed_records)&&Number.isInteger(cp.new_records))add(rc,'small','Registros modificados: '+cp.changed_records+' · nuevos: '+cp.new_records);
+ }
+ if(Number.isInteger(pr.unclassified_count))add(rc,'div','Registros sin clasificar: '+pr.unclassified_count);
+ const schedule=pr.schedule||{};
+ const scheduleLabels={schedule_not_configured:'Sin plan de respaldo',schedule_ready:'Plan local · aún no vence',schedule_due:'Plan local · vencido',schedule_pending_review:'Intención pendiente · no repetir',schedule_invalid:'Plan inválido o evidencia perdida',schedule_clock_review:'Reloj no confiable'};
+ if(schedule.status){add(rc,'div',scheduleLabels[schedule.status]||'Programación sin evidencia');
+ const metadataLabels={metadata_not_configured:'Sin metadatos de programación',metadata_consistent:'Copias y sello de metadatos coinciden',metadata_primary_missing_review:'Falta copia principal · requiere revisión explícita',metadata_witness_missing:'Falta copia independiente · no reconstruir',metadata_seal_missing:'Falta sello de integridad · no repetir',metadata_binding_missing:'Falta identidad archivada · no reiniciar',metadata_incomplete:'Inventario de metadatos incompleto',metadata_changed:'Metadatos cambiaron durante observación',metadata_divergent_or_invalid:'Metadatos divergentes o inválidos',metadata_or_archive_unverified:'Metadatos o generación sin verificar',metadata_unverified:'Metadatos sin evidencia'};
+ if(schedule.metadata_status)add(rc,'small',metadataLabels[schedule.metadata_status]||'Metadatos sin evidencia');
+ if(Number.isInteger(schedule.interval_minutes))add(rc,'small','Intervalo: '+schedule.interval_minutes+' min');
+ if(Number.isInteger(schedule.next_due))add(rc,'small','Siguiente elegibilidad: '+time(new Date(schedule.next_due*1000).toISOString()));
+ if(schedule.receipt_kind)add(rc,'small',schedule.receipt_kind==='reconciled_existing'?'Recibo: copia existente reconciliada':'Recibo: checkpoint retornado');
+ add(rc,'small','Plan offline · registro del programador de Windows no verificado.');}
+ if(pr.observed_at)add(rc,'small','Observación: '+time(pr.observed_at)+(pr.cached?' · en caché':''));
+ add(rc,'small','Solo lectura · no restaura, no autoriza dispatch y no acredita recuperación física.');
+ const c=add(root,'article',null,'card');add(c,'strong','Campaña / revisión');
+ add(c,'h3',coordinationLabels[cluster?.state]||'Sin evidencia');
+ if(cluster?.repository)add(c,'div',cluster.repository);
+ if(cluster?.task_id)add(c,'small',cluster.task_id);
+ if(cluster?.candidate_sha)add(c,'div','Commit: '+cluster.candidate_sha.slice(0,12),'tag');
+ if(cluster?.syntax_review_recorded)add(c,'small','Sintaxis registrada; QA funcional no demostrada.');
+ add(c,'div',nextActionLabels[cluster?.next_action]||'Verifica la evidencia.','muted');
+ const s=add(root,'article',null,'card');add(s,'strong','Supervisor · solo ensayo');
+ add(s,'h3',coordinationLabels[supervisor?.state]||'Sin evidencia');
+ if(supervisor?.coordinator)add(s,'div',supervisor.coordinator);
+ const reasons={quota_exhausted:'Cuota agotada',billing_required:'Requiere facturación'};
+ for(const item of supervisor?.provider_holds||[])add(s,'div',item.agent+': '+item.reasons.map(reason=>reasons[reason]||'Revisión necesaria').join(' · '));
+ if(supervisor?.provider_holds?.length)add(s,'small','Bloqueos históricos del ensayo; no se liberan por una lectura ready.');
+ if(supervisor?.capacity_review_required===true)add(s,'div','Capacidad bajo revisión · conservar cierre pendiente; no admitir otro intento.');
+ const cap=supervisor?.journal_capacity;
+ if(cap){
+  add(s,'div','Diario normalizado: '+cap.normalized_bytes+' / '+cap.byte_limit+' bytes');
+  add(s,'small','Historial restante: '+cap.history_remaining+' · exclusiones: '+cap.exclusion_remaining+' · bloqueos de cuenta: '+cap.quota_hold_remaining+' · relaciones de cuenta: '+cap.account_edge_remaining);
+  if(cap.pending_terminal_capacity===false)add(s,'div','Capacidad de cierre insuficiente · conservar registro y revisar.');
+  add(s,'small','Capacidad de almacenamiento; no autoriza otro despacho.');
+ }
+ add(s,'div',nextActionLabels[supervisor?.next_action]||'No demuestra estado real de proveedores.','muted');
+ const w=add(root,'article',null,'card');add(w,'strong','Observación de solicitud Orca');
+ const watch=d.coordination?.request_watch;
+ const watchLabels={watch_quarantined:'Cuarentena · no reintentar',watch_exit_review:'Salida observada · revisión pendiente',watch_observation_recorded:'Observación histórica',not_observed:'Sin registro observado',invalid:'Registro inválido'};
+ add(w,'h3',watchLabels[watch?.state]||'Sin evidencia');
+ if(Number.isInteger(watch?.ticks))add(w,'div','Muestras registradas: '+watch.ticks);
+ if(watch?.public_custody_anchor_present===true)add(w,'small','Identidad pública de custodia retenida; propiedad de proceso Windows no demostrada.');
+ if(watch?.native_request_completion_recorded===true)add(w,'small','Recibo nativo completado; no equivale a ejecución o QA completadas.');
+ if(watch?.last_liveness==='exit_reported_not_authorized')add(w,'small','Salida reportada; requiere prueba de contención y revisión independiente del candidato.');
+ add(w,'div',nextActionLabels[watch?.next_action]||'Verifica la evidencia.','muted');
+ add(w,'small','No demuestra liveness actual ni autoriza liberar, repetir o iniciar trabajo.');
+ const campaign=d.coordination?.request_campaign;
+ const multi=add(root,'article',null,'card');add(multi,'strong','Campaña · solicitudes existentes');
+ const campaignLabels={campaign_held:'Todas en revisión',campaign_history:'Historial de observación',campaign_checkpoint_pending:'Muestra pendiente de consolidar',campaign_integrity_review:'Integridad de registros pendiente de revisión',not_observed:'Sin registro observado',invalid:'Registro inválido'};
+ const slotLabels={unobserved:'Sin muestra',observed:'Correlación histórica',review_required:'Revisión necesaria',quarantined:'Cuarentena',exit_review:'Salida pendiente de revisión',journal_review:'Registro pendiente de revisión'};
+ add(multi,'h3',campaignLabels[campaign?.state]||'Sin evidencia');
+ for(const slot of campaign?.slots||[])add(multi,'div','Solicitud '+slot.slot+': '+(slotLabels[slot.state]||'Sin evidencia')+' · '+slot.ticks+' muestras');
+ if(campaign?.slot_structure_verified===true)add(multi,'small','Inventario y registros: coherencia estructural comprobada.');
+ if(campaign?.checkpoint_proof==='sealed_pending')add(multi,'div','Muestra sellada conservada; revisar consolidación sin repetir consulta.');
+ if(campaign?.checkpoint_proof==='baseline_only')add(multi,'div','Intención conservada; no se observó una muestra nueva.');
+ if(campaign?.slot_structure_verified===false)add(multi,'div','No se ha comprobado la integridad del conjunto; conservar registros.');
+ add(multi,'small','Evidencia histórica; no verifica manifiesto privado, identidad nativa ni salida de procesos. No autoriza iniciar o liberar workers.');
+ const providers=d.coordination?.provider_observation;
+ const pc=add(root,'article',null,'card');add(pc,'strong','Inventario de IA · laboratorio');
+ const invLabels={detected_enabled:'Detectado y habilitado',not_listed:'No listado',unknown:'Sin verificar'};
+ const localLabels={inventory_unverified:'Inventario no verificado',reviewed_model_missing:'Modelo revisado no disponible',loaded_models_preserve:'Modelos cargados: preservar',memory_unverified:'RAM sin verificar',memory_below_threshold:'RAM inferior al umbral',local_prerequisites_observed:'Prerrequisitos locales observados'};
+ const freshnessLabels={fresh:'Captura reciente',historical:'Captura histórica',unknown:'Fecha sin verificar'};
+ add(pc,'h3',providers?.state==='provider_observation'?(freshnessLabels[providers.freshness]||'Sin verificar'):'Sin evidencia válida');
+ for(const item of providers?.providers||[])add(pc,'div',item.agent+': '+(invLabels[item.inventory]||'Sin verificar'));
+ if(providers?.local_state)add(pc,'div','Ollama: '+(localLabels[providers.local_state]||'Sin verificar'));
+ add(pc,'small','Inventario guardado; no certifica cuota, coste, disponibilidad actual ni lanzamiento.');
+ const lab=d.coordination?.lab_bundle;
+ const lc=add(root,'article',null,'card');add(lc,'strong','Aceptación · evidencia del laboratorio');
+ const labLabels={lab_evidence_structural_only:'Estructura revisada · aceptación pendiente',lab_evidence_review_required:'Revisión necesaria',invalid:'Captura inválida',not_observed:'Sin captura observada'};
+ const labCategories={runtime_capture_review:'Revisar captura de Orca',preserve_live_workers:'Preservar workers activos',worker_liveness_review:'Verificar liveness',master_authority_review:'Revisar autoridad del maestro',provider_capture_missing:'Falta captura de proveedores',provider_capture_review:'Revisar inventario/correlación de proveedores',recapture_required:'Captura histórica: repetir observación autorizada'};
+ add(lc,'h3',labLabels[lab?.state]||'Sin evidencia válida');
+ if(lab?.freshness)add(lc,'div',freshnessLabels[lab.freshness]||'Fecha sin verificar');
+ for(const c of lab?.review_categories||[])add(lc,'div',labCategories[c]||'Revisión necesaria');
+ const advisoryLabels={historical_reservation_records_require_review:'Historial de reservas: revisión pendiente',legacy_transaction_requires_review:'Transacción histórica: conservar y revisar',legacy_claim_not_current_authority:'Claim histórico: no constituye autoridad actual'};
+ for(const c of lab?.master_advisories||[])add(lc,'div',advisoryLabels[c]||'Aviso histórico','muted');
+ for(const [key,label] of [['orca_structural_checks','Orca'],['master_structural_checks','Maestro'],['provider_structural_checks','Proveedores']]){
+  if(typeof lab?.[key]==='boolean')add(lc,'div',label+': '+(lab[key]?'Estructura revisada':'Pendiente de revisión'));
+ }
+ add(lc,'small','Solo evidencia guardada. No verifica autenticidad, salida de proceso, disponibilidad ni aceptación; producción bloqueada.');
+ const l=add(root,'article',null,'card');add(l,'strong','Reservas del ledger');
+ const promotion=d.coordination?.promotion;
+ add(l,'h3',promotion?.state==='recovery_required'?'Promoción pendiente de recuperar':d.ledger?String(d.ledger.quarantined_leases??0):'Sin datos');
+ if(promotion?.state==='recovery_required')add(l,'small','Consultar ledger promotion-status; no despachar ni editar registros.');
+ add(l,'div','En cuarentena: no se reasignan por vencimiento.','muted');
+}
 function render(d){
  last=d;
  const existing=$('campaign').value; $('campaign').replaceChildren();
  for(const c of d.campaigns){const op=add($('campaign'),'option',c.name);op.value=c.id}
  selected=d.selected; if(selected)$('campaign').value=selected;
  $('updated').textContent=' · '+time(d.at);$('host').textContent='Coordinador: '+d.host;
- $('metrics').replaceChildren();$('workers').replaceChildren();$('tasks').replaceChildren();$('events').replaceChildren();$('history').replaceChildren();
- if(!d.engine){$('notice').textContent='No se detectó una campaña con registros. Inicia Granada desde su comando habitual.';return}
+ $('metrics').replaceChildren();$('workers').replaceChildren();$('tasks').replaceChildren();$('events').replaceChildren();$('history').replaceChildren();$('recovery').replaceChildren();
+ renderCoordination(d);
+ const recovery=d.recovery||[],ctl=d.control||{};
+ if(recovery.length){for(const h of recovery){const card=add($('recovery'),'article',null,'card');add(card,'strong',h.kind||'aviso');add(card,'div',h.id||'','tag');add(card,'div',h.detail||'','muted');add(card,'small',h.action||'')}}
+ else add($('recovery'),'div','Sin incidencias de recuperación detectadas.','card muted');
+ $('control-notice').textContent='Control del motor: '+(ctl.pending?ctl.pending+' solicitud(es) pendiente(s)':'sin solicitudes pendientes')+' · acciones permitidas: '+((ctl.actions||[]).join(', ')||'ninguna');
+ $('engine-pause').disabled=!d.engine||!(ctl.actions||[]).includes('pause');
+ $('engine-resume').disabled=!d.engine||!(ctl.actions||[]).includes('resume');
+ if(!d.engine){$('notice').textContent='No se detectó una campaña con registros. Producción bloqueada; verifica el checkout y los registros.';return}
  const e=d.engine,c=d.counts||{},m=d.ram||{};
  $('notice').textContent=label(e.mode)+' · '+(e.alive?'Proceso activo':'Proceso no activo')+' · '+(e.last_reason||'Sin motivo registrado')+' · GitHub: '+d.publication;
  metric('Motor',label(e.mode),e.pid?'PID '+e.pid:'Sin PID');
@@ -47,7 +196,13 @@ function render(d){
  metric('Rotaciones',e.counters?.rotations??'—','Cambios de proveedor/modelo registrados');
  const ram=metric('RAM libre del coordinador',m.available_mb==null?'—':(m.available_mb/1024).toFixed(1)+' GB',m.total_mb==null?'':(m.total_mb/1024).toFixed(1)+' GB totales');
  if(Number.isFinite(m.available_mb)&&m.total_mb>0){const b=add(ram,'div',null,'bar');add(b,'div').style.width=Math.min(100,Math.max(0,100*m.available_mb/m.total_mb))+'%'}
- if(!d.active.length)add($('workers'),'div','No hay trabajadores activos en esta campaña.','card muted');
+ const capacity=d.capacity||{},held=d.capacity_holds||[];
+ metric('Reservas registradas',capacity.inventory_complete?capacity.journal_reservations:'Sin verificar',
+  capacity.inventory_complete?((capacity.held_reservations??0)+' retenidas · no prueba host libre'):'Inventario parcial o inválido · capacidad desconocida');
+ metric('RAM reservada declarada',capacity.resource_fields_complete?capacity.declared_mb+' MiB':'Sin verificar',
+  capacity.resource_fields_complete?capacity.local_reservations+' reserva(s) local(es) · no medición de uso':'No inferir disponibilidad');
+ if(!d.active.length&&!held.length)add($('workers'),'div',capacity.inventory_complete?'Sin trabajadores running registrados; salida e inactividad no verificadas.':'Inventario de sesiones incompleto; no inferir host libre.','card muted');
+ for(const s of held){const card=add($('workers'),'article',null,'card worker');add(card,'strong','Reserva retenida');add(card,'h3',s.model||'Modelo sin identificar');add(card,'div',s.repository||'—');add(card,'small',s.task_id||'—');add(card,'div','No confirma proceso activo ni salida. Revisión independiente requerida.','muted');add(card,'small','Reserva declarada: '+(s.ram_mb??'—')+' MiB');}
  for(const s of d.active){const card=add($('workers'),'article',null,'card worker');const r=add(card,'div',null,'row');add(r,'small',s.provider||'Proveedor');r.append(pill(s.observed_state|| (s.alive?'running':'interrupted')));add(card,'h3',s.model||'Modelo sin identificar');add(card,'div',s.repository||'—');add(card,'small',s.local===true?'Modelo en coordinador':s.provider==='ollama-native'||s.provider==='opencode-lab'?'Proveedor no local · laboratorio según configuración':'Proveedor no local');add(card,'div',s.observed_state==='running'?'Tiempo: '+duration(s.started_at,null,d.at):'Duración actual no confirmada');add(card,'small','Reserva: '+(s.ram_mb??'—')+' MB · '+(s.dispatch_mode||'—'));const task=d.tasks.find(t=>t.id===s.task_id);for(const f of task?.targets||[])add(card,'span',f,'tag');add(card,'small',s.task_id)}
  for(const t of d.tasks){const r=add($('tasks'),'tr');const a=add(r,'td');add(a,'strong',t.repository||'—');add(a,'div',t.title||t.id,'muted');const b=add(r,'td');b.append(pill(t.state));add(b,'div',t.priority||'');const model=add(r,'td',t.model||'—');add(model,'div',t.provider||'','muted');add(r,'td',(t.attempts??0)+' / '+(t.max_attempts??'—'));const detail=add(r,'td');for(const f of t.targets||[])add(detail,'span',f,'tag');add(detail,'div',t.last_reason||'Sin resultado todavía','muted');if(t.targets?.length&&['done','blocked','failed'].includes(t.state)){add(detail,'small','Visor Git deshabilitado en modo seguro.','muted')}}
  if(!d.tasks.length){const r=add($('tasks'),'tr');const td=add(r,'td','Sin tareas registradas','muted');td.colSpan=5}
@@ -66,6 +221,18 @@ async function refresh(force=false){
  }catch(e){if(current!==epoch)return;failures++;if(failures>=3){paused=true;$('pause').textContent='Reanudar monitor';$('pause').setAttribute('aria-pressed','true')}$('live').textContent=paused?'● Actualización detenida por seguridad':'● Datos no actualizados';$('live').style.color='var(--red)';$('notice').textContent='No se pudo leer el registro. Se conserva la última lectura, si existe. Actualiza para reintentar.';$('notice').classList.add('error')}
  finally{busy=false}
 }
+async function requestControl(action){
+ const buttons=[$('engine-pause'),$('engine-resume')];buttons.forEach(b=>b.disabled=true);
+ try{const res=await fetch('api/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,campaign:selected}),signal:AbortSignal.timeout(10000)});
+ const data=await res.json().catch(()=>({}));
+ if(!res.ok)throw Error(data.error||('HTTP '+res.status));
+ $('control-notice').textContent='Solicitud '+action+' registrada para el motor; se aplicará en el próximo ciclo.';
+ $('control-notice').classList.remove('error');await refresh(true);
+ }catch(err){$('control-notice').textContent='No se pudo registrar el control: '+err.message;$('control-notice').classList.add('error')}
+ finally{buttons.forEach(b=>b.disabled=false)}
+}
+$('engine-pause').addEventListener('click',()=>requestControl('pause'));
+$('engine-resume').addEventListener('click',()=>requestControl('resume'));
 $('campaign').addEventListener('change',()=>{selected=$('campaign').value;epoch++;refresh(true)});
 $('refresh').addEventListener('click',()=>{refresh(true)});
 $('pause').addEventListener('click',()=>{paused=!paused;$('pause').textContent=paused?'Reanudar monitor':'Pausar monitor';$('pause').setAttribute('aria-pressed',String(paused));if(!paused)refresh(true);else{$('live').textContent='● Monitor pausado';$('live').style.color='var(--gold)'}});

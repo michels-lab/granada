@@ -552,6 +552,32 @@ def put_cool(cooldowns: dict, scope: str, key: str, until: str, reason: str) -> 
     bucket[key] = {"until": until, "reason": reason}
 
 
+def candidate_models(
+    adapter: ProviderAdapter, cooldowns: dict, now, *, skip_local=False, avoid_model=None,
+):
+    """Yield only configured, non-cooled free models; preserve preference order."""
+    spec = getattr(adapter,"spec",None)
+    if not adapter.enabled or not isinstance(spec,dict) or spec.get("cost_model") != "free":
+        return
+    models = cooldowns.get("models", {}).get(adapter.name, {})
+    for model in sorted(adapter.models, key=lambda m: m["id"] == avoid_model):
+        if model.get("cost_model") not in (None,"free") or is_cooled(models.get(model["id"]), now):
+            continue
+        if skip_local and adapter.is_local(model["id"]):
+            continue
+        yield model
+
+
+def candidates(adapters, cooldowns, now, *, skip_local=False, avoid_model=None):
+    """Deterministic rotation without invoking a provider."""
+    providers = cooldowns.get("providers", {})
+    for adapter in adapters:
+        if is_cooled(providers.get(adapter.name), now):
+            continue
+        for model in candidate_models(adapter,cooldowns,now,skip_local=skip_local,avoid_model=avoid_model):
+            yield adapter, model
+
+
 def choose_model(
     adapter: ProviderAdapter,
     cooldowns: dict,
@@ -560,15 +586,8 @@ def choose_model(
     skip_local: bool = False,
     avoid_model: str | None = None,
 ) -> dict | None:
-    """First configured model of this provider that is not cooling down."""
-    models = cooldowns.get("models", {}).get(adapter.name, {})
-    for model in sorted(adapter.models, key=lambda m: m["id"] == avoid_model):
-        if is_cooled(models.get(model["id"]), now):
-            continue
-        if skip_local and adapter.is_local(model["id"]):
-            continue
-        return model
-    return None
+    """First eligible configured free model of this provider."""
+    return next(candidate_models(adapter,cooldowns,now,skip_local=skip_local,avoid_model=avoid_model),None)
 
 
 def choose(
@@ -580,14 +599,4 @@ def choose(
     avoid_model: str | None = None,
 ) -> tuple[ProviderAdapter, dict] | None:
     """Rotate through providers and their free models in configuration order."""
-    providers = cooldowns.get("providers", {})
-    for adapter in adapters:
-        if not adapter.enabled:
-            continue
-        if is_cooled(providers.get(adapter.name), now):
-            continue
-        model = choose_model(adapter, cooldowns, now, skip_local=skip_local, avoid_model=avoid_model)
-        if model is None:
-            continue
-        return adapter, model
-    return None
+    return next(candidates(adapters,cooldowns,now,skip_local=skip_local,avoid_model=avoid_model),None)

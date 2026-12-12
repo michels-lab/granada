@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 from . import config as config_module
+from . import control as control_module
 from . import dispatch as dispatch_module
 from . import progress
 from . import providers as providers_module
@@ -44,7 +45,11 @@ def _state_path(root: Path, config: dict) -> Path:
 
 
 def load_state(root: Path, config: dict) -> dict:
-    state = load_json(_state_path(root, config), {})
+    target = _state_path(root, config)
+    if not target.exists() and config.get("recovery_vault"):
+        from . import state_recovery
+        state_recovery.require_primary(root, config)
+    state = load_json(target, {})
     if not isinstance(state, dict):
         raise EngineError(f"corrupt engine state at {_state_path(root, config)}")
     return _default_state() | state
@@ -52,7 +57,11 @@ def load_state(root: Path, config: dict) -> dict:
 
 def save_state(root: Path, config: dict, state: dict) -> None:
     state["updated_at"] = iso()
-    save_json(_state_path(root, config), state)
+    target = _state_path(root, config)
+    if not target.exists() and config.get("recovery_vault"):
+        from . import state_recovery
+        state_recovery.require_primary(root, config)
+    save_json(target, state)
 
 
 def _default_state() -> dict:
@@ -145,9 +154,15 @@ class Engine:
             payload["publish_note"] = detail
         return payload
 
+    def _require_development_fixture(self):
+        marker=self.root/".michelslab"/"standalone-granada.json"
+        if self.config.get("managed_recovery") or marker.exists() or marker.is_symlink():
+            raise EngineError("GRANADA DEVELOPMENT HOLD: legacy engine execution and mutation disabled")
+
     # -- lifecycle commands --------------------------------------------------
     def request(self, mode: str) -> dict:
         """Record a mode change; the run loop honours it on its next tick."""
+        self._require_development_fixture()
         if mode not in ("running", "paused", "stopped"):
             raise EngineError(f"unknown mode {mode!r}")
         state = self.state
@@ -165,50 +180,61 @@ class Engine:
 
     # -- recovery ------------------------------------------------------------
     def recover_interrupted(self) -> list[dict]:
-        recovered = sessions_module.recover(
-            self.root, self.config, current_pid=os.getpid()
-        )
+        self._require_development_fixture()
+        sessions_module.recover(self.root, self.config, current_pid=os.getpid())
+        recovered = [s for s in sessions_module.load_all(self.root, self.config)
+                     if s.get("recovery_pending") is True]
         if not recovered:
             return []
         queue_doc = queue_module.load(self.root, self.config)
+        standalone = (self.root / ".michelslab" / "standalone-granada.json").is_file()
+        # Preflight all correlations before changing any queue row. Missing
+        # ownership is not a receipt and must not clear a recovery marker.
         for session in recovered:
-            item = queue_module.get(queue_doc, session.get("task_id", ""))
-            if item is None:
+            item=queue_module.get(queue_doc,session["task_id"])
+            if item is None or item.get("session_id") not in (None,session["id"]):
+                raise EngineError("recovery session conflicts with current queue ownership")
+            if session.get("repository") is not None and item.get("repository")!=session["repository"]:
+                raise EngineError("recovery session conflicts with repository identity")
+        for session in recovered:
+            item=queue_module.get(queue_doc,session["task_id"])
+            if item.get("state") not in ("running", "pending"):
                 continue
-            if item.get("state") == "running":
-                queue_module.requeue(
-                    item, f"recovered from interrupted session {session['id']}"
-                )
-            if item.get("attempts", 0) > 0:
-                item["attempts"] = max(0, item["attempts"] - 1)
-                queue_module.touch(item, reason=f"recovered from interrupted session {session['id']}")
-            if session.get("tracked_task_id") and session.get("claim_owner"):
-                result = self.reservation.release(
-                    session["tracked_task_id"],
-                    owner=session["claim_owner"],
-                    outcome="interrupted before completion; worktree preserved",
-                    evidence="blocked",
-                    blockers=[f"session {session['id']} interrupted"],
-                )
-                session["claim_release"] = f"rc={result.returncode}"
-                sessions_module.save(self.root, self.config, session)
+            # A restart cannot prove worker/descendant exit, claim release,
+            # or that an interrupted verification completed successfully.
+            # Only old untracked fixtures retain legacy requeue semantics.
+            legacy = (not standalone and not item.get("tracked_task_id")
+                      and not sessions_module.interruption_requires_hold(session)
+                      and session.get("state") == "interrupted"
+                      and type(session.get("pid")) is int and session["pid"] > 0)
+            if legacy:
+                queue_module.requeue(item, f"recovered from interrupted session {session['id']}")
+            else:
+                queue_module.touch(item, state="blocked", outcome="recovery_review",
+                                   reason="interrupted dispatch; identity and authority review required")
+            # Never decrement attempts or automatically release a reservation.
         queue_module.save(self.root, self.config, queue_doc)
+        for session in recovered:
+            # Queue settlement is not process settlement. Retain a separate
+            # capacity hold for ambiguous modern or tracked interrupted work.
+            held=sessions_module.has_capacity_hold(session)
+            sessions_module.update(self.root, self.config, session["id"], recovery_pending=False,
+                                   **({"capacity_hold":True} if held else {}))
         self._bump("recovered", len(recovered))
-        self._record(
-            "engine.recovered",
-            sessions=[s["id"] for s in recovered],
-            worktrees=[s.get("worktree") for s in recovered],
-        )
+        self._record("engine.recovered", sessions=[s["id"] for s in recovered],
+                     worktrees=[s.get("worktree") for s in recovered])
         return recovered
 
     # -- run loop ------------------------------------------------------------
     def run(self, *, max_ticks: int | None = None, exit_when_idle: bool = False) -> dict:
+        self._require_development_fixture()
         try:
             self.lock.acquire()
         except LockHeldError as error:
             raise EngineError(str(error)) from error
         try:
             recovered = self.recover_interrupted()
+            self.reconcile_queue_dependencies()
             state = self.state
             # A pause requested before the start is honoured, never overridden.
             if state.get("mode") not in ("running", "paused"):
@@ -230,6 +256,7 @@ class Engine:
             ticks = 0
             suspended = False
             while True:
+                self.apply_control()
                 state = self.state
                 mode = state.get("mode", "stopped")
                 if mode == "stopped":
@@ -298,54 +325,132 @@ class Engine:
             if session.get("state") == "running"
         ]
 
-    def _suspend_running(self, reason: str) -> list[str]:
+    def _suspend_running(self, reason: str, *, only_session: str | None = None) -> list[str]:
+        self._require_development_fixture()
         queue_doc = queue_module.load(self.root, self.config)
-        interrupted: list[str] = []
+        interrupted, settled = [], []
+        standalone = (self.root / ".michelslab" / "standalone-granada.json").is_file()
         for session in self._running_sessions():
+            if only_session is not None and session["id"] != only_session:
+                continue
             proc = self._procs.get(session["id"])
-            if proc is not None and proc.poll() is None:
-                proc.terminate()
+            confirmed = False
+            if (proc is not None and session.get("pid") == proc.pid
+                    and session.get("engine_pid") == os.getpid()):
                 try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-            self._procs.pop(session["id"], None)
-            sessions_module.update(
-                self.root,
-                self.config,
-                session["id"],
-                state="interrupted",
-                outcome="interrupted",
-                ended_at=iso(),
-                detail=clip(f"{reason}; worktree {session.get('worktree')} preserved"),
-            )
+                    if proc.poll() is None:
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                            proc.wait(timeout=5)
+                    confirmed = proc.poll() is not None
+                except (OSError, subprocess.TimeoutExpired):
+                    confirmed = False
             item = queue_module.get(queue_doc, session.get("task_id", ""))
-            if item is not None and item.get("state") == "running":
-                queue_module.requeue(item, reason)
+            matches = (item is not None and item.get("session_id") in (None, session["id"])
+                       and (session.get("repository") is None or item.get("repository") == session["repository"]))
+            if not confirmed:
+                # Preserve the live/ambiguous session and any claim. A PID
+                # without an owned handle is never safe to terminate.
+                sessions_module.update(self.root, self.config, session["id"],
+                                       detail="worker exit unconfirmed; manual review required")
+                if matches and item.get("state") in ("running", "pending"):
+                    queue_module.touch(item, state="blocked", outcome="recovery_review",
+                                       reason="worker exit unconfirmed; reservation preserved")
+                continue
+            if session.get("launch_phase") == "spawned":
+                session = sessions_module.record_child_exit(self.root, self.config, session, proc, proc.poll())
+            held = sessions_module.interruption_requires_hold(session)
+            sessions_module.update(self.root, self.config, session["id"],
+                                   state="interrupted", outcome="interrupted", ended_at=iso(),
+                                   recovery_pending=True, detail=clip(reason + "; worktree preserved"),
+                                   **({"capacity_hold": True} if held else {}))
+            # Do not drop the owned handle until interruption evidence is durable.
+            self._procs.pop(session["id"], None)
+            if matches:
+                if item.get("state") in ("running", "pending"):
+                    if standalone or held or item.get("tracked_task_id"):
+                        queue_module.touch(item, state="blocked", reason="interrupted; review required",
+                                           outcome="recovery_review")
+                    else:
+                        queue_module.requeue(item, reason)
+                settled.append(session["id"])
             interrupted.append(session["id"])
             self._bump("interrupted")
         queue_module.save(self.root, self.config, queue_doc)
+        for session_id in settled:
+            sessions_module.update(self.root, self.config, session_id, recovery_pending=False)
         return interrupted
+
+    def reconcile_queue_dependencies(self) -> list[str]:
+        queue_doc = queue_module.load(self.root, self.config)
+        changed = queue_module.reconcile_dependencies(queue_doc)
+        if changed:
+            queue_module.save(self.root, self.config, queue_doc)
+            self._record("queue.dependencies_blocked", tasks=changed)
+        return changed
+
+    # -- operator control -----------------------------------------------------
+    def apply_control(self) -> list[dict]:
+        """Persist mode before acknowledging each FIFO operator request."""
+        self._require_development_fixture()
+        def apply(entry):
+            state=self.state
+            mode="paused" if entry["action"]=="pause" else "running"
+            if state.get("last_control_id")==entry["id"]:
+                if state.get("last_control_mode")!=mode or state.get("mode")!=mode:
+                    raise EngineError("control replay conflicts with durable mode")
+                return
+            previous=state.get("mode","stopped")
+            state.update(mode=mode,last_control_id=entry["id"],last_control_mode=mode,
+                         last_reason=f"control request {entry['action']} by {entry['actor']} ({entry['id']})")
+            save_state(self.root,self.config,state)
+            self._record("engine.paused" if mode=="paused" else "engine.resumed",
+                         source="operator-control",actor=entry["actor"],
+                         control_id=entry["id"],previous_mode=previous)
+        try:
+            return control_module.consume(self.root,self.config,apply,
+                                          consumer=f"engine:{os.getpid()}")
+        except (OSError,ValueError) as error:
+            # Never continue dispatch with an unreadable or unacknowledged
+            # inbox. Existing workers are not killed by this path.
+            raise EngineError("control inbox requires recovery; no new dispatch") from error
 
     # -- tick ----------------------------------------------------------------
     def tick(self) -> dict:
-        """One deterministic iteration: poll, heartbeat, then dispatch."""
+        """One deterministic iteration: control, poll, heartbeat, then dispatch."""
+        self._require_development_fixture()
+        self.apply_control()
+        self.reconcile_queue_dependencies()
         report = {"polled": 0, "dispatched": 0, "blocked": []}
+        # A pause may arrive after the outer run loop read its mode. Do not
+        # dispatch after applying that request in the inner tick.
+        if self.state.get("mode")=="paused":
+            return report
         report["polled"] = self.poll()
         report.update(self.heartbeat())
+        attempted=set()
         while True:
+            self.apply_control()
+            if self.state.get("mode")=="paused":
+                break
             queue_doc = queue_module.load(self.root, self.config)
-            pending = queue_module.pending(queue_doc)
+            pending = queue_module.pending(queue_doc,skip=attempted)
             if not pending:
                 break
             item = pending[0]
+            attempted.add(item["id"])
             outcome, detail = self.dispatch(item, queue_doc)
             queue_module.save(self.root, self.config, queue_doc)
             if outcome == "dispatched":
                 report["dispatched"] += 1
                 continue
             report["blocked"].append({"task": item.get("id"), "reason": detail})
-            break
+            # Try each eligible task at most once per tick, including after a
+            # transient hold. A native-only task must not starve an independent
+            # task that can use another configured provider.
         return report
 
     # -- dispatch -------------------------------------------------------------
@@ -361,41 +466,65 @@ class Engine:
         ]
 
     def dispatch(self, item: dict, queue_doc: dict) -> tuple[str, str]:
+        self._require_development_fixture()
+        from .product_policy import blocked_reason
+        reason = blocked_reason(item.get("repository"))
+        if reason:
+            queue_module.touch(item, state="blocked", reason=reason)
+            return "blocked", reason
         now = self.clock()
         state = self.state
         cooldowns = self._cooldowns(state)
-        running = self._running_sessions()
+        running = [s for s in sessions_module.load_all(self.root,self.config) if sessions_module.capacity_reserved(s)]
+        if any(s["task_id"]==item["id"] for s in running):
+            reason="unresolved session already owns task; identity review required"
+            queue_module.touch(item,state="blocked",outcome="recovery_review",reason=reason)
+            return "blocked",reason
+        repo=(item.get("repository") or "").casefold()
+        if repo and any(sessions_module.has_capacity_hold(s) and (s.get("repository") or "").casefold()==repo for s in running):
+            reason="repository held by interrupted session; independent review required"
+            queue_module.touch(item,reason=reason)
+            return "blocked",reason
         ram_cooled = providers_module.is_cooled(cooldowns.get("ram"), now)
 
-        chosen = providers_module.choose(
+        # Search eligible free models before declaring a resource hold.
+        # One memory reading per decision; no provider invocation while selecting.
+        options = providers_module.candidates(
             self._eligible_adapters(running, item), cooldowns, now,
             skip_local=ram_cooled,
             avoid_model=item.get("native_previous_model") if item.get("native_target") else None,
         )
+        first_hold = None
+        probe = None
+        chosen = None
+        for candidate, model in options:
+            if probe is None:
+                probe = resources.memory()
+            decision = resources.admission(
+                running,
+                max_developers=int(self.engine_config["max_developers"]),
+                max_local_models=int(self.engine_config["max_local_models"]),
+                ram_mb=candidate.ram_mb(model["id"]), local=candidate.is_local(model["id"]),
+                reserved_mb=int(self.engine_config["ram"]["reserved_mb"]),
+                max_committed_mb=int(self.engine_config["ram"]["max_committed_mb"]),
+                info=probe,
+            )
+            if decision.allowed:
+                chosen = (candidate, model, decision)
+                break
+            if first_hold is None:
+                first_hold = decision.reason
         if chosen is None:
-            reason = "no provider/model available (all cooling down or disabled)"
-            if ram_cooled:
+            reason = first_hold or "no provider/model available (all cooling down or disabled)"
+            if first_hold is None and ram_cooled:
                 reason += "; local models held back by a RAM/resource cooldown"
             queue_module.touch(item, reason=reason)
             return "blocked", reason
 
-        adapter, model = chosen
+        adapter, model, admission = chosen
         model_id = model["id"]
         local = adapter.is_local(model_id)
         ram_mb = adapter.ram_mb(model_id)
-
-        admission = resources.admission(
-            running,
-            max_developers=int(self.engine_config["max_developers"]),
-            max_local_models=int(self.engine_config["max_local_models"]),
-            ram_mb=ram_mb,
-            local=local,
-            reserved_mb=int(self.engine_config["ram"]["reserved_mb"]),
-            max_committed_mb=int(self.engine_config["ram"]["max_committed_mb"]),
-        )
-        if not admission.allowed:
-            queue_module.touch(item, reason=admission.reason)
-            return "blocked", admission.reason
 
         try:
             prepared = self._prepare_worktree(item, adapter, model_id)
@@ -451,6 +580,7 @@ class Engine:
             "claim_owner": claim_owner,
             "engine_pid": os.getpid(),
             "pid": None,
+            "launch_phase": "launch_intent",
             "state": "running",
             "started_at": iso(),
             "updated_at": iso(),
@@ -460,12 +590,17 @@ class Engine:
             "detail": None,
         }
         sessions_module.save(self.root, self.config, session)
+        # Fence the task durably before any provider side effect. A restart
+        # after Popen but before PID journaling must not launch a duplicate.
+        item["attempts"] = int(item.get("attempts", 0)) + 1
+        item.update(provider=adapter.name, model=model_id, session_id=session_id)
+        queue_module.touch(item, state="running", reason="provider launch intent persisted")
+        queue_module.save(self.root, self.config, queue_doc)
 
         out_path = self.state_dir / "sessions" / f"{session_id}.out"
         err_path = self.state_dir / "sessions" / f"{session_id}.err"
         problem = adapter.pre_run(worktree, model_id)
         if problem:
-            item["attempts"] = int(item.get("attempts", 0)) + 1
             result = providers_module.RunResult(adapter.name, model_id, 1, stderr="unavailable: " + problem)
             self._finish(session, queue_doc, returncode=1, timed_out=False, result=result)
             return "blocked", problem
@@ -487,19 +622,14 @@ class Engine:
                 out_handle.close()
                 err_handle.close()
         except OSError as error:
-            item["attempts"] = int(item.get("attempts", 0)) + 1
             result = providers_module.RunResult(adapter.name, model_id, None, spawn_error=str(error))
             self._finish(session, queue_doc, returncode=None, timed_out=False, result=result)
             return "blocked", f"spawn error: {error}"
 
         self._procs[session_id] = process
         session = sessions_module.update(
-            self.root, self.config, session_id, pid=process.pid
+            self.root, self.config, session_id, pid=process.pid, launch_phase="spawned"
         ) or session
-        item["attempts"] = int(item.get("attempts", 0)) + 1
-        item["provider"] = adapter.name
-        item["model"] = model_id
-        item["session_id"] = session_id
         queue_module.touch(item, state="running", reason=f"dispatched to {adapter.name}/{model_id}")
         self._bump("dispatched")
         self._record(
@@ -619,6 +749,7 @@ class Engine:
 
     # -- polling --------------------------------------------------------------
     def poll(self) -> int:
+        self._require_development_fixture()
         finished = 0
         now = self.clock()
         queue_doc = queue_module.load(self.root, self.config)
@@ -629,28 +760,16 @@ class Engine:
             proc = self._procs.get(session["id"])
             session_timeout = False
             if proc is None:
-                if not pid_alive(session.get("pid")):
-                    self._finish_without_exit_code(session, queue_doc)
-                    finished += 1
-                    continue
-                started = session.get("started_at")
-                if started and (now - _parse(started)).total_seconds() > timeout:
-                    # A journal PID is not a trusted process handle. Do not
-                    # kill a potentially reused PID or repeatedly recover it.
-                    item = queue_module.get(queue_doc, session.get("task_id", ""))
-                    note = "session timeout without owned process handle; manual investigation required"
-                    sessions_module.update(self.root, self.config, session["id"],
-                                           state="interrupted", outcome="timeout",
-                                           ended_at=iso(), detail=note)
-                    if item is not None and item.get("state") == "running":
-                        queue_module.touch(item, state="blocked", reason=note, outcome="timeout")
-                        queue_module.save(self.root, self.config, queue_doc)
-                    self._record("session.failed", task=session.get("task_id"),
-                                 session=session["id"], outcome="timeout", detail=note)
-                    self._mutate(mode="paused", last_reason=note)
-                    raise EngineError(note)
-                continue
-            rc = proc.poll() if proc is not None else None
+                self._finish_without_exit_code(session, queue_doc)
+                self._mutate(mode="paused", last_reason="unowned worker; review required")
+                raise EngineError("unowned worker; no new dispatch until review")
+            item=queue_module.get(queue_doc,session["task_id"])
+            if (item is None or item.get("state")!="running" or item.get("session_id")!=session["id"]
+                    or session.get("pid")!=proc.pid or session.get("engine_pid")!=os.getpid()
+                    or any(item.get(key)!=session.get(key) for key in ("repository","branch","provider","model"))):
+                self._mutate(mode="paused",last_reason="owned process identity conflict")
+                raise EngineError("owned process identity conflict; preserve handle and reservation")
+            rc = proc.poll()
             if rc is None and not session_timeout:
                 started = session.get("started_at")
                 if started and (now - _parse(started)).total_seconds() > timeout:
@@ -659,10 +778,26 @@ class Engine:
                         proc.wait(timeout=5)
                     except subprocess.TimeoutExpired:
                         proc.kill()
+                        try:
+                            proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            self._mutate(mode="paused", last_reason="worker exit unconfirmed")
+                            raise EngineError("worker exit unconfirmed; review required")
                     rc = proc.poll()
                     session_timeout = True
             if rc is None:
                 continue
+            if session_timeout:
+                # Forced root termination never proves descendants have exited.
+                # The targeted interruption commits queue/journal separately;
+                # reload before processing any subsequent completion.
+                self._suspend_running("worker timeout", only_session=session["id"])
+                queue_doc = queue_module.load(self.root, self.config)
+                finished += 1
+                continue
+            # Record the owned child exit before verification/claim effects.
+            # This does not attest that descendants have stopped.
+            session=sessions_module.record_child_exit(self.root,self.config,session,proc,rc)
             self._procs.pop(session["id"], None)
             self._finish(session, queue_doc, returncode=rc, timed_out=session_timeout)
             finished += 1
@@ -676,18 +811,27 @@ class Engine:
         return out, err
 
     def _finish_without_exit_code(self, session: dict, queue_doc: dict) -> None:
-        out, err = self._read_output(session["id"])
-        result = providers_module.RunResult(
-            provider=session.get("provider", ""),
-            model=session.get("model", ""),
-            returncode=None,
-            stdout=out,
-            stderr=err,
-        )
-        self._finish(session, queue_doc, returncode=None, timed_out=False, result=result)
+        # Provider logs and a vanished numeric PID are not exit receipts.
+        # Preserve the journal/claim and block automatic retry.
+        item = queue_module.get(queue_doc, session.get("task_id", ""))
+        if item is not None and item.get("session_id") in (None, session["id"]):
+            if item.get("state") in ("pending", "running"):
+                queue_module.touch(item, state="blocked", outcome="recovery_review",
+                                   reason="missing owned process exit receipt")
+                queue_module.save(self.root, self.config, queue_doc)
+        sessions_module.update(self.root, self.config, session["id"],
+                               detail="missing owned process exit receipt; manual review required")
 
     def _finish(self, session, queue_doc, *, returncode: int | None, timed_out: bool,
                 result: providers_module.RunResult | None = None) -> None:
+        self._require_development_fixture()
+        item=queue_module.get(queue_doc,session["task_id"])
+        if item is None or item.get("session_id")!=session["id"] or item.get("state")!="running":
+            raise EngineError("completion queue identity conflict; preserve reservation")
+        if session.get("launch_phase")=="spawned":
+            durable=sessions_module.find(self.root,self.config,session["id"])
+            if durable!=session or not isinstance(session.get("child_exit"),dict) or session["child_exit"]["returncode"]!=returncode:
+                raise EngineError("completion lacks durable owned child exit receipt")
         out, err = self._read_output(session["id"])
         if result is None:
             result = providers_module.RunResult(
@@ -715,25 +859,29 @@ class Engine:
         outcome = providers_module.classify(result)
         item = queue_module.get(queue_doc, session.get("task_id", ""))
         detail = self._apply_outcome(session, item, outcome, result, queue_doc)
+        verified_success = outcome == "ok" and item is not None and item.get("state") == "done"
+        journal_outcome = "review_required" if outcome == "ok" and not verified_success else outcome
         sessions_module.update(
             self.root,
             self.config,
             session["id"],
-            state="finished" if outcome == "ok" else "failed",
-            outcome=outcome,
+            state="finished" if verified_success else "failed",
+            outcome=journal_outcome,
+            recovery_pending=True,
             exit_code=returncode,
             ended_at=iso(),
             detail=clip(detail, 2000),
         )
         if item is not None:
             queue_module.save(self.root, self.config, queue_doc)
+        sessions_module.update(self.root, self.config, session["id"], recovery_pending=False)
         self._record(
-            "session.finished" if outcome == "ok" else "session.failed",
+            "session.finished" if verified_success else "session.failed",
             task=session.get("task_id"),
             session=session["id"],
             provider=result.provider,
             model=result.model,
-            outcome=outcome,
+            outcome=journal_outcome,
             returncode=returncode,
             seconds=round(result.seconds, 3),
             detail=clip(redact(detail, 800), 800),
@@ -801,32 +949,32 @@ class Engine:
                             item["candidate_provenance"] = label
                             break
                 queue_module.touch(item, state="done", reason=note, outcome="ok")
-                self._close_claim(item, session, action="complete", outcome=note,
-                                  evidence="verified", validations=[note])
-                self._bump("completed", state=state)
+                if self._close_claim(item, session, action="complete", outcome=note,
+                                     evidence="verified", validations=[note]):
+                    self._bump("completed", state=state)
                 return note
             if evidence == "verify_failed":
                 queue_module.touch(item, state="blocked", reason=note, outcome="ok")
                 self._close_claim(item, session, action="release", outcome=note,
                                   evidence="inferred", blockers=[note])
                 return note
-            queue_module.touch(item, state="done", reason=note, outcome="ok")
-            self._close_claim(item, session, action="complete", outcome=note,
-                              evidence="inferred", validations=[note])
-            self._bump("completed", state=state)
+            queue_module.touch(item, state="blocked", reason=note, outcome="unverified")
+            # No verified output: keep the reservation for review.
             return note
 
         reason = _outcome_reason(outcome, result)
         if session.get("provider") == "ollama-native":
             item["native_previous_model"] = session.get("model")
         if outcome == "quota_exhausted":
-            self._cool_model(state, session, now, reason)
+            # A generic quota error cannot establish model-only scope.
+            # Do not burn the same account's remaining models on retries.
+            self._cool_provider(state, result.provider, now, reason)
             self._bump("quota_events", state=state)
             self._record(
                 "provider.cooldown",
                 provider=result.provider,
                 model=result.model,
-                scope="quota",
+                scope="provider_quota",
                 reason=reason,
             )
         elif outcome == "unavailable":
@@ -870,6 +1018,9 @@ class Engine:
             return note
         if attempts >= limit:
             queue_module.touch(item, state="failed", reason=reason, outcome=outcome)
+            dependents = queue_module.block_dependents(queue_doc, item["id"], reason)
+            if dependents:
+                self._record("queue.dependents_blocked", task=item["id"], tasks=dependents)
             self._close_claim(item, session, action="release", outcome=reason,
                               evidence="blocked", blockers=[reason])
         else:
@@ -946,11 +1097,14 @@ class Engine:
         return "verify_failed", f"verification failed (rc={completed.returncode}): {output}"
 
     def _close_claim(self, item, session, *, action: str, outcome: str, evidence: str,
-                     validations=None, blockers=None) -> None:
+                     validations=None, blockers=None) -> bool:
         tracked = item.get("tracked_task_id") or session.get("tracked_task_id")
         owner = session.get("claim_owner") or item.get("claim_owner")
-        if not tracked or not owner:
-            return
+        if not tracked:
+            return True
+        if not owner:
+            queue_module.touch(item, state="blocked", reason="missing claim owner; review required")
+            return False
         if action == "complete":
             result = self.reservation.complete(
                 tracked, owner=owner, outcome=outcome, evidence=evidence,
@@ -964,6 +1118,11 @@ class Engine:
         sessions_module.update(
             self.root, self.config, session["id"], claim_close=f"rc={result.returncode}"
         )
+        if not result.ok:
+            queue_module.touch(item, state="blocked", outcome="claim_review",
+                               reason="reservation closure failed; preserve claim and worktree")
+            return False
+        return True
 
     # -- heartbeat -----------------------------------------------------------
     def heartbeat(self) -> dict:

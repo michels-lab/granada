@@ -182,8 +182,17 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
+def require_legacy_claim_mode(doc):
+    # This imported compatibility tool may run in a historical disposable
+    # fixture, but never recreate reservations in the standalone product or
+    # a governed checkout whose owner disabled them.
+    if (ROOT / ".michelslab" / "standalone-granada.json").exists() or doc.get("reservation_mode") is not None:
+        raise SystemExit("Reservations disabled by owner; use live Git and structured handoff.")
+
+
 def cmd_claim(args: argparse.Namespace) -> int:
     doc = load(CLAIMS)
+    require_legacy_claim_mode(doc)
     queue = queue_items()
     if args.task_id not in queue:
         raise SystemExit(
@@ -242,6 +251,7 @@ def cmd_claim(args: argparse.Namespace) -> int:
 
 def cmd_heartbeat(args: argparse.Namespace) -> int:
     doc = load(CLAIMS)
+    require_legacy_claim_mode(doc)
     claim = doc.setdefault("claims", {}).get(args.task_id)
     if not claim:
         raise SystemExit(f"Task {args.task_id!r} has no active claim.")

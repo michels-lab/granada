@@ -1,0 +1,366 @@
+"""P0 lifecycle integration: disposable worktrees and real stub processes."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from granada_engine import engine as module, queue, sessions, store
+from granada_engine.util import iso
+from test_granada_engine import Fixture, StubAdapter, STUB_SUCCESS, VERIFY_EXISTS, spec, make_item
+
+
+class LifecycleTests(unittest.TestCase):
+    def setUp(self):
+        self.fixture = Fixture()
+        self.addCleanup(self.fixture.cleanup)
+        self.root = self.fixture.root
+        self.cfg = self.fixture.configure([spec("codex")])
+        self.engine = module.Engine(self.root, self.cfg, adapters=[
+            StubAdapter(self.cfg["providers"][0], self.root, self.cfg, STUB_SUCCESS)])
+        self.doc = queue.load(self.root, self.cfg)
+        self.item = make_item("block-1", verify_command=VERIFY_EXISTS)
+        queue.add(self.doc, self.item)
+        queue.save(self.root, self.cfg, self.doc)
+
+    def row(self, **fields):
+        return {"id": "orphan", "task_id": "block-1", "state": "running",
+                "engine_pid": 4000000001, "pid": 4000000002,
+                "provider": "codex", "started_at": iso(), **fields}
+
+    def running(self, **fields):
+        self.item.update(state="running", session_id="orphan", attempts=1, **fields)
+        queue.save(self.root, self.cfg, self.doc)
+
+    def current(self):
+        return queue.get(queue.load(self.root, self.cfg), "block-1")
+
+    def test_launch_intent_persisted_before_process(self):
+        original = module.quiet_process.Popen
+        seen = []
+        def inspect(*args, **kwargs):
+            current = self.current()
+            row = sessions.find(self.root, self.cfg, current["session_id"])
+            seen.append((current["state"], current["attempts"], row["launch_phase"]))
+            return original(*args, **kwargs)
+        with patch.object(module.quiet_process, "Popen", side_effect=inspect):
+            self.engine.tick()
+        self.assertEqual(seen, [("running", 1, "launch_intent")])
+        self.engine._suspend_running("test cleanup")
+
+    def test_pause_of_owned_child_keeps_descendant_capacity_and_blocks_retry(self):
+        self.engine.tick()
+        row = sessions.load_all(self.root, self.cfg)[0]
+        proc = self.engine._procs[row["id"]]
+        proc.wait(timeout=15)
+        self.assertEqual(self.engine._suspend_running("operator pause"), [row["id"]])
+        retained = sessions.find(self.root, self.cfg, row["id"])
+        self.assertEqual(retained["state"], "interrupted")
+        self.assertFalse(retained["recovery_pending"])
+        self.assertTrue(retained["capacity_hold"])
+        self.assertFalse(retained["child_exit"]["descendants_confirmed"])
+        self.assertEqual(self.current()["state"], "blocked")
+        self.assertEqual(self.current()["attempts"], 1)
+        self.assertEqual(self.engine.recover_interrupted(), [])
+
+    def test_pause_rejects_mismatched_owned_handle_before_termination(self):
+        self.running()
+        sessions.save(self.root, self.cfg, self.row(pid=123, engine_pid=os.getpid(),
+                      launch_phase="spawned"))
+        wrong = Mock(pid=456)
+        self.engine._procs["orphan"] = wrong
+        self.assertEqual(self.engine._suspend_running("pause"), [])
+        wrong.poll.assert_not_called()
+        wrong.terminate.assert_not_called()
+        wrong.kill.assert_not_called()
+        self.assertIs(self.engine._procs["orphan"], wrong)
+        self.assertEqual(sessions.find(self.root, self.cfg, "orphan")["state"], "running")
+        self.assertEqual(self.current()["state"], "blocked")
+
+    def test_restart_between_spawn_and_pid_journal_blocks(self):
+        self.running()
+        sessions.save(self.root, self.cfg, self.row(pid=None, launch_phase="launch_intent"))
+        self.engine.recover_interrupted()
+        self.assertEqual(self.current()["state"], "blocked")
+        self.assertEqual(self.current()["attempts"], 1)
+        self.assertFalse(sessions.find(self.root, self.cfg, "orphan")["recovery_pending"])
+
+    def test_crash_after_journal_before_queue_save_resumes(self):
+        self.running()
+        sessions.save(self.root, self.cfg, self.row(state="interrupted",
+                      launch_phase="spawned", recovery_pending=True))
+        real = queue.save
+        with patch.object(queue, "save", side_effect=OSError("simulated crash")):
+            with self.assertRaises(OSError):
+                self.engine.recover_interrupted()
+        self.assertTrue(sessions.find(self.root, self.cfg, "orphan")["recovery_pending"])
+        self.assertEqual(self.current()["state"], "running")
+        self.assertEqual(len(self.engine.recover_interrupted()), 1)
+        self.assertEqual(self.current()["state"], "blocked")
+        self.assertEqual(self.engine.recover_interrupted(), [])
+
+    def test_historical_live_pid_never_killed_or_released(self):
+        self.running()
+        sessions.save(self.root, self.cfg, self.row(pid=os.getpid()))
+        with patch.object(sessions, "_terminate") as kill, patch.object(self.engine, "reservation") as reservation:
+            with self.assertRaisesRegex(RuntimeError, "historical worker PID"):
+                self.engine.recover_interrupted()
+            self.engine._suspend_running("stop")
+            kill.assert_not_called()
+            reservation.release.assert_not_called()
+        self.assertEqual(sessions.find(self.root, self.cfg, "orphan")["state"], "running")
+        self.assertEqual(self.current()["state"], "blocked")
+
+    def test_unowned_process_logs_cannot_prove_success(self):
+        self.running()
+        sessions.save(self.root, self.cfg, self.row(pid=None))
+        with patch.object(self.engine, "_verify") as verify:
+            with self.assertRaisesRegex(module.EngineError, "unowned worker"):
+                self.engine.poll()
+            verify.assert_not_called()
+        self.assertEqual(self.current()["state"], "blocked")
+
+    def test_no_verification_never_reports_done(self):
+        self.item["verify_command"] = None
+        queue.save(self.root, self.cfg, self.doc)
+        self.engine.tick()
+        proc = next(iter(self.engine._procs.values()))
+        proc.wait(timeout=15)
+        self.engine.poll()
+        self.assertEqual(self.current()["state"], "blocked")
+        self.assertEqual(sessions.load_all(self.root, self.cfg)[0]["outcome"], "review_required")
+        self.assertEqual(self.engine.state["counters"]["completed"], 0)
+
+    def test_failed_claim_close_blocks_even_verified_result(self):
+        self.running(tracked_task_id="tracked")
+        session = self.row(claim_owner="granada-owner", tracked_task_id="tracked")
+        sessions.save(self.root, self.cfg, session)
+        with patch.object(self.engine, "_verify", return_value=("verified", "passed")), \
+             patch.object(self.engine, "reservation") as reservation:
+            reservation.complete.return_value = Mock(ok=False, returncode=1)
+            self.engine._finish(session, self.doc, returncode=0, timed_out=False,
+                                result=module.providers_module.RunResult("codex", "test", 0, stdout="ok"))
+        self.assertEqual(self.current()["state"], "blocked")
+        self.assertEqual(self.engine.state["counters"]["completed"], 0)
+
+    def test_foreign_queue_session_not_overwritten(self):
+        self.running()
+        self.item["session_id"] = "different"
+        queue.save(self.root, self.cfg, self.doc)
+        sessions.save(self.root, self.cfg, self.row(state="interrupted", recovery_pending=True))
+        with self.assertRaisesRegex(module.EngineError, "conflicts"):
+            self.engine.recover_interrupted()
+        self.assertEqual(self.current()["session_id"], "different")
+
+    def test_malformed_session_blocks_recovery_without_mutation(self):
+        self.running()
+        path=sessions.sessions_dir(self.root,self.cfg)/"orphan.json"
+        path.parent.mkdir(parents=True,exist_ok=True)
+        raw=b'{"id":"different","task_id":"block-1","state":"running"}'
+        path.write_bytes(raw)
+        with self.assertRaises(ValueError):
+            self.engine.recover_interrupted()
+        self.assertEqual(path.read_bytes(),raw)
+        self.assertEqual(self.current()["state"],"running")
+
+    def test_duplicate_unresolved_task_sessions_block_inventory(self):
+        sessions.save(self.root,self.cfg,self.row(pid=None))
+        second = {**self.row(pid=None), "id": "second"}
+        with self.assertRaisesRegex(ValueError, "multiple unresolved"):
+            sessions.save(self.root,self.cfg,second)
+        self.assertFalse(sessions.path(self.root,self.cfg,"second").exists())
+        # Legacy/external corruption must still be rejected on read.
+        store.save_json(sessions.path(self.root,self.cfg,"second"),second)
+        with self.assertRaisesRegex(ValueError,"multiple unresolved"):
+            sessions.active(self.root,self.cfg)
+
+    def test_prune_preserves_unresolved_or_tracked_sessions(self):
+        for ident,fields in (("pending",{"recovery_pending":True}),
+                             ("tracked",{"tracked_task_id":"task"}),
+                             ("closed",{})):
+            sessions.save(self.root,self.cfg,{**self.row(),**fields,"id":ident,"task_id":ident,"state":"finished"})
+        self.assertEqual(sessions.prune(self.root,self.cfg,keep=0),1)
+        self.assertEqual({x["id"] for x in sessions.load_all(self.root,self.cfg)},{"pending","tracked"})
+
+    def test_owned_child_exit_is_durable_before_verification(self):
+        self.engine.tick()
+        proc=next(iter(self.engine._procs.values()))
+        proc.wait(timeout=15)
+        def fail(*args,**kwargs):
+            row=sessions.load_all(self.root,self.cfg)[0]
+            self.assertEqual(row["child_exit"]["returncode"],0)
+            self.assertFalse(row["child_exit"]["descendants_confirmed"])
+            raise KeyboardInterrupt
+        with patch.object(self.engine,"_verify",side_effect=fail):
+            with self.assertRaises(KeyboardInterrupt):
+                self.engine.poll()
+        row=sessions.load_all(self.root,self.cfg)[0]
+        self.assertEqual(row["state"],"running")
+        # Actual owned child exited, but no verification/claim settlement.
+        self.engine.recover_interrupted()
+        self.assertEqual(self.current()["state"],"blocked")
+        self.assertEqual(sessions.find(self.root,self.cfg,row["id"])["child_exit"],row["child_exit"])
+
+    def test_owned_handle_cannot_finish_foreign_queue_session(self):
+        self.engine.tick()
+        proc=next(iter(self.engine._procs.values()))
+        proc.wait(timeout=15)
+        doc=queue.load(self.root,self.cfg)
+        queue.get(doc,"block-1")["session_id"]="foreign"
+        queue.save(self.root,self.cfg,doc)
+        with patch.object(self.engine,"_verify") as verify:
+            with self.assertRaisesRegex(module.EngineError,"identity conflict"):
+                self.engine.poll()
+            verify.assert_not_called()
+        self.assertEqual(self.current()["session_id"],"foreign")
+        self.assertEqual(len(self.engine._procs),1)
+
+    def test_missing_queue_identity_preserves_recovery_marker(self):
+        sessions.save(self.root,self.cfg,self.row(task_id="missing",state="interrupted",recovery_pending=True))
+        with self.assertRaisesRegex(module.EngineError,"conflicts"):
+            self.engine.recover_interrupted()
+        self.assertTrue(sessions.find(self.root,self.cfg,"orphan")["recovery_pending"])
+
+    def test_pause_received_in_tick_prevents_dispatch(self):
+        from granada_engine import control
+        control.request_action(self.root,self.cfg,action="pause")
+        with patch.object(self.engine,"dispatch") as dispatch:
+            result=self.engine.tick()
+            dispatch.assert_not_called()
+        self.assertEqual(result["dispatched"],0)
+        self.assertEqual(self.engine.state["mode"],"paused")
+
+
+    def test_restart_retains_capacity_after_queue_settlement(self):
+        self.running()
+        sessions.save(self.root,self.cfg,self.row(pid=None,launch_phase="launch_intent",
+                      repository="acme/Demo",local=True,ram_mb=4096))
+        self.engine.recover_interrupted()
+        row=sessions.find(self.root,self.cfg,"orphan")
+        self.assertFalse(row["recovery_pending"])
+        self.assertTrue(row["capacity_hold"])
+        self.assertTrue(sessions.capacity_reserved(row))
+        self.assertEqual(self.current()["state"],"blocked")
+        self.assertEqual(self.engine.recover_interrupted(),[])
+        with self.assertRaisesRegex(ValueError,"capacity hold"):
+            sessions.update(self.root,self.cfg,"orphan",capacity_hold=False)
+        self.assertTrue(sessions.find(self.root,self.cfg,"orphan")["capacity_hold"])
+
+    def test_interrupted_checkpoint_keeps_capacity_for_already_written_session(self):
+        self.running()
+        sessions.save(self.root,self.cfg,self.row(state="interrupted",launch_phase="spawned",
+                      recovery_pending=True,local=False,ram_mb=256))
+        self.engine.recover_interrupted()
+        self.assertTrue(sessions.find(self.root,self.cfg,"orphan")["capacity_hold"])
+
+    def test_session_identity_and_terminal_transition_are_immutable(self):
+        row=self.row(repository="acme/Demo",local=True,ram_mb=4096,launch_phase="spawned")
+        sessions.save(self.root,self.cfg,row)
+        path=sessions.path(self.root,self.cfg,"orphan")
+        before=path.read_bytes()
+        for changed in ({"provider":"other"},{"repository":"other/repo"},{"ram_mb":0},
+                        {"local":False},{"pid":123},{"launch_phase":"launch_intent","pid":None}):
+            with self.assertRaises(ValueError):
+                sessions.update(self.root,self.cfg,"orphan",**changed)
+            self.assertEqual(before,path.read_bytes())
+        sessions.update(self.root,self.cfg,"orphan",state="interrupted",capacity_hold=True)
+        with self.assertRaises(ValueError):
+            sessions.update(self.root,self.cfg,"orphan",state="running")
+
+    def test_same_task_or_held_repository_cannot_redispatch(self):
+        sessions.save(self.root,self.cfg,self.row(state="interrupted",capacity_hold=True,
+                      repository="ACME/demo",local=False,ram_mb=0))
+        with patch.object(self.engine,"_prepare_worktree") as prepare:
+            outcome,_=self.engine.dispatch(self.item,self.doc)
+            self.assertEqual(outcome,"blocked")
+            self.assertEqual(self.item["state"],"blocked")
+            other=make_item("other",repository="acme/Demo")
+            queue.add(self.doc,other)
+            outcome,reason=self.engine.dispatch(other,self.doc)
+            self.assertEqual(outcome,"blocked")
+            self.assertIn("repository held",reason)
+            self.assertEqual(other["state"],"pending")
+            prepare.assert_not_called()
+
+    def test_transient_hold_does_not_starve_next_task(self):
+        second=make_item("block-2")
+        queue.add(self.doc,second)
+        queue.save(self.root,self.cfg,self.doc)
+        calls=[]
+        def dispatch(item,doc):
+            calls.append(item["id"])
+            return "blocked","temporary resource hold"
+        with patch.object(self.engine,"dispatch",side_effect=dispatch):
+            result=self.engine.tick()
+        self.assertEqual(set(calls),{"block-1","block-2"})
+        self.assertEqual(len(calls),2)
+        self.assertEqual(len(result["blocked"]),2)
+
+
+class EngineFenceTests(unittest.TestCase):
+    def test_real_process_cannot_take_lock_even_if_marker_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "engine.lock"
+            with self.assertRaisesRegex(ValueError, "marker identity or bytes changed"):
+                with store.EngineLock(path):
+                    path.unlink()
+                    env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parent))
+                    code = ("from pathlib import Path; from granada_engine.store import EngineLock, LockHeldError; "
+                            "import sys; p=Path(sys.argv[1]); "
+                            "\ntry:\n with EngineLock(p): pass\nexcept LockHeldError: sys.exit(7)")
+                    proc = subprocess.run([sys.executable, "-B", "-c", code, str(path)],
+                                          env=env, capture_output=True, timeout=15)
+                    self.assertEqual(proc.returncode, 7, proc.stderr.decode(errors="replace"))
+            with store.EngineLock(path):
+                self.assertTrue(path.exists())
+
+    def test_corrupt_legacy_marker_is_not_destroyed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "engine.lock"
+            path.write_text("{broken", encoding="utf-8")
+            with self.assertRaises(store.LockHeldError):
+                store.EngineLock(path).acquire()
+            self.assertEqual(path.read_text(encoding="utf-8"), "{broken")
+
+    def test_state_store_rejects_duplicate_keys_and_nonfinite_exponents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"state.json"
+            for raw in (b'{"mode":"paused","mode":"running"}',b'{"ram":1e999}',b'{"ram":NaN}'):
+                path.write_bytes(raw)
+                with self.assertRaises(ValueError):
+                    store.load_json(path,{})
+                self.assertEqual(path.read_bytes(),raw)
+            with self.assertRaises(ValueError):
+                store.save_json(path,{"ram":float("inf")})
+            self.assertEqual(path.read_bytes(),raw)
+
+    def test_state_store_rejects_serialized_key_collision(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"state.json"
+            store.save_json(path,{"existing":True})
+            before=path.read_bytes()
+            with self.assertRaises(ValueError):
+                store.save_json(path,{"nested":{1:"first","1":"second"}})
+            self.assertEqual(path.read_bytes(),before)
+            self.assertEqual(store.load_json(path,{}),{"existing":True})
+
+    def test_state_store_rejects_oversize_without_replacement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"state.json"
+            path.write_bytes(b'{"value":"valid"}')
+            before=path.read_bytes()
+            with patch.object(store,"MAX_STATE_BYTES",4):
+                with self.assertRaises(ValueError):
+                    store.load_json(path,{})
+                with self.assertRaises(ValueError):
+                    store.save_json(path,{"new":"value"})
+            self.assertEqual(path.read_bytes(),before)
+
+
+
+if __name__ == "__main__":
+    unittest.main()

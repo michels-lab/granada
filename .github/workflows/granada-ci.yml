@@ -1,0 +1,150 @@
+name: Granada CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: granada-ci-${{ github.workflow }}-${{ github.ref }}
+  # Finish the running matrix; GitHub coalesces pending revisions in this group.
+  # Never transfer a previous SHA's result to a successor.
+  cancel-in-progress: false
+env:
+  PYTHONUTF8: '1'
+  PYTHONDONTWRITEBYTECODE: '1'
+  # The initial checkout and the hermetic verifier must materialize the
+  # same bytes even when Git for Windows has system autocrlf enabled.
+  # Environment config is inherited by the checkout action's Git process.
+  GIT_CONFIG_COUNT: '2'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  GIT_CONFIG_KEY_1: core.eol
+  GIT_CONFIG_VALUE_1: lf
+  GIT_ATTR_NOSYSTEM: '1'
+jobs:
+  # Owner decision 2026-12-09: native Windows is the primary QA target.
+  offline-regression:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+        python: ['3.12', '3.14']
+        shard: [core, package]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: pwsh
+    # 8a2533e Windows 3.12: package group alone 924.7 s; serial job
+    # exhausted 25 minutes in remaining tests. Keep every existing gate,
+    # separate the package group from core in mandatory independent shards,
+    # and retain the 25-minute bound on EACH job. Linux needs all four.
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Prepare exact candidate checkout
+        run: python -B tools/granada_ci_checkout.py --prepare
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compile Python
+        run: python -m compileall -q tools
+      - name: Ledger smoke (read-only)
+        run: python -B tools/granada.py ledger summary
+      - name: Progress metadata smoke (read-only)
+        run: python -B -c "import json,pathlib; json.loads(pathlib.Path('.michelslab/project-progress.json').read_text(encoding='utf-8'))"
+      - name: Durable lock identity gate (offline fixtures)
+        if: matrix.shard == 'core'
+        run: python -B tools/granada_ci_suite.py identity
+      - name: Schedule metadata publication gate (offline fixtures)
+        if: matrix.shard == 'core'
+        run: python -B tools/granada_ci_suite.py schedule
+      - name: Native Windows containment gate (disposable fixtures)
+        if: matrix.shard == 'core'
+        run: python -B tools/granada_ci_suite.py windows
+      - name: Historical native review gate (offline fixtures)
+        if: matrix.shard == 'core'
+        run: python -B tools/granada_ci_suite.py historical
+      - name: Orca custody and durable observation gate (offline fixtures)
+        if: matrix.shard == 'core'
+        run: python -B tools/granada_ci_suite.py custody
+      - name: Durable state recovery gate (offline fixtures)
+        if: matrix.shard == 'core'
+        run: python -B tools/granada_ci_suite.py recovery
+      - name: Package-bound supervisor lifecycle gate (offline fixtures)
+        if: matrix.shard == 'package'
+        run: |
+          python -B tools/granada_ci_suite.py package
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B tools/granada.py supervisor-rehearsal --schema 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B tools/granada.py supervisor-rehearsal --schema 2 --campaign-tasks 6
+      - name: Local observer and public terminal binding gate (offline fixtures)
+        if: matrix.shard == 'core'
+        run: python -B tools/granada_ci_suite.py observer
+      - name: Local observer PowerShell syntax gate (no execution)
+        if: matrix.shard == 'core'
+        run: |
+          $tokens = $null
+          $parseErrors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD "tools/granada_local_diagnostics.ps1"), [ref]$tokens, [ref]$parseErrors) | Out-Null
+          if ($parseErrors.Count -gt 0) { $parseErrors | Format-List; exit 1 }
+      - name: Reservation-free development gate (offline fixtures)
+        if: matrix.shard == 'core'
+        run: python -B tools/granada_ci_suite.py development
+      - name: Ledger persistence and concurrency gate (offline fixtures)
+        if: matrix.shard == 'core'
+        run: python -B tools/granada_ci_suite.py ledger
+      - name: Promotion transaction gate (offline fixtures)
+        if: matrix.shard == 'core'
+        run: python -B tools/granada_ci_suite.py promotion
+      - name: Offline regression suite
+        if: matrix.shard == 'core'
+        run: python -B tools/granada_ci_suite.py remaining
+      - name: Scientific photo contract self-test
+        if: matrix.shard == 'core'
+        run: python -B tools/granada_photo_validation.py
+      - name: Verify exact tested checkout
+        run: python -B tools/granada_ci_checkout.py --verify
+  # Compatibility must never precede or substitute for the Windows gate.
+  linux-compatibility:
+    needs: offline-regression
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ['3.12', '3.14']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Prepare exact candidate checkout
+        run: python -B tools/granada_ci_checkout.py --prepare
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compile Python
+        run: python -m compileall -q tools
+      - name: Ledger smoke (read-only)
+        run: python -B tools/granada.py ledger summary
+      - name: Progress metadata smoke (read-only)
+        run: python -B -c "import json,pathlib; json.loads(pathlib.Path('.michelslab/project-progress.json').read_text(encoding='utf-8'))"
+      - name: Offline regression suite
+        run: python -B -m unittest discover -s tools -p "test_granada*.py" -v
+      - name: Scientific photo contract self-test
+        run: python -B tools/granada_photo_validation.py
+      - name: Verify exact tested checkout
+        run: python -B tools/granada_ci_checkout.py --verify
