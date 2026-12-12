@@ -33,6 +33,8 @@ def _cursor(value, total, last):
     if (not isinstance(snapshot, dict) or not isinstance(after, dict)
             or not isinstance(inv, dict) or type(inv.get("total")) is not int
             or inv["total"] != total or "runId" in inv or "terminalState" in inv
+            or not isinstance(inv.get("counts"), dict)
+            or any(type(v) is not int or not 0 <= v <= total for v in inv["counts"].values())
             or after.get("dispatchId") != last
             or not isinstance(after.get("createdAt"), str)):
         return None
@@ -72,7 +74,8 @@ def collect(call, first):
                 or not isinstance(page, dict) or not isinstance(batch, list)
                 or type(page.get("total")) is not int or not 0 <= page["total"] <= MAX_ROWS
                 or type(page.get("hasMore")) is not bool or "nextCursor" not in page
-                or result.get("partialHostErrors") or len(batch) > PAGE_SIZE):
+                or result.get("partialHostErrors") or len(batch) > PAGE_SIZE
+                or (index > 0 and page.get("limit") != PAGE_SIZE)):
             return None, "fleet_scope_incomplete"
         if total is None:
             total = page["total"]
@@ -90,7 +93,7 @@ def collect(call, first):
             if cursor is not None or len(rows) != total or result.get("warnings"):
                 return None, "fleet_scope_incomplete"
             return rows, None
-        if (not batch or len(rows) >= total or index + 1 >= MAX_PAGES
+        if (len(batch) != PAGE_SIZE or len(rows) >= total or index + 1 >= MAX_PAGES
                 or not isinstance(cursor, str) or cursor in cursors
                 or page.get("limit") != PAGE_SIZE):
             return None, "fleet_scope_incomplete"

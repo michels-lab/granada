@@ -30,7 +30,7 @@ def fixture():
                  "workers":[{"dispatchId":DISPATCH,"taskId":SEL["task_id"],
                  "runId":SEL["run_id"],"projection":projection}]})
     direct = env({"dispatch":{"id":DISPATCH,"taskId":SEL["task_id"],"runId":SEL["run_id"]},
-                  "worker":{"dispatchId":DISPATCH,"state":"ready"},"projection":projection})
+                  "worker":{"dispatchId":DISPATCH,"state":"ready"},"projection":copy.deepcopy(projection)})
     return [status,request,fleet,direct,copy.deepcopy(request),copy.deepcopy(status)]
 
 

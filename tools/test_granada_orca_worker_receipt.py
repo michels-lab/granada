@@ -61,9 +61,10 @@ class WorkerReceiptTests(unittest.TestCase):
         report, runner = self.run_observation(skip_direct=True)
         self.assertIn("fleet_dispatch_not_unique", report["findings"])
         self.assertEqual(runner.call_count,3)
+        self.fleet["result"]["workers"].pop()
         self.fleet["result"]["page"]["hasMore"] = True
         report, _ = self.run_observation(skip_direct=True)
-        self.assertIn("fleet_dispatch_not_unique", report["findings"])
+        self.assertIn("fleet_scope_incomplete", report["findings"])
 
     def test_conflicting_fleet_terminal_blocks_direct_consistency(self):
         self.fleet["result"]["workers"][0]["agentTerminalHandle"]="private-terminal"

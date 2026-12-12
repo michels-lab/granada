@@ -9,7 +9,7 @@ from granada_engine.supervisor import LAB
 from test_granada_orca_request_receipt import fixture, run_payloads, DISPATCH, SEL
 
 
-def cursor(last, *, total=2, boundary=50, position=49):
+def cursor(last, *, total=101, boundary=500, position=400):
     return base64.urlsafe_b64encode(json.dumps({
         "version":2, "snapshot":{"databaseId":boundary},
         "after":{"dispatchId":last,"createdAt":"2026-12-11","databaseId":position},
@@ -26,51 +26,61 @@ def page(rows, total, next_cursor=None):
     return {"ok":True,"_meta":{"runtimeId":SEL["runtime_id"]},"result":doc}
 
 
+def batch(prefix):
+    return [{"dispatchId":f"{prefix}-{i:03d}"} for i in range(100)]
+
+
 class FleetPageTests(unittest.TestCase):
     def test_target_on_later_page_correlates_request(self):
         data=fixture()
-        first=page([{"dispatchId":"other"}],2,cursor("other"))
-        last=page(data[2]["result"]["workers"],2)
+        first=page(batch("other"),101,cursor("other-099"))
+        last=page(data[2]["result"]["workers"],101)
         runner=run_payloads([data[0],data[1],first,last,*data[3:]])
         report=req.observe(SEL,runner=runner,hostname=LAB)
         self.assertTrue(report["request_binding_observed"])
         self.assertEqual(report["observations"],["status","request","fleet","fleet_page_2",
                          "worker","request_end","status_end"])
         self.assertIn("--cursor",runner.call_args_list[3].args[0])
-        self.assertNotIn(cursor("other"),json.dumps(report))
+        self.assertNotIn(cursor("other-099"),json.dumps(report))
         self.assertFalse(report["exit_confirmed"])
 
     def test_duplicate_ids_across_pages_are_never_complete(self):
-        first=page([{"dispatchId":"one"}],2,cursor("one"))
-        call=Mock(return_value=page([{"dispatchId":"one"}],2))
+        first=page(batch("one"),101,cursor("one-099"))
+        call=Mock(return_value=page([{"dispatchId":"one-000"}],101))
         self.assertEqual(pages.collect(call,first),(None,"fleet_dispatch_not_unique"))
 
     def test_cursor_injection_and_unexpected_warning_never_call_cli(self):
-        for token in ("abc&bad",cursor("different"),cursor("one",total=3)):
+        for token in ("abc&bad",cursor("different"),cursor("one-099",total=102)):
             call=Mock()
-            self.assertIsNone(pages.collect(call,page([{"dispatchId":"one"}],2,token))[0])
+            self.assertIsNone(pages.collect(call,page(batch("one"),101,token))[0])
             call.assert_not_called()
-        first=page([{"dispatchId":"one"}],2,cursor("one"))
+        first=page(batch("one"),101,cursor("one-099"))
         first["result"]["warnings"].append("unverified warning")
         call=Mock()
         self.assertIsNone(pages.collect(call,first)[0])
         call.assert_not_called()
 
     def test_page_count_scope_and_snapshot_change_fail_closed(self):
-        first=page([{"dispatchId":"one"}],3,cursor("one",total=3))
-        second=page([{"dispatchId":"two"}],3,cursor("two",total=3,boundary=99))
+        first=page(batch("one"),201,cursor("one-099",total=201))
+        second=page(batch("two"),201,cursor("two-099",total=201,boundary=600,position=300))
         self.assertIsNone(pages.collect(Mock(return_value=second),first)[0])
-        for bad in (page([{"dispatchId":"two"}],2),
-                    page([{"dispatchId":"two"}],3)):
+        for bad in (page([{"dispatchId":"two"}],101),
+                    page([{"dispatchId":"two"}],201)):
             self.assertIsNone(pages.collect(Mock(return_value=bad),first)[0])
-        final=page([{"dispatchId":"two"},{"dispatchId":"three"}],3)
+        final=page([{"dispatchId":"two"},{"dispatchId":"three"}],201)
         final["result"]["scope"]["source"]="bound"
         self.assertIsNone(pages.collect(Mock(return_value=final),first)[0])
 
     def test_cursor_replay_and_position_regression_hold(self):
-        first=page([{"dispatchId":"one"}],3,cursor("one",total=3))
-        second=page([{"dispatchId":"two"}],3,cursor("two",total=3,position=49))
+        first=page(batch("one"),201,cursor("one-099",total=201))
+        second=page(batch("two"),201,cursor("two-099",total=201,position=400))
         self.assertIsNone(pages.collect(Mock(return_value=second),first)[0])
+
+    def test_more_page_must_have_exact_source_page_size(self):
+        call=Mock()
+        first=page([{"dispatchId":"one"}],101,cursor("one"))
+        self.assertIsNone(pages.collect(call,first)[0])
+        call.assert_not_called()
 
     def test_bound_observation_sequence_accepts_only_contiguous_pages(self):
         prefix=["status","request","fleet"]
