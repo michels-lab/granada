@@ -72,6 +72,7 @@ class ExternalRecoveryTests(unittest.TestCase):
         first=self.checkpoint()
         anchor=self.vault/profile.ANCHOR
         anchor_before=anchor.read_bytes()
+        retained={p.name:p.read_bytes() for p in self.vault.glob("generation-*.json")}
         save_json(self.source/j.WATCH,watch_doc(2))
         source=self.source/j.WATCH
         before=source.read_bytes()
@@ -86,7 +87,9 @@ class ExternalRecoveryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"primary changed after checkpoint"):
                 self.checkpoint()
         self.assertTrue((self.vault/first).exists())
-        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),2)
+        after={p.name:p.read_bytes() for p in self.vault.glob("generation-*.json")}
+        self.assertEqual(len(after),len(retained)+1)
+        self.assertEqual({name:after[name] for name in retained},retained)
         self.assertEqual(anchor.read_bytes(),anchor_before)
         self.assertEqual(source.read_bytes(),before)
 

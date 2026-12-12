@@ -163,6 +163,30 @@ def _migration_snapshot(state):
     return records, excluded, digest
 
 
+def checkpoint_plan(paths, anchor, records, latest):
+    """Describe the existing safe offline recovery action, never execute it."""
+    anchored=next(i for i,path in enumerate(paths) if path.name==anchor["generation"])
+    unanchored=len(paths)-anchored-1
+    changed=sum(records.get(name)!=raw for name,raw in latest.items())
+    added=len(set(records)-set(latest))
+    exact=changed==0 and added==0
+    excess=max(0,len(paths)-r.MAX_GENERATIONS)
+    if excess and not exact:
+        action="independent_review"
+    elif excess:
+        action="reconcile_retention"
+    elif not exact:
+        action="checkpoint_current_state"
+    elif unanchored:
+        action="reconcile_published_checkpoint"
+    else:
+        action="none"
+    return {"action":action,"unanchored_generations":unanchored,
+            "excess_generations":excess,"changed_records":changed,"new_records":added,
+            "latest_matches_primary":exact,"automatic_retry_allowed":False,
+            "dispatch_allowed":False}
+
+
 def status(root, config):
     """Bounded, read-only projection: no paths, IDs, payloads or authority."""
     result = {"status": "not_managed", "verified_generations": 0,
@@ -176,7 +200,7 @@ def status(root, config):
         directory = r.vault(root, config)
         anchor = verify(root, config, directory)
         profile = r._profile(config)
-        paths, chain = r._generation_chain(directory, profile)
+        paths,chain,archive_generation=r._generation_chain(directory,profile,with_generation=True)
         snapshots = [snapshot[1] for snapshot in chain]
         result["verified_generations"] = len(snapshots)
         result["redundancy_ready"] = len(snapshots) >= 2
@@ -189,16 +213,18 @@ def status(root, config):
             if marker.exists() or marker.is_symlink():
                 result["status"] = held
                 return result
-        records = r._collect_profile(root, config, state, snapshots[-1])
+        records,generation=r._collect_profile(root,config,state,snapshots[-1],with_generation=True)
         if not set(snapshots[-1]).issubset(records):
             return result
         r._guard_continuity(snapshots[-1], records)
         excluded = _inventory(state, records, managed=True)
-        if (r._collect_profile(root, config, state, snapshots[-1]) != records or
-                _inventory(state, records, managed=True) != excluded):
-            return result
-        if verify(root, config, directory) != anchor or r._generation_chain(directory, profile) != (paths, chain):
-            return result
+        def verify_observation():
+            if (_inventory(state,records,managed=True)!=excluded
+                    or verify(root,config,directory)!=anchor):
+                raise r.RecoveryError("profile changed during projection")
+            r._verify_profile_generation(root,config,state,generation)
+            r._verify_archive_chain(directory,paths,chain,archive_generation)
+        verify_observation()
         if excluded:
             result["status"] = "inventory_review_required"
             result["unclassified_count"] = len(excluded)
@@ -212,6 +238,7 @@ def status(root, config):
         result["external_unclassified_count"] = ext["excluded_count"]
         conflicts = runtime_journals.cross_inventory_conflicts(records, r._json)
         result["cross_inventory"] = conflicts
+        result["checkpoint_plan"]=checkpoint_plan(paths,anchor,records,snapshots[-1])
         if len(paths) > r.MAX_GENERATIONS:
             result["status"] = "retention_review_required"
         elif anchor["generation"] != paths[-1].name or records != snapshots[-1]:
@@ -227,8 +254,12 @@ def status(root, config):
                                 "protected" if result["redundancy_ready"] else "baseline_only")
             if result["schedule"]["status"] in ("schedule_pending_review", "schedule_invalid", "schedule_clock_review"):
                 result["status"] = result["schedule"]["status"]
-    except (OSError, ValueError, RuntimeError, TypeError, RecursionError):
-        result.update(status="recovery_required", checkpoint_current=False)
+        verify_observation()
+    except (OSError, ValueError, RuntimeError, TypeError, RecursionError, StopIteration):
+        # A failed closing observation must not advertise a plan or verified copies.
+        result={"status":"recovery_required","verified_generations":0,
+                "redundancy_ready":False,"checkpoint_current":False,
+                "dispatch_allowed":False,"activation_allowed":False}
     return result
 
 

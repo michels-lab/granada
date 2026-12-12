@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "End-to-end retained primary/external generation through checkpoint, retention and shared evidence projection; directed local 12/12, exact successor CI pending.",
+  "current_phase": "Interrupted checkpoint convergence, retained archive chain and actionable offline recovery plan; prior Windows core fixture failure corrected; exact successor CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -30,7 +30,7 @@
     "run_url": "https://github.com/michels-lab/granada/actions/runs/48999379717",
     "successful_jobs": 6,
     "total_jobs": 6,
-    "qualification": "Prior exact 5ab43b2 only; current successor CI pending."
+    "qualification": "Prior exact 5ab43b2 success only; a0afe6f Windows core 2 failures (same fixture), package 2 passed, Linux skipped; successor pending."
   },
   "milestones": [
     {

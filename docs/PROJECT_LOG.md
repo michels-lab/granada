@@ -975,3 +975,8 @@ Primary and external generation identity survives archive publication and anchor
 ## 2026-12-12 — Shared single-file evidence custody
 
 Reuse retained-state primitive for saved capture review and single-journal dashboard projection, assert unchanged external anchor, and reject identical-byte dashboard substitution. Directed local Linux 12/12 on exact helper/collector excerpts, minimal fixture adapters and real temporary filesystem; full CI pending. Prior d0c3f4e CI cancelled. MASTER_SYNC_BLOCKED: prior receipt base moved; reconcile via canonical receipt on current base. No live runtime or release.
+
+
+## 2026-12-12 — Interrupted checkpoint convergence and recovery plan
+
+Previous exact a0afe6f Windows core failure: expected two archives, actual three because managed bootstrap already contributes a generation. Corrected fixture to retain and compare all original archives plus one new publication, unchanged anchor. Archive identity now fenced through retention; managed profile/dashboard expose bounded recovery action and counts, final source/chain check. Three regression methods added. Canonical successor QA pending. No runtime or release. MASTER_SYNC_BLOCKED until current-base receipt validation.

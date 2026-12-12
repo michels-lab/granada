@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-12 — P0: interrupted checkpoint convergence and recovery plan
+
+**33% → 33% (4/12).** Exact previous a0afe6f CI run 49008037392 failed both Windows core shards solely at the new external archive-count fixture (175 tests per shard, one failure each; two package shards passed, Linux skipped). The managed profile creates a baseline before registration; the regression now compares the exact pre-existing archive inventory plus one new archive and unchanged anchor. Implemented retained archive identity through checkpoint publication/retention and an actionable, redacted recovery plan in profile status/dashboard (dirty state vs published/unanchored vs retention ambiguity). Three new filesystem regressions; successor CI pending, no local full-suite or native runtime claimed. MASTER_SYNC_BLOCKED: central receipt needs current-base reconciliation.
+
 ## 2026-12-12 — P0: shared single-file evidence custody
 
 **33% → 33% (4/12).** Capture review and single-journal dashboard projection now use the same retained-state primitive as multi-journal recovery, removing the remaining bytes-only dashboard check. Added one real filesystem regression and explicit unchanged-anchor assertion in the external publication regression. Directed local Linux 12/12 passed on exact retained reader and primary collector excerpts from b8206ea, verified by FNV-1a (37dc9c4f, 1db7c3fc, eca4b90b, d8e07300, c1a08c68 plus existing descriptor helpers); actual temporary files, with minimal schema/slot fixture adapters, not full checkout QA. Prior d0c3f4e CI cancelled; successor canonical CI pending. MASTER_SYNC_BLOCKED until canonical receipt on current master base. No live worker or release.

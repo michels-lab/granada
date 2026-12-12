@@ -81,6 +81,13 @@ function renderCoordination(d){
  if(pr.process_cohort||pr.external_process_cohort_count>0)add(rc,'small','Evidencia histórica; no certifica árbol completo, salida ni permiso de reejecución.');
  if(Number.isInteger(pr.external_unclassified_count))add(rc,'div','Registros externos excluidos: '+pr.external_unclassified_count);
  if(pr.checkpoint_current===true)add(rc,'small','Copia coincide con el estado observado; no equivale a autoridad.');
+ const cp=pr.checkpoint_plan;
+ if(cp&&typeof cp==='object'){
+  const actions={none:'Sin deuda de respaldo',checkpoint_current_state:'Guardar estado actual (checkpoint explícito)',reconcile_published_checkpoint:'Reconciliar respaldo publicado sin repetir trabajo',reconcile_retention:'Reconciliar retención pendiente',independent_review:'Preservar copias y revisar antes de continuar'};
+  if(Object.hasOwn(actions,cp.action))add(rc,'div',actions[cp.action]);
+  if(Number.isInteger(cp.unanchored_generations))add(rc,'small','Generaciones sin ancla: '+cp.unanchored_generations);
+  if(Number.isInteger(cp.changed_records)&&Number.isInteger(cp.new_records))add(rc,'small','Registros modificados: '+cp.changed_records+' · nuevos: '+cp.new_records);
+ }
  if(Number.isInteger(pr.unclassified_count))add(rc,'div','Registros sin clasificar: '+pr.unclassified_count);
  const schedule=pr.schedule||{};
  const scheduleLabels={schedule_not_configured:'Sin plan de respaldo',schedule_ready:'Plan local · aún no vence',schedule_due:'Plan local · vencido',schedule_pending_review:'Intención pendiente · no repetir',schedule_invalid:'Plan inválido o evidencia perdida',schedule_clock_review:'Reloj no confiable'};

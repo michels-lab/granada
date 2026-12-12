@@ -403,3 +403,8 @@ Existing cohort sampling retains the exact origin, witness and primary bytes thr
 ### Retained source generations across checkpoint and review
 
 The primary inventory (core, sessions and fixed coordination journals) and registered external sources now retain exact file bytes, named identity, metadata, absence and directory membership through verification. Checkpoint publication rechecks that same generation before advancing an anchor and again before retention; an equal-byte replacement or new member is not silently adopted. A new immutable archive may already exist on an ambiguous return, but previous generations are preserved for reconciliation. Standalone external preview/staging and the campaign monitor use the same fixed-generation reader. This is bounded optimistic filesystem observation under existing cooperative locks, not a guarantee against arbitrary noncooperating writers or physical power loss. No activation, replay, or release is authorized.
+
+
+### Interrupted checkpoint recovery plan
+
+The managed profile status and dashboard now distinguish dirty primary state, an exact published but unanchored checkpoint, excess retention, and ambiguous retention requiring independent review. The plan exposes only aggregate counts and a fixed action, never paths, record contents, automatic retries or activation. The exact primary and vault generations are rechecked after projection. The checkpoint also retains the identity of every existing archive through publication and anchor/retention; an equal-byte replacement preserves the old copies rather than pruning them. These remain cooperative-lock/optimistic checks, not physical power-loss proof.

@@ -395,13 +395,49 @@ def _latest(directory, profile):
     return _decode(paths[-1], profile) if paths else {}
 
 
-def _generation_chain(directory, profile):
+def _vault_identity(directory):
+    generation=runtime_journals._directory_generation(directory)
+    if generation is None:
+        raise RecoveryError("vault directory missing")
+    # Archive and anchor publication legitimately changes directory times.
+    return generation[:2]
+
+
+def _verify_archive_chain(directory, paths, snapshots, generation):
+    from . import store
+    identity, stats=generation
+    try:
+        if _vault_identity(directory)!=identity or _generations(directory)!=paths:
+            raise ValueError("vault inventory changed")
+        if len(paths)!=len(snapshots) or len(paths)!=len(stats):
+            raise ValueError("retained generation count changed")
+        for path,snapshot,info in zip(paths,snapshots,stats):
+            store.verify_retained_state(path,MAX_ARCHIVE,(snapshot[0],info))
+        if _vault_identity(directory)!=identity or _generations(directory)!=paths:
+            raise ValueError("vault inventory changed")
+    except (OSError,ValueError) as exc:
+        raise RecoveryError("generation chain changed before retention; preserve all files") from exc
+
+
+def _generation_chain(directory, profile, *, with_generation=False):
+    identity=_vault_identity(directory) if with_generation else None
     paths = _generations(directory)
-    snapshots = [_archive_snapshot(path, profile) for path in paths]
+    snapshots,stats=[],[]
+    for path in paths:
+        info=_state_stat(path) if with_generation else None
+        snapshots.append(_archive_snapshot(path,profile))
+        if with_generation:
+            if not _same_snapshot(info,_state_stat(path)):
+                raise RecoveryError("generation chain changed during read")
+            stats.append(info)
     for older, newer in zip(snapshots, snapshots[1:]):
         if not set(older[1]).issubset(newer[1]):
             raise RecoveryError("retained generation chain lost records")
         _guard_continuity(older[1], newer[1])
+    if with_generation:
+        generation=(identity,stats)
+        _verify_archive_chain(directory,paths,snapshots,generation)
+        return paths,snapshots,generation
     return paths, snapshots
 
 
@@ -576,7 +612,7 @@ def checkpoint(root, config, *, reference_archive=None, reference_sha256=None):
 
 
 def _final_checkpoint_bookend(root, config, directory, state, profile, paths,
-                              snapshots, baseline, records, reference, profile_preimage=None, *, generation=None):
+                              snapshots, baseline, records, reference, profile_preimage=None, *, generation=None, archive_generation=None):
     """After publication/anchor writes, recheck all sources before pruning.
 
     Cooperative writers are locked; a late external change is not permission
@@ -593,8 +629,13 @@ def _final_checkpoint_bookend(root, config, directory, state, profile, paths,
         except (OSError,ValueError,RuntimeError) as exc:
             raise RecoveryError("primary changed after checkpoint publication; preserve all files") from exc
     verify_sources()
-    if _generation_chain(directory, profile) != (paths, snapshots):
-        raise RecoveryError("generation chain changed before retention; preserve all files")
+    def verify_archives():
+        if archive_generation is None:
+            if _generation_chain(directory, profile) != (paths, snapshots):
+                raise RecoveryError("generation chain changed before retention; preserve all files")
+        else:
+            _verify_archive_chain(directory,paths,snapshots,archive_generation)
+    verify_archives()
     if config.get("managed_recovery"):
         from . import recovery_profile
         report, observed = recovery_profile.verify(root, config, directory, with_raw=True)
@@ -602,6 +643,7 @@ def _final_checkpoint_bookend(root, config, directory, state, profile, paths,
             raise RecoveryError("checkpoint anchor or binding changed before retention; preserve all files")
     _reference_guard(reference, paths, snapshots, profile)
     verify_sources()
+    verify_archives()
 
 
 def _checkpoint_locked(root, config, directory, state, *, reference=None):
@@ -609,7 +651,7 @@ def _checkpoint_locked(root, config, directory, state, *, reference=None):
     # Verify the complete retained chain before rotation; structurally
     # valid but regressed historical generations cannot be pruned silently.
     profile = _profile(config)
-    previous, snapshots = _generation_chain(directory, profile)
+    previous,snapshots,archive_generation = _generation_chain(directory,profile,with_generation=True)
     _reference_guard(reference, previous, snapshots, profile)
     profile_preimage = None
     if config.get("managed_recovery"):
@@ -638,8 +680,7 @@ def _checkpoint_locked(root, config, directory, state, *, reference=None):
             raise RecoveryError("primary inventory lost records; preserve previous generations")
         _guard_continuity(old[-1], records)
     _verify_profile_generation(root,config,state,generation)
-    if _generation_chain(directory, profile) != (previous, snapshots):
-        raise RecoveryError("generation chain changed before checkpoint")
+    _verify_archive_chain(directory,previous,snapshots,archive_generation)
     _reference_guard(reference, previous, snapshots, profile)
     _verify_profile_generation(root,config,state,generation)
     if old and records == old[-1]:
@@ -647,7 +688,8 @@ def _checkpoint_locked(root, config, directory, state, *, reference=None):
             raise RecoveryError("pending schedule baseline cannot be pruned")
         advance_anchor(previous[-1], snapshots[-1][2])
         _final_checkpoint_bookend(root, config, directory, state, profile, previous,
-                                  snapshots, old[-1], records, reference, profile_preimage,generation=generation)
+                                  snapshots, old[-1], records, reference, profile_preimage,generation=generation,
+                                  archive_generation=archive_generation)
         status = "unchanged"
         if len(previous) > MAX_GENERATIONS:
             # Process died after verifying publication but before pruning.
@@ -670,8 +712,10 @@ def _checkpoint_locked(root, config, directory, state, *, reference=None):
     target = _write_generation(directory, name, records, profile)
     # Before moving the anchor or pruning anything, verify the exact
     # retained reference and the old chain plus the new publication.
-    paths, current = _generation_chain(directory, profile)
-    if paths != previous + [target] or current[:-1] != snapshots or current[-1][1] != records:
+    paths,current,current_generation = _generation_chain(directory,profile,with_generation=True)
+    if (paths != previous + [target] or current[:-1] != snapshots or current[-1][1] != records
+            or current_generation[0]!=archive_generation[0]
+            or any(not _same_snapshot(a,b) for a,b in zip(archive_generation[1],current_generation[1]))):
         raise RecoveryError("generation chain changed after publication; preserve all files")
     _reference_guard(reference, paths, current, profile)
     # The new immutable archive may remain for review, but a changed source
@@ -682,7 +726,8 @@ def _checkpoint_locked(root, config, directory, state, *, reference=None):
         raise RecoveryError("primary changed after checkpoint publication; preserve all files") from exc
     advance_anchor(target, current[-1][2])
     _final_checkpoint_bookend(root, config, directory, state, profile, paths,
-                              current, old[-1] if old else {}, records, reference, profile_preimage,generation=generation)
+                              current, old[-1] if old else {}, records, reference, profile_preimage,generation=generation,
+                              archive_generation=current_generation)
     # Only after a complete verified generation may old known-good files rotate.
     for path in rotation:
         path.unlink()

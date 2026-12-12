@@ -336,6 +336,66 @@ class RecoveryProfileTests(unittest.TestCase):
         self.assertEqual(len(list(self.vault.glob("generation-*.json"))), 4)
         self.assertTrue(all(path.is_file() for path in old))
 
+    def test_equal_byte_archive_replacement_during_anchor_write_prevents_rotation(self):
+        cfg=self.create()
+        self.add(cfg,"one")
+        recovery.checkpoint(self.root,cfg)
+        self.add(cfg,"two")
+        recovery.checkpoint(self.root,cfg)
+        old=sorted(self.vault.glob("generation-*.json"))
+        self.add(cfg,"three")
+        before=old[0].read_bytes()
+        write=profile.write_anchor
+        def competing(*args,**kwargs):
+            raw=write(*args,**kwargs)
+            replacement=self.vault/"replacement.tmp"
+            replacement.write_bytes(before)
+            replacement.replace(old[0])
+            return raw
+        with patch.object(profile,"write_anchor",side_effect=competing):
+            with self.assertRaisesRegex(ValueError,"generation chain changed"):
+                recovery.checkpoint(self.root,cfg)
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),4)
+        self.assertTrue(all(path.exists() for path in old))
+        self.assertEqual(old[0].read_bytes(),before)
+
+    def test_checkpoint_plan_distinguishes_dirty_and_published_state(self):
+        cfg=self.create()
+        self.assertEqual(profile.status(self.root,cfg)["checkpoint_plan"]["action"],"none")
+        self.add(cfg,"one")
+        dirty=profile.status(self.root,cfg)["checkpoint_plan"]
+        self.assertEqual(dirty["action"],"checkpoint_current_state")
+        self.assertGreater(dirty["changed_records"],0)
+        self.assertFalse(dirty["latest_matches_primary"])
+        with patch.object(profile,"write_anchor",side_effect=OSError("interrupted")):
+            with self.assertRaises(OSError):
+                recovery.checkpoint(self.root,cfg)
+        plan=profile.status(self.root,cfg)["checkpoint_plan"]
+        self.assertEqual(plan["action"],"reconcile_published_checkpoint")
+        self.assertEqual(plan["unanchored_generations"],1)
+        self.assertTrue(plan["latest_matches_primary"])
+        self.assertFalse(plan["automatic_retry_allowed"])
+        recovery.checkpoint(self.root,cfg)
+        self.assertEqual(profile.status(self.root,cfg)["checkpoint_plan"]["action"],"none")
+
+    def test_profile_status_withholds_plan_on_equal_byte_replacement(self):
+        cfg=self.create()
+        state=config.state_dir(self.root,cfg)
+        source=state/"ledger.json"
+        original=source.read_bytes()
+        project=profile.checkpoint_plan
+        def competing(*args,**kwargs):
+            plan=project(*args,**kwargs)
+            temp=state/"replacement.tmp"
+            temp.write_bytes(original)
+            temp.replace(source)
+            return plan
+        with patch.object(profile,"checkpoint_plan",side_effect=competing):
+            result=profile.status(self.root,cfg)
+        self.assertEqual(result["status"],"recovery_required")
+        self.assertNotIn("checkpoint_plan",result)
+        self.assertFalse(result["checkpoint_current"])
+
     def test_late_anchor_corruption_prevents_rotation(self):
         cfg = self.create()
         self.add(cfg, "one")
