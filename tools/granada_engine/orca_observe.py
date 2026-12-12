@@ -433,9 +433,14 @@ def observe_scoped_tasks(runner, run_payload, runtime_id, salt, *, deadline=None
             flags.append("task_capture_budget_exhausted")
             break
         try:
-            proc = runner(resolve_command(observation_scope.local_args(
-                ["orca", "orchestration", "task-list", "--run", ident, "--full", "--brief", "--json"], scope)),
-                          capture_output=True, text=True, encoding="utf-8", errors="strict",
+            command=resolve_command(observation_scope.local_args(
+                ["orca", "orchestration", "task-list", "--run", ident, "--full", "--brief", "--json"], scope))
+            if deadline is not None:
+                remaining=min(20,deadline-time.monotonic())
+                if remaining<=0:
+                    flags.append("task_capture_budget_exhausted")
+                    break
+            proc = runner(command,capture_output=True, text=True, encoding="utf-8", errors="strict",
                           timeout=remaining, stdin=subprocess.DEVNULL)
             if deadline is not None and time.monotonic()>=deadline:
                 flags.append("task_capture_budget_exhausted")
@@ -480,7 +485,8 @@ def observe_scoped_tasks(runner, run_payload, runtime_id, salt, *, deadline=None
 
 
 def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
-            scope=observation_scope.LAB_ONLY):
+            scope=observation_scope.LAB_ONLY, observation_deadline=None):
+    from . import observation_budget
     host = observation_scope.admit(hostname, scope)
     if scope == observation_scope.LOCAL_OBSERVER and dispatch_ids:
         raise SupervisorError("local observer does not accept dispatch selectors")
@@ -498,7 +504,7 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
     # coverage must be reviewed before any normalized snapshot is trusted.
     commands.append(("status_end", ("status", "--json")))
     observations = []
-    deadline = time.monotonic() + MAX_CAPTURE_SECONDS
+    deadline = observation_budget.deadline(MAX_CAPTURE_SECONDS,observation_deadline)
     salt = secrets.token_bytes(32)
     opening_identity = None
     runtime_stable = False
@@ -532,9 +538,14 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
                 observations.append(row)
                 continue
         try:
-            proc = runner(resolve_command(observation_scope.local_args(["orca", *args], scope)), capture_output=True,
-                          text=True, encoding="utf-8", errors="strict", timeout=remaining,
-                          stdin=subprocess.DEVNULL)
+            command=resolve_command(observation_scope.local_args(["orca", *args], scope))
+            remaining=min(20,deadline-time.monotonic())
+            if remaining<=0:
+                row.update(status="capture_budget_exhausted",finished_at=iso())
+                observations.append(row)
+                break
+            proc = runner(command,capture_output=True,text=True, encoding="utf-8",
+                          errors="strict", timeout=remaining,stdin=subprocess.DEVNULL)
             if time.monotonic()>=deadline:
                 # subprocess timeouts do not necessarily include every part
                 # of process creation; late successful payloads are not evidence.
@@ -548,6 +559,11 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
                 row["status"] = "output_too_large"
             else:
                 payload = strict_json.loads(proc.stdout)
+                if time.monotonic()>=deadline:
+                    row={"command":label,"started_at":row["started_at"],
+                         "finished_at":iso(),"status":"capture_budget_exhausted"}
+                    observations.append(row)
+                    break
                 if not isinstance(payload, (dict, list)):
                     row["status"] = "unexpected_json"
                 else:

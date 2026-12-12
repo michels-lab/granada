@@ -154,6 +154,41 @@ class LabPreflightTests(unittest.TestCase):
         self.assertEqual(out["master"]["status"], "not_requested")
         self.assertNotIn("capture", out)
 
+
+    def test_expired_outer_budget_skips_master_and_is_retained_for_review(self):
+        from granada_engine import observation_budget, lab_evidence_review
+        clock=[0]
+        def capture(**kwargs):
+            self.assertEqual(kwargs["observation_deadline"],600)
+            clock[0]=600
+            return capture_fixture()
+        with patch.object(observation_budget.time,"monotonic",side_effect=lambda:clock[0]), \
+             patch.object(preflight.orca_observe,"inspect",side_effect=capture), \
+             patch.object(bridge,"MasterCheckout") as checkout:
+            result=preflight.run(hostname=LAB,master_checkout="unused",include_capture=True)
+        checkout.assert_not_called()
+        self.assertTrue(result["budget_exhausted"])
+        self.assertEqual(result["master"]["status"],"hold")
+        self.assertIn("preflight_monotonic_budget_exhausted",lab_evidence_review.review(result)["findings"])
+
+    def test_master_git_inherits_remaining_budget_and_rejects_late_result(self):
+        from granada_engine import observation_budget
+        from types import SimpleNamespace
+        clock=[0]
+        obj=object.__new__(bridge.MasterCheckout)
+        obj.root=Path(".")
+        obj._observation_deadline=3
+        def run(*args,**kwargs):
+            self.assertEqual(kwargs["timeout"],3)
+            clock[0]=3
+            return SimpleNamespace(returncode=0,stdout="late")
+        with patch.object(observation_budget.time,"monotonic",side_effect=lambda:clock[0]), \
+             patch.object(bridge.quiet_process,"run",side_effect=run) as runner:
+            for _ in range(2):
+                with self.assertRaises(TimeoutError):
+                    obj.git("ls-remote")
+        runner.assert_called_once()
+
     def test_master_and_orca_integrated_no_implicit_approval(self):
         with patch.object(preflight.orca_observe, "inspect", return_value=capture_fixture()), \
              patch.object(bridge, "MasterCheckout", return_value=checkout_fixture()):

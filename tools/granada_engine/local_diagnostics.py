@@ -22,15 +22,22 @@ FIELDS = {"schema", "mode", "production_hold", "started_at", "completed_at",
 
 
 def observe(*, hostname=None):
+    from . import observation_budget
     started = datetime.now(timezone.utc)
+    deadline=observation_budget.deadline(MAX_SECONDS)
     capture, runtime = orca_observe.inspect(hostname=hostname,
-        scope=observation_scope.LOCAL_OBSERVER, _private=True)
+        scope=observation_scope.LOCAL_OBSERVER, _private=True,observation_deadline=deadline)
     providers = lab_provider_probe.observe(hostname=hostname,
-        scope=observation_scope.LOCAL_OBSERVER, expected_runtime=runtime)
+        scope=observation_scope.LOCAL_OBSERVER, expected_runtime=runtime,observation_deadline=deadline)
+    try:
+        observation_budget.remaining(deadline)
+        exhausted=False
+    except TimeoutError:
+        exhausted=True
     return {"schema": 1, "mode": MODE, "production_hold": True,
             "started_at": started.isoformat(),
             "completed_at": datetime.now(timezone.utc).isoformat(),
-            "orca_capture": capture, "provider_capture": providers,
+            "orca_capture": capture, "provider_capture": providers,"budget_exhausted":exhausted,
             **dict.fromkeys(NEGATIVE, False)}
 
 
@@ -39,11 +46,16 @@ def review(doc, *, now=None):
     findings = []
     if not isinstance(doc, dict):
         doc = {}
-    if (set(doc) != FIELDS or type(doc.get("schema")) is not int
+    if (set(doc) not in (FIELDS,FIELDS|{"budget_exhausted"}) or type(doc.get("schema")) is not int
             or doc.get("schema") != 1 or doc.get("mode") != MODE
             or doc.get("production_hold") is not True
             or any(doc.get(k) is not False for k in NEGATIVE)):
         findings.append("local_observer_contract_invalid")
+    if "budget_exhausted" in doc:
+        if type(doc["budget_exhausted"]) is not bool:
+            findings.append("local_observer_contract_invalid")
+        elif doc["budget_exhausted"]:
+            findings.append("local_monotonic_budget_exhausted")
     capture, providers = doc.get("orca_capture"), doc.get("provider_capture")
     orca = orca_capture_review.review(capture, local_observer=True)
     provider = lab_provider_review.review(providers, now=now, local_observer=True)

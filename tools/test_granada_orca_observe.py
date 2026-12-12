@@ -365,12 +365,27 @@ class CaptureBudgetAndParsingTests(unittest.TestCase):
 
     def test_capture_budget_exhaustion_prevents_more_commands(self):
         runner=Mock(return_value=output(ready_status()))
-        with patch.object(orca_observe.time,"monotonic",side_effect=[0,0,301,301]):
+        with patch.object(orca_observe.time,"monotonic",side_effect=[0,0,0,301,301]):
             report=orca_observe.inspect(hostname="DESKTOP-I00527M",runner=runner)
         runner.assert_called_once()
         self.assertEqual(report["observations"][-1]["status"],"capture_budget_exhausted")
         self.assertFalse(report["runtime_bookends_match"])
 
+
+
+    def test_parent_deadline_and_resolution_expiry_never_start_native_command(self):
+        clock=[0]
+        runner=Mock()
+        def resolve(args):
+            clock[0]=5
+            return args
+        with patch.object(orca_observe.time,"monotonic",side_effect=lambda:clock[0]), \
+             patch.object(orca_observe,"resolve_command",side_effect=resolve):
+            report,identity=orca_observe.inspect(hostname="DESKTOP-I00527M",runner=runner,
+                                     _private=True,observation_deadline=5)
+        runner.assert_not_called()
+        self.assertIsNone(identity)
+        self.assertEqual(report["observations"][0]["status"],"capture_budget_exhausted")
 
     def test_late_native_status_is_not_private_runtime_evidence(self):
         clock=[0]

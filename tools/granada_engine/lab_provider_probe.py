@@ -223,12 +223,13 @@ def valid_observation_window(start,end):
 
 
 def observe(*,hostname=None,runner=None,get=None,memory=None,expected_runtime=_UNSET,
-            scope=observation_scope.LAB_ONLY):
+            scope=observation_scope.LAB_ONLY, observation_deadline=None):
+    from . import observation_budget
     observation_scope.admit(hostname,scope)
     runner=runner or quiet_process.run
     memory=memory or resources.memory
     started=datetime.now(timezone.utc)
-    deadline=time.monotonic()+MAX_SECONDS
+    deadline=observation_budget.deadline(MAX_SECONDS,observation_deadline)
 
     def remaining():
         budget=deadline-time.monotonic()
@@ -237,14 +238,17 @@ def observe(*,hostname=None,runner=None,get=None,memory=None,expected_runtime=_U
         return budget
 
     def call(*args):
+        remaining()
+        command=resolve_command(observation_scope.local_args(["orca",*args,"--json"],scope))
         budget=remaining()
-        proc=runner(resolve_command(observation_scope.local_args(["orca",*args,"--json"],scope)),
-                    capture_output=True, text=True,encoding="utf-8",errors="strict",
+        proc=runner(command,capture_output=True, text=True,encoding="utf-8",errors="strict",
                     stdin=subprocess.DEVNULL,timeout=min(20,budget))
         remaining()
         if proc.returncode!=0:
             raise ValueError("native observation failed")
-        return _json(proc.stdout)
+        result=_json(proc.stdout)
+        remaining()
+        return result
 
     def local_get(path):
         remaining()

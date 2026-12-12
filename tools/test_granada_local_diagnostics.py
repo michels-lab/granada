@@ -46,11 +46,22 @@ class LocalDiagnosticsTests(unittest.TestCase):
         with patch.object(local.orca_observe,"inspect",return_value=(expected["orca_capture"],identity)) as a, \
              patch.object(local.lab_provider_probe,"observe",return_value=expected["provider_capture"]) as b:
             observed=local.observe(hostname="private-laptop")
-        a.assert_called_once_with(hostname="private-laptop",scope=observation_scope.LOCAL_OBSERVER,_private=True)
-        b.assert_called_once_with(hostname="private-laptop",scope=observation_scope.LOCAL_OBSERVER,expected_runtime=identity)
+        deadline=a.call_args.kwargs["observation_deadline"]
+        a.assert_called_once_with(hostname="private-laptop",scope=observation_scope.LOCAL_OBSERVER,
+                                  _private=True,observation_deadline=deadline)
+        b.assert_called_once_with(hostname="private-laptop",scope=observation_scope.LOCAL_OBSERVER,
+                                  expected_runtime=identity,observation_deadline=deadline)
         self.assertNotIn("private-runtime",json.dumps(observed))
         self.assertNotIn("private-laptop",json.dumps(observed))
         self.assertFalse(observed["lab_admission"])
+
+
+    def test_expired_local_capture_is_not_structurally_current(self):
+        doc=fixture()
+        doc["budget_exhausted"]=True
+        out=local.review(doc,now=NOW)
+        self.assertIn("local_monotonic_budget_exhausted",out["findings"])
+        self.assertEqual(out["structural_status"],"review_required")
 
     def test_clean_local_review_is_hold_and_not_lab_bundle(self):
         doc=fixture()

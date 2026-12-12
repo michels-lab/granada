@@ -28,6 +28,18 @@ def bundle():
 
 
 class LabBundleReviewTests(unittest.TestCase):
+
+    def test_monotonic_exhaustion_remains_invalid_even_if_wall_window_is_valid(self):
+        doc=bundle()
+        doc["budget_exhausted"]=True
+        out=review.review(doc,now=NOW)
+        self.assertIn("preflight_monotonic_budget_exhausted",out["findings"])
+        self.assertEqual(out["structural_status"],"review_required")
+        doc["budget_exhausted"]=1
+        self.assertIn("preflight_contract_invalid",review.review(doc,now=NOW)["findings"])
+        doc["budget_exhausted"]=False
+        self.assertEqual(review.review(doc,now=NOW)["structural_status"],"structural_checks_passed")
+
     def test_complete_bundle_still_cannot_authorize(self):
         result = review.review(bundle(), now=NOW)
         self.assertEqual(result["structural_status"], "structural_checks_passed")

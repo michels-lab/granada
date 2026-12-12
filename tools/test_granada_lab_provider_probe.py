@@ -169,7 +169,10 @@ class ProviderTests(unittest.TestCase):
              patch.object(lab_preflight.master_bridge,"MasterCheckout",return_value=pre_fx.checkout_fixture()), \
              patch.object(probe,"observe",return_value=observed) as fn:
             out=lab_preflight.run(hostname=LAB,master_checkout="fixture",include_capture=True,include_providers=True)
-        fn.assert_called_once_with(hostname=LAB,expected_runtime=identity)
+        fn.assert_called_once()
+        self.assertEqual(fn.call_args.kwargs["hostname"],LAB)
+        self.assertEqual(fn.call_args.kwargs["expected_runtime"],identity)
+        self.assertIsInstance(fn.call_args.kwargs["observation_deadline"],float)
         self.assertIn("provider_capture",out)
         self.assertFalse(out["dispatch_allowed"])
         with patch.object(probe,"observe",return_value=observed),redirect_stdout(io.StringIO()) as out:
@@ -247,6 +250,17 @@ class ProviderTransportFencingTests(unittest.TestCase):
             report,_,_=observe(native=rows)
             self.assertFalse(report["native_inventory_stable"])
             self.assertNotIn("changed-private-name",json.dumps(report))
+
+
+    def test_expired_parent_provider_deadline_does_not_touch_runtime_or_memory(self):
+        runner, getter, memory=Mock(),Mock(),Mock()
+        with patch.object(probe.time,"monotonic",return_value=10):
+            report=probe.observe(hostname=LAB,runner=runner,get=getter,memory=memory,
+                                 observation_deadline=9)
+        for adapter in (runner,getter,memory):
+            adapter.assert_not_called()
+        self.assertFalse(report["native_inventory_stable"])
+        self.assertFalse(report["ollama"]["inventory_stable"])
 
     def test_observation_budget_prevents_further_native_commands(self):
         runner=fx.run_payloads(native_rows())

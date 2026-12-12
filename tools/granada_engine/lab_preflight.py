@@ -140,6 +140,9 @@ def run(*, master_checkout=None, expected=None, dispatch_ids=(), include_capture
     host = (hostname or socket.gethostname()).casefold()
     if host != LAB:
         raise PreflightError("lab_host_required")
+    from . import observation_budget
+    from .lab_evidence_review import MAX_BUNDLE_SECONDS
+    deadline=observation_budget.deadline(MAX_BUNDLE_SECONDS)
     result = dict(mode="development_lab_preflight", schema=1, status="hold",
                   started_at=datetime.now(timezone.utc).isoformat(),
                   dispatch_allowed=False, claim_mutation_allowed=False,
@@ -147,6 +150,15 @@ def run(*, master_checkout=None, expected=None, dispatch_ids=(), include_capture
                   authority_authenticity_verified=False,
                   master={"status": "not_requested"},
                   findings=["production_hold", "live_dispatch_not_certified"])
+    def finish():
+        result["completed_at"]=datetime.now(timezone.utc).isoformat()
+        try:
+            observation_budget.remaining(deadline)
+            result["budget_exhausted"]=False
+        except TimeoutError:
+            result["budget_exhausted"]=True
+        return result
+
     if expected is not None and master_checkout is None:
         raise PreflightError("expected_claim_requires_master_checkout")
     if include_providers and not include_capture:
@@ -155,25 +167,29 @@ def run(*, master_checkout=None, expected=None, dispatch_ids=(), include_capture
         raise PreflightError("provider_observation_requires_included_capture")
     # The collector enforces read-only commands and lab host independently.
     if include_providers:
-        capture, runtime = orca_observe.inspect(dispatch_ids=dispatch_ids,hostname=host,_private=True)
+        capture, runtime = orca_observe.inspect(dispatch_ids=dispatch_ids,hostname=host,_private=True,
+                                                observation_deadline=deadline)
     else:
-        capture = orca_observe.inspect(dispatch_ids=dispatch_ids, hostname=host)
+        capture = orca_observe.inspect(dispatch_ids=dispatch_ids, hostname=host,
+                                       observation_deadline=deadline)
     review = orca_capture_review.review(capture)
     result["orca"] = review
     if include_capture:
         result["capture"] = capture
     if include_providers:
         from . import lab_provider_probe, lab_provider_review
-        providers=lab_provider_probe.observe(hostname=host,expected_runtime=runtime)
+        providers=lab_provider_probe.observe(hostname=host,expected_runtime=runtime,
+                                             observation_deadline=deadline)
         result["provider_capture"]=providers
         result["provider_review"]=lab_provider_review.review(providers)
     if master_checkout is None:
         result["findings"].append("master_not_observed")
-        result["completed_at"] = datetime.now(timezone.utc).isoformat()
-        return result
+        return finish()
     try:
-        checkout = master_bridge.MasterCheckout(master_checkout)
+        observation_budget.remaining(deadline)
+        checkout = master_bridge.MasterCheckout(master_checkout,observation_deadline=deadline)
         snapshot = authority_snapshot(checkout, development=True)
+        observation_budget.remaining(deadline)
         # Current reservation-free authority is read-only. Legacy
         # transactions remain advisory; never reconcile or adopt them.
         if snapshot["claims"].get("reservation_mode") == "disabled":
@@ -219,5 +235,4 @@ def run(*, master_checkout=None, expected=None, dispatch_ids=(), include_capture
             AttributeError, RecursionError, subprocess.SubprocessError):
         result["master"] = {"status": "hold", "reason": "master_observation_unavailable"}
         result["findings"].append("master_observation_failed")
-    result["completed_at"] = datetime.now(timezone.utc).isoformat()
-    return result
+    return finish()

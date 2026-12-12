@@ -145,7 +145,8 @@ class MasterCheckout:
     fast-forward push. A competing update causes rejection; callers must stop
     and reconcile rather than force or silently retry.
     """
-    def __init__(self, root):
+    def __init__(self, root, *, observation_deadline=None):
+        self._observation_deadline=observation_deadline
         self.root = Path(root).resolve(strict=True)
         if not (self.root / ".git").is_dir():
             raise BridgeError("dedicated master clone required")
@@ -155,6 +156,9 @@ class MasterCheckout:
             raise BridgeError("unexpected master push destination")
 
     def git(self, *args):
+        from . import observation_budget
+        deadline=getattr(self,"_observation_deadline",None)
+        timeout=60 if deadline is None else observation_budget.remaining(deadline,60)
         import os
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
         env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="Never",
@@ -163,7 +167,9 @@ class MasterCheckout:
             ["git", "-c", "core.hooksPath=" + os.devnull, "-c", "core.fsmonitor=false",
              "-c", "maintenance.auto=false", "-C", str(self.root), *args],
             env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-            encoding="utf-8", errors="strict", timeout=60)
+            encoding="utf-8", errors="strict", timeout=timeout)
+        if deadline is not None:
+            observation_budget.remaining(deadline)
         if result.returncode:
             raise BridgeError("master git operation failed: " + args[0])
         return result.stdout.strip()

@@ -22,7 +22,7 @@ REQUIRED_FIELDS = {"schema","mode","status","started_at","completed_at",
                    "production_hold","scope_complete","dispatch_allowed",
                    "claim_mutation_allowed","authority_authenticity_verified",
                    "orca","master"}
-OPTIONAL_FIELDS = {"capture","provider_capture","provider_review","findings","master_advisories"}
+OPTIONAL_FIELDS = {"capture","provider_capture","provider_review","findings","master_advisories","budget_exhausted"}
 PRODUCER_FINDINGS = frozenset(("production_hold","live_dispatch_not_certified",
     "master_not_observed","expected_claim_not_supplied","master_observation_failed",
     "master_legacy_advisory_state_unobserved","master_summary_invalid",
@@ -109,6 +109,12 @@ def review(document, *, now=None):
                    ("dispatch_allowed", "claim_mutation_allowed", "scope_complete",
                     "authority_authenticity_verified"))):
         add("preflight_contract_invalid")
+
+    if "budget_exhausted" in document:
+        if type(document["budget_exhausted"]) is not bool:
+            add("preflight_contract_invalid")
+        elif document["budget_exhausted"]:
+            add("preflight_monotonic_budget_exhausted")
 
     capture = document.get("capture")
     recomputed = orca_capture_review.review(capture)

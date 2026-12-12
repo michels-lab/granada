@@ -105,3 +105,7 @@ The primary Orca collector discards native success responses that arrive after i
 ### Shared capture publication and offline review
 
 The common export path enforces the dedicated local observer, provider and lab bundle byte limits before creating a file. All four independent capture review entrypoints compare retained bytes and named file identity across the review operation. A changed generation, including an equal-byte replacement, withholds the old verdict and fingerprint; no input is repaired. The fingerprint remains a structural commitment, not authentication or launch permission.
+
+### Inherited observation budget
+
+Lab and local observation use one monotonic outer window for their native and provider subcaptures; Git master reads inherit the remaining lab budget. Child budgets never extend the parent. Resolution/decoding and late subprocess returns are included. New aggregate reports carry a typed budget_exhausted marker; an exhausted observation never passes offline structural review. Historical reports without it remain readable. No guarantee of instant cancellation of a blocking OS operation or lock, and no runtime execution authority.

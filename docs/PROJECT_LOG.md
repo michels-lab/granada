@@ -1,5 +1,9 @@
 # Granada - Project Audit Log
 
+## 2026-12-12 — P0: inherited end-to-end read-only observation budget
+
+**33% → 33% (4/12).** Parent 488869b CI [48997481513](https://github.com/michels-lab/granada/actions/runs/48997481513): both Windows core Orca custody gates passed; remaining matrix in progress at intake. Root integration budget: lab and local observer now share one inherited monotonic deadline across native inventory, provider/loopback reads and master Git. Native resolution and decode consume the same deadline; master observation subprocesses inherit remaining time and reject late results. Aggregate captures retain an explicit exhaustion marker independently reviewed even when wall timestamps appear valid; older reports remain readable. Six regression methods; exact successor CI pending. No native runtime calls, paid services, production launch or release. A blocking OS operation or lock is not guaranteed to stop instantly. Central progress uses canonical receipt.
+
 ## 2026-12-12 — P0: independent published QA acceptance window
 
 **33% → 33% (4/12).** Independent exact published-candidate QA now uses one 600-second monotonic acceptance window and non-regressing offset-aware wall bookend across source/authority review, workflow blob checks, gh API command resolution, invocation, decoding, matrix validation and final commitment. A run completed after its actual observation or evidence arriving at the deadline cannot be retained as verified. No artificial timestamp enters the deterministic evidence digest. Four new regression methods. The boundary discards late results; it does not forcibly interrupt an independently running Git call. No live worker or production authority. Prior exact 21e706a 6/6; successor CI pending. Central progress uses validated receipt.
