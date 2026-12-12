@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-12 — P0: checkpoint publication and retention fence
+
+**33% → 33% (4/12).** Primary core/session/runtime and registered external sources now carry one retained generation from collection through archive publication, managed anchor and final retention. Equal-byte replacement cannot be silently adopted before pruning; ambiguous new immutable archives remain for review. Two real filesystem regression methods exercise primary/external substitutions during archive publication. Prior exact candidate CI is still pending; current canonical CI required. No live runtime or activation.
+
 ## 2026-12-12 — P0: cross-source recovery custody
 
 **33% → 33% (4/12).** External inventory, registration-source collection, preview and quarantined staging retain their original file generations across validation and projection. The combined runtime status retains both primary and registered external identities until its final return. Three new filesystem regressions; exact successor CI pending. Directory/record checks are optimistic and not an OS transaction. No live runtime or production.

@@ -965,3 +965,8 @@ Shared named generation reader and verifier applied to runtime inventory and cam
 ## 2026-12-12 — Cross-source recovery custody
 
 Retain primary and registered external generations through projection; standalone external preview and staging reject changed sources rather than adopting identical bytes. Unknown files remain unread. Three new regression methods; CI pending.
+
+
+## 2026-12-12 — Checkpoint generation fence
+
+Primary and external generation identity survives archive publication and anchor/retention bookends, rather than re-collecting equivalent bytes. Two additional real filesystem regressions. All three implementation blocks await exact CI. No live runtime or release.

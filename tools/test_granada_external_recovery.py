@@ -66,6 +66,27 @@ class ExternalRecoveryTests(unittest.TestCase):
                 j.external_preview(self.root,self.cfg,self.source)
         self.assertEqual(path.read_bytes(),before)
 
+    def test_external_replacement_after_publication_does_not_advance_anchor(self):
+        from unittest.mock import patch
+        self.register()
+        first=self.checkpoint()
+        save_json(self.source/j.WATCH,watch_doc(2))
+        source=self.source/j.WATCH
+        before=source.read_bytes()
+        original=r._write_generation
+        def late_change(*args,**kwargs):
+            target=original(*args,**kwargs)
+            replacement=self.source/"replacement.tmp"
+            replacement.write_bytes(before)
+            replacement.replace(source)
+            return target
+        with patch.object(r,"_write_generation",side_effect=late_change):
+            with self.assertRaisesRegex(ValueError,"primary changed after checkpoint"):
+                self.checkpoint()
+        self.assertTrue((self.vault/first).exists())
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),2)
+        self.assertEqual(source.read_bytes(),before)
+
     def test_registered_source_roundtrip_two_generations_no_private_inputs(self):
         (self.source/"manifest.json").write_text("private credentials",encoding="utf-8")
         self.register()

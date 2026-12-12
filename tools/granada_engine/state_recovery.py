@@ -209,44 +209,98 @@ def _validate_files(records, *, legacy_queue=False):
     return records
 
 
-def _collect(state, *, legacy_queue=False):
-    if state.is_symlink() or not state.is_dir():
+def _session_inventory(directory):
+    from itertools import islice
+    if runtime_journals._directory_generation(directory) is None:
+        return ()
+    names=tuple(sorted(path.name for path in islice(directory.glob("*.json"),MAX_FILES+1)))
+    if len(names)>MAX_FILES:
+        raise RecoveryError("too many recovery records")
+    return names
+
+
+def _verify_primary_generation(state,generation):
+    from . import store
+    root_generation,session_generation,inventory,session_names,retained=generation
+    def verify_inventory():
+        if (runtime_journals._directory_generation(state)!=root_generation
+                or runtime_journals._directory_generation(state/"sessions")!=session_generation
+                or runtime_journals.slot_inventory(state)!=inventory
+                or _session_inventory(state/"sessions")!=session_names):
+            raise RecoveryError("primary inventory changed")
+        for name in ("promotion-intent.json","promotion-witness.json","engine.lock"):
+            if (state/name).exists() or (state/name).is_symlink():
+                raise RecoveryError("unresolved promotion or engine marker; checkpoint held")
+    try:
+        verify_inventory()
+        for name,(limit,snapshot) in retained.items():
+            store.verify_retained_state(state/name,limit,snapshot)
+        verify_inventory()
+    except (OSError,ValueError) as exc:
+        raise RecoveryError("primary generation changed; preserve originals") from exc
+
+
+def _collect(state, *, legacy_queue=False, with_generation=False):
+    from . import store
+    root_generation=runtime_journals._directory_generation(state)
+    if root_generation is None:
         raise RecoveryError("initialized primary state directory required")
     for name in ("promotion-intent.json", "promotion-witness.json", "engine.lock"):
         if (state / name).exists() or (state / name).is_symlink():
             raise RecoveryError("unresolved promotion or engine marker; checkpoint held")
-    records = {}
+    records,retained = {},{}
     total = 0
 
-    def add(name, path):
+    def add(name,required=False):
         nonlocal total
-        if len(records) >= MAX_FILES:
+        limit=min(MAX_STATE_BYTES,MAX_PAYLOAD-total)
+        if name in runtime_journals.NAMES:
+            limit=min(limit,runtime_journals.byte_limit(name))
+        try:
+            snapshot=store.retain_state(state/name,limit)
+        except (OSError,ValueError) as exc:
+            raise RecoveryError("missing or unsafe recovery record; preserve originals") from exc
+        retained[name]=(limit,snapshot)
+        data=snapshot[0]
+        if data is None:
+            if required:
+                raise RecoveryError("required session disappeared")
+            return
+        if len(records)>=MAX_FILES:
             raise RecoveryError("too many recovery records")
-        data = _independent_raw(path, min(MAX_STATE_BYTES, MAX_PAYLOAD - total))
-        total += len(data)
-        records[name] = data
+        total+=len(data)
+        records[name]=data
 
-    inventory = runtime_journals.slot_inventory(state)
-    for name in (*CORE, *runtime_journals.NAMES):
-        path = state / name
-        if path.exists() or path.is_symlink():
-            add(name, path)
-    directory = state / "sessions"
-    if directory.exists() or directory.is_symlink():
-        if directory.is_symlink() or not directory.is_dir():
-            raise RecoveryError("unsafe sessions inventory")
-        for path in directory.glob("*.json"):
-            add("sessions/" + path.name, path)
-    if (runtime_journals.slot_inventory(state) != inventory
-            or runtime_journals.slot_names(records) != inventory):
+    inventory=runtime_journals.slot_inventory(state)
+    directory=state/"sessions"
+    session_generation=runtime_journals._directory_generation(directory)
+    session_names=_session_inventory(directory)
+    for name in (*CORE,*runtime_journals.NAMES):
+        add(name)
+    for name in session_names:
+        add("sessions/"+name,required=True)
+    if runtime_journals.slot_names(records)!=inventory:
         raise RecoveryError("campaign inventory changed during collection")
-    return _validate_files(records, legacy_queue=legacy_queue)
+    records=_validate_files(records,legacy_queue=legacy_queue)
+    generation=(root_generation,session_generation,inventory,session_names,retained)
+    _verify_primary_generation(state,generation)
+    return (records,generation) if with_generation else records
 
 
-def _collect_profile(root, config, state, previous=None):
-    records = _collect(state)
-    records.update(external_journals.collect(root, config, previous or {}))
-    return _validate_files(records)
+def _verify_profile_generation(root,config,state,generation):
+    primary,external=generation
+    external_journals.verify_generation(root,config,external)
+    _verify_primary_generation(state,primary)
+
+
+def _collect_profile(root, config, state, previous=None, *, with_generation=False):
+    records,primary=_collect(state,with_generation=True)
+    external,external_generation=external_journals.collect(root,config,previous or {},with_generation=True)
+    records.update(external)
+    records=_validate_files(records)
+    generation=(primary,external_generation)
+    _verify_profile_generation(root,config,state,generation)
+    return (records,generation) if with_generation else records
 
 
 def _manifest_digest(doc):
@@ -522,15 +576,23 @@ def checkpoint(root, config, *, reference_archive=None, reference_sha256=None):
 
 
 def _final_checkpoint_bookend(root, config, directory, state, profile, paths,
-                              snapshots, baseline, records, reference, profile_preimage=None):
+                              snapshots, baseline, records, reference, profile_preimage=None, *, generation=None):
     """After publication/anchor writes, recheck all sources before pruning.
 
     Cooperative writers are locked; a late external change is not permission
     to discard the previous generation. The new generation/anchor may already
     exist on error and must be reconciled explicitly, never replayed.
     """
-    if _collect_profile(root, config, state, baseline) != records:
-        raise RecoveryError("primary changed after checkpoint publication; preserve all files")
+    def verify_sources():
+        try:
+            if generation is None:
+                if _collect_profile(root,config,state,baseline)!=records:
+                    raise RecoveryError("primary bytes changed")
+            else:
+                _verify_profile_generation(root,config,state,generation)
+        except (OSError,ValueError,RuntimeError) as exc:
+            raise RecoveryError("primary changed after checkpoint publication; preserve all files") from exc
+    verify_sources()
     if _generation_chain(directory, profile) != (paths, snapshots):
         raise RecoveryError("generation chain changed before retention; preserve all files")
     if config.get("managed_recovery"):
@@ -539,6 +601,7 @@ def _final_checkpoint_bookend(root, config, directory, state, profile, paths,
         if report["generation"] != paths[-1].name or observed != profile_preimage:
             raise RecoveryError("checkpoint anchor or binding changed before retention; preserve all files")
     _reference_guard(reference, paths, snapshots, profile)
+    verify_sources()
 
 
 def _checkpoint_locked(root, config, directory, state, *, reference=None):
@@ -567,24 +630,24 @@ def _checkpoint_locked(root, config, directory, state, *, reference=None):
     old = [snapshot[1] for snapshot in snapshots]
     from . import checkpoint_schedule
     pending_baseline = checkpoint_schedule.retention_baseline(root, config, directory, old[-1] if old else {})
-    records = _collect_profile(root, config, state, old[-1] if old else {})
+    records,generation = _collect_profile(root, config, state, old[-1] if old else {},with_generation=True)
     if config.get("managed_recovery") and recovery_profile._inventory(state, records, managed=True):
         raise RecoveryError("unclassified managed records require independent review")
     if old:
         if not set(old[-1]).issubset(records):
             raise RecoveryError("primary inventory lost records; preserve previous generations")
         _guard_continuity(old[-1], records)
-    if _collect_profile(root, config, state, old[-1] if old else {}) != records:
-        raise RecoveryError("primary changed during checkpoint")
+    _verify_profile_generation(root,config,state,generation)
     if _generation_chain(directory, profile) != (previous, snapshots):
         raise RecoveryError("generation chain changed before checkpoint")
     _reference_guard(reference, previous, snapshots, profile)
+    _verify_profile_generation(root,config,state,generation)
     if old and records == old[-1]:
         if len(previous) > MAX_GENERATIONS and previous[0].name == pending_baseline:
             raise RecoveryError("pending schedule baseline cannot be pruned")
         advance_anchor(previous[-1], snapshots[-1][2])
         _final_checkpoint_bookend(root, config, directory, state, profile, previous,
-                                  snapshots, old[-1], records, reference, profile_preimage)
+                                  snapshots, old[-1], records, reference, profile_preimage,generation=generation)
         status = "unchanged"
         if len(previous) > MAX_GENERATIONS:
             # Process died after verifying publication but before pruning.
@@ -611,9 +674,15 @@ def _checkpoint_locked(root, config, directory, state, *, reference=None):
     if paths != previous + [target] or current[:-1] != snapshots or current[-1][1] != records:
         raise RecoveryError("generation chain changed after publication; preserve all files")
     _reference_guard(reference, paths, current, profile)
+    # The new immutable archive may remain for review, but a changed source
+    # must not advance the managed anchor or authorize retention.
+    try:
+        _verify_profile_generation(root,config,state,generation)
+    except (OSError,ValueError,RuntimeError) as exc:
+        raise RecoveryError("primary changed after checkpoint publication; preserve all files") from exc
     advance_anchor(target, current[-1][2])
     _final_checkpoint_bookend(root, config, directory, state, profile, paths,
-                              current, old[-1] if old else {}, records, reference, profile_preimage)
+                              current, old[-1] if old else {}, records, reference, profile_preimage,generation=generation)
     # Only after a complete verified generation may old known-good files rotate.
     for path in rotation:
         path.unlink()

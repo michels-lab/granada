@@ -398,3 +398,8 @@ Specialized journal writers now check the same serialized-byte budget as their r
 ### Cohort generation publication
 
 Existing cohort sampling retains the exact origin, witness and primary bytes through the native observation. Witness-first publication and the primary successor both require their original byte preimages. A changed generation is held, including semantically equal formatting changes. A missing-primary repair publishes the retained witness bytes exactly; existing-primary repair fences its reviewed preimage. Interrupted witness-ahead generations remain reviewable, never authorization to resume work.
+
+
+### Retained source generations across checkpoint and review
+
+The primary inventory (core, sessions and fixed coordination journals) and registered external sources now retain exact file bytes, named identity, metadata, absence and directory membership through verification. Checkpoint publication rechecks that same generation before advancing an anchor and again before retention; an equal-byte replacement or new member is not silently adopted. A new immutable archive may already exist on an ambiguous return, but previous generations are preserved for reconciliation. Standalone external preview/staging and the campaign monitor use the same fixed-generation reader. This is bounded optimistic filesystem observation under existing cooperative locks, not a guarantee against arbitrary noncooperating writers or physical power loss. No activation, replay, or release is authorized.

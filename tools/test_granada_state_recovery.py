@@ -329,6 +329,30 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(len(names), 4)
         self.assertTrue({first, second, third}.issubset(names))
 
+    def test_equal_byte_primary_replacement_after_publication_prevents_rotation(self):
+        first=self.checkpoint()
+        self.add_task("two")
+        second=self.checkpoint()
+        self.add_task("three")
+        third=self.checkpoint()
+        self.add_task("four")
+        source=self.state/"ledger.json"
+        before=source.read_bytes()
+        original=recovery._write_generation
+        def late_change(*args,**kwargs):
+            target=original(*args,**kwargs)
+            replacement=self.state/"replacement.tmp"
+            replacement.write_bytes(before)
+            replacement.replace(source)
+            return target
+        with patch.object(recovery,"_write_generation",side_effect=late_change):
+            with self.assertRaisesRegex(ValueError,"primary changed after checkpoint"):
+                self.checkpoint()
+        names={p.name for p in self.vault.glob("generation-*.json")}
+        self.assertEqual(len(names),4)
+        self.assertTrue({first,second,third}.issubset(names))
+        self.assertEqual(source.read_bytes(),before)
+
     def test_aliased_primary_cannot_be_checkpointed(self):
         source = self.state / "ledger.json"
         alias = self.base / "ledger-alias.json"
