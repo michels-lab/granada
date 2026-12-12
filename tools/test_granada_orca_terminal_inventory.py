@@ -70,6 +70,69 @@ class InventoryTests(unittest.TestCase):
         self.assertIn("cross_census_scope_partial",out["findings"])
         self.assertNotIn("private-peer",json.dumps(out))
 
+    def test_source_shaped_custody_identity_matches_and_survives_review(self):
+        worker=copy.deepcopy(WORKER)
+        worker.update(runId="private-run",taskId="private-task")
+        worker["projection"].update(dispatchId=worker["dispatchId"],runId=worker["runId"],
+                                    taskId=worker["taskId"],resource={"state":"owned"})
+        worker["resource"].update(ownerDispatchId=worker["dispatchId"],
+            terminalHandle=worker["agentTerminalHandle"],ownershipState="owned",releaseState="not_requested")
+        t,w=receipts([TERMINAL],[worker])
+        out=inventory.correlate(t,w,RUNTIME,stable=True)
+        self.assertEqual(out["workers"]["tracked_unique_local_pty"],1)
+        evidence=inventory.project(t,w,RUNTIME,b"fixture",stable=True)
+        self.assertEqual(evidence["schema"],2)
+        self.assertNotIn("private-",json.dumps(evidence))
+        self.assertEqual(inventory.recompute(evidence,terminal_count=1,worker_count=1,
+            source_stable=True,partial=False),out)
+
+    def test_contradictory_custody_is_never_hidden_by_matching_pty(self):
+        for field,key,value in (
+            ("projection","dispatchId","other-dispatch"),
+            ("projection","runId","other-run"),
+            ("projection","taskId",None),
+            ("resource","ownerDispatchId","other-dispatch"),
+            ("resource","terminalHandle","other-handle"),
+            ("resource","ownershipState","user_owned"),
+            ("resource","releaseState","releasing"),
+            ("projection","resource",{"state":"released"}),
+            ("projection","resource",[])):
+            worker=copy.deepcopy(WORKER)
+            worker[field][key]=value
+            t,w=receipts([TERMINAL],[worker])
+            out=inventory.correlate(t,w,RUNTIME,stable=True)
+            self.assertEqual(out["workers"]["tracked_unique_local_pty"],0,(field,key,value))
+            self.assertEqual(out["workers"]["ambiguous_worker"],1)
+            self.assertIn("cross_census_identity_ambiguous",out["findings"])
+            evidence=inventory.project(t,w,RUNTIME,b"fixture",stable=True)
+            self.assertEqual(inventory.recompute(evidence,terminal_count=1,worker_count=1,
+                source_stable=True,partial=False),out)
+
+    def test_malformed_durable_resource_and_handoff_are_preserved(self):
+        for changed in (dict(WORKER,resource=[]),dict(WORKER,resource="private-value"),
+                        dict(WORKER,handedOnTo="private-next")):
+            t,w=receipts([TERMINAL],[changed])
+            out=inventory.correlate(t,w,RUNTIME,stable=True)
+            self.assertEqual(out["workers"]["tracked_unique_local_pty"],0)
+            evidence=inventory.project(t,w,RUNTIME,b"fixture",stable=True)
+            self.assertNotIn("private-",json.dumps(evidence))
+            self.assertEqual(inventory.recompute(evidence,terminal_count=1,worker_count=1,
+                source_stable=True,partial=False),out)
+
+    def test_legacy_schema_and_forged_identity_projection_require_review(self):
+        t,w=receipts()
+        evidence=inventory.project(t,w,RUNTIME,b"fixture",stable=True)
+        def recompute(doc):
+            return inventory.recompute(doc,terminal_count=1,worker_count=1,source_stable=True,partial=False)
+        legacy=copy.deepcopy(evidence)
+        legacy["schema"]=1
+        self.assertIsNone(recompute(legacy))
+        for field,value in (("resource_owner","private-id"),("resource_state",True),
+                            ("projection_dispatch",[]),("resource_shape_valid",1)):
+            malformed=copy.deepcopy(evidence)
+            malformed["workers"][0][field]=value
+            self.assertIsNone(recompute(malformed))
+
     def test_runtime_restart_or_wrong_receipt_is_unavailable(self):
         t,w=receipts()
         for runtime,stable in ((RUNTIME,False),("different",True)):

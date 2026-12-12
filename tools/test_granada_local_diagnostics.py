@@ -28,7 +28,7 @@ def fixture():
     from granada_engine import orca_terminal_inventory as inventory
     cap["terminal_binding"]=inventory._report(dict.fromkeys(inventory.BUCKETS,0),
         dict.fromkeys(inventory.TERMINAL_BUCKETS,0),[],True)
-    cap["terminal_binding_evidence"]={"schema":1,"local_scope":True,
+    cap["terminal_binding_evidence"]={"schema":2,"local_scope":True,
         "partial":False,"terminals":[],"workers":[]}
     providers,_,_=pfx.observe()
     providers.update(mode="development_local_provider_observation",
@@ -76,13 +76,15 @@ class LocalDiagnosticsTests(unittest.TestCase):
             self.assertTrue(all(out[k] is False for k in local.NEGATIVE))
 
     def test_old_or_changed_census_projection_requires_review(self):
-        for change in ("missing","scope"):
+        for change in ("missing","scope","legacy"):
             doc=fixture()
             cap=doc["orca_capture"]
             if change=="missing":
                 cap.pop("terminal_binding_evidence")
-            else:
+            elif change=="scope":
                 cap["terminal_binding_evidence"]["local_scope"]=False
+            else:
+                cap["terminal_binding_evidence"]["schema"]=1
             out=local.review(doc,now=NOW)
             self.assertEqual(out["structural_status"],"review_required")
             self.assertIn("local_terminal_binding_evidence_unverified",out["orca"]["findings"])

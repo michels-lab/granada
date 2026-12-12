@@ -34,6 +34,32 @@ def _rows(payload, key, runtime):
     return rows
 
 
+def _worker_identity_conflict(row):
+    """A public PTY match cannot erase contradictory native custody fields."""
+    projection = _obj(row.get("projection"))
+    resource = _obj(row.get("resource"))
+    projected_resource = _obj(projection.get("resource"))
+    if any(value is not None and not isinstance(value, dict)
+           for value in (row.get("resource"), projection.get("resource"))):
+        return True
+    for key in ("dispatchId", "runId", "taskId"):
+        if key in projection and (not _id(projection[key]) or projection[key] != row.get(key)):
+            return True
+    for key, target in (("ownerDispatchId", "dispatchId"), ("terminalHandle", "agentTerminalHandle")):
+        if key in resource and (not _id(resource[key]) or resource[key] != row.get(target)):
+            return True
+    # Do not classify an explicitly absent, transferred, released, unknown
+    # or releasing resource as tracked current custody. Missing legacy fields
+    # remain observations only and never prove ownership.
+    for obj, key, allowed in (
+            (projected_resource, "state", ("owned",)),
+            (resource, "ownershipState", ("owned",)),
+            (resource, "releaseState", ("not_requested", "retained"))):
+        if key in obj and obj[key] not in allowed:
+            return True
+    return False
+
+
 def correlate(terminal_payload, worker_payload, runtime, *, stable=False):
     counts=dict.fromkeys(BUCKETS,0)
     terminals=dict.fromkeys(TERMINAL_BUCKETS,0)
@@ -71,11 +97,12 @@ def correlate(terminal_payload, worker_payload, runtime, *, stable=False):
         workspace=_obj(projection.get("workspace")).get("id")
         resource=_obj(row.get("resource")).get("worktreeId")
         if (host.get("id")!="local" or host.get("kind")!="local"
-                or row.get("server") is not None or row.get("coordinatedFrom")
+                or row.get("server") is not None or row.get("coordinatedFrom") or row.get("handedOnTo")
                 or not _id(handle) or not _id(dispatch)):
             counts["remote_or_unverifiable_worker"]+=1
             continue
-        if dispatches[dispatch]!=1 or len(worker_by_handle[handle])!=1:
+        if (_worker_identity_conflict(row) or dispatches[dispatch]!=1
+                or len(worker_by_handle[handle])!=1):
             counts["ambiguous_worker"]+=1
             continue
         candidates=local_by_handle.get(handle,[])
@@ -119,7 +146,13 @@ def correlate(terminal_payload, worker_payload, runtime, *, stable=False):
 ALIAS = re.compile(r"[0-9a-f]{24}")
 TERMINAL_IDS = ("handle", "ptyId", "incarnationId", "worktreeId")
 WORKER_IDS = ("dispatchId", "agentTerminalHandle", "workspace")
-WORKER_FLAGS = ("local", "server_present", "coordinated")
+WORKER_FLAGS = ("local", "server_present", "coordinated", "handed_on", "resource_shape_valid")
+# Schema 2 retains aliases for both representations, not a self-asserted
+# "matched" boolean. False means an explicitly present malformed value;
+# None means absent. Historical schema 1 lacks these custody observations.
+WORKER_OPTIONAL_IDS = ("row_run", "row_task", "projection_dispatch",
+                       "projection_run", "projection_task", "resource_owner", "resource_handle")
+WORKER_STATES = ("projected_state", "resource_state", "release_state")
 
 
 def project(terminal_payload, worker_payload, runtime, salt, *, stable):
@@ -131,6 +164,14 @@ def project(terminal_payload, worker_payload, runtime, salt, *, stable):
     def alias(value):
         return orca_observe.identity_alias(value, salt) if _id(value) else None
 
+    def optional_alias(row, key):
+        return (alias(row[key]) or False) if key in row else None
+
+    def state(row, key, allowed):
+        if key not in row:
+            return None
+        return row[key] if row[key] in allowed else False
+
     def terminal(row):
         return {"local": row.get("executionHostId") == "local",
                 **{k: alias(row.get(k)) for k in TERMINAL_IDS}}
@@ -138,18 +179,33 @@ def project(terminal_payload, worker_payload, runtime, salt, *, stable):
     def worker(row):
         projection = _obj(row.get("projection"))
         host = _obj(projection.get("host"))
-        resource = _obj(row.get("resource")).get("worktreeId")
+        durable = _obj(row.get("resource"))
+        projected = _obj(projection.get("resource"))
+        resource = durable.get("worktreeId")
         return {"local": host.get("id") == "local" and host.get("kind") == "local",
                 "dispatchId": alias(row.get("dispatchId")),
                 "agentTerminalHandle": alias(row.get("agentTerminalHandle")),
                 "workspace": alias(_obj(projection.get("workspace")).get("id")),
                 "resource": None if resource is None else (alias(resource) or False),
                 "server_present": row.get("server") is not None,
-                "coordinated": bool(row.get("coordinatedFrom"))}
+                "coordinated": bool(row.get("coordinatedFrom")),
+                "handed_on": bool(row.get("handedOnTo")),
+                "resource_shape_valid": all(v is None or isinstance(v, dict)
+                    for v in (row.get("resource"), projection.get("resource"))),
+                "row_run": optional_alias(row, "runId"),
+                "row_task": optional_alias(row, "taskId"),
+                "projection_dispatch": optional_alias(projection, "dispatchId"),
+                "projection_run": optional_alias(projection, "runId"),
+                "projection_task": optional_alias(projection, "taskId"),
+                "resource_owner": optional_alias(durable, "ownerDispatchId"),
+                "resource_handle": optional_alias(durable, "terminalHandle"),
+                "projected_state": state(projected, "state", ("owned",)),
+                "resource_state": state(durable, "ownershipState", ("owned",)),
+                "release_state": state(durable, "releaseState", ("not_requested", "retained"))}
 
     scope = _obj(_obj(terminal_payload.get("result")).get("hostScope"))
     hosts = scope.get("hostIds")
-    return {"schema": 1,
+    return {"schema": 2,
             "local_scope": isinstance(hosts, list) and "local" in hosts,
             "partial": bool(orca_observe.inventory_flags("terminal_list", terminal_payload)
                             or orca_observe.inventory_flags("worker_list", worker_payload)),
@@ -164,7 +220,7 @@ def recompute(evidence, *, terminal_count, worker_count, source_stable, partial)
 
     if (source_stable is not True or not isinstance(evidence, dict)
             or set(evidence) != {"schema", "local_scope", "partial", "terminals", "workers"}
-            or type(evidence.get("schema")) is not int or evidence["schema"] != 1
+            or type(evidence.get("schema")) is not int or evidence["schema"] != 2
             or type(evidence.get("local_scope")) is not bool
             or type(evidence.get("partial")) is not bool or evidence["partial"] is not partial
             or type(terminal_count) is not int or type(worker_count) is not int
@@ -182,16 +238,30 @@ def recompute(evidence, *, terminal_count, worker_count, source_stable, partial)
         terminals.append({"executionHostId": "local" if r["local"] else "remote",
                           **{k: r[k] for k in TERMINAL_IDS}})
     for r in ws:
-        if (not isinstance(r, dict) or set(r) != {*WORKER_IDS, *WORKER_FLAGS, "resource"}
+        if (not isinstance(r, dict)
+                or set(r) != {*WORKER_IDS, *WORKER_FLAGS, *WORKER_OPTIONAL_IDS, *WORKER_STATES, "resource"}
                 or any(type(r[k]) is not bool for k in WORKER_FLAGS)
                 or not all(valid_alias(r[k]) for k in WORKER_IDS)
-                or not (r["resource"] is False or valid_alias(r["resource"]))):
+                or not all(r[k] is False or valid_alias(r[k]) for k in (*WORKER_OPTIONAL_IDS, "resource"))
+                or any(r[k] is not None and r[k] is not False and r[k] not in allowed
+                       for k, allowed in (("projected_state", ("owned",)),
+                           ("resource_state", ("owned",)), ("release_state", ("not_requested", "retained"))))):
             return None
+        def present(mapping):
+            return {target:r[source] for target,source in mapping if r[source] is not None}
+        projection = {"host": {"id": "local", "kind": "local"} if r["local"] else {},
+                      "workspace": {"id": r["workspace"]},
+                      **present((("dispatchId", "projection_dispatch"), ("runId", "projection_run"),
+                                 ("taskId", "projection_task"))),
+                      "resource": present((("state", "projected_state"),))}
+        resource = {"worktreeId":r["resource"],
+                    **present((("ownerDispatchId", "resource_owner"), ("terminalHandle", "resource_handle"),
+                               ("ownershipState", "resource_state"), ("releaseState", "release_state")))}
         workers.append({"dispatchId": r["dispatchId"], "agentTerminalHandle": r["agentTerminalHandle"],
-            "projection": {"host": {"id": "local", "kind": "local"} if r["local"] else {},
-                           "workspace": {"id": r["workspace"]}},
-            "resource": {"worktreeId": r["resource"]},
-            "server": {} if r["server_present"] else None, "coordinatedFrom": r["coordinated"]})
+            **present((("runId", "row_run"), ("taskId", "row_task"))),
+            "projection": projection, "resource": resource if r["resource_shape_valid"] else False,
+            "server": {} if r["server_present"] else None, "coordinatedFrom": r["coordinated"],
+            "handedOnTo": r["handed_on"]})
     # Internal normalized envelopes, not native receipts. Any coverage gap is
     # carried as a partial flag; no omitted host identifiers are published.
     runtime = "report-local"
