@@ -82,6 +82,25 @@ class FleetPageTests(unittest.TestCase):
         self.assertIsNone(pages.collect(call,first)[0])
         call.assert_not_called()
 
+    def test_complete_maximum_four_pages_and_no_fifth_call(self):
+        first=page(batch("one"),400,cursor("one-099",total=400,boundary=500,position=400))
+        second=page(batch("two"),400,cursor("two-099",total=400,boundary=500,position=300))
+        third=page(batch("three"),400,cursor("three-099",total=400,boundary=500,position=200))
+        last=page(batch("four"),400)
+        call=Mock(side_effect=[second,third,last])
+        result,finding=pages.collect(call,first)
+        self.assertIsNone(finding)
+        self.assertEqual(len(result),400)
+        self.assertEqual(call.call_count,3)
+        self.assertEqual(len({r["dispatchId"] for r in result}),400)
+        self.assertEqual(call.call_args_list[-1].args[0],"fleet_page_4")
+
+    def test_inventory_over_limit_never_follows_cursor(self):
+        call=Mock()
+        first=page(batch("one"),401,cursor("one-099",total=401))
+        self.assertIsNone(pages.collect(call,first)[0])
+        call.assert_not_called()
+
     def test_bound_observation_sequence_accepts_only_contiguous_pages(self):
         prefix=["status","request","fleet"]
         end=["worker","native_task","request_end","status_end"]

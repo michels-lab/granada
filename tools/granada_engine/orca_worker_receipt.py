@@ -138,6 +138,7 @@ def observe(selector, *, runner=None, hostname=None):
         "observations": observations, "findings": findings,
         "custody": custody,
         "request_binding_verified": False, "authenticity_verified": False,
+        "native_internal_reconciliation_excluded": False,
         "exit_confirmed": False, "dispatch_allowed": False,
         "claim_mutation_allowed": False, "production_hold": True,
     }

@@ -214,6 +214,7 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
               "findings": findings, "custody": custody, "request_binding_observed": binding,
               "native_task_spec_observed": spec_observed and binding,
               "contract_binding_verified": False, "authenticity_verified": False,
+              "native_internal_reconciliation_excluded": False,
               "exit_confirmed": False, "retry_allowed": False,
               "dispatch_allowed": False, "claim_mutation_allowed": False, "production_hold": True}
     # Private in-process correlation for the watcher's monotonic identity check.
@@ -221,7 +222,6 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
     if _private:
         if expected_worktree is not None:
             report["native_worktree_path_correlated"] = binding and path_observed
-            report["native_internal_reconciliation_excluded"] = False
         if binding and fleet_row is not None and direct_row is not None:
             report["_custody_identity"] = orca_custody.private_identity(fleet_row, direct_row, dispatch)
         return report, dispatch if binding else None
