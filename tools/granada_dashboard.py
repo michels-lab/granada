@@ -216,7 +216,7 @@ def recovery_hints(state, root, status, tasks, sessions):
             "action": "Revisa la sesión y usa el CLI para recuperar; el dashboard no relanza.",
         })
     for session in sessions:
-        if session.get("capacity_hold") is True or session.get("recovery_pending") is True:
+        if session.get("capacity_reserved") is True and session.get("state") != "running":
             hints.append({
                 "kind":"capacity_held",
                 "id":session.get("id"),
@@ -292,39 +292,25 @@ def snapshot(orca, key=None):
         queue_rows.append(row)
     session_rows = []
     session_path = state / "sessions"
-    session_dir = safe_inside(session_path, root)
-    # Count reservations only if the whole bounded inventory was readable.
-    # A malformed, aliased or overflowing inventory is not a zero-slot proof.
-    complete = session_dir.is_dir() and not session_path.is_symlink()
-    seen, unresolved_tasks = set(), set()
-    paths = []
-    if complete:
-        try:
-            paths = list(islice(session_dir.glob("*.json"), MAX_SESSIONS+1))
-            if len(paths)>MAX_SESSIONS:
-                complete=False
-        except OSError:
-            complete=False
-    for path in paths[:MAX_SESSIONS]:
-        try:
-            if path.is_symlink() or not path.is_file():
-                raise ValueError("unsafe session")
-            doc = sessions_module.validate(read_json(safe_inside(path,root),strict=True),expected=path.stem)
-            ident=doc["id"].casefold()
-            if ident in seen or (sessions_module.capacity_reserved(doc) and doc["task_id"] in unresolved_tasks):
-                raise ValueError("ambiguous reservation")
-            seen.add(ident)
-            if sessions_module.capacity_reserved(doc):
-                unresolved_tasks.add(doc["task_id"])
-            row = select_fields(doc, ("id", "task_id", "repository", "provider", "model", "local",
-                                      "ram_mb", "dispatch_mode", "state", "started_at", "ended_at",
-                                      "outcome", "detail", "exit_code", "pid", "capacity_hold", "recovery_pending"))
-            pid = doc.get("pid")
-            row["alive"] = type(pid) is int and pid_alive(pid) if doc["state"]=="running" else False
-            row["capacity_reserved"]=sessions_module.capacity_reserved(doc)
-            session_rows.append(row)
-        except (OSError, ValueError, TypeError, RecursionError):
-            complete=False
+    # Keep the original pathname for alias checks; resolving is only a
+    # containment test. Use the engine's bounded, byte-stable inventory.
+    try:
+        safe_inside(session_path, root)
+        docs = sessions_module.inspect_directory(session_path, limit=MAX_SESSIONS)
+        complete = True
+    except (OSError, ValueError, TypeError, RecursionError):
+        docs, complete = [], False
+    for doc in docs:
+        row = select_fields(doc, ("id", "task_id", "repository", "provider", "model", "local",
+                                  "ram_mb", "dispatch_mode", "state", "started_at", "ended_at",
+                                  "outcome", "detail", "exit_code", "pid", "recovery_pending"))
+        pid = doc.get("pid")
+        row["alive"] = type(pid) is int and pid_alive(pid) if doc["state"]=="running" else False
+        row["capacity_hold"] = sessions_module.has_capacity_hold(doc)
+        row["capacity_reserved"] = sessions_module.capacity_reserved(doc)
+        row["owned_child_exit_recorded"] = doc.get("child_exit") is not None
+        row["descendants_confirmed"] = False
+        session_rows.append(row)
     session_rows.sort(key=lambda row: row.get("started_at") or "", reverse=True)
     active = [s for s in session_rows if s["state"] == "running"]
     held = [s for s in session_rows if s["capacity_reserved"] and s["state"]!="running"]
@@ -377,7 +363,10 @@ def snapshot(orca, key=None):
                   control={"pending": control.get("pending", 0),
                            "actions": control.get("actions", list(control_module.ACTIONS)),
                            "recent": control.get("recent", [])},
-                  recovery=recovery_hints(state, root, status, queue_rows, session_rows),
+                  recovery=([{"kind": "session_inventory_review", "id": "sessions",
+                              "detail": "Inventario incompleto, cambiado o inválido.",
+                              "action": "Conservar registros y verificar; capacidad desconocida."}]
+                            if not complete else []) + recovery_hints(state, root, status, queue_rows, session_rows),
                   ledger=ledger_summary(state, root), coordination=coordination(state, root))
     return result
 

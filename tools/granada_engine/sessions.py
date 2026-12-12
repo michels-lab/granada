@@ -11,6 +11,7 @@ import re
 import os
 from datetime import datetime
 from pathlib import Path
+from itertools import islice
 
 from .config import state_dir
 from . import strict_json
@@ -127,21 +128,27 @@ def _require_primary(root, config):
         state_recovery.require_primary(root, config)
 
 
-def _directory(root, config):
-    directory = sessions_dir(root, config)
+def _checked_directory(directory):
     if (directory.is_symlink() or getattr(directory, "is_junction", lambda: False)()
             or (directory.exists() and not directory.is_dir())):
         raise ValueError("unsafe session directory")
     return directory
 
 
-def _read(root, config, session_id):
-    _directory(root, config)
-    target = path(root, config, session_id)
-    raw = _read_state_bytes(target, MAX_STATE_BYTES)
+def _directory(root, config):
+    return _checked_directory(sessions_dir(root, config))
+
+
+def _read_file(target, limit=MAX_STATE_BYTES):
+    raw = _read_state_bytes(target, limit)
     if raw is None:
         return None, None
-    return raw, validate(strict_json.loads(raw.decode("utf-8")), expected=session_id)
+    return raw, validate(strict_json.loads(raw.decode("utf-8")), expected=target.stem)
+
+
+def _read(root, config, session_id):
+    _directory(root, config)
+    return _read_file(path(root, config, session_id))
 
 
 def validate_inventory(rows):
@@ -160,21 +167,54 @@ def validate_inventory(rows):
     return rows
 
 
-def _snapshot(root, config):
-    directory = _directory(root, config)
+def _snapshot_directory(directory, *, limit=20000, max_bytes=64*1024*1024):
+    """Bounded independent inventory; no writer lock or state creation."""
+    directory = _checked_directory(Path(directory))
     if not directory.exists():
         return {}
-    names = sorted(directory.glob("*.json"))
-    rows = {}
-    for file in names:
-        raw, doc = _read(root, config, file.stem)
+
+    def names():
+        values = sorted(islice(directory.glob("*.json"), limit + 1))
+        if len(values) > limit:
+            raise ValueError("session inventory exceeds review bound")
+        return values
+
+    before = names()
+    rows, remaining = {}, max_bytes
+    for file in before:
+        raw, doc = _read_file(file, min(MAX_STATE_BYTES, remaining))
         if raw is None:
             raise ValueError("session disappeared during inventory; preserve evidence")
+        remaining -= len(raw)
         rows[file.stem] = (raw, doc)
-    if sorted(directory.glob("*.json")) != names:
+    _checked_directory(directory)
+    if names() != before:
         raise ValueError("session inventory changed during read")
     validate_inventory([doc for _, doc in rows.values()])
     return rows
+
+
+def _snapshot(root, config):
+    return _snapshot_directory(_directory(root, config))
+
+
+def inspect_directory(directory, *, limit=500, max_bytes=16*1024*1024):
+    """Read-only observer: require the same complete byte inventory twice.
+
+    No locks are created and no missing directory is interpreted as an idle
+    host. The dashboard uses this same validator, not a parallel session
+    schema or partial scan.
+    """
+    directory = _checked_directory(Path(directory))
+    if not directory.is_dir():
+        raise ValueError("session inventory not observed")
+    if type(limit) is not int or limit < 1 or type(max_bytes) is not int or max_bytes < 1:
+        raise ValueError("invalid session inventory bound")
+    before = _snapshot_directory(directory, limit=limit, max_bytes=max_bytes)
+    after = _snapshot_directory(directory, limit=limit, max_bytes=max_bytes)
+    if not directory.is_dir() or before != after:
+        raise ValueError("session inventory changed during observation")
+    return [doc for _, doc in before.values()]
 
 
 def _replace(root, config, session, old_raw, old):

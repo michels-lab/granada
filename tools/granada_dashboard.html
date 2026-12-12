@@ -103,7 +103,9 @@ function renderCoordination(d){
  const s=add(root,'article',null,'card');add(s,'strong','Supervisor · solo ensayo');
  add(s,'h3',coordinationLabels[supervisor?.state]||'Sin evidencia');
  if(supervisor?.coordinator)add(s,'div',supervisor.coordinator);
- if(supervisor?.quota_held_providers?.length)add(s,'div','Cuotas retenidas en ensayo: '+supervisor.quota_held_providers.join(', '));
+ const reasons={quota_exhausted:'Cuota agotada',billing_required:'Requiere facturación'};
+ for(const item of supervisor?.provider_holds||[])add(s,'div',item.agent+': '+item.reasons.map(reason=>reasons[reason]||'Revisión necesaria').join(' · '));
+ if(supervisor?.provider_holds?.length)add(s,'small','Bloqueos históricos del ensayo; no se liberan por una lectura ready.');
  add(s,'div',nextActionLabels[supervisor?.next_action]||'No demuestra estado real de proveedores.','muted');
  const w=add(root,'article',null,'card');add(w,'strong','Observación de solicitud Orca');
  const watch=d.coordination?.request_watch;

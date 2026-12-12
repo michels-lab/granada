@@ -501,9 +501,13 @@ def guard_continuity(previous, current, decode):
             if old["version"] != new["version"]:
                 _fail("supervisor authority version changed")
             _prefix(old["history"], new["history"], "supervisor settlement")
-            for field in ("quota_holds", "excluded"):
-                if any(row not in new[field] for row in old[field]):
+            if old["version"] == 2:
+                _prefix(old["quota_holds"], new["quota_holds"], "supervisor quota history")
+            else:
+                if any(row not in new["quota_holds"] for row in old["quota_holds"]):
                     _fail("supervisor hold disappeared")
+            if any(row not in new["excluded"] for row in old["excluded"]):
+                _fail("supervisor exclusion disappeared")
             pending = old["pending"]
             if pending is not None:
                 successor = new["pending"]

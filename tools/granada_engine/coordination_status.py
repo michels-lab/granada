@@ -101,6 +101,9 @@ def supervisor(doc):
     return {**_base(state, action), "fixture_only": True,
             "coordinator": pending.get("coordinator") if pending else None,
             "quota_held_providers": sorted({h["agent"] for h in doc["quota_holds"]}),
+            "provider_holds": [{"agent": agent, "reasons": sorted({h["reason"] for h in doc["quota_holds"]
+                                                                  if h["agent"] == agent})}
+                               for agent in sorted({h["agent"] for h in doc["quota_holds"]})],
             "history": len(doc["history"]), "excluded": len(doc["excluded"]),
             "exit_confirmed": False, "historical_only": True}
 

@@ -464,6 +464,63 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(doc["capacity"]["dispatch_allowed"])
         self.assertEqual(path.read_bytes(),before)
 
+    def test_legacy_implicit_capacity_hold_uses_engine_policy_and_recovery_hint(self):
+        self.write(self.state/"sessions"/"implicit.json",
+                   {"id":"implicit","task_id":"other","state":"interrupted",
+                    "launch_phase":"launch_intent","local":True,"ram_mb":4096})
+        doc = dashboard.snapshot(self.root)
+        self.assertTrue(doc["capacity"]["inventory_complete"])
+        self.assertEqual(doc["capacity"]["held_reservations"],1)
+        self.assertTrue(doc["capacity_holds"][0]["capacity_hold"])
+        self.assertFalse(doc["capacity_holds"][0]["descendants_confirmed"])
+        self.assertTrue(any(h["kind"]=="capacity_held" and h["id"]=="implicit" for h in doc["recovery"]))
+
+    def test_aliased_session_inventory_is_not_a_capacity_observation(self):
+        import os
+        target = self.state/"sessions"/"worker.json"
+        alias = self.state/"alias"
+        os.link(target,alias)
+        before = target.read_bytes()
+        doc = dashboard.snapshot(self.root)
+        self.assertFalse(doc["capacity"]["inventory_complete"])
+        self.assertIsNone(doc["capacity"]["journal_reservations"])
+        self.assertEqual(doc["active"],[])
+        self.assertTrue(any(h["kind"]=="session_inventory_review" for h in doc["recovery"]))
+        self.assertEqual(target.read_bytes(),before)
+        self.assertEqual(alias.read_bytes(),before)
+
+    def test_inventory_mutation_between_bookends_never_projects_complete(self):
+        from granada_engine import sessions
+        target = self.state/"sessions"/"worker.json"
+        actual = sessions._snapshot_directory
+        def changed(*args, **kwargs):
+            rows = actual(*args, **kwargs)
+            doc = json.loads(target.read_bytes())
+            if "detail" not in doc:
+                self.write(target,{**doc,"detail":"changed"})
+            return rows
+        with patch.object(sessions,"_snapshot_directory",side_effect=changed):
+            doc=dashboard.snapshot(self.root)
+        self.assertFalse(doc["capacity"]["inventory_complete"])
+        self.assertIsNone(doc["capacity"]["journal_reservations"])
+        self.assertEqual(doc["active"],[])
+
+    def test_quota_projection_explains_causes_without_account_ids(self):
+        from granada_engine import supervisor_cycle
+        path=self.state/"supervisor-cycle.json"
+        journal=supervisor_cycle._empty(2)
+        journal["quota_holds"]=[
+            {"agent":"grok","group":"private-account","reason":"quota_exhausted"},
+            {"agent":"grok","group":"private-account","reason":"billing_required"}]
+        self.write(path,journal)
+        before=path.read_bytes()
+        projection=dashboard.snapshot(self.root)["coordination"]["supervisor"]
+        self.assertEqual(projection["provider_holds"],
+                         [{"agent":"grok","reasons":["billing_required","quota_exhausted"]}])
+        self.assertNotIn("private-account",json.dumps(projection))
+        self.assertFalse(projection["dispatch_allowed"])
+        self.assertEqual(path.read_bytes(),before)
+
     def test_corrupt_or_truncated_session_inventory_never_reports_free_capacity(self):
         path=self.state/"sessions"/"bad.json"
         path.write_text('{"id":"bad","id":"duplicate"}',encoding="utf-8")
