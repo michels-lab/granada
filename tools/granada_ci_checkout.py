@@ -31,10 +31,12 @@ def _sha(value):
 def _git(root, *args):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
-               GIT_TERMINAL_PROMPT="0", GIT_NO_REPLACE_OBJECTS="1")
+               GIT_TERMINAL_PROMPT="0", GIT_NO_REPLACE_OBJECTS="1",
+               GIT_ATTR_NOSYSTEM="1")
     try:
         result = subprocess.run(["git", "-c", "core.hooksPath=" + os.devnull,
             "-c", "core.fsmonitor=false", "-c", "maintenance.auto=false",
+            "-c", "core.autocrlf=false", "-c", "core.eol=lf",
             "-C", str(root), *args], env=env, stdin=subprocess.DEVNULL,
             capture_output=True, timeout=30)
     except (OSError, subprocess.SubprocessError) as exc:
@@ -63,8 +65,16 @@ def _clean(root):
     entries = _git(root, "ls-files", "-v", "-z").split(b"\0")
     if any(entry and (entry[:1] == b"S" or entry[:1].islower()) for entry in entries):
         raise CheckoutError("CI index contains hidden tracked paths")
-    if _git(root, "status", "--porcelain=v1", "--untracked-files=all", "-z"):
-        raise CheckoutError("CI checkout has local changes")
+    changes = _git(root, "status", "--porcelain=v1", "--no-renames",
+                   "--untracked-files=all", "-z")
+    if changes:
+        # Report bounded categories, never untracked filenames or file contents.
+        rows = [row for row in changes.split(b"\0") if row]
+        staged = sum(row[:1] not in (b" ", b"?") for row in rows)
+        worktree = sum(row[1:2] not in (b" ", b"?") for row in rows)
+        untracked = sum(row[:2] == b"??" for row in rows)
+        raise CheckoutError(f"CI checkout has local changes "
+                            f"(staged={staged}, worktree={worktree}, untracked={untracked})")
 
 
 def verify_checkout(root, event_name, event_sha, event, repository, *, prepare=False):

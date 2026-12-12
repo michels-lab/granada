@@ -103,6 +103,37 @@ class ExactCheckoutTests(unittest.TestCase):
         with self.assertRaisesRegex(checkout.CheckoutError,"local changes"):
             self.check(prepare=False)
 
+
+    def test_checkout_and_verifier_share_explicit_line_ending_policy(self):
+        # Reproduce Windows-style conversion on any host without changing
+        # global user Git settings. A touched CRLF worktree is dirty when
+        # the verifier instead disables conversion.
+        self.git("config","core.autocrlf","true")
+        self.commit("line.txt","first\nsecond\n")
+        head=self.git("rev-parse","HEAD")
+        path=self.root/"line.txt"
+        path.unlink()
+        self.git("checkout","--","line.txt")
+        self.assertEqual(path.read_bytes(),b"first\r\nsecond\r\n")
+        os.utime(path,ns=(1_000_000_000,1_000_000_000))
+        event={"repository":{"full_name":REPO},"after":head}
+        with self.assertRaisesRegex(checkout.CheckoutError,"worktree=1"):
+            checkout.verify_checkout(self.root,"push",head,event,REPO,prepare=True)
+        self.assertEqual(path.read_bytes(),b"first\r\nsecond\r\n")
+        # Model the workflow's config override on checkout, despite an
+        # ambient checkout conversion setting.
+        path.unlink()
+        self.git("-c","core.autocrlf=false","-c","core.eol=lf","checkout","--","line.txt")
+        self.assertEqual(path.read_bytes(),b"first\nsecond\n")
+        self.assertEqual(checkout.verify_checkout(self.root,"push",head,event,REPO,
+                                                 prepare=True)["tested_sha"],head)
+
+    def test_dirty_diagnostics_do_not_echo_untracked_paths(self):
+        (self.root/"private-operator-data.txt").write_text("private",encoding="utf-8")
+        with self.assertRaisesRegex(checkout.CheckoutError,"untracked=1") as ctx:
+            self.check()
+        self.assertNotIn("private-operator-data",str(ctx.exception))
+
     def test_hidden_index_flags_cannot_mask_modified_source(self):
         self.check()
         for flag in ("--assume-unchanged", "--skip-worktree"):

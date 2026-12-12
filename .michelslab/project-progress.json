@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Provider/lab evidence intake and nonblocking retained snapshot acquisition; exact Windows-first CI and physical acceptance pending.",
+  "current_phase": "Windows exact-checkout materialization convergence after all four jobs failed before functional testing; successor CI and physical acceptance pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
