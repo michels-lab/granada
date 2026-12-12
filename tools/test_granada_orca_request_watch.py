@@ -305,6 +305,27 @@ class WatchTests(unittest.TestCase):
         self.run_watch(worker,ticks=2)
         worker.assert_not_called()
 
+    def test_prequery_custody_conflict_quarantines_and_preserves_anchor(self):
+        from test_granada_orca_custody import complete
+        data,_,_=complete()
+        first=native.observe(fx.SEL,runner=fx.run_payloads(data),hostname=LAB,_private=True)
+        self.run_watch(Mock(return_value=first),ticks=1)
+        before=json.loads(self.path.read_text())["custody_digest"]
+        data,fleet,_=complete()
+        fleet["resource"]={"ownershipState":"released"}
+        runner=fx.run_payloads([*data[:3],*data[4:]])
+        observation=native.observe(fx.SEL,runner=runner,hostname=LAB,_private=True)
+        self.assertEqual(observation[0]["custody"]["status"],"contradictory")
+        self.assertIsNone(observation[1])
+        self.assertTrue(all("worker-show" not in call.args[0] for call in runner.call_args_list))
+        out=self.run_watch(Mock(return_value=observation),ticks=3)
+        self.assertTrue(out["identity_quarantined"])
+        self.assertEqual(out["ticks_this_run"],1)
+        self.assertEqual(json.loads(self.path.read_text())["custody_digest"],before)
+        fresh=Mock()
+        self.run_watch(fresh,ticks=1)
+        fresh.assert_not_called()
+
     def test_explicit_custody_conflict_quarantines_without_known_dispatch(self):
         from test_granada_orca_custody import complete
         data,_,direct=complete()

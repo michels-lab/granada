@@ -107,6 +107,18 @@ class WorkerReceiptTests(unittest.TestCase):
         self.assertEqual(runner.call_count,3)
         self.assertFalse(result["exit_confirmed"])
 
+    def test_prequery_custody_conflict_preserves_redacted_report(self):
+        self.fleet["result"]["workers"][0]["resource"]={"ownershipState":"released"}
+        report, runner=self.run_observation(skip_direct=True)
+        self.assertEqual(report["status"],"review_required")
+        self.assertEqual(report["custody"]["status"],"contradictory")
+        self.assertTrue(receipt.orca_custody.valid_report(report["custody"]))
+        self.assertIn("custody_projection_state_mismatch",report["findings"])
+        self.assertFalse(report["exit_confirmed"])
+        self.assertFalse(report["dispatch_allowed"])
+        self.assertEqual(runner.call_count,3)
+        self.assertTrue(all("worker-show" not in c.args[0] for c in runner.call_args_list))
+
     def test_wrong_projection_dispatch_never_queries_native_worker(self):
         self.fleet["result"]["workers"][0]["projection"]["dispatchId"]="other-dispatch"
         report,runner=self.run_observation(skip_direct=True)

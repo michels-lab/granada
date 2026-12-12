@@ -118,6 +118,9 @@ class RequestTests(unittest.TestCase):
                 self.assertIn("native_worker_transition_or_stage_unverified",out["findings"])
                 self.assertFalse(out["request_binding_observed"])
                 self.assertFalse(out["dispatch_allowed"])
+                self.assertEqual(out["custody"]["status"],"contradictory")
+                self.assertTrue(req.orca_custody.valid_report(out["custody"]))
+                self.assertTrue(set(out["custody"]["findings"]).issubset(out["findings"]))
                 self.assertTrue(all("worker-show" not in call.args[0] for call in runner.call_args_list))
 
     def test_direct_projection_stage_conflict_prevents_binding(self):

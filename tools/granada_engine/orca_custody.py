@@ -76,6 +76,23 @@ def fleet_resource(row):
     return combined, list(dict.fromkeys(findings))
 
 
+def _report(findings, matched=False):
+    findings = list(dict.fromkeys(findings))
+    return {"status": "contradictory" if findings else "public_pty_matched" if matched else "incomplete",
+            "findings": findings, "provider_root_verified": False,
+            "os_identity_verified": False, "exit_confirmed": False,
+            "dispatch_allowed": False, "claim_mutation_allowed": False}
+
+
+def prequery_report(row):
+    """Preserve explicit split-custody contradictions without a native query.
+
+    Missing evidence alone does not create a durable identity conflict.
+    """
+    _, findings = fleet_resource(row)
+    return _report(findings) if findings else None
+
+
 def compare(fleet, direct, dispatch):
     """Compare the public durable resource, owner, host and exact PTY incarnation.
 
@@ -166,10 +183,7 @@ def compare(fleet, direct, dispatch):
              and fr.get("releaseState") == sr.get("releaseState") == tr.get("releaseState") == "not_requested")
     matched = (dispatch_complete and scope_complete and worktree and resource and owner and local and handles and exact and owned
                and observation.get("exactWorker") is True)
-    return {"status": "contradictory" if findings else "public_pty_matched" if matched else "incomplete",
-            "findings": findings, "provider_root_verified": False,
-            "os_identity_verified": False, "exit_confirmed": False,
-            "dispatch_allowed": False, "claim_mutation_allowed": False}
+    return _report(findings, matched)
 
 
 def _identities(row, direct=None):

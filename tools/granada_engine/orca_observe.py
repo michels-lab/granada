@@ -220,8 +220,7 @@ def worker_show_stage(row):
     # Do not query even a stable-stage worker if its existing public
     # resource projections already disagree. worker-show can reconcile
     # native state; this admission guard precedes that call in all callers.
-    _, custody_findings = orca_custody.fleet_resource(row)
-    if custody_findings:
+    if orca_custody.prequery_report(row) is not None:
         return None
     stage = projection.get("stage")
     host = projection.get("host")

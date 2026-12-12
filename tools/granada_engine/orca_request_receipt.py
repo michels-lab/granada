@@ -161,6 +161,9 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
             stage = orca.worker_show_stage(fleet_row)
             if stage is None:
                 findings.append("native_worker_transition_or_stage_unverified")
+                custody = orca_custody.prequery_report(fleet_row)
+                if custody is not None:
+                    findings.extend(custody["findings"])
                 direct = None
             else:
                 direct = call("worker", "orchestration", "worker-show", "--dispatch", dispatch, "--full")
