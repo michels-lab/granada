@@ -1108,7 +1108,7 @@ def _restore_records(root, config, generation, records, destination, excluded, *
             raise RecoveryError("archive changed; preserve incomplete review")
         verify_destination()
         report["status"] = "review_ready"
-        save_json(marker, report, expected_raw=marker_snapshot[0])
+        save_json(marker, report, expected_retained=marker_snapshot)
     return (report, root_identity, written) if with_custody else report
 
 

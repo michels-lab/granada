@@ -227,6 +227,22 @@ class RecoveryProfileTests(unittest.TestCase):
                 self.assertEqual(json.loads((dest / recovery.REVIEW_MARKER).read_text())["status"], "incomplete")
                 self.assertEqual(len(ledger.load(self.root, self.legacy)["tasks"]), 1)
 
+    def test_migration_marker_equal_byte_swap_at_publication_is_held(self):
+        self.add(self.legacy, "one")
+        preview = profile.migration_preview(self.root, self.legacy)
+        marker = self.dest / recovery.REVIEW_MARKER
+        original = profile.save_json
+        def swapped(path, payload, **kwargs):
+            if path == marker:
+                other = self.base / "replacement.tmp"
+                other.write_bytes(path.read_bytes())
+                other.replace(path)
+            return original(path, payload, **kwargs)
+        with patch.object(profile, "save_json", side_effect=swapped):
+            with self.assertRaisesRegex(ValueError, "preimage changed"):
+                profile.stage_migration(self.root, self.legacy, preview["source_digest"], self.dest)
+        self.assertEqual(json.loads(marker.read_text())["status"], "incomplete")
+
     def test_normalized_candidate_equal_byte_replacement_is_held(self):
         self.legacy_queue()
         preview = profile.migration_preview(self.root, self.legacy)

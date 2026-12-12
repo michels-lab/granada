@@ -27,12 +27,13 @@ def _empty(version=1):
     return doc
 
 
-def _load(path, version=1, *, with_raw=False):
-    doc, raw = supervisor_intent.read_journal(path, _empty(version), with_raw=True)
+def _load(path, version=1, *, with_raw=False, with_custody=False):
+    doc, retained = supervisor_intent.read_journal(path, _empty(version), with_custody=True)
     doc = validate(doc)
     if doc["version"] != version:
         raise supervisor.SupervisorError("cycle authority version changed; preserve original journal")
-    return (doc, raw) if with_raw else doc
+    supervisor_intent.require_custody(path, retained)
+    return (doc, retained) if with_custody else (doc, retained[0]) if with_raw else doc
 
 
 def _package_identity(row):
@@ -570,8 +571,17 @@ def _terminal_headroom(doc, row):
     return True
 
 
-def _propose(path, doc, raw, snapshot, now):
+def _propose(path, doc, retained, snapshot, now):
     """Plan from one fresh observation and commit at most one proposal."""
+    def persist():
+        nonlocal retained
+        retained = save_json(path, doc, expected_retained=retained,
+                             max_bytes=supervisor_intent.MAX_JOURNAL_BYTES)
+
+    def finish(decision, **fields):
+        supervisor_intent.require_custody(path, retained)
+        return _output(decision, **fields)
+
     version = doc["version"]
     if (not isinstance(snapshot, dict) or snapshot.get("source") != "verified_fixture"
             or type(snapshot.get("schema")) is not int or snapshot["schema"] != version):
@@ -582,13 +592,13 @@ def _propose(path, doc, raw, snapshot, now):
         expanded = _observe_quota(doc, snapshot, now)
         if expanded:
             validate(doc)
-            save_json(path, doc, expected_raw=raw, max_bytes=supervisor_intent.MAX_JOURNAL_BYTES)
-        return _output("hold", reason="outstanding intent; no duplicate proposal",
+            persist()
+        return finish("hold", reason="outstanding intent; no duplicate proposal",
                        request_id=doc["pending"]["request_id"],
                        capacity_review_required=doc.get("capacity_review_required",False))
 
     if doc.get("capacity_review_required") is True:
-        return _output("hold",reason="incomplete quota evidence; independent archive review required",
+        return finish("hold",reason="incomplete quota evidence; independent archive review required",
                        capacity_review_required=True)
     observed = copy.deepcopy(snapshot)
     master = observed.get("master")
@@ -603,16 +613,16 @@ def _propose(path, doc, raw, snapshot, now):
                 or not isinstance(master, dict)
                 or not supervisor._fresh(master.get("observed_at"), now)
                 or _stamp(master["observed_at"]) < boundary):
-            return _output("hold", reason="fresh observation after durable resolution required")
+            return finish("hold", reason="fresh observation after durable resolution required")
         if (last["status"] == "settled_no_live_worker"
                 and master.get("sha") == last["master_sha"]):
-            return _output("hold", reason="master observation precedes settled handoff")
+            return finish("hold", reason="master observation precedes settled handoff")
     if version == 2 and any(row["status"]=="rejected_no_effect" and "rejection_reason" not in row
                             for row in doc["history"]):
-        return _output("hold",reason="historical rejection disposition requires independent review")
+        return finish("hold",reason="historical rejection disposition requires independent review")
     if version == 2 and any(row["status"]=="settled_no_live_worker" for row in doc["history"]):
         if not isinstance(master,dict) or not supervisor_authority.retained_settlements(master,doc["history"]):
-            return _output("hold",reason="retained settlement authority changed or requires independent review")
+            return finish("hold",reason="retained settlement authority changed or requires independent review")
     if isinstance(master, dict) and isinstance(master.get("excluded"), list):
         master["excluded"] = master["excluded"] + doc["excluded"]
     decision = supervisor.evaluate(observed, now=now, quota_holds=doc["quota_holds"],
@@ -624,14 +634,14 @@ def _propose(path, doc, raw, snapshot, now):
     if doc.get("capacity_review_required") is True:
         if expanded:
             validate(doc)
-            save_json(path,doc,expected_raw=raw,max_bytes=supervisor_intent.MAX_JOURNAL_BYTES)
-        return _output("hold",reason="incomplete quota evidence; independent archive review required",
+            persist()
+        return finish("hold",reason="incomplete quota evidence; independent archive review required",
                        capacity_review_required=True)
     if decision["decision"] != "propose_coordinator":
         if expanded:
             validate(doc)
-            save_json(path, doc, expected_raw=raw, max_bytes=supervisor_intent.MAX_JOURNAL_BYTES)
-        return _output(decision["decision"], reason=decision["reason"],
+            persist()
+        return finish(decision["decision"], reason=decision["reason"],
                        task_withheld=decision.get("task_withheld", {}), withheld=decision.get("withheld", {}))
     selected = next(p for p in observed["providers"] if p["agent"] == decision["coordinator"])
     row = supervisor_intent.reserve_document(doc, decision, now=now, package_bound=version == 2)
@@ -642,11 +652,11 @@ def _propose(path, doc, raw, snapshot, now):
         doc["pending"]=None
         if expanded:
             validate(doc)
-            save_json(path,doc,expected_raw=raw,max_bytes=supervisor_intent.MAX_JOURNAL_BYTES)
-        return _output("hold",reason="insufficient durable terminal capacity; independent archive review required")
+            persist()
+        return finish("hold",reason="insufficient durable terminal capacity; independent archive review required")
     validate(doc)
-    save_json(path, doc, expected_raw=raw, max_bytes=supervisor_intent.MAX_JOURNAL_BYTES)
-    return _output("proposal_recorded", intent=copy.deepcopy(row))
+    persist()
+    return finish("proposal_recorded", intent=copy.deepcopy(row))
 
 
 def tick(path, snapshot, *, receipt=None, now=None, next_snapshot=None):
@@ -672,20 +682,23 @@ def tick(path, snapshot, *, receipt=None, now=None, next_snapshot=None):
     from .runtime_journals import require_writable
     require_writable(path)
     with file_lock(path.with_suffix(".lock")):
-        doc, raw = _load(path, version, with_raw=True)
+        doc, retained = _load(path, version, with_custody=True)
         if doc["last"] is not None and now < _stamp(doc["last"]["resolved_at"]):
             raise supervisor.SupervisorError("cycle clock precedes durable settlement")
         if doc["pending"] is not None and now < _stamp(doc["pending"]["created_at"]):
             raise supervisor.SupervisorError("cycle clock precedes durable intent")
         if receipt is None:
-            return _propose(path, doc, raw, snapshot, now)
+            return _propose(path, doc, retained, snapshot, now)
         replay = _replayed_receipt(doc,receipt)
         if replay is not None:
+            supervisor_intent.require_custody(path, retained)
             return replay
         result = _receipt(doc, snapshot, receipt, now)
         _observe_quota(doc, snapshot, now)
         validate(doc)
-        save_json(path, doc, expected_raw=raw, max_bytes=supervisor_intent.MAX_JOURNAL_BYTES)
+        published = save_json(path, doc, expected_retained=retained,
+                              max_bytes=supervisor_intent.MAX_JOURNAL_BYTES)
+        supervisor_intent.require_custody(path, published)
         if doc.get("capacity_review_required") is True:
             result["capacity_review_required"]=True
         if next_snapshot is None:
@@ -693,15 +706,15 @@ def tick(path, snapshot, *, receipt=None, now=None, next_snapshot=None):
         if doc["pending"] is not None:
             return _output("preserve", settlement=result,
                            continuation=_output("hold", reason="accepted request remains outstanding"))
-        committed, new_raw = _load(path, version, with_raw=True)
-        from .store import _json_bytes
-        if committed != doc or new_raw != _json_bytes(doc):
+        committed, new_retained = _load(path, version, with_custody=True)
+        supervisor_intent.require_custody(path, published)
+        if committed != doc or new_retained[0] != published[0]:
             raise supervisor.SupervisorError("settlement preimage changed; preserve journal")
         # Invalid next input cannot undo the already committed settlement.
         # Storage failures are deliberately propagated, not interpreted as
         # absence of a new proposal. Restart from the retained journal.
         try:
-            following = _propose(path, committed, new_raw, next_snapshot, now)
+            following = _propose(path, committed, published, next_snapshot, now)
         except supervisor.SupervisorError:
             following = _output("hold", reason="invalid continuation observation")
         return _output("reconciled", reason=result["reason"], settlement=result,

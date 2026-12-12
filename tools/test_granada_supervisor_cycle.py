@@ -29,6 +29,50 @@ class CycleTests(unittest.TestCase):
     def receipt(self, row, **fields):
         return {**row, "source": "verified_fixture", "observed_at": NOW.isoformat(), **fields}
 
+    def test_same_byte_journal_replacement_during_receipt_cannot_settle(self):
+        from unittest.mock import patch
+        row = self.tick()["intent"]
+        raw = self.path.read_bytes()
+        original = cycle._receipt
+        def replace(*args, **kwargs):
+            result = original(*args, **kwargs)
+            other = self.path.with_suffix(".replacement")
+            other.write_bytes(raw)
+            other.replace(self.path)
+            return result
+        with patch.object(cycle, "_receipt", side_effect=replace):
+            with self.assertRaisesRegex(ValueError, "preimage changed"):
+                self.tick(self.receipt(row, status="rejected_no_effect",
+                    no_effect_confirmed=True, reason="quota_exhausted"))
+        self.assertEqual(self.path.read_bytes(), raw)
+        self.assertEqual(self.tick()["decision"], "hold")
+
+    def test_same_byte_journal_replacement_during_hold_does_not_report_stale_intent(self):
+        from unittest.mock import patch
+        self.tick()
+        raw = self.path.read_bytes()
+        original = cycle._observe_quota
+        def replace(*args, **kwargs):
+            result = original(*args, **kwargs)
+            other = self.path.with_suffix(".replacement")
+            other.write_bytes(raw)
+            other.replace(self.path)
+            return result
+        with patch.object(cycle, "_observe_quota", side_effect=replace):
+            with self.assertRaisesRegex(ValueError, "preimage changed"):
+                self.tick()
+        self.assertEqual(self.path.read_bytes(), raw)
+
+    def test_shared_store_retained_preimage_rejects_equal_byte_replacement(self):
+        self.tick()
+        retained = store.retain_state(self.path, 2_000_000)
+        other = self.path.with_suffix(".replacement")
+        other.write_bytes(retained[0])
+        other.replace(self.path)
+        with self.assertRaisesRegex(ValueError, "preimage changed"):
+            store.save_json(self.path, {"new":True}, expected_retained=retained)
+        self.assertEqual(self.path.read_bytes(), retained[0])
+
     def test_quota_fallback_persists_even_if_health_says_ready(self):
         row = self.tick()["intent"]
         self.assertEqual(row["coordinator"], "grok")

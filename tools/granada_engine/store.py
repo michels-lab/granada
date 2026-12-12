@@ -322,21 +322,35 @@ _NO_EXPECTATION = object()
 
 
 def save_json(path: Path, payload, *, expected_raw=_NO_EXPECTATION,
-              max_bytes=MAX_STATE_BYTES) -> None:
+              max_bytes=MAX_STATE_BYTES, expected_retained=_NO_EXPECTATION):
     """Atomic snapshot replacement; optionally require the caller's exact preimage.
 
-    None means an explicitly absent preimage, not an unchecked write.
+    None means an explicitly absent byte preimage, not an unchecked write.
+    expected_retained carries the original named generation from retain_state;
+    on that path return the exact published generation for a later transition.
     Cooperative locking is still required; this is not a distributed CAS.
     """
-    # Reject an unreadable successor before staging or replacing any evidence.
-    _replace_json_bytes(path, _json_bytes(payload, max_bytes=max_bytes), expected_raw=expected_raw)
+    raw = _json_bytes(payload, max_bytes=max_bytes)
+    if expected_retained is not _NO_EXPECTATION:
+        if (expected_raw is not _NO_EXPECTATION and expected_raw != expected_retained[0]):
+            raise ValueError("inconsistent retained state preimage")
+        expected_raw = expected_retained[0]
+    published = _replace_json_bytes(path, raw, expected_raw=expected_raw,
+                                    expected_retained=expected_retained)
+    if expected_retained is not _NO_EXPECTATION:
+        return raw, published
 
 
-def _replace_json_bytes(path, raw, *, expected_raw):
+def _replace_json_bytes(path, raw, *, expected_raw, expected_retained=_NO_EXPECTATION):
     """Return the verified identity of the exact published snapshot."""
     before = _state_stat(path)
 
     def require_preimage():
+        if expected_retained is not _NO_EXPECTATION:
+            try:
+                verify_retained_state(path, MAX_STATE_BYTES, expected_retained)
+            except (OSError, ValueError) as exc:
+                raise ValueError("state preimage changed; preserve current snapshot") from exc
         if expected_raw is not _NO_EXPECTATION and _read_state_bytes(path, MAX_STATE_BYTES) != expected_raw:
             raise ValueError("state preimage changed; preserve current snapshot")
         current = _state_stat(path)

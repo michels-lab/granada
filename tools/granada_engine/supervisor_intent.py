@@ -10,7 +10,7 @@ import uuid
 import re
 from datetime import datetime
 from pathlib import Path
-from .store import file_lock, save_json, _read_state_bytes
+from .store import file_lock, save_json, retain_state, verify_retained_state
 from . import strict_json
 from .util import iso
 from .supervisor import SupervisorError, SAFE_ID, SHA, ORDER
@@ -20,16 +20,25 @@ MAX_JOURNAL_BYTES = 2_000_000
 REQUEST = re.compile(r"[0-9a-f]{32}")
 
 
-def read_journal(path, default, *, with_raw=False):
+def read_journal(path, default, *, with_raw=False, with_custody=False):
     """Read the exact retained preimage; absent and changed are distinct."""
     try:
-        raw = _read_state_bytes(Path(path), MAX_JOURNAL_BYTES)
+        retained = retain_state(Path(path), MAX_JOURNAL_BYTES)
+        raw = retained[0]
         doc = default if raw is None else strict_json.loads(raw.decode("utf-8"))
+        verify_retained_state(Path(path), MAX_JOURNAL_BYTES, retained)
     except (OSError, ValueError, RecursionError) as exc:
         raise SupervisorError("journal unreadable; preserve for review") from exc
     if raw is not None and not isinstance(doc, dict):
         raise SupervisorError("invalid journal; preserve for review")
-    return (doc, raw) if with_raw else doc
+    return (doc, retained) if with_custody else (doc, raw) if with_raw else doc
+
+
+def require_custody(path, retained):
+    try:
+        verify_retained_state(path, MAX_JOURNAL_BYTES, retained)
+    except (OSError, ValueError) as exc:
+        raise SupervisorError("journal preimage changed; preserve for review") from exc
 
 
 def stamp(value):
@@ -105,8 +114,8 @@ def validate_row(row, *, cycle=False, terminal=False, package_bound=False):
     return row
 
 
-def _load(path, *, with_raw=False):
-    doc, raw = read_journal(path, {"version": 1, "pending": None, "last": None}, with_raw=True)
+def _load(path, *, with_raw=False, with_custody=False):
+    doc, retained = read_journal(path, {"version": 1, "pending": None, "last": None}, with_custody=True)
     if set(doc) != {"version", "pending", "last"} or type(doc["version"]) is not int or doc["version"] != 1:
         raise SupervisorError("invalid intent journal")
     if doc["pending"] is not None:
@@ -115,7 +124,8 @@ def _load(path, *, with_raw=False):
         validate_row(doc["last"], terminal=True)
     if doc["pending"] is not None and doc["last"] is not None and doc["pending"]["request_id"] == doc["last"]["request_id"]:
         raise SupervisorError("duplicate outstanding request")
-    return (doc, raw) if with_raw else doc
+    require_custody(path, retained)
+    return (doc, retained) if with_custody else (doc, retained[0]) if with_raw else doc
 
 
 def reserve_document(doc: dict, decision: dict, *, now=None, package_bound=False) -> dict:
@@ -150,9 +160,10 @@ def reserve(path: Path, decision: dict) -> dict:
     from .runtime_journals import require_writable
     require_writable(path)
     with file_lock(path.with_suffix(".lock")):
-        doc, raw = _load(path, with_raw=True)
+        doc, retained = _load(path, with_custody=True)
         row = reserve_document(doc, decision)
-        save_json(path, doc, expected_raw=raw, max_bytes=MAX_JOURNAL_BYTES)
+        published = save_json(path, doc, expected_retained=retained, max_bytes=MAX_JOURNAL_BYTES)
+        require_custody(path, published)
         return row
 
 
@@ -205,6 +216,7 @@ def reconcile(path: Path, receipt: dict) -> None:
     from .runtime_journals import require_writable
     require_writable(path)
     with file_lock(path.with_suffix(".lock")):
-        doc, raw = _load(path, with_raw=True)
+        doc, retained = _load(path, with_custody=True)
         reconcile_document(doc, receipt)
-        save_json(path, doc, expected_raw=raw, max_bytes=MAX_JOURNAL_BYTES)
+        published = save_json(path, doc, expected_retained=retained, max_bytes=MAX_JOURNAL_BYTES)
+        require_custody(path, published)

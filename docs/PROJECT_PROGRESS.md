@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-12 — P0: retained-generation publication and supervisor continuity
+
+**33% → 33% (4/12).** Store now accepts an original named generation at atomic publication, retaining exact bytes and file identity through staging. Both fixture supervisor journals carry this custody from read through proposal/settlement/hold; a second proposal after settlement is bound to the actual published generation, not a later equal-byte replacement. Recovery and migration final markers use the same publication fence. Four new filesystem regressions. Cooperative OS guards remain required; no distributed CAS, real dispatch or activation. Exact CI pending. MASTER_SYNC_BLOCKED pending canonical receipt.
+
 ## 2026-12-12 — P0: shared migration custody and recovery reviewer correction
 
 **33% → 33% (4/12).** Exact ceb4a83 run 49022849971 Windows 3.14 core reported nine errors in the recovery suite (184 tests): the inventory closure shadowed its selected archive generation. Corrected the binding without bypassing checks. Legacy migration now retains the primary source generation, original quarantine members/marker and normalized queue through validation and final publication. Two new filesystem regression methods exercise same-byte source, marker, member and normalized-output replacement. Candidate CI pending. No activation or live worker. MASTER_SYNC_BLOCKED pending canonical receipt.

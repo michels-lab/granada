@@ -461,5 +461,5 @@ def stage_migration(root, config, expected_digest, destination):
         result["source_digest"] = digest
         result["activation_allowed"] = False
         result["legacy_modified"] = False
-        save_json(marker, result, expected_raw=written[marker][1][0])
+        save_json(marker, result, expected_retained=written[marker][1])
         return result
