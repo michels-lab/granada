@@ -1,5 +1,7 @@
 # Granada
 
+> **Published QA convergence (2026-12-12):** exact-attempt job/branch and timeline validation in shared published-candidate evidence, with versioned proof commitment and historical-only old digests. Prior `366bde6` 4/4 PASS; current hosted QA and physical acceptance pending.
+
 > **Orca diagnostic convergence (2026-12-12):** native receipt admission, local terminal census and offline schema-4 review share split-resource and minted incarnation custody validation, retaining redacted evidence for conflicting identities across workers. Prior exact `cca7b3f` 4/4 PASS; full successor QA and physical acceptance pending. Public identity correlation never grants execution or confirms OS process ownership. See [supervisor](docs/SUPERVISOR.md).
 
 > **Provider continuity (2026-12-12):** the development supervisor retains verified account relationships before exhaustion and closes quota/billing holds across historical aliases, including after restart or disappearance. Backup continuity protects this history; preview remains non-executable. Prior exact `8494ff8` 4/4 PASS; successor hosted QA and physical acceptance pending. See [supervisor](docs/SUPERVISOR.md).

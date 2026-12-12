@@ -9,6 +9,87 @@ from granada_engine import campaign_preflight as campaign
 import test_granada_reviewed_package as fixtures
 
 
+class ExactAttemptMetadataTests(unittest.TestCase):
+    def setUp(self):
+        self.repo="fixture/repo"
+        self.branch="granada/fixture"
+        self.sha="a"*40
+        self.workflow=".github/workflows/qa.yml"
+        self.run={"id":123,"run_attempt":2,"workflow_id":456,"head_sha":self.sha,
+                  "head_branch":self.branch,"path":self.workflow,"event":"push",
+                  "status":"completed","conclusion":"success",
+                  "repository":{"full_name":self.repo},"head_repository":{"full_name":self.repo},
+                  "created_at":"2026-12-10T19:00:00Z","run_started_at":"2026-12-10T19:01:00Z",
+                  "updated_at":"2026-12-10T20:00:00Z"}
+        self.job={"id":789,"name":"Windows QA","run_id":123,"run_attempt":2,
+                  "head_branch":self.branch,"head_sha":self.sha,"status":"completed","conclusion":"success",
+                  "created_at":"2026-12-10T19:01:00Z","started_at":"2026-12-10T19:02:00Z",
+                  "completed_at":"2026-12-10T19:10:00Z",
+                  "steps":[{"name":"Compile","number":2,"status":"completed","conclusion":"success",
+                            "started_at":"2026-12-10T19:03:00Z","completed_at":"2026-12-10T19:04:00Z"},
+                           {"name":"Tests","number":3,"status":"completed","conclusion":"success",
+                            "started_at":"2026-12-10T19:04:00Z","completed_at":"2026-12-10T19:09:00Z"}]}
+        self.policy={"Windows QA":frozenset(("Compile","Tests"))}
+
+    def opening(self,run=None):
+        return qa._run(self.run if run is None else run,self.repo,self.branch,self.sha,123,self.workflow)
+
+    def jobs(self,job=None):
+        return qa._jobs({"total_count":1,"jobs":[self.job if job is None else job]},
+                         self.policy,self.opening(),self.sha,self.branch)
+
+    def test_run_attempt_identity_and_branch_are_mandatory(self):
+        self.assertEqual(len(self.jobs()),1)
+        for field,value in (("run_attempt",1),("run_attempt",True),("run_attempt",None),
+                            ("head_branch","other"),("head_branch",None),("run_id",True)):
+            with self.subTest(field=field,value=value):
+                with self.assertRaises(ValueError):
+                    self.jobs({**self.job,field:value})
+
+    def test_run_chronology_is_strict_and_timezone_aware(self):
+        for field,value in (("created_at","2026-12-10T19:02:00Z"),
+                            ("run_started_at","2026-12-10T20:01:00Z"),
+                            ("updated_at","2026-12-10T20:00:00"),("run_started_at",None)):
+            with self.subTest(field=field,value=value):
+                with self.assertRaises(ValueError):
+                    self.opening({**self.run,field:value})
+
+    def test_job_must_belong_to_exact_attempt_time_window(self):
+        for field,value in (("created_at","2026-12-10T18:59:59Z"),
+                            ("started_at","2026-12-10T19:00:00Z"),
+                            ("completed_at","2026-12-10T20:01:00Z"),
+                            ("completed_at","2026-12-10T19:01:00Z"),("started_at",None)):
+            with self.subTest(field=field,value=value):
+                with self.assertRaises(ValueError):
+                    self.jobs({**self.job,field:value})
+
+    def test_required_step_chronology_and_order(self):
+        for field,value in (("started_at","2026-12-10T19:01:00Z"),
+                            ("completed_at","2026-12-10T19:11:00Z"),
+                            ("completed_at","2026-12-10T19:02:00Z"),
+                            ("started_at","2026-12-10T19:03:00")):
+            job=copy.deepcopy(self.job)
+            job["steps"][0][field]=value
+            with self.subTest(field=field,value=value):
+                with self.assertRaises(ValueError):
+                    self.jobs(job)
+        job=copy.deepcopy(self.job)
+        job["steps"][1]["started_at"]="2026-12-10T19:03:30Z"
+        with self.assertRaisesRegex(ValueError,"overlaps"):
+            self.jobs(job)
+
+    def test_timestamp_changes_alter_evidence_but_array_order_does_not(self):
+        base=self.jobs()
+        changed=copy.deepcopy(self.job)
+        changed["steps"].reverse()
+        self.assertEqual(base,self.jobs(changed))
+        changed["steps"][0]["completed_at"]="2026-12-10T19:08:00Z"
+        self.assertNotEqual(base,self.jobs(changed))
+        changed=copy.deepcopy(self.job)
+        changed["completed_at"]="2026-12-10T19:11:00Z"
+        self.assertNotEqual(base,self.jobs(changed))
+
+
 class PublishedQATests(unittest.TestCase):
     def setUp(self):
         self.fx=fixtures.ReviewedPackageTests(methodName="test_prepares_and_rechecks_existing_worktree_without_claim_or_edits")
@@ -40,11 +121,15 @@ class PublishedQATests(unittest.TestCase):
         repo=f.contract.repository
         self.run={"id":123,"run_attempt":1,"workflow_id":456,"head_sha":self.sha,
                   "head_branch":f.branch,"path":self.workflow,"event":"push",
-                  "status":"completed","conclusion":"success","updated_at":"2026-12-10T20:00:00Z",
+                  "status":"completed","conclusion":"success","created_at":"2026-12-10T19:00:00Z",
+                  "run_started_at":"2026-12-10T19:01:00Z","updated_at":"2026-12-10T20:00:00Z",
                   "repository":{"full_name":repo},"head_repository":{"full_name":repo}}
         self.matrix={"total_count":1,"jobs":[{"id":789,"name":"Windows QA","run_id":123,
-            "head_sha":self.sha,"status":"completed","conclusion":"success",
-            "steps":[{"name":"Functional tests","number":2,"status":"completed","conclusion":"success"}]}]}
+            "head_sha":self.sha,"head_branch":f.branch,"run_attempt":1,
+            "created_at":"2026-12-10T19:01:00Z","started_at":"2026-12-10T19:02:00Z",
+            "completed_at":"2026-12-10T19:10:00Z","status":"completed","conclusion":"success",
+            "steps":[{"name":"Functional tests","number":2,"status":"completed","conclusion":"success",
+                      "started_at":"2026-12-10T19:03:00Z","completed_at":"2026-12-10T19:09:00Z"}]}]}
 
     def observe(self,rows=None,**kwargs):
         f=self.fx
@@ -72,6 +157,24 @@ class PublishedQATests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.observe([self.run,self.matrix,self.matrix,changed])
 
+    def test_exact_attempt_rejects_stale_jobs_even_with_stable_run(self):
+        run={**self.run,"run_attempt":2}
+        with self.assertRaisesRegex(ValueError,"not exact candidate"):
+            self.observe([run,self.matrix,self.matrix,run])
+        current=copy.deepcopy(self.matrix)
+        current["jobs"][0]["run_attempt"]=2
+        result=self.observe([run,current,current,run])
+        self.assertEqual(result["workflow_run_attempt"],2)
+        self.assertNotEqual(result["qa_evidence_sha256"],self.observe()["qa_evidence_sha256"])
+
+    def test_changed_required_step_time_is_detected_at_bookend(self):
+        changed=copy.deepcopy(self.matrix)
+        changed["jobs"][0]["steps"][0]["completed_at"]="2026-12-10T19:08:00Z"
+        with self.assertRaisesRegex(ValueError,"matrix changed"):
+            self.observe([self.run,self.matrix,changed,self.run])
+        self.assertNotEqual(self.observe()["qa_evidence_sha256"],
+                            self.observe([self.run,changed,changed,self.run])["qa_evidence_sha256"])
+
     def test_missing_matrix_and_skipped_functional_step_refused(self):
         for key in ("partial","skipped","wrong_sha"):
             matrix=copy.deepcopy(self.matrix)
@@ -94,9 +197,10 @@ class PublishedQATests(unittest.TestCase):
 
     def test_distinct_windows_and_linux_required_steps(self):
         matrix=copy.deepcopy(self.matrix)
-        matrix["jobs"].append({"id":790,"name":"Linux compatibility","run_id":123,
-            "head_sha":self.sha,"status":"completed","conclusion":"success",
-            "steps":[{"name":"Compatibility tests","number":2,"status":"completed","conclusion":"success"}]})
+        second=copy.deepcopy(matrix["jobs"][0])
+        second.update(id=790,name="Linux compatibility")
+        second["steps"][0]["name"]="Compatibility tests"
+        matrix["jobs"].append(second)
         matrix["total_count"]=2
         opts=dict(jobs=None,steps=None,job_steps={"Windows QA":["Functional tests"],
                                                 "Linux compatibility":["Compatibility tests"]})

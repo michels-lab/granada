@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Consolidated Orca split custody/incarnation and schema-4 diagnostic evidence; 15 directed excerpt tests and 1000 synthetic parity cases passed; exact full hosted CI and physical acceptance pending.",
+  "current_phase": "Exact published QA attempt, branch and chronological evidence; prior failover full CI green; latest Orca integration and successor full CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "cca7b3fdc2d5b68933eac43376ee1ff8571d4687",
+  "source_sha": "366bde608b8a00a610694370504ce1972dbdeb3c",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,10 +25,10 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48941057730",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48943034906",
     "successful_jobs": 4,
     "total_jobs": 4,
-    "qualification": "Exact earlier cca7b3f all four jobs successful; parent 366bde6 running; successor pending. Offline fixture matrix only."
+    "qualification": "Exact 366bde6 all four jobs successful; later Orca candidate e5a6903 in progress at intake; successor pending. Offline only."
   },
   "milestones": [
     {
@@ -95,7 +95,7 @@
       "id": 11,
       "name": "Independent end-to-end Windows/dashboard/runtime and owner acceptance",
       "verified": false,
-      "evidence": "Not performed. Read-only exact same-repo push GitHub Actions run/attempt/jobs/required step metadata comparison on reviewed candidate; no functional QA adequacy or physical acceptance. Per-job reviewed QA step requirements across heterogeneous matrices and complete real disposable Git/simulated native and CI roundtrip; semantic QA/physical acceptance unverified. Windows regression partition preserves full-discovery multiplicity and directed gate names, three exact partition unit tests passed locally; complete hosted matrix still required. Previous exact 464d1af 4/4 SUCCESS; fifteen new supervisor fixture regressions pending successor QA. Previous 464d1af exact 4/4 with 1097 Windows discovered cases. Measured 8c26d46 package group 641–692 s; Windows job budget 25 min and recovery gate reordered, coverage unchanged. Latest QA pending."
+      "evidence": "Not performed. Read-only exact same-repo push GitHub Actions run/attempt/jobs/required step metadata comparison on reviewed candidate; no functional QA adequacy or physical acceptance. Per-job reviewed QA step requirements across heterogeneous matrices and complete real disposable Git/simulated native and CI roundtrip; semantic QA/physical acceptance unverified. Windows regression partition preserves full-discovery multiplicity and directed gate names, three exact partition unit tests passed locally; complete hosted matrix still required. Previous exact 464d1af 4/4 SUCCESS; fifteen new supervisor fixture regressions pending successor QA. Previous 464d1af exact 4/4 with 1097 Windows discovered cases. Measured 8c26d46 package group 641–692 s; Windows job budget 25 min and recovery gate reordered, coverage unchanged. Latest QA pending. Exact 366bde6 Windows-first CI 4/4. Exact QA attempt, branch and run/job/step chronology now bound to v2 digest; successor validation pending."
     },
     {
       "id": 12,

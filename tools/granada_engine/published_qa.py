@@ -82,12 +82,24 @@ def _run(doc,repository,branch,candidate,run_id,workflow):
             or any(not isinstance(doc.get(key),dict) or doc[key].get("full_name")!=repository
                    for key in ("repository","head_repository"))):
         raise SupervisorError("exact successful same-repository push workflow required")
+    created, started, updated = _timeline(doc, "created_at", "run_started_at", "updated_at")
+    return (doc["id"],doc["run_attempt"],doc["workflow_id"],created,started,updated)
+
+
+def _timeline(doc, *fields):
+    """Retain exact timestamp evidence and validate chronological order."""
     from .supervisor_intent import stamp
-    stamp(doc["updated_at"])
-    return (doc["id"],doc["run_attempt"],doc["workflow_id"],doc["updated_at"])
+    raw = tuple(doc.get(field) for field in fields)
+    parsed = tuple(stamp(value) for value in raw)
+    if any(a > b for a,b in zip(parsed,parsed[1:])):
+        raise SupervisorError("QA observation chronology invalid")
+    return raw
 
 
-def _jobs(doc,policy,run_id,candidate):
+def _jobs(doc,policy,opening,candidate,branch):
+    from .supervisor_intent import stamp
+    run_id, attempt, _, run_created, run_started, run_updated = opening
+    run_created, run_started, run_updated = map(stamp,(run_created,run_started,run_updated))
     required_jobs=frozenset(policy)
     rows=doc.get("jobs")
     if (not isinstance(rows,list) or type(doc.get("total_count")) is not int
@@ -103,7 +115,9 @@ def _jobs(doc,policy,run_id,candidate):
     evidence=[]
     for row in rows:
         steps=row.get("steps")
-        if (row.get("run_id")!=run_id or row.get("head_sha")!=candidate
+        if (type(row.get("run_id")) is not int or row["run_id"]!=run_id
+                or type(row.get("run_attempt")) is not int or row["run_attempt"]!=attempt
+                or row.get("head_branch")!=branch or row.get("head_sha")!=candidate
                 or row.get("status")!="completed" or row.get("conclusion")!="success"
                 or not isinstance(steps,list) or not 1<=len(steps)<=200
                 or any(not isinstance(step,dict) for step in steps)):
@@ -112,6 +126,10 @@ def _jobs(doc,policy,run_id,candidate):
         if (any(type(number) is not int or number<1 for number in numbers)
                 or len(set(numbers))!=len(numbers)):
             raise SupervisorError("QA job incomplete or not exact candidate")
+        job_times = _timeline(row,"created_at","started_at","completed_at")
+        created,started,completed = map(stamp,job_times)
+        if created < run_created or started < run_started or completed > run_updated:
+            raise SupervisorError("QA job outside exact run chronology")
         selected=[]
         for name in sorted(policy[row["name"]]):
             matches=[step for step in steps if step.get("name")==name]
@@ -119,8 +137,18 @@ def _jobs(doc,policy,run_id,candidate):
                     or matches[0].get("conclusion")!="success"
                     or type(matches[0].get("number")) is not int):
                 raise SupervisorError("required QA step not independently successful")
-            selected.append([name,matches[0]["number"]])
-        evidence.append([row["name"],row["id"],selected])
+            step = matches[0]
+            times = _timeline(step,"started_at","completed_at")
+            start,end = map(stamp,times)
+            if start < started or end > completed:
+                raise SupervisorError("required QA step outside exact job chronology")
+            selected.append([name,step["number"],*times])
+        # A single Actions job executes its required steps sequentially.
+        # Compare by step number, not returned array order or name.
+        ordered = sorted(selected,key=lambda item:item[1])
+        if any(stamp(a[3]) > stamp(b[2]) for a,b in zip(ordered,ordered[1:])):
+            raise SupervisorError("required QA step chronology overlaps or regresses")
+        evidence.append([row["name"],row["id"],attempt,branch,*job_times,selected])
     return sorted(evidence)
 
 
@@ -151,16 +179,16 @@ def review(authority,source,destination,envelope,*,expected_digest,candidate_sha
     prefix="repos/"+first["repository"]+"/actions/runs/"+str(run_id)
     opening=_run(_get(prefix,runner),first["repository"],first["branch"],candidate_sha,run_id,workflow)
     endpoint=prefix+"/attempts/"+str(opening[1])+"/jobs?per_page=100"
-    jobs_before=_jobs(_get(endpoint,runner),policy,run_id,candidate_sha)
+    jobs_before=_jobs(_get(endpoint,runner),policy,opening,candidate_sha,first["branch"])
     if candidate()!=first:
         raise SupervisorError("published candidate or authority changed during QA review")
-    jobs_after=_jobs(_get(endpoint,runner),policy,run_id,candidate_sha)
+    jobs_after=_jobs(_get(endpoint,runner),policy,opening,candidate_sha,first["branch"])
     closing=_run(_get(prefix,runner),first["repository"],first["branch"],candidate_sha,run_id,workflow)
     if opening!=closing or jobs_before!=jobs_after:
         raise SupervisorError("GitHub run attempt or QA matrix changed")
     if candidate()!=first:
         raise SupervisorError("published candidate or authority changed after QA matrix")
-    proof=hashlib.sha256(json.dumps([first["repository"],first["branch"],candidate_sha,
+    proof=hashlib.sha256(json.dumps(["exact_attempt_timeline_v2",first["repository"],first["branch"],candidate_sha,
                           expected_digest,first["scope_sha256"],first["reviewed_master_sha"],first["handoff_sha256"],
                           opening,jobs_before,workflow_blob],sort_keys=True,
                           separators=(",",":"),ensure_ascii=False).encode("utf-8")).hexdigest()
