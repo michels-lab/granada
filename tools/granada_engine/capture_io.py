@@ -38,14 +38,12 @@ def review_snapshot(path, limit, project, *, decode=None, failure, fingerprint=T
     path = Path(path)
     decode = decode or (lambda raw: strict_json.loads(raw.decode("utf-8")))
     try:
-        before = store._state_stat(path)
-        raw = store.read_existing_bytes(path, limit)
-        if not store._same_snapshot(before, store._state_stat(path)):
-            raise ValueError("capture identity changed")
-        report = project(decode(raw))
-        if (store.read_existing_bytes(path, limit) != raw
-                or not store._same_snapshot(before, store._state_stat(path))):
-            raise ValueError("capture changed during review")
+        retained=store.retain_state(path,limit)
+        raw=retained[0]
+        if raw is None:
+            raise ValueError("required capture missing")
+        report=project(decode(raw))
+        store.verify_retained_state(path,limit,retained)
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
         report = project(None)
         if failure is not None:

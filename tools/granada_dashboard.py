@@ -188,10 +188,12 @@ def coordination(state, root):
             resolved=safe_inside(path,root)
             # Do not resolve away an alias before the retained-descriptor
             # reader validates the original directory entry.
-            raw=store._read_state_bytes(path,limit)
+            retained=store.retain_state(path,limit)
+            raw=retained[0]
             result=project(None if raw is None else strict_json.loads(raw))
-            if safe_inside(path,root)!=resolved or store._read_state_bytes(path,limit)!=raw:
+            if safe_inside(path,root)!=resolved:
                 return project({})
+            store.verify_retained_state(path,limit,retained)
             return result
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
             return project({})

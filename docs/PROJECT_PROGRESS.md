@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-12 — P0: shared single-file evidence custody
+
+**33% → 33% (4/12).** Capture review and single-journal dashboard projection now use the same retained-state primitive as multi-journal recovery, removing the remaining bytes-only dashboard check. Added one real filesystem regression and explicit unchanged-anchor assertion in the external publication regression. Directed local Linux 12/12 passed on exact retained reader and primary collector excerpts from b8206ea, verified by FNV-1a (37dc9c4f, 1db7c3fc, eca4b90b, d8e07300, c1a08c68 plus existing descriptor helpers); actual temporary files, with minimal schema/slot fixture adapters, not full checkout QA. Prior d0c3f4e CI cancelled; successor canonical CI pending. MASTER_SYNC_BLOCKED until canonical receipt on current master base. No live worker or release.
+
 ## 2026-12-12 — P0: checkpoint publication and retention fence
 
 **33% → 33% (4/12).** Primary core/session/runtime and registered external sources now carry one retained generation from collection through archive publication, managed anchor and final retention. Equal-byte replacement cannot be silently adopted before pruning; ambiguous new immutable archives remain for review. Two real filesystem regression methods exercise primary/external substitutions during archive publication. Prior exact candidate CI is still pending; current canonical CI required. No live runtime or activation.

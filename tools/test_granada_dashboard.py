@@ -323,6 +323,24 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(projection["state"],"invalid")
         self.assertEqual(path.read_bytes(),raw+b" ")
 
+    def test_single_journal_dashboard_rejects_equal_byte_replacement(self):
+        from granada_engine import coordination_status, supervisor_cycle
+        path=self.state/"supervisor-cycle.json"
+        self.write(path,supervisor_cycle._empty(2))
+        original=path.read_bytes()
+        project=coordination_status.supervisor
+        def replace(doc):
+            out=project(doc)
+            if doc:
+                fresh=self.state/"replacement.tmp"
+                fresh.write_bytes(original)
+                fresh.replace(path)
+            return out
+        with patch.object(coordination_status,"supervisor",side_effect=replace):
+            out=dashboard.snapshot(self.root)["coordination"]["supervisor"]
+        self.assertEqual(out["state"],"invalid")
+        self.assertEqual(path.read_bytes(),original)
+
     def test_coordination_reader_uses_specialized_byte_limit(self):
         from granada_engine import supervisor_cycle, supervisor_intent
         path=self.state/"supervisor-cycle.json"

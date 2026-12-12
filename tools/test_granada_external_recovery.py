@@ -70,6 +70,8 @@ class ExternalRecoveryTests(unittest.TestCase):
         from unittest.mock import patch
         self.register()
         first=self.checkpoint()
+        anchor=self.vault/profile.ANCHOR
+        anchor_before=anchor.read_bytes()
         save_json(self.source/j.WATCH,watch_doc(2))
         source=self.source/j.WATCH
         before=source.read_bytes()
@@ -85,6 +87,7 @@ class ExternalRecoveryTests(unittest.TestCase):
                 self.checkpoint()
         self.assertTrue((self.vault/first).exists())
         self.assertEqual(len(list(self.vault.glob("generation-*.json"))),2)
+        self.assertEqual(anchor.read_bytes(),anchor_before)
         self.assertEqual(source.read_bytes(),before)
 
     def test_registered_source_roundtrip_two_generations_no_private_inputs(self):

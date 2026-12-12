@@ -970,3 +970,8 @@ Retain primary and registered external generations through projection; standalon
 ## 2026-12-12 — Checkpoint generation fence
 
 Primary and external generation identity survives archive publication and anchor/retention bookends, rather than re-collecting equivalent bytes. Two additional real filesystem regressions. All three implementation blocks await exact CI. No live runtime or release.
+
+
+## 2026-12-12 — Shared single-file evidence custody
+
+Reuse retained-state primitive for saved capture review and single-journal dashboard projection, assert unchanged external anchor, and reject identical-byte dashboard substitution. Directed local Linux 12/12 on exact helper/collector excerpts, minimal fixture adapters and real temporary filesystem; full CI pending. Prior d0c3f4e CI cancelled. MASTER_SYNC_BLOCKED: prior receipt base moved; reconcile via canonical receipt on current base. No live runtime or release.
