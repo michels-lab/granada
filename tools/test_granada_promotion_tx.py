@@ -15,8 +15,8 @@ def crash_after_queue(root):
     root=Path(root)
     cfg=config.load(root)
     real=store.save_json
-    def write(path,payload):
-        real(path,payload)
+    def write(path,payload,**kwargs):
+        real(path,payload,**kwargs)
         if path==queue.path(root,cfg):
             os._exit(23)
     with ledger.writer(root,cfg),queue._writer(root,cfg),patch.object(tx,"save_json",side_effect=write):
@@ -57,10 +57,10 @@ class PromotionTests(unittest.TestCase):
 
     def interrupt(self, target):
         real=store.save_json
-        def write(path, payload):
+        def write(path, payload, **kwargs):
             if path==target:
                 raise OSError("fixture interruption")
-            real(path,payload)
+            real(path,payload,**kwargs)
         with patch.object(tx,"save_json",side_effect=write):
             with self.assertRaises(ledger.LedgerError):
                 self.promote()
@@ -198,8 +198,8 @@ class PromotionTests(unittest.TestCase):
     def test_marker_replacement_after_queue_write_preserves_both_records(self):
         real=store.save_json
         marker_path=tx.path(self.root,self.cfg)
-        def write(path,payload):
-            real(path,payload)
+        def write(path,payload,**kwargs):
+            real(path,payload,**kwargs)
             if path==queue.path(self.root,self.cfg):
                 marker_path.write_bytes(marker_path.read_bytes()+b" ")
         with patch.object(tx,"save_json",side_effect=write):

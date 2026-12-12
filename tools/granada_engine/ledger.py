@@ -25,7 +25,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from .config import REPO_RE, state_dir
-from .store import file_lock, save_json
+from .store import file_lock, load_json_snapshot, save_json
 from . import strict_json
 from .util import iso, utc_now
 
@@ -47,9 +47,10 @@ class LedgerError(ValueError):
 
 class LedgerSnapshot(dict):
     """Loaded logical state with a private source-bound compare-and-swap baseline."""
-    def __init__(self, doc, source):
+    def __init__(self, doc, source, raw):
         super().__init__(doc)
         self.source = source
+        self.raw = raw
         self.baseline = copy.deepcopy(dict(doc))
 
     def accept(self, doc):
@@ -65,21 +66,17 @@ MAX_LEDGER_BYTES = 16_000_000
 MAX_TASKS = 20_000
 
 
-def read_file(source: Path) -> dict:
-    """Strict, bounded snapshot; only a genuinely missing file is empty."""
+def _read_snapshot(source: Path):
+    """Use the same bounded, identity-checked reader as all state journals."""
     try:
-        if source.is_symlink():
-            raise LedgerError("ledger symlink requires independent review")
-        with source.open("rb") as stream:
-            raw = stream.read(MAX_LEDGER_BYTES + 1)
-        if len(raw) > MAX_LEDGER_BYTES:
-            raise LedgerError("ledger exceeds review bound")
-        doc = strict_json.loads(raw.decode("utf-8"))
-    except FileNotFoundError:
-        return _empty()
+        raw, doc = load_json_snapshot(source, _empty(), limit=MAX_LEDGER_BYTES)
+        return raw, validate(doc)
     except (OSError, ValueError, RecursionError) as exc:
         raise LedgerError("unreadable ledger; preserve for review") from exc
-    return validate(doc)
+
+
+def read_file(source: Path) -> dict:
+    return _read_snapshot(source)[1]
 
 
 def load(root: Path, config: dict, *, allow_promotion=False) -> dict:
@@ -90,7 +87,8 @@ def load(root: Path, config: dict, *, allow_promotion=False) -> dict:
     if config.get("recovery_vault"):
         from . import state_recovery
         state_recovery.require_primary(root, config)
-    return LedgerSnapshot(read_file(target), target)
+    raw, doc = _read_snapshot(target)
+    return LedgerSnapshot(doc, target, raw)
 
 
 def validate(doc: dict) -> dict:
@@ -247,7 +245,7 @@ def save_locked(root: Path, config: dict, doc: dict) -> None:
     if config.get("managed_recovery"):
         from .state_recovery import _no_secrets
         _no_secrets(updated)
-    save_json(path(root, config), updated)
+    save_json(path(root, config), updated, expected_raw=current.raw)
     doc.accept(updated)
 
 

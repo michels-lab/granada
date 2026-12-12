@@ -15,7 +15,8 @@ from pathlib import Path
 from datetime import datetime
 
 from .config import state_dir
-from .store import file_lock, load_json, save_json
+from . import strict_json
+from .store import file_lock, load_json_snapshot, save_json, _json_bytes
 from .util import iso, redact
 
 VERSION = 1
@@ -113,19 +114,26 @@ def guard_continuity(old, new):
     return new
 
 
-def load(root: Path, config: dict) -> dict:
+def _load_snapshot(root: Path, config: dict):
     target = path(root, config)
     if config.get("recovery_vault"):
         from . import state_recovery
         state_recovery.require_primary(root, config)
-    return validate(load_json(target, _empty()))
+    raw, doc = load_json_snapshot(target, _empty())
+    return raw, validate(doc)
 
 
-def _save(root: Path, config: dict, doc: dict) -> None:
+def load(root: Path, config: dict) -> dict:
+    return _load_snapshot(root, config)[1]
+
+
+def _save(root: Path, config: dict, doc: dict, *, expected_raw):
     doc["updated_at"] = iso()
     doc["history"] = doc["history"][-MAX_HISTORY:]
-    validate(doc)
-    save_json(path(root, config), doc)
+    before = _empty() if expected_raw is None else strict_json.loads(expected_raw.decode("utf-8"))
+    guard_continuity(before, doc)
+    save_json(path(root, config), doc, expected_raw=expected_raw)
+    return _json_bytes(doc)
 
 
 def request_action(
@@ -146,7 +154,7 @@ def request_action(
     if campaign is not None and (not isinstance(campaign, str) or len(campaign) > 300):
         raise ControlError("campaign selector is too long")
     with file_lock(path(root, config).with_suffix(".lock")):
-        doc = load(root, config)
+        raw, doc = _load_snapshot(root, config)
         # The legacy consumer applies a global mode, even when a campaign
         # label is supplied. Only adjacent identical requests can collapse;
         # an intervening request for another label may change that mode.
@@ -165,7 +173,7 @@ def request_action(
             "requested_at": iso(),
         }
         doc["pending"].append(entry)
-        _save(root, config, doc)
+        _save(root, config, doc, expected_raw=raw)
         return entry
 
 
@@ -181,7 +189,7 @@ def consume(root: Path, config: dict, apply, *, consumer: str = "engine") -> lis
         raise ControlError("consumer must be a short safe identifier")
     applied=[]
     with file_lock(path(root, config).with_suffix(".lock")):
-        doc=load(root,config)
+        raw, doc = _load_snapshot(root,config)
         while doc["pending"]:
             entry=dict(doc["pending"][0])
             stamp=iso()
@@ -192,7 +200,7 @@ def consume(root: Path, config: dict, apply, *, consumer: str = "engine") -> lis
             taken=doc["pending"].pop(0)
             taken.update(consumed_at=stamp,consumed_by=consumer)
             doc["history"].append(taken)
-            _save(root,config,doc)
+            raw = _save(root,config,doc,expected_raw=raw)
             applied.append(taken)
     return applied
 
@@ -204,7 +212,7 @@ def drain(root: Path, config: dict, *, consumer: str = "engine") -> list[dict]:
     if not isinstance(consumer,str) or not ACTOR_RE.fullmatch(consumer):
         raise ControlError("consumer must be a short safe identifier")
     with file_lock(path(root, config).with_suffix(".lock")):
-        doc = load(root, config)
+        raw, doc = _load_snapshot(root, config)
         taken = list(doc["pending"])
         if not taken:
             return []
@@ -213,7 +221,7 @@ def drain(root: Path, config: dict, *, consumer: str = "engine") -> list[dict]:
             entry["consumed_at"] = iso()
             entry["consumed_by"] = consumer
             doc["history"].append(entry)
-        _save(root, config, doc)
+        _save(root, config, doc, expected_raw=raw)
         return taken
 
 

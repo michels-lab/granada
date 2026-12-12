@@ -174,12 +174,21 @@ def read_existing_bytes(path: Path, limit: int) -> bytes:
     return raw
 
 
-def load_json(path: Path, default):
+def load_json_snapshot(path: Path, default, *, limit=None):
+    """Return the exact validated preimage and logical document together.
+
+    None is a genuinely missing snapshot, not an empty file or read error.
+    Writers can carry the preimage through validation to atomic publication.
+    """
     try:
-        raw = _read_state_bytes(path, MAX_STATE_BYTES)
-        return default if raw is None else strict_json.loads(raw.decode("utf-8"))
+        raw = _read_state_bytes(path, MAX_STATE_BYTES if limit is None else limit)
+        return raw, default if raw is None else strict_json.loads(raw.decode("utf-8"))
     except (OSError, ValueError, RecursionError) as error:
         raise ValueError(f"cannot decode state {path}; preserve for review") from error
+
+
+def load_json(path: Path, default):
+    return load_json_snapshot(path, default)[1]
 
 
 def _verify_staged(path, expected, raw):

@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 from .config import state_dir, REPO_RE
-from .store import file_lock, load_json, save_json
+from .store import file_lock, load_json_snapshot, save_json
 from .util import iso
 
 VERSION = 2
@@ -32,8 +32,10 @@ def path(root: Path, config: dict) -> Path:
 
 class QueueSnapshot(dict):
     """In-memory read baseline, never serialized into queue.json."""
-    def __init__(self, doc):
+    def __init__(self, doc, source, raw):
         super().__init__(doc)
+        self.source = source
+        self.raw = raw
         self.baseline = copy.deepcopy(dict(doc))
 
 
@@ -89,8 +91,8 @@ def load(root: Path, config: dict, *, allow_promotion=False) -> dict:
     if config.get("recovery_vault"):
         from . import state_recovery
         state_recovery.require_primary(root,config)
-    doc=load_json(target,{"version":VERSION,"items":[]})
-    return QueueSnapshot(normalize_document(doc))
+    raw, doc = load_json_snapshot(target, {"version": VERSION, "items": []})
+    return QueueSnapshot(normalize_document(doc), target, raw)
 
 
 def normalize_document(doc):
@@ -111,14 +113,17 @@ def normalize_document(doc):
 
 def save(root: Path, config: dict, doc: dict) -> None:
     """Compare existing rows against their read baseline; merge only appends."""
-    if not isinstance(doc,QueueSnapshot):
-        raise QueueError("queue save requires a loaded snapshot")
+    if not isinstance(doc,QueueSnapshot) or doc.source != path(root,config):
+        raise QueueError("queue save requires a loaded snapshot from this source")
     validate(doc)
     with _writer(root,config):
         current=load(root,config)
         base={row["id"]:row for row in doc.baseline["items"]}
         live={row["id"]:row for row in current["items"]}
         proposed={row["id"]:row for row in doc["items"]}
+        if ({k:v for k,v in current.items() if k!="items"}
+                != {k:v for k,v in doc.baseline.items() if k!="items"}):
+            raise QueueError("stale queue metadata; reload and repeat decision")
         if any(key not in live or live[key]!=row or key not in proposed
                for key,row in base.items()):
             raise QueueError("stale queue snapshot; reload and repeat decision")
@@ -130,7 +135,7 @@ def save(root: Path, config: dict, doc: dict) -> None:
         if config.get("managed_recovery"):
             from .state_recovery import _no_secrets
             _no_secrets(merged)
-        save_json(path(root,config),merged)
+        save_json(path(root,config),merged,expected_raw=current.raw)
         # Keep references to caller-owned rows used by dispatch/finish.
         doc["items"].extend(new)
         doc.baseline=copy.deepcopy(dict(doc))
@@ -149,7 +154,7 @@ def append_items(root: Path, config: dict, items: list[dict]) -> dict:
         if config.get("managed_recovery"):
             from .state_recovery import _no_secrets
             _no_secrets(doc)
-        save_json(path(root, config), doc)
+        save_json(path(root, config), doc, expected_raw=doc.raw)
         doc.baseline=copy.deepcopy(dict(doc))
     return doc
 

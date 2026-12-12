@@ -128,6 +128,7 @@ def _bookend(root, config, snapshot, expected_status):
         raise ledger.LedgerError("promotion records changed; preserve all records")
     if _pair(root,config) != snapshot:
         raise ledger.LedgerError("promotion copies changed; preserve all records")
+    return current, q
 
 
 def _retire(root, config, snapshot, expected_status):
@@ -170,14 +171,12 @@ def promote_locked(root,config,doc,q,*,limit):
         if witness != primary:
             raise ledger.LedgerError("promotion publication copies differ")
         snapshot = (*witness, True)
-        _bookend(root, config, snapshot, "no_queue_commit" if marker["after_queue"] != marker["before_queue"] else "ledger_recoverable")
+        current, live_queue = _bookend(root, config, snapshot, "no_queue_commit" if marker["after_queue"] != marker["before_queue"] else "ledger_recoverable")
         if digest(proposed) != marker["before_queue"]:
-            save_json(queue.path(root, config), proposed)
-            _bookend(root, config, snapshot, "ledger_recoverable")
-        else:
-            # Adoption of a pre-existing matching queue has no queue effect.
-            _bookend(root, config, snapshot, "ledger_recoverable")
-        save_json(ledger.path(root, config), target)
+            save_json(queue.path(root, config), proposed, expected_raw=live_queue.raw)
+        # Adoption of a pre-existing matching queue has no queue effect.
+        current, live_queue = _bookend(root, config, snapshot, "ledger_recoverable")
+        save_json(ledger.path(root, config), target, expected_raw=current.raw)
         _retire(root, config, snapshot, "already_committed")
     except (OSError, ValueError, RecursionError) as exc:
         raise ledger.LedgerError("promotion interrupted; preserve intent and reconcile") from exc
@@ -229,13 +228,13 @@ def recover_locked(root,config):
         current=ledger.load(root,config,allow_promotion=True)
         q=queue.load(root,config,allow_promotion=True)
         status=classify(marker,current,q)
-        _bookend(root, config, snapshot, status)
+        current, q = _bookend(root, config, snapshot, status)
         if status=="ledger_recoverable":
             if config.get("managed_recovery"):
                 from .state_recovery import _no_secrets
                 _no_secrets(marker["after_ledger"])
                 _no_secrets(q)
-            save_json(ledger.path(root,config),marker["after_ledger"])
+            save_json(ledger.path(root,config),marker["after_ledger"],expected_raw=current.raw)
             _retire(root, config, snapshot, "already_committed")
             status="ledger_recovered"
         else:
