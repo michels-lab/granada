@@ -1,5 +1,10 @@
 # Granada - Project Progress
 
+## 2026-12-11 — P0: retain exact engine marker identity through release
+
+**33% → 33% (4/12).** Existing lock release compared only the numeric PID, so another marker with the same PID could be deleted. The existing atomic writer now returns a verified publication identity internally; EngineLock retains that identity and exact bytes, verifies both and the retained OS guard at release, and preserves a missing, replaced or changed marker rather than deleting it by PID. The public save_json API remains unchanged. Guard open rejects a swapped POSIX FIFO without blocking on a peer. Four additional regressions cover changed same-PID bytes, identical bytes at a different inode, missing marker and FIFO swap. Cooperative writer protection, not a guarantee against arbitrary noncooperative races or physical power loss. Prior c94d9699 exact CI 4/4; 6d1f04f9 run 48918832064 in progress and 60b2806a run 48918976240 pending when checked. Successor CI required. No native lab/actual provider acceptance, activation, merge or release; MASTER_SYNC_BLOCKED unchanged.
+
+
 ## 2026-12-11 — P0: conservative native process liveness and marker takeover fencing
 
 **33% → 33% (4/12).** Follow-up to `6d1f04f9`: the legacy PID helper used untyped ctypes Windows handles and treated a failed OpenProcess as dead. Reuse the existing typed native process reader, SYNCHRONIZE-only handle and zero-time wait; access denied, unknown failure and failed wait preserve ownership. Only explicit absent valid PID or signaled handle is negative liveness; not a per-dispatch exit receipt. POSIX unexpected probe failures preserve ownership. Engine lock rejects invalid marker IDs and binds replacement to exact bytes read before liveness observation under the retained guard. Three additional test methods plus native current-process assertion; no physical/native lab execution, full successor CI pending. P0 #4 stays open; no release, merge or activation. MASTER_SYNC_BLOCKED as above.

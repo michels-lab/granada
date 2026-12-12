@@ -41,6 +41,10 @@ def _open_guard(path):
     before = _guard_stat(path)
     flags = os.O_RDWR | os.O_CREAT | os.O_APPEND
     flags |= getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    # If the name is swapped to a FIFO between stat and open on POSIX,
+    # opening it must not wait for a peer. The retained-handle check below
+    # still rejects every non-regular file.
+    flags |= getattr(os, "O_NONBLOCK", 0)
     fd = os.open(path, flags, 0o600)
     try:
         handle = os.fdopen(fd, "a+b")
@@ -259,7 +263,11 @@ def save_json(path: Path, payload, *, expected_raw=_NO_EXPECTATION) -> None:
     None means an explicitly absent preimage, not an unchecked write.
     Cooperative locking is still required; this is not a distributed CAS.
     """
-    raw = _json_bytes(payload)
+    _replace_json_bytes(path, _json_bytes(payload), expected_raw=expected_raw)
+
+
+def _replace_json_bytes(path, raw, *, expected_raw):
+    """Return the verified identity of the exact published snapshot."""
     before = _state_stat(path)
 
     def require_preimage():
@@ -278,7 +286,7 @@ def save_json(path: Path, payload, *, expected_raw=_NO_EXPECTATION) -> None:
         require_preimage()
         os.replace(temporary, path)
         # A late mismatch is ambiguous, not authorization to overwrite again.
-        _verify_staged(path, staged, raw)
+        return _verify_staged(path, staged, raw)
 
 
 def append_jsonl(path: Path, payload: dict, *, expected_raw=_NO_EXPECTATION) -> None:
@@ -341,6 +349,8 @@ class EngineLock:
         self.path = path
         self.held = False
         self._guard = None
+        self._marker_identity = None
+        self._marker_raw = None
 
     def acquire(self) -> None:
         if self.held:
@@ -378,7 +388,10 @@ class EngineLock:
             if owner is not None and pid_alive(owner["pid"]):
                 raise LockHeldError(f"engine already running or liveness unresolved as pid {owner['pid']}")
             _verify_guard(guard_path, guard)
-            save_json(self.path, {"pid": os.getpid(), "started_at": iso()}, expected_raw=before)
+            raw = _json_bytes({"pid": os.getpid(), "started_at": iso()})
+            published = _replace_json_bytes(self.path, raw, expected_raw=before)
+            self._marker_identity = published
+            self._marker_raw = raw
             self._guard = guard
             self.held = True
         except BaseException:
@@ -389,12 +402,22 @@ class EngineLock:
         if not self.held:
             return
         try:
-            _verify_guard(self.path.with_name(self.path.name + ".guard"), self._guard)
-            owner = load_json(self.path, {})
-            if isinstance(owner, dict) and owner.get("pid") == os.getpid():
-                self.path.unlink(missing_ok=True)
+            guard_path = self.path.with_name(self.path.name + ".guard")
+            _verify_guard(guard_path, self._guard)
+            current = _state_stat(self.path)
+            if (not _same_snapshot(self._marker_identity, current)
+                    or _read_state_bytes(self.path, MAX_STATE_BYTES) != self._marker_raw):
+                raise ValueError("engine marker identity or bytes changed; preserve current marker")
+            _verify_guard(guard_path, self._guard)
+            if not _same_snapshot(current, _state_stat(self.path)):
+                raise ValueError("engine marker changed before release; preserve current marker")
+            # The cooperative OS guard is held until after unlink. This is
+            # not an atomic compare-and-unlink against noncooperative writers.
+            self.path.unlink()
         finally:
             self.held = False
+            self._marker_identity = None
+            self._marker_raw = None
             if self._guard is not None:
                 self._guard.close()
                 self._guard = None

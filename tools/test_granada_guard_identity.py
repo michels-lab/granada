@@ -72,6 +72,63 @@ class GuardIdentityTests(unittest.TestCase):
                 store.EngineLock(path).acquire()
         self.assertEqual(path.read_bytes(), changed)
 
+    def test_engine_release_preserves_same_pid_changed_bytes(self):
+        path = self.root / "engine.lock"
+        lock = store.EngineLock(path)
+        lock.acquire()
+        self.addCleanup(lock.release)
+        changed = ('{"pid":%d,"started_at":"different session"}' % os.getpid()).encode()
+        path.write_bytes(changed)
+        with self.assertRaisesRegex(ValueError, "marker identity or bytes changed"):
+            lock.release()
+        self.assertEqual(path.read_bytes(), changed)
+        self.assertFalse(lock.held)
+
+    def test_engine_release_preserves_replaced_identical_marker(self):
+        path = self.root / "engine.lock"
+        lock = store.EngineLock(path)
+        lock.acquire()
+        self.addCleanup(lock.release)
+        original = self.root / "retained-original"
+        path.rename(original)
+        path.write_bytes(original.read_bytes())
+        with self.assertRaisesRegex(ValueError, "marker identity or bytes changed"):
+            lock.release()
+        self.assertEqual(path.read_bytes(), original.read_bytes())
+        self.assertFalse(lock.held)
+
+    def test_engine_release_reports_missing_marker_without_recreating_it(self):
+        path = self.root / "engine.lock"
+        lock = store.EngineLock(path)
+        lock.acquire()
+        self.addCleanup(lock.release)
+        path.unlink()
+        with self.assertRaisesRegex(ValueError, "marker identity or bytes changed"):
+            lock.release()
+        self.assertFalse(path.exists())
+        self.assertFalse(lock.held)
+        # The existing OS guard is not left locked after an ambiguous exit.
+        with store.try_file_lock(path.with_name(path.name + ".guard")):
+            pass
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "POSIX FIFO fixture")
+    def test_guard_fifo_swap_rejected_without_waiting(self):
+        self.guard.write_bytes(b"x")
+        original = self.root / "original"
+        real_open = store.os.open
+
+        def swapped(path, flags, mode):
+            self.assertTrue(flags & os.O_NONBLOCK)
+            self.guard.rename(original)
+            os.mkfifo(self.guard)
+            return real_open(path, flags, mode)
+
+        with patch.object(store.os, "open", side_effect=swapped):
+            with self.assertRaises(ValueError):
+                with store.try_file_lock(self.guard):
+                    self.fail("FIFO granted guard")
+        self.assertEqual(original.read_bytes(), b"x")
+
     def test_guard_is_reusable_and_busy_is_not_unlinked(self):
         with store.try_file_lock(self.guard):
             with self.assertRaises(store.LockHeldError):
