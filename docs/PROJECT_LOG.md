@@ -955,3 +955,8 @@ Composed lab/local reports bind provider inventory to native status_end with a r
 ## 2026-12-12 — Operator evidence projection
 
 Dashboard reports failing runtime/provider structural checks consistently with independent closing and binding findings, and withholds malformed standalone provider alias evidence. Regression and docs added; no real runtime or release.
+
+
+## 2026-12-12 — Retained coordination generation
+
+Shared named generation reader and verifier applied to runtime inventory and campaign monitor; reject equal-byte replacement and membership changes. Three new filesystem regressions; successor CI pending. No runtime mutation or release.

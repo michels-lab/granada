@@ -187,37 +187,31 @@ def request_campaign_snapshot(directory):
                        for p in (root,*root.parents))):
             raise ValueError("unsafe campaign directory")
         names=j.slot_inventory(root)
-        raw=store._read_state_bytes(root/j.CAMPAIGN,j.byte_limit(j.CAMPAIGN))
+        directory=j._directory_generation(root)
+        summary=store.retain_state(root/j.CAMPAIGN,j.byte_limit(j.CAMPAIGN))
+        raw=summary[0]
         if raw is None:
             if names:
                 raise ValueError("orphaned campaign slot")
-            if (j.slot_inventory(root)!=names
-                    or store._read_state_bytes(root/j.CAMPAIGN,j.byte_limit(j.CAMPAIGN)) is not None):
-                raise ValueError("campaign inventory changed")
+            j.verify_generation(root,(directory,names,{j.CAMPAIGN:summary}))
             return result
         doc=strict_json.loads(raw.decode("utf-8"))
         campaign.validate(doc)
         result=request_campaign(doc)
         if j.slot_inventory(root,len(doc["slots"]))!=names:
             raise ValueError("campaign membership changed")
-        records={j.CAMPAIGN:raw}
+        retained={j.CAMPAIGN:summary}
         docs={j.CAMPAIGN:doc}
         for name in sorted(names):
-            data=store._read_state_bytes(root/name,j.byte_limit(name))
+            retained[name]=store.retain_state(root/name,j.byte_limit(name))
+            data=retained[name][0]
             if data is None:
                 raise ValueError("slot disappeared")
             observed=strict_json.loads(data.decode("utf-8"))
             j.validate(name,observed)
-            records[name]=data
             docs[name]=observed
         j.validate_set(docs)
-        for name,data in records.items():
-            if store._read_state_bytes(root/name,j.byte_limit(name))!=data:
-                raise ValueError("campaign evidence changed")
-        if j.slot_inventory(root,len(doc["slots"]))!=names:
-            raise ValueError("campaign inventory changed")
-        if store._read_state_bytes(root/j.CAMPAIGN,j.byte_limit(j.CAMPAIGN))!=raw:
-            raise ValueError("campaign summary changed")
+        j.verify_generation(root,(directory,names,retained))
         intent=doc.get("inflight")
         result.update(slot_structure_verified=True, inventory_bookends_match=True,
                       checkpoint_proof="not_pending")
@@ -226,6 +220,7 @@ def request_campaign_snapshot(directory):
             proof="sealed_pending" if campaign._matches_checkpoint(intent,saved) else "baseline_only"
             result.update(state="campaign_checkpoint_pending",
                           next_action="review_pending_sample",checkpoint_proof=proof)
+        j.verify_generation(root,(directory,names,retained))
         return result
     except (OSError,ValueError,TypeError,KeyError,RecursionError,RuntimeError):
         # A malformed summary remains invalid; a valid summary cannot mask

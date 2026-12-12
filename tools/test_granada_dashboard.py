@@ -426,6 +426,27 @@ class DashboardTests(unittest.TestCase):
         self.write(slot,second)
         self.assertEqual(observe()["state"],"campaign_integrity_review")
 
+    def test_campaign_dashboard_rejects_equal_byte_slot_replacement(self):
+        from granada_engine import coordination_status, runtime_journals as j
+        from test_granada_runtime_recovery import watch_doc
+        from unittest.mock import patch
+        self.write(self.state/j.CAMPAIGN,{"schema":1,"fingerprint":"d"*64,"cursor":0,"steps":1,
+                 "slots":[{"state":"observed","ticks":1}],"inflight":None})
+        path=self.state/j.SLOTS[0]
+        self.write(path,watch_doc())
+        original=path.read_bytes()
+        real=j.validate_set
+        def replace(docs):
+            real(docs)
+            fresh=self.state/"replacement.tmp"
+            fresh.write_bytes(original)
+            fresh.replace(path)
+        with patch.object(j,"validate_set",side_effect=replace):
+            out=coordination_status.request_campaign_snapshot(self.state)
+        self.assertEqual(out["state"],"campaign_integrity_review")
+        self.assertFalse(out["slot_structure_verified"])
+        self.assertEqual(path.read_bytes(),original)
+
     def test_campaign_dashboard_refuses_orphan_unknown_or_changed_inventory(self):
         from granada_engine import coordination_status
         path=self.state/"request-slot-1.json"

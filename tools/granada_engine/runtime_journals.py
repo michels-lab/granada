@@ -348,25 +348,60 @@ def read_projection(root, config):
                 "claim_mutation_allowed": False, "activation_allowed": False}
 
 
-def collect(state):
-    from . import state_recovery as r
-    records, docs = {}, {}
-    if state.is_symlink() or (state.exists() and not state.is_dir()):
+def _directory_generation(state):
+    import stat
+    state = Path(state)
+    if any(p.is_symlink() or getattr(p,"is_junction",lambda:False)()
+           for p in (state,*state.parents)):
         _fail("unsafe coordination source")
+    try:
+        info=state.lstat()
+    except FileNotFoundError:
+        return None
+    if (not stat.S_ISDIR(info.st_mode) or getattr(info,"st_file_attributes",0)
+            & getattr(stat,"FILE_ATTRIBUTE_REPARSE_POINT",0x400)):
+        _fail("unsafe coordination source")
+    return (info.st_dev,info.st_ino,info.st_mtime_ns,info.st_ctime_ns)
+
+
+def verify_generation(state, generation):
+    """Check all fixed entries, including absence, after the consumer's work."""
+    from . import store
+    directory, inventory, retained = generation
+    try:
+        if _directory_generation(state)!=directory or slot_inventory(state)!=inventory:
+            _fail("coordination directory or inventory changed")
+        for name, snapshot in retained.items():
+            store.verify_retained_state(state/name,byte_limit(name),snapshot)
+        if _directory_generation(state)!=directory or slot_inventory(state)!=inventory:
+            _fail("coordination directory or inventory changed")
+    except (OSError,ValueError) as exc:
+        _fail("coordination generation changed; preserve originals")
+
+
+def collect(state, *, with_generation=False):
+    from . import state_recovery as r, store
+    records, docs, retained = {}, {}, {}
+    directory = _directory_generation(state)
     inventory = slot_inventory(state)
-    for name in NAMES:
-        path = state / name
-        if path.exists() or path.is_symlink():
-            data = r._raw(path, byte_limit(name))
-            doc = r._json(data)
-            validate(name, doc)
-            r._no_secrets(secret_projection(name, doc))
-            records[name], docs[name] = data, doc
+    try:
+        for name in NAMES:
+            retained[name]=store.retain_state(state/name,byte_limit(name))
+            data=retained[name][0]
+            if data is not None:
+                doc = r._json(data)
+                validate(name, doc)
+                r._no_secrets(secret_projection(name, doc))
+                records[name], docs[name] = data, doc
+    except OSError as exc:
+        _fail("missing or unsafe coordination record; preserve originals")
     if slot_inventory(state) != inventory or slot_names(records) != inventory:
         _fail("campaign inventory changed during collection")
     validate_set(docs)
     validate_result_binding(records)
-    return records
+    generation=(directory,inventory,retained)
+    verify_generation(state,generation)
+    return (records,generation) if with_generation else records
 
 
 def _external_snapshot(source):

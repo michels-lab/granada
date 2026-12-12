@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-12 — P0: retained coordination generation across review
+
+**33% → 33% (4/12).** Fixed runtime inventory collection and campaign monitor now share named-generation verification: exact bytes, file identity, metadata, absence and bounded slot/directory bookends survive validation and projection. Equal-byte substitutions and new fixed members are rejected rather than adopted. Three filesystem regression methods; exact successor CI pending. No activation or live runtime.
+
 ## 2026-12-12 — P0: operator projection of composed evidence
 
 **33% → 33% (4/12).** The dashboard no longer displays passing runtime/provider structural indicators when their closing or binding evidence contradicts the current bundle. Standalone malformed aliases also withhold inventory. Regression covers both indicators, categories, privacy and held dispatch together; operator documentation records the common local/lab contract. Exact successor CI pending; no actual host acceptance.

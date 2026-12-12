@@ -181,6 +181,29 @@ def _read_state_bytes(path, limit):
     return raw
 
 
+def retain_state(path, limit):
+    """Retain a named generation, including a genuinely absent record."""
+    path = Path(path)
+    before = _state_stat(path)
+    raw = _read_state_bytes(path, limit)
+    after = _state_stat(path)
+    if before is None:
+        if raw is not None or after is not None:
+            raise ValueError("state appeared during snapshot")
+    elif raw is None or not _same_snapshot(before, after):
+        raise ValueError("state generation changed during snapshot")
+    return raw, before
+
+
+def verify_retained_state(path, limit, retained):
+    """Check exact bytes AND named identity, not just semantic equality."""
+    raw, before = retained
+    current, after = retain_state(path, limit)
+    if current != raw or (before is None and after is not None) or (
+            before is not None and not _same_snapshot(before, after)):
+        raise ValueError("retained state generation changed")
+
+
 def read_existing_bytes(path: Path, limit: int) -> bytes:
     """Read an independent, bounded snapshot; absence is not evidence."""
     raw = _read_state_bytes(Path(path), limit)

@@ -43,6 +43,31 @@ class RuntimeRecoveryTests(unittest.TestCase):
     def checkpoint(self):
         return r.checkpoint(self.root,self.cfg)["generation"]
 
+    def test_collection_rejects_equal_byte_replacement_after_validation(self):
+        from unittest.mock import patch
+        self.put(j.WATCH,watch_doc())
+        path=self.state/j.WATCH
+        original=path.read_bytes()
+        real=j.validate_set
+        def replace(docs):
+            real(docs)
+            fresh=self.state/"replacement.tmp"
+            fresh.write_bytes(original)
+            fresh.replace(path)
+        with patch.object(j,"validate_set",side_effect=replace):
+            with self.assertRaisesRegex(ValueError,"generation changed"):
+                j.collect(self.state)
+        self.assertEqual(path.read_bytes(),original)
+
+    def test_retained_generation_rejects_new_fixed_member(self):
+        self.put(j.WATCH,watch_doc())
+        records,generation=j.collect(self.state,with_generation=True)
+        self.assertEqual(set(records),{j.WATCH})
+        self.put(j.SUPERVISOR,supervisor_cycle._empty())
+        with self.assertRaisesRegex(ValueError,"generation changed"):
+            j.verify_generation(self.state,generation)
+        self.assertTrue((self.state/j.SUPERVISOR).exists())
+
     def test_roundtrip_coordination_inventory_preserves_exact_bytes(self):
         self.put(j.CLUSTER, {"version":1,"active":None,"attempted":[],"history":[]})
         self.put(j.SUPERVISOR, supervisor_cycle._empty())
