@@ -29,6 +29,29 @@ def bundle():
 
 class LabBundleReviewTests(unittest.TestCase):
 
+
+    def test_composed_closing_runtime_must_match_alias_and_chronology(self):
+        from test_granada_lab_provider_probe import observe
+        doc=bundle()
+        provider,_,_=observe()
+        provider.update(capture_runtime_correlation="matched",started_at="2026-12-08T18:00:01Z",
+                        completed_at="2026-12-08T18:00:04Z")
+        from granada_engine import lab_provider_review
+        doc.update(provider_capture=provider,provider_review=lab_provider_review.review(provider,now=NOW),
+                   budget_exhausted=False,runtime_closing={"status":"matched","runtime_alias":"a"*24,
+                   "started_at":"2026-12-08T18:00:06Z","completed_at":"2026-12-08T18:00:07Z"})
+        self.assertEqual(review.review(doc,now=NOW)["structural_status"],"structural_checks_passed")
+        for change,reason in (({"runtime_alias":"f"*24},"closing_runtime_continuity_unverified"),
+                              ({"started_at":"2026-12-08T18:00:04Z"},"closing_runtime_time_invalid"),
+                              ({"status":"changed","runtime_alias":None},"closing_runtime_continuity_unverified")):
+            bad=copy.deepcopy(doc)
+            bad["runtime_closing"].update(change)
+            result=review.review(bad,now=NOW)
+            self.assertIn(reason,result["findings"])
+            self.assertFalse(result["dispatch_allowed"])
+        del doc["runtime_closing"]
+        self.assertIn("closing_runtime_contract_invalid",review.review(doc,now=NOW)["findings"])
+
     def test_monotonic_exhaustion_remains_invalid_even_if_wall_window_is_valid(self):
         doc=bundle()
         doc["budget_exhausted"]=True

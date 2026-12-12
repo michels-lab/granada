@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import socket
 import subprocess
 from datetime import datetime, timezone
@@ -154,6 +155,9 @@ def run(*, master_checkout=None, expected=None, dispatch_ids=(), include_capture
                   master={"status": "not_requested"},
                   findings=["production_hold", "live_dispatch_not_certified"])
     def finish():
+        if include_providers:
+            result["runtime_closing"]=orca_observe.confirm_runtime(runtime,correlation_salt,
+                                 hostname=host,observation_deadline=deadline)
         result["completed_at"]=datetime.now(timezone.utc).isoformat()
         try:
             observation_budget.remaining(deadline)
@@ -170,8 +174,9 @@ def run(*, master_checkout=None, expected=None, dispatch_ids=(), include_capture
         raise PreflightError("provider_observation_requires_included_capture")
     # The collector enforces read-only commands and lab host independently.
     if include_providers:
+        correlation_salt=secrets.token_bytes(32)
         capture, runtime = orca_observe.inspect(dispatch_ids=dispatch_ids,hostname=host,_private=True,
-                                                observation_deadline=deadline)
+                                                observation_deadline=deadline,identity_salt=correlation_salt)
     else:
         capture = orca_observe.inspect(dispatch_ids=dispatch_ids, hostname=host,
                                        observation_deadline=deadline)

@@ -485,9 +485,12 @@ def observe_scoped_tasks(runner, run_payload, runtime_id, salt, *, deadline=None
 
 
 def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
-            scope=observation_scope.LAB_ONLY, observation_deadline=None):
+            scope=observation_scope.LAB_ONLY, observation_deadline=None, identity_salt=None):
     from . import observation_budget
     host = observation_scope.admit(hostname, scope)
+    if identity_salt is not None and (not _private or not isinstance(identity_salt,bytes)
+                                       or len(identity_salt)!=32):
+        raise SupervisorError("invalid private capture correlation context")
     if scope == observation_scope.LOCAL_OBSERVER and dispatch_ids:
         raise SupervisorError("local observer does not accept dispatch selectors")
     if len(dispatch_ids) > 8 or len(set(dispatch_ids)) != len(dispatch_ids):
@@ -505,7 +508,7 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
     commands.append(("status_end", ("status", "--json")))
     observations = []
     deadline = observation_budget.deadline(MAX_CAPTURE_SECONDS,observation_deadline)
-    salt = secrets.token_bytes(32)
+    salt = identity_salt if identity_salt is not None else secrets.token_bytes(32)
     opening_identity = None
     runtime_stable = False
     run_payload = None
@@ -648,3 +651,52 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
         identity=opening_identity if runtime_stable and opening_identity[1]==SOURCE_VERSION else None
         return report,identity
     return report
+
+
+def confirm_runtime(expected, salt, *, hostname=None, runner=None, observation_deadline=None):
+    """Close a composed lab capture with one fresh, read-only status receipt.
+
+    PID, runtime ID and version must all match the opening private identity.
+    Export only the existing report-local alias, never the raw identity.
+    """
+    from . import observation_budget
+    observation_scope.admit(hostname, observation_scope.LAB_ONLY)
+    if not isinstance(salt,bytes) or len(salt)!=32:
+        raise SupervisorError("invalid private capture correlation context")
+    deadline=observation_budget.deadline(20,observation_deadline)
+    started=datetime.now(timezone.utc)
+    status="unverified"
+    alias=None
+    if (isinstance(expected,tuple) and len(expected)==3
+            and isinstance(expected[0],str) and expected[0]
+            and expected[1]==SOURCE_VERSION and type(expected[2]) is int and expected[2]>0):
+        runner=runner or quiet_process.run
+        try:
+            observation_budget.remaining(deadline)
+            command=resolve_command(observation_scope.local_args(
+                ["orca","status","--json"],observation_scope.LAB_ONLY))
+            proc=runner(command,capture_output=True,text=True,encoding="utf-8",errors="strict",
+                        stdin=subprocess.DEVNULL,timeout=observation_budget.remaining(deadline,20))
+            observation_budget.remaining(deadline)
+            if (proc.returncode==0 and isinstance(proc.stdout,str)
+                    and len(proc.stdout.encode("utf-8"))<=MAX_BYTES):
+                identity=runtime_identity(strict_json.loads(proc.stdout))
+                observation_budget.remaining(deadline)
+                if identity==expected:
+                    status="matched"
+                    alias=identity_alias(expected[0],salt)
+                elif identity is not None:
+                    status="changed"
+        except TimeoutError:
+            status="budget_exhausted"
+        except (OSError,ValueError,TypeError,RecursionError,subprocess.SubprocessError):
+            status="unverified"
+    completed=datetime.now(timezone.utc)
+    try:
+        observation_budget.remaining(deadline)
+    except TimeoutError:
+        status="budget_exhausted"
+    if not 0<=(completed-started).total_seconds()<=20:
+        status="unverified"
+    return {"status":status,"started_at":started.isoformat(),
+            "completed_at":completed.isoformat(),"runtime_alias":alias if status=="matched" else None}

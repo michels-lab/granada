@@ -167,9 +167,14 @@ class ProviderTests(unittest.TestCase):
         observed["capture_runtime_correlation"]="matched"
         with patch.object(lab_preflight.orca_observe,"inspect",return_value=(capture_fx.fixture(),identity)), \
              patch.object(lab_preflight.master_bridge,"MasterCheckout",return_value=pre_fx.checkout_fixture()), \
-             patch.object(probe,"observe",return_value=observed) as fn:
+             patch.object(probe,"observe",return_value=observed) as fn, \
+             patch.object(lab_preflight.orca_observe,"confirm_runtime",return_value={"status":"unverified"}) as closing:
             out=lab_preflight.run(hostname=LAB,master_checkout="fixture",include_capture=True,include_providers=True)
         fn.assert_called_once()
+        closing.assert_called_once()
+        self.assertEqual(closing.call_args.args[0],identity)
+        self.assertEqual(closing.call_args.kwargs["observation_deadline"],fn.call_args.kwargs["observation_deadline"])
+        self.assertEqual(out["runtime_closing"],{"status":"unverified"})
         self.assertEqual(fn.call_args.kwargs["hostname"],LAB)
         self.assertEqual(fn.call_args.kwargs["expected_runtime"],identity)
         self.assertIsInstance(fn.call_args.kwargs["observation_deadline"],float)

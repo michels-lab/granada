@@ -1,5 +1,9 @@
 # Granada - Project Audit Log
 
+## 2026-12-12 — P0: end-to-end composed runtime closing receipt
+
+**33% → 33% (4/12).** Complete opt-in lab bundles now close native runtime after provider and master observations using one bounded read-only status command. The final status must match opening runtime ID, pinned version and PID; only a shared report-local alias is exported. Independent review requires exact alias agreement with native status_end and chronological inclusion after providers/master; changed/unverified/missing current closing evidence holds. Dashboard exposes runtime-review category and rejects malformed/exhausted captures. Three new regression methods and composed-call assertions; historical captures remain readable. This is still structural not authentication, no worker or provider launch, no real lab access. Exact successor CI pending.
+
 ## 2026-12-12 — P0: shared Git origin and authority snapshot identity
 
 **33% → 33% (4/12).** Shared exact origin inventory now covers master and app Git readers. Master constructor and each cached/fetched authority snapshot check complete single fetch and push URL sets, including closing origin bookend; a changed or extra destination cannot be mistaken for authority. Legacy transaction inspection uses the same retained single-link descriptor reader as other durable state. Four new regressions, including real disposable Git origin changes and filesystem hard links; not yet executed in canonical CI. Master Git deadline refreshed immediately before subprocess. No real mutation/dispatch/release. Parent exact 488869b Windows 3.12 core passed and both custody shards passed; complete matrix pending at checkpoint.

@@ -265,7 +265,9 @@ def lab_bundle(doc, *, now=None):
     findings=set(result["findings"])
     orca_findings=set(result["orca_findings"])
     if findings.intersection({"preflight_contract_invalid","preflight_time_window_invalid",
-                              "preflight_time_in_future","review_clock_invalid"}):
+                              "preflight_time_in_future","review_clock_invalid",
+                              "preflight_monotonic_budget_exhausted","closing_runtime_contract_invalid",
+                              "closing_runtime_time_invalid"}):
         return _base("invalid","preserve_lab_evidence")
     categories=[]
     orca_ok=not findings.intersection({"included_capture_missing",
@@ -283,6 +285,8 @@ def lab_bundle(doc, *, now=None):
         categories.append("preserve_live_workers")
     if "worker_liveness_unverified" in orca_findings:
         categories.append("worker_liveness_review")
+    if "closing_runtime_continuity_unverified" in findings:
+        categories.append("runtime_capture_review") if "runtime_capture_review" not in categories else None
     if not master_ok:
         categories.append("master_authority_review")
     if not provider_ok:

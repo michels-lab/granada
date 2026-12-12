@@ -26,6 +26,33 @@ class ObserveTests(unittest.TestCase):
             return orca_observe.inspect(hostname="DESKTOP-I00527M",
                                         runner=runner, **kwargs)
 
+
+    def test_final_composed_runtime_requires_exact_process_and_alias(self):
+        salt=b"a"*32
+        expected=("private-runtime",orca_observe.SOURCE_VERSION,42)
+        for pid in (42,43):
+            data=ready_status()
+            data["result"]["app"]["pid"]=pid
+            runner=Mock(return_value=output(data))
+            with patch.object(orca_observe,"resolve_command",side_effect=lambda a:a):
+                result=orca_observe.confirm_runtime(expected,salt,hostname="DESKTOP-I00527M",runner=runner)
+            runner.assert_called_once()
+            self.assertEqual(runner.call_args.args[0],["orca","status","--json","--environment","local"])
+            self.assertEqual(result["status"],"matched" if pid==42 else "changed")
+            self.assertEqual(result["runtime_alias"],orca_observe.identity_alias(expected[0],salt) if pid==42 else None)
+            self.assertNotIn("private-runtime",json.dumps(result))
+
+    def test_final_runtime_expired_parent_or_missing_identity_never_starts(self):
+        runner=Mock()
+        expected=("private-runtime",orca_observe.SOURCE_VERSION,42)
+        with patch.object(orca_observe.time,"monotonic",return_value=10):
+            result=orca_observe.confirm_runtime(expected,b"a"*32,hostname="DESKTOP-I00527M",
+                                               runner=runner,observation_deadline=9)
+        self.assertEqual(result["status"],"budget_exhausted")
+        result=orca_observe.confirm_runtime(None,b"a"*32,hostname="DESKTOP-I00527M",runner=runner)
+        self.assertEqual(result["status"],"unverified")
+        runner.assert_not_called()
+
     def test_fixed_readonly_calls_and_no_sensitive_output(self):
         payload = ready_status()
         payload["result"].update(status="running", token="secret-token",

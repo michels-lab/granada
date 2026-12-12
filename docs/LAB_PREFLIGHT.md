@@ -113,3 +113,7 @@ Lab and local observation use one monotonic outer window for their native and pr
 ### Authority origin and pending-intent custody
 
 The master and application source observers share exact origin inventory validation. A cached or fetched authority snapshot is enclosed by complete single fetch/push origin bookends. Changed or additional destinations withhold the observation without altering the checkout. Pending legacy transaction reads use the shared bounded single-link state reader; unsafe evidence is preserved for review rather than reconciled. These are optimistic observations, not a remote transaction or proof of exclusivity.
+
+### Composed lab runtime closing receipt
+
+When provider capture is explicitly included, a final local Orca status read closes the whole lab capture after provider and master observations. In-memory runtime ID, pinned version and process ID must all match the initial observation. Only the same ephemeral capture alias is exported. Independent review checks this closing alias against status_end and verifies chronology within the aggregate window. Current bundles missing or contradicting the closing receipt are held. Older exports are structural historical evidence; the receipt is not an authenticated process ownership proof or launch permission.
