@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from datetime import datetime, timezone
 
-from . import orca_observe as orca, orca_worker_receipt as worker, quiet_process, strict_json, orca_custody
+from . import orca_observe as orca, orca_worker_receipt as worker, strict_json, orca_custody
 from . import store, orca_fleet_pages, native_receipt_reader
 from .config import resolve_command
 from .supervisor import LAB, SupervisorError
@@ -99,7 +99,6 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
         raise ValueError("invalid expected native task specification")
     if expected_worktree is not None and (not _private or expected_spec is None):
         raise ValueError("worktree correlation requires private bound observation")
-    runner = runner or quiet_process.run
     findings, observations = [], []
 
     reader = native_receipt_reader.Reader(runner, resolve_command, expected["runtime_id"], MAX_DURATION,

@@ -395,3 +395,8 @@ Each first-pass source review is repeated after the entire first pass and before
 ### Independent published QA acceptance window
 
 One 600-second monotonic budget and non-regressing UTC wall window cover candidate/source/authority validation and the entire GitHub Actions run/attempt/job observation. Expiry prevents another API command or evidence commitment; the run's updated timestamp must not postdate its observation. Required policy, ordered required steps, exact attempt and deterministic digest remain unchanged. No instant interruption of independently running Git calls or functional/runtime acceptance is implied.
+
+
+## Bounded native observation transport
+
+All default local Orca reads (broad diagnostics, task lists, targeted request/worker receipts, closing runtime and provider observation) now share a bounded pipe transport. It reads no more than the configured byte limit plus one, discards stderr, checks monotonic time throughout, and requires both pipe EOF and direct-child exit. Windows uses PeekNamedPipe without a drain thread; Unix uses a nonblocking pipe. On failure only the direct CLI child is terminated, never an existing agent or its process tree. A timeout with inherited handles remains uncertainty. This is not OS containment or proof of the Orca provider's exit. The injected fixture interface is unchanged. Seven real disposable-subprocess regression methods enter the canonical observer gate.

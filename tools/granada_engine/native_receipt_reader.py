@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import subprocess
 import time
-from . import strict_json, orca_observe
+from . import strict_json, orca_observe, observation_transport
 
 
 def valid_window(started_at, observed_at, duration, *, opening=None, closing=None):
@@ -22,7 +22,8 @@ def valid_window(started_at, observed_at, duration, *, opening=None, closing=Non
 
 class Reader:
     def __init__(self, runner, resolve, runtime, duration, findings, observations, *, wall_clock):
-        self.runner, self.resolve, self.runtime = runner, resolve, runtime
+        self.runner = runner or observation_transport.runner(orca_observe.MAX_BYTES)
+        self.resolve, self.runtime = resolve, runtime
         self.deadline = time.monotonic() + duration
         self.duration, self.wall_clock = duration, wall_clock
         self.started_at = wall_clock()
@@ -71,6 +72,9 @@ class Reader:
                 return None
             self.observations.append(label)
             return payload
+        except observation_transport.OutputLimit:
+            self.findings.append(label + "_output_invalid")
+            return None
         except (OSError, ValueError, TypeError, RecursionError, subprocess.SubprocessError):
             if self.expired():
                 return exhausted()

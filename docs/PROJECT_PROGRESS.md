@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-12 — P0: bounded native observation transport
+
+**33% → 33% (4/12).** Replace post-capture-only stdout limits with one bounded native observation pipe transport used by Orca diagnostics, targeted request/worker receipts and provider observation. Direct process exit plus EOF required; stderr discarded, absolute monotonic timeout, no background readers. Seven disposable-process regression methods wired into canonical observer suite. Prior 6a1face8 both Windows core jobs passed; package jobs in progress at observation. 2ca1ff5 integrated CI queued. Main receipt #259 rejected by canonical committed receipt validator (generic ValueError), progress contract passed; central sync pending. No real Orca worker, production or release.
+
 ## 2026-12-12 — P0: terminal receipt capacity under quota growth
 
 **33% → 33% (4/12).** Supervisor fixture cycle reserves terminal receipt capacity independently of optional quota graph growth. If new verified aliases cannot fit without consuming closure headroom, a durable one-way review marker blocks new attempts while retaining the outstanding request and allowing its correlated terminal receipt against the reserved graph. Backup continuity rejects removal or advancement past this hold; CLI/dashboard project the incomplete evidence. Three regression methods added, integrated CI pending. No automatic reset, real dispatch, native runtime or release. MASTER_SYNC_BLOCKED pending canonical current-base receipt.

@@ -16,7 +16,7 @@ import time
 import threading
 from datetime import datetime, timezone
 
-from . import orca_observe as orca, resources, quiet_process, strict_json
+from . import orca_observe as orca, resources, observation_transport, strict_json
 from .config import resolve_command
 from .supervisor import LAB, ORDER, SupervisorError
 from . import observation_scope
@@ -229,7 +229,7 @@ def observe(*,hostname=None,runner=None,get=None,memory=None,expected_runtime=_U
     if identity_salt is not None and (not isinstance(identity_salt,bytes) or len(identity_salt)!=32
                                      or expected_runtime is _UNSET):
         raise ValueError("invalid composed provider correlation context")
-    runner=runner or quiet_process.run
+    runner=runner or observation_transport.runner(MAX_BYTES)
     memory=memory or resources.memory
     started=datetime.now(timezone.utc)
     deadline=observation_budget.deadline(MAX_SECONDS,observation_deadline)

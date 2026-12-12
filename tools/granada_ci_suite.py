@@ -25,6 +25,7 @@ GROUPS = {
                 "test_granada_reviewed_package.py", "test_granada_reviewed_package_watch.py",
                 "test_granada_published_qa.py", "test_granada_lab_preflight.py"),
     "observer": ("test_granada_observation_scope.py", "test_granada_capture_output.py",
+                 "test_granada_observation_transport.py",
                  "test_granada_local_diagnostics.py", "test_granada_orca_terminal_inventory.py",
                  "test_granada_orca_observe.py"),
     "development": ("test_granada_development_plan.py", "test_granada_development_ref.py",

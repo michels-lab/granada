@@ -14,7 +14,7 @@ import socket
 import subprocess
 import time
 from datetime import datetime, timezone
-from . import quiet_process, strict_json, orca_custody
+from . import observation_transport, strict_json, orca_custody
 from .config import resolve_command
 from .supervisor import LAB, SupervisorError
 from . import observation_scope
@@ -469,6 +469,8 @@ def observe_scoped_tasks(runner, run_payload, runtime_id, salt, *, deadline=None
                 break
             successful += 1
             responses.append({"runId": ident, "tasks": tasks})
+        except observation_transport.OutputLimit:
+            flags.append("task_run_output_too_large")
         except subprocess.TimeoutExpired:
             flags.append("task_run_timeout")
         except (OSError, ValueError, TypeError, RecursionError):
@@ -498,7 +500,7 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
     for value in dispatch_ids:
         if not isinstance(value, str) or not DISPATCH_ID.fullmatch(value):
             raise SupervisorError("invalid dispatch selector")
-    runner = runner or quiet_process.run
+    runner = runner or observation_transport.runner(MAX_BYTES)
     commands = list(COMMANDS) + [
         ("worker_show_" + str(i+1),
          ("orchestration", "worker-show", "--dispatch", ident, "--full", "--json"))
@@ -618,6 +620,8 @@ def inspect(*, dispatch_ids=(), runner=None, hostname=None, _private=False,
             if (row.get("status") == "json_observed" and opening_identity
                     and label != "host_list"):
                 row["runtime_alias"] = identity_alias(opening_identity[0], salt)
+        except observation_transport.OutputLimit:
+            row["status"] = "output_too_large"
         except subprocess.TimeoutExpired:
             row["status"] = "timeout"
         except (OSError, ValueError, TypeError, RecursionError):
@@ -671,7 +675,7 @@ def confirm_runtime(expected, salt, *, hostname=None, runner=None, observation_d
     if (isinstance(expected,tuple) and len(expected)==3
             and isinstance(expected[0],str) and expected[0]
             and expected[1]==SOURCE_VERSION and type(expected[2]) is int and expected[2]>0):
-        runner=runner or quiet_process.run
+        runner=runner or observation_transport.runner(MAX_BYTES)
         try:
             observation_budget.remaining(deadline)
             command=resolve_command(observation_scope.local_args(

@@ -13,7 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import orca_observe as contract, quiet_process, strict_json, orca_custody
+from . import orca_observe as contract, strict_json, orca_custody
 from . import store, orca_fleet_pages, native_receipt_reader
 from .config import resolve_command
 from .supervisor import LAB, SupervisorError
@@ -55,7 +55,6 @@ def observe(selector, *, runner=None, hostname=None):
     selector = validate_selector(selector)
     if (hostname or socket.gethostname()).casefold() != LAB:
         raise SupervisorError("worker observation must run on the lab host")
-    runner = runner or quiet_process.run
     findings = []
     observations = []
     expected_runtime = selector["runtime_id"]
