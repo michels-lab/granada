@@ -15,7 +15,8 @@ from pathlib import Path
 from . import strict_json, store, orca_custody
 from .orca_observe import (COMMANDS, SOURCE_VERSION, SOURCE_COMMIT, MAX_TASK_RUNS,
                            MAX_CAPTURE_SECONDS, observation_stamp as _stamp,
-                           capture_window_findings, OBSERVABLE_WORKER_STATES)
+                           capture_window_findings, OBSERVABLE_WORKER_STATES,
+                           classify_worker_liveness)
 
 MAX_CAPTURE_BYTES = 4_000_000
 MAX_DISPATCH_SHOW = 8
@@ -103,6 +104,49 @@ def _enum_node(node):
     return value if isinstance(value, str) else None
 
 
+def _remote_marker(*nodes):
+    # An opaque string or truncated marker cannot prove absence. Only an
+    # omitted/null marker (and explicit false for handoff booleans) is clear.
+    for node in nodes:
+        for name in ("server", "coordinatedFrom", "handedOnTo"):
+            marker = _field(node, name)
+            if marker is None:
+                continue
+            if isinstance(marker, dict) and (
+                    marker.get("type") == "null" or
+                    (name != "server" and marker.get("type") == "boolean"
+                     and marker.get("value") is False)):
+                continue
+            return True
+    return False
+
+
+def _projected_liveness(row, *nested):
+    projection = _field(row, "projection")
+    return classify_worker_liveness(
+        _enum_node(_field(_field(projection, "liveness"), "verdict")),
+        _enum_node(_field(_field(projection, "host"), "kind")),
+        _enum_node(_field(_field(projection, "resource"), "state")),
+        remote=_remote_marker(row, *nested))
+
+
+def _fleet_evidence(sample):
+    """Recompute the entire bounded census, including unselected workers."""
+    counts = {"live": 0, "unverifiable": 0, "exit_reported_not_authorized": 0}
+    aliases = set()
+    valid = True
+    for item in sample:
+        ident = _alias_node(_field(item, "dispatchId"))
+        projected = _field(_field(item, "projection"), "dispatchId")
+        if (not _alias(ident) or ident in aliases
+                or (projected is not None and _alias_node(projected) != ident)):
+            valid = False
+        else:
+            aliases.add(ident)
+        counts[_projected_liveness(item)] += 1
+    return counts, valid
+
+
 def _worker_binding(row, fleet_sample):
     """Independently correlate the redacted selected/direct/fleet identity.
 
@@ -140,18 +184,10 @@ def _worker_binding(row, fleet_sample):
             or (_field(fleet, "workerState") is not None
                 and _enum_node(_field(fleet, "workerState")) != stage)):
         return False
-    verdict = _enum_node(_field(_field(fp, "liveness"), "verdict"))
-    direct_verdict = _enum_node(_field(_field(dp, "liveness"), "verdict"))
-    status = row.get("worker_liveness")
-    expected = {"live": "live", "exited": "exit_reported_not_authorized"}.get(verdict)
-    if (expected is None or verdict != direct_verdict
-            or status != {"status": expected}):
+    expected = _projected_liveness(fleet)
+    if (expected == "unverifiable" or expected != _projected_liveness(direct, dispatch, worker)
+            or row.get("worker_liveness") != {"status": expected}):
         return False
-    if verdict == "exited":
-        for projection in (fp, dp):
-            if (_enum_node(_field(_field(projection, "host"), "kind")) != "local"
-                    or _enum_node(_field(_field(projection, "resource"), "state")) not in ("owned", "released")):
-                return False
     custody = row.get("worker_custody")
     return orca_custody.valid_report(custody) and custody["status"] != "contradictory"
 
@@ -275,6 +311,16 @@ def review(report, *, local_observer=False):
                         flag("worker_row_sample_incomplete")
                     if sum(counts.values()) != _worker_count(row):
                         flag("worker_census_count_mismatch")
+                    if fleet_sample is not None:
+                        recomputed, identities_valid = _fleet_evidence(fleet_sample)
+                        if not identities_valid:
+                            flag("worker_census_identity_unverified")
+                        if counts != recomputed:
+                            flag("worker_census_liveness_mismatch")
+                        if recomputed["live"]:
+                            flag("live_worker_reported")
+                        if recomputed["unverifiable"]:
+                            flag("worker_liveness_unverified")
                     if counts["live"]:
                         flag("live_worker_reported")
                     if counts["unverifiable"]:

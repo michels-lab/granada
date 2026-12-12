@@ -248,6 +248,16 @@ def worker_show_matches(payload, state):
     return "stage" not in projection or (isinstance(stage, dict) and stage.get("worker") == state)
 
 
+def classify_worker_liveness(verdict, host_kind, resource_state, *, remote):
+    """Common conservative liveness rule for native and redacted evidence."""
+    if verdict == "live":
+        return "live"
+    if (verdict != "exited" or host_kind != "local" or remote
+            or resource_state not in ("owned", "released")):
+        return "unverifiable"
+    return "exit_reported_not_authorized"
+
+
 def worker_observation(row):
     """Inspect the upstream fleet projection, independent of task outcome.
 
@@ -264,17 +274,12 @@ def worker_observation(row):
     resource = projection.get("resource")
     if not isinstance(liveness, dict):
         return "unverifiable"
-    verdict = liveness.get("verdict")
-    # Preserve live agents regardless of the associated task's outcome.
-    if verdict == "live":
-        return "live"
-    if (verdict != "exited" or not isinstance(host, dict)
-            or host.get("kind") != "local" or row.get("server") is not None
-            or row.get("coordinatedFrom") or row.get("handedOnTo")
-            or not isinstance(resource, dict)
-            or resource.get("state") not in ("owned", "released")):
-        return "unverifiable"
-    return "exit_reported_not_authorized"
+    return classify_worker_liveness(
+        liveness.get("verdict"),
+        host.get("kind") if isinstance(host, dict) else None,
+        resource.get("state") if isinstance(resource, dict) else None,
+        remote=(row.get("server") is not None
+                or bool(row.get("coordinatedFrom")) or bool(row.get("handedOnTo"))))
 
 
 def worker_summary(payload, *, dispatch=None):
@@ -375,6 +380,15 @@ def inventory_flags(label, payload):
                 or len(rows) > 100
                 or ("limit" in page and (type(page["limit"]) is not int or page["limit"] != 100))):
             flags.append("worker_page_partial_or_unknown")
+        if isinstance(rows, list):
+            ids = [row.get("dispatchId") if isinstance(row, dict) else None for row in rows]
+            if (any(not isinstance(ident, str) or not DISPATCH_ID.fullmatch(ident) for ident in ids)
+                    or len(set(ids)) != len(ids)
+                    or any(isinstance(row.get("projection"), dict)
+                           and "dispatchId" in row["projection"]
+                           and row["projection"]["dispatchId"] != row["dispatchId"]
+                           for row in rows if isinstance(row, dict) and "dispatchId" in row)):
+                flags.append("worker_inventory_identity_unverified")
         if "counts" in result and fleet_counts(result["counts"], page.get("total") if isinstance(page, dict) else None) is None:
             flags.append("worker_inventory_warning")
         if (result.get("partialHostErrors") or result.get("warnings")) and "worker_inventory_warning" not in flags:

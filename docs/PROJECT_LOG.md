@@ -1,5 +1,9 @@
 # Granada - Project Audit Log
 
+## 2026-12-12 — P0: independent full-fleet liveness and identity
+
+**33% → 33% (4/12).** Native fleet intake now rejects missing, duplicated or conflicting dispatch identities; the offline evidence gate independently reconstructs the complete bounded fleet liveness census, including unselected workers, and uses the same conservative classifier for raw and redacted fleet/direct evidence. Opaque remote/handoff markers cannot certify local exit. Four new regression methods cover false clean counts, unselected live/unknown workers, identity conflicts without direct selectors and remote markers. Parent exact 08e6628 CI run 49015070655 passed all six jobs; successor CI pending. No live runtime, production, release or new milestone. Central receipt pending.
+
 ## 2026-12-12 — P0: end-to-end composed runtime closing receipt
 
 **33% → 33% (4/12).** Complete opt-in lab bundles now close native runtime after provider and master observations using one bounded read-only status command. The final status must match opening runtime ID, pinned version and PID; only a shared report-local alias is exported. Independent review requires exact alias agreement with native status_end and chronological inclusion after providers/master; changed/unverified/missing current closing evidence holds. Dashboard exposes runtime-review category and rejects malformed/exhausted captures. Three new regression methods and composed-call assertions; historical captures remain readable. This is still structural not authentication, no worker or provider launch, no real lab access. Exact successor CI pending.

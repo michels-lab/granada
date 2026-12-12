@@ -204,6 +204,56 @@ class CaptureReviewTests(unittest.TestCase):
         report["observations"][-2].pop("selected_dispatch_alias")
         self.check_hold(report,"worker_fleet_binding_unverified")
 
+    def test_unselected_worker_cannot_hide_live_or_unknown_evidence(self):
+        for verdict, finding in (("live", "live_worker_reported"),
+                                 ("unknown", "worker_liveness_unverified")):
+            with self.subTest(verdict=verdict):
+                report = fixture()
+                fleet = next(r for r in report["observations"] if r["command"] == "worker_list")
+                arr = fleet["shape"]["fields"]["result"]["fields"]["workers"]
+                other = copy.deepcopy(arr["sample"][0])
+                other["fields"]["dispatchId"]["alias"] = "f"*24
+                other["fields"]["projection"]["fields"]["liveness"]["fields"]["verdict"]["enum"] = verdict
+                arr["sample"].append(other)
+                arr["count"] = 2
+                fleet["worker_liveness"]["counts"]["exit_reported_not_authorized"] = 2
+                self.check_hold(report, "worker_census_liveness_mismatch")
+                self.check_hold(report, finding)
+
+    def test_fleet_identity_is_checked_even_without_direct_selectors(self):
+        for change in ("duplicate", "missing", "projected"):
+            with self.subTest(change=change):
+                report = fixture()
+                report["observations"].pop(-2)
+                fleet = next(r for r in report["observations"] if r["command"] == "worker_list")
+                arr = fleet["shape"]["fields"]["result"]["fields"]["workers"]
+                fields = arr["sample"][0]["fields"]
+                if change == "duplicate":
+                    arr["sample"].append(copy.deepcopy(arr["sample"][0]))
+                    arr["count"] = 2
+                    fleet["worker_liveness"]["counts"]["exit_reported_not_authorized"] = 2
+                elif change == "missing":
+                    fields.pop("dispatchId")
+                else:
+                    fields["projection"]["fields"]["dispatchId"] = {"type":"string","alias":"f"*24}
+                self.check_hold(report, "worker_census_identity_unverified")
+
+    def test_remote_or_opaque_handoff_cannot_be_reported_as_local_exit(self):
+        for name, marker in (("server", {"type":"object","fields":{}}),
+                             ("handedOnTo", {"type":"string","alias":"f"*24}),
+                             ("coordinatedFrom", {"type":"truncated"})):
+            with self.subTest(name=name):
+                report = fixture()
+                fleet = next(r for r in report["observations"] if r["command"] == "worker_list")
+                fields = fleet["shape"]["fields"]["result"]["fields"]["workers"]["sample"][0]["fields"]
+                fields[name] = marker
+                self.check_hold(report, "worker_census_liveness_mismatch")
+                self.check_hold(report, "worker_fleet_binding_unverified")
+                report = fixture()
+                direct = report["observations"][-2]
+                direct["shape"]["fields"]["result"]["fields"]["worker"]["fields"][name] = marker
+                self.check_hold(report, "worker_fleet_binding_unverified")
+
     def test_worker_counts_must_match_observed_array(self):
         report = fixture()
         row = next(r for r in report["observations"] if r["command"] == "worker_list")

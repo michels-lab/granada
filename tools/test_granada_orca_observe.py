@@ -284,6 +284,16 @@ class ObserveTests(unittest.TestCase):
         self.assertEqual(orca_observe.inventory_flags("run_list", {"result": {
             "runs": [], "nextCursor": "private"}}), ["more_runs"])
 
+    def test_complete_worker_page_still_requires_unique_consistent_identity(self):
+        for rows in ([{"dispatchId":"a"},{"dispatchId":"a"}],
+                     [{"dispatchId":[]}], [{}],
+                     [{"dispatchId":"a","projection":{"dispatchId":"b"}}]):
+            with self.subTest(rows=rows):
+                payload = {"result":{"workers":rows,"scope":{"source":"all"},
+                    "page":{"hasMore":False,"nextCursor":None,"total":len(rows)}}}
+                self.assertIn("worker_inventory_identity_unverified",
+                              orca_observe.inventory_flags("worker_list",payload))
+
     def test_unscoped_complete_looking_pages_do_not_certify_authority(self):
         result = {"workers": [], "page": {"hasMore": False, "nextCursor": None, "total": 0},
                   "scope": {"source": "all"}}
