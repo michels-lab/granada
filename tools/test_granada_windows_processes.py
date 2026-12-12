@@ -16,6 +16,29 @@ class ProcessIdentityTests(unittest.TestCase):
             self.assertFalse(w.valid_creation(v))
         self.assertTrue(w.valid_creation(w.MAX_TIME))
 
+    def test_legacy_pid_observation_preserves_unknown_and_full_width_handle(self):
+        from unittest.mock import Mock
+        reader = object.__new__(w.WindowsProcesses)
+        reader._c = Mock()
+        reader._open = Mock(return_value=0)
+        reader._wait = Mock()
+        reader._close = Mock()
+        for error, expected in ((5, True), (6, True), (87, False), (0, True)):
+            with self.subTest(error=error):
+                reader._c.get_last_error.return_value = error
+                self.assertIs(reader.pid_may_be_alive(400), expected)
+        reader._close.assert_not_called()
+        reader._wait.assert_not_called()
+        handle = 0x123456789
+        reader._open.return_value = handle
+        for result, expected in ((0, False), (258, True), (0xFFFFFFFF, True)):
+            with self.subTest(wait=result):
+                reader._wait.return_value = result
+                self.assertIs(reader.pid_may_be_alive(400), expected)
+                reader._wait.assert_called_with(handle, 0)
+                reader._close.assert_called_with(handle)
+        reader._open.assert_called_with(0x00100000, False, 400)
+
     @unittest.skipUnless(os.name == "nt", "Windows native identity required")
     def test_current_process_identity_stable_and_parent_inventory_contains_child(self):
         from granada_engine import quiet_process
@@ -23,6 +46,7 @@ class ProcessIdentityTests(unittest.TestCase):
         current=reader.identity(os.getpid())
         self.assertTrue(w.valid_creation(current))
         self.assertEqual(reader.identity(os.getpid()),current)
+        self.assertTrue(reader.pid_may_be_alive(os.getpid()))
         with quiet_process.Popen([sys.executable,"-I","-B","-c","import sys; sys.stdin.read()"],
                                   stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL) as child:

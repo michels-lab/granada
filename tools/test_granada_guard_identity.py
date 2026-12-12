@@ -46,6 +46,32 @@ class GuardIdentityTests(unittest.TestCase):
                 self.fail("symlink granted entry")
         self.assertEqual(source.read_bytes(), b"")
 
+    def test_invalid_engine_marker_cannot_be_reclaimed(self):
+        path = self.root / "engine.lock"
+        for raw in (b'{"pid":0}', b'{"pid":-1}', b'{"pid":true}', b'{"pid":4294967296}'):
+            path.write_bytes(raw)
+            with self.assertRaises(store.LockHeldError):
+                store.EngineLock(path).acquire()
+            self.assertEqual(path.read_bytes(), raw)
+
+    def test_reclaim_requires_same_marker_bytes_after_liveness_check(self):
+        path = self.root / "engine.lock"
+        path.write_bytes(b'{"pid":123}')
+        changed = b'{"pid":456}'
+
+        def replace_marker(pid):
+            path.write_bytes(changed)
+            return False
+
+        with patch.object(store, "pid_alive", side_effect=replace_marker):
+            with self.assertRaisesRegex(ValueError, "preimage changed"):
+                store.EngineLock(path).acquire()
+        self.assertEqual(path.read_bytes(), changed)
+        with patch.object(store, "pid_alive", return_value=True):
+            with self.assertRaises(store.LockHeldError):
+                store.EngineLock(path).acquire()
+        self.assertEqual(path.read_bytes(), changed)
+
     def test_guard_is_reusable_and_busy_is_not_unlinked(self):
         with store.try_file_lock(self.guard):
             with self.assertRaises(store.LockHeldError):

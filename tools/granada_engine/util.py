@@ -50,20 +50,14 @@ def pid_alive(pid: int | None) -> bool:
     if type(pid) is not int or not 0 < pid <= (0xFFFFFFFF if os.name == "nt" else 0x7FFFFFFF):
         return False
     if os.name == "nt":
-        import ctypes
+        # Use the existing pointer-width-safe Win32 process reader. A denied
+        # or failed query is unresolved liveness, never permission to recover.
+        from .windows_processes import WindowsProcesses
 
-        process_query_limited = 0x1000
-        kernel32 = ctypes.windll.kernel32
-        handle = kernel32.OpenProcess(process_query_limited, False, int(pid))
-        if not handle:
-            return False
         try:
-            code = ctypes.c_ulong()
-            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
-                return True
-            return code.value == STILL_ACTIVE
-        finally:
-            kernel32.CloseHandle(handle)
+            return WindowsProcesses().pid_may_be_alive(pid)
+        except (OSError, ValueError, RuntimeError):
+            return True
     try:
         os.kill(int(pid), 0)
     except ProcessLookupError:
@@ -71,7 +65,8 @@ def pid_alive(pid: int | None) -> bool:
     except PermissionError:
         return True
     except (OSError, OverflowError):
-        return False
+        # Only explicit process-not-found above proves absence.
+        return True
     return True
 
 

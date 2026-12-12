@@ -364,16 +364,21 @@ class EngineLock:
             except OSError as exc:
                 raise LockHeldError("engine already running or guard unavailable") from exc
             _verify_guard(guard_path, guard)
-            if self.path.exists():
-                try:
-                    owner = load_json(self.path, {})
-                except ValueError as exc:
-                    raise LockHeldError("invalid engine marker; manual review required") from exc
-                if not isinstance(owner, dict) or type(owner.get("pid")) is not int:
-                    raise LockHeldError("invalid engine marker; manual review required")
-                if pid_alive(owner["pid"]):
-                    raise LockHeldError(f"engine already running as pid {owner['pid']}")
-            save_json(self.path, {"pid": os.getpid(), "started_at": iso()})
+            try:
+                before = _read_state_bytes(self.path, MAX_STATE_BYTES)
+                if before is not None:
+                    owner = strict_json.loads(before.decode("utf-8"))
+                    if (not isinstance(owner, dict) or type(owner.get("pid")) is not int
+                            or not 0 < owner["pid"] <= 0xFFFFFFFF):
+                        raise ValueError("invalid marker PID")
+                else:
+                    owner = None
+            except (OSError, ValueError, RecursionError) as exc:
+                raise LockHeldError("invalid engine marker; manual review required") from exc
+            if owner is not None and pid_alive(owner["pid"]):
+                raise LockHeldError(f"engine already running or liveness unresolved as pid {owner['pid']}")
+            _verify_guard(guard_path, guard)
+            save_json(self.path, {"pid": os.getpid(), "started_at": iso()}, expected_raw=before)
             self._guard = guard
             self.held = True
         except BaseException:

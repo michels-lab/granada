@@ -212,6 +212,24 @@ class WindowsProcesses:
     def retain(self,pid,creation):
         return RetainedProcess(self,pid,creation)
 
+    def pid_may_be_alive(self, pid):
+        """Conservative legacy PID check; not a process-incarnation receipt.
+
+        A signaled synchronization handle or ERROR_INVALID_PARAMETER for a
+        valid nonzero PID is negative liveness. Access denied and every other
+        failed observation preserve the owner. Wait state, not exit code 259,
+        distinguishes an exited process from a running one.
+        """
+        if not valid_pid(pid):
+            raise ValueError("invalid PID")
+        handle = self._open(0x00100000, False, pid)  # SYNCHRONIZE only
+        if not handle:
+            return self._c.get_last_error() != 87  # ERROR_INVALID_PARAMETER
+        try:
+            return self._wait(handle, 0) != 0  # WAIT_OBJECT_0: signaled
+        finally:
+            self._close(handle)
+
     def identity(self, pid):
         """Return creation ticks only while the exact opened process is live.
 

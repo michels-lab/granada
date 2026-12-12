@@ -1,5 +1,10 @@
 # Granada - Project Progress
 
+## 2026-12-11 — P0: conservative native process liveness and marker takeover fencing
+
+**33% → 33% (4/12).** Follow-up to `6d1f04f9`: the legacy PID helper used untyped ctypes Windows handles and treated a failed OpenProcess as dead. Reuse the existing typed native process reader, SYNCHRONIZE-only handle and zero-time wait; access denied, unknown failure and failed wait preserve ownership. Only explicit absent valid PID or signaled handle is negative liveness; not a per-dispatch exit receipt. POSIX unexpected probe failures preserve ownership. Engine lock rejects invalid marker IDs and binds replacement to exact bytes read before liveness observation under the retained guard. Three additional test methods plus native current-process assertion; no physical/native lab execution, full successor CI pending. P0 #4 stays open; no release, merge or activation. MASTER_SYNC_BLOCKED as above.
+
+
 ## 2026-12-11 — P0: one progress journal contract and exact append preimage
 
 **33% → 33% (4/12).** Parent `c94d9699b7bd8ab74782dfed285f814ea5a96227`: exact CI 48880903373, Windows 3.12/3.14 and Linux 3.12/3.14 all SUCCESS. P0 #4: legacy/no-vault progress reads previously skipped malformed rows while writes bypassed the existing checkpoint lock and recovery validator. All configurations now share bounded single-link reads, strict recovery row validation and the same OS guard. Validate new rows before append; bind append to exact validated preimage and check final bytes, preserving ambiguous state without retry. Seven regression methods cover corruption, concurrency, missing versus empty, alias/size and recovery compatibility. No new scheduler, live task or production authority. Local full checkout unavailable (GitHub DNS); exact successor CI pending. MASTER_SYNC_BLOCKED: central validated receipt workflow not accessible via connector and local checkout unavailable; preserve existing master rows. No milestone added, no merge or release.
