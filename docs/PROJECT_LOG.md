@@ -1,5 +1,9 @@
 # Granada - Project Audit Log
 
+## 2026-12-12 — P0: retained quarantine identity and standalone capture bounds
+
+**33% → 33% (4/12).** Issue #4: restore now retains each written member and initial incomplete marker, binds the new file to its write handle, and verifies full directory/file generations before the ready marker. Independent review retains marker, member and directory identities through the archive bookend; equal-byte replacements are held, not adopted. Standalone native captures share the exact 4 MB offline reader publication bound. Three new real filesystem regression methods. Optimistic checks are not an OS-wide transaction; migration-specific normalized output remains a separate gate. Successor CI pending; no real state activation, dispatch or release. MASTER_SYNC_BLOCKED until the central receipt is validated.
+
 ## 2026-12-12 — P0: reconstruct native status bookends offline
 
 **33% → 33% (4/12).** Native status evidence now includes an unlinkable report-local PID alias and the observed running flag, never the raw PID. Offline review independently checks both typed status envelopes, exact source version, local target, application/runtime/graph readiness, runtime identity and process-alias continuity; a historical report missing these fields remains readable but requires review. Three regression methods exercise changed PID/version/readiness/scope, malformed legacy evidence and alias privacy. Exact successor CI pending; no actual Orca runtime or activation. Central receipt pending.

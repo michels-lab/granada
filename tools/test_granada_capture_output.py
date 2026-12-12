@@ -138,6 +138,22 @@ class CaptureOutputTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(),raw)
                 path.unlink()
 
+    def test_standalone_orca_captures_use_exact_reader_bound(self):
+        from granada_engine import capture_io
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "capture.json"
+            for mode in ("development_diagnostics", "development_local_diagnostics"):
+                report = {"mode":mode, "dispatch_allowed":False, "note":"á"}
+                raw = (json.dumps(report,indent=2,ensure_ascii=False)+"\n").encode("utf-8")
+                with patch.object(orca_capture_review,"MAX_CAPTURE_BYTES",len(raw)-1):
+                    with self.assertRaises(ValueError):
+                        capture_io.publish(path,report)
+                    self.assertFalse(path.exists())
+                with patch.object(orca_capture_review,"MAX_CAPTURE_BYTES",len(raw)):
+                    capture_io.publish(path,report)
+                    self.assertEqual(path.read_bytes(),raw)
+                path.unlink()
+
     def test_unsafe_report_not_written(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "report.json"

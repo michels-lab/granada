@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Independent complete fleet and native status bookend reconstruction; exact successor CI pending.",
+  "current_phase": "Independent native fleet and runtime evidence; retained quarantine identities and capture publication limits; successor CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -257,8 +257,8 @@
     "qualification": "Three connected native functional blocks, five code/test commits, 18 added regression methods; 21 directed local cases passed. Full successor CI and authenticated physical native acceptance pending."
   },
   "master_sync": {
-    "status": "pending",
-    "note": "Successor central receipt pending canonical current-base validation.",
+    "status": "blocked",
+    "note": "MASTER_SYNC_BLOCKED: direct Git DNS unavailable; central connector receipt requires canonical verification on current main.",
     "master_sha": "efde31f47c6bb0f0136dcfe3c23ee519be65d6b3"
   },
   "qa_policy": {

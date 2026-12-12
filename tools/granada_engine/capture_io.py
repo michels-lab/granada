@@ -14,6 +14,9 @@ from . import store, strict_json
 
 def output_limit(report):
     mode = report.get("mode")
+    if mode in ("development_diagnostics", "development_local_diagnostics"):
+        from .orca_capture_review import MAX_CAPTURE_BYTES
+        return MAX_CAPTURE_BYTES
     if mode == "development_lab_preflight":
         from .lab_evidence_review import MAX_BYTES
         return MAX_BYTES

@@ -422,6 +422,47 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual((dest/name).read_bytes(),before)
         self.assertEqual(source.read_bytes(),before)
 
+    def test_restore_rejects_equal_byte_replacement_of_written_member(self):
+        name = self.checkpoint()
+        dest = self.base / "review"
+        member = dest / "data" / "ledger.json"
+        original = recovery._review_inventory
+        def swap(*args, **kwargs):
+            other = self.base / "replacement"
+            if not other.exists():
+                other.write_bytes(member.read_bytes())
+                other.replace(member)
+            return original(*args, **kwargs)
+        with patch.object(recovery, "_review_inventory", side_effect=swap):
+            with self.assertRaises(ValueError):
+                recovery.restore_review(self.root, self.config, name, dest)
+        self.assertEqual(json.loads((dest/recovery.REVIEW_MARKER).read_text())["status"],"incomplete")
+        self.assertEqual(member.read_bytes(),(self.state/"ledger.json").read_bytes())
+
+    def test_independent_review_holds_equal_byte_member_or_marker_swap(self):
+        name = self.checkpoint()
+        for relative in ("data/ledger.json", recovery.REVIEW_MARKER):
+            with self.subTest(relative=relative):
+                dest = self.base / ("review-marker" if relative == recovery.REVIEW_MARKER else "review-member")
+                recovery.restore_review(self.root, self.config, name, dest)
+                path = dest / relative
+                before = path.read_bytes()
+                original = recovery._verify_retained_archive
+                swapped = []
+                def replace(*args, **kwargs):
+                    answer = original(*args, **kwargs)
+                    if not swapped:
+                        other = self.base / "replacement"
+                        other.write_bytes(before)
+                        other.replace(path)
+                        swapped.append(True)
+                    return answer
+                with patch.object(recovery, "_verify_retained_archive", side_effect=replace):
+                    result = recovery.verify_review(self.root, self.config, dest, generation=name)
+                self.assertEqual(result["status"], "review_held")
+                self.assertFalse(result["activation_allowed"])
+                self.assertEqual(path.read_bytes(), before)
+
     def test_restore_equal_byte_source_replacement_preserves_incomplete_quarantine(self):
         name=self.checkpoint()
         source=self.vault/name

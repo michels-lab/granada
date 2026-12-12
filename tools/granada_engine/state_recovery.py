@@ -1020,10 +1020,30 @@ def restore_review(root, config, generation, destination):
                             source_guard=lambda: _verify_retained_archive(source,snapshot,info))
 
 
+def _retain_review_file(path, limit):
+    """Keep the actual single-link generation, not merely a byte hash."""
+    info = _state_stat(path)
+    raw = _raw(path, limit)
+    if info is None or not _same_snapshot(info, _state_stat(path)):
+        raise RecoveryError("review record identity changed; preserve originals")
+    return raw, info
+
+
 def _read_review_marker(path):
-    if path.is_symlink() or getattr(path, "is_junction", lambda: False)() or path.stat().st_nlink != 1:
-        raise RecoveryError("aliased review marker; preserve original")
-    return _json(_raw(path, 8192))
+    return _json(_retain_review_file(path, 8192)[0])
+
+
+def _verify_review_generation(generation):
+    from . import store
+    directories, retained = generation
+    def check_dirs():
+        if any(runtime_journals._directory_generation(path) != info
+               for path, info in directories.items()):
+            raise RecoveryError("review directory changed; preserve originals")
+    check_dirs()
+    for path, (limit, snapshot) in retained.items():
+        store.verify_retained_state(path, limit, snapshot)
+    check_dirs()
 
 
 def _restore_records(root, config, generation, records, destination, excluded, *, finalize=True,
@@ -1044,7 +1064,10 @@ def _restore_records(root, config, generation, records, destination, excluded, *
     if archive_sha256 is not None:
         report["archive_sha256"] = archive_sha256
         report["independent_digest_checked"] = independent_digest_checked
-    save_json(marker, report)  # quarantine before any recovered operational bytes
+    save_json(marker, report, expected_raw=None)  # quarantine before recovered operational bytes
+    marker_snapshot = _retain_review_file(marker, 8192)
+    root_identity = _vault_identity(dest)
+    written = {marker: (8192, marker_snapshot)}
     for name, data in records.items():
         target = dest / "data" / name
         target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1052,29 +1075,41 @@ def _restore_records(root, config, generation, records, destination, excluded, *
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        if _raw(target, MAX_STATE_BYTES) != data:
+            opened = os.fstat(stream.fileno())
+        retained = _retain_review_file(target, MAX_STATE_BYTES)
+        if retained[0] != data or not _same_file(opened, retained[1]):
             raise RecoveryError("restore member verification failed; preserve quarantine")
+        written[target] = (MAX_STATE_BYTES, retained)
+        if _vault_identity(dest) != root_identity:
+            raise RecoveryError("restore directory changed; preserve quarantine")
     if finalize:
         # Per-member writes are not a commit point: an earlier member may
         # change while a later member is being written. Recheck the entire
         # bounded inventory and exact source before settling the marker.
-        if _read_review_marker(marker) != report:
+        if _json(marker_snapshot[0]) != report:
             raise RecoveryError("quarantine marker changed; preserve incomplete review")
-        actual = _review_inventory(dest, records)
+        actual, generation = _review_inventory(dest, records, with_generation=True)
         if actual != ({name: _hash(data) for name, data in records.items()}, 0):
             raise RecoveryError("restore inventory changed; preserve incomplete review")
+        def verify_destination():
+            if _vault_identity(dest) != root_identity:
+                raise RecoveryError("review directory changed; preserve incomplete review")
+            _verify_review_generation(generation)
+            _verify_review_generation(({}, written))
+        verify_destination()
         if source_guard is not None and source_guard() is not True:
             raise RecoveryError("archive changed; preserve incomplete review")
-        if _review_inventory(dest, records) != actual or _read_review_marker(marker) != report:
+        if _review_inventory(dest, records) != actual:
             raise RecoveryError("review changed before commit; preserve incomplete review")
         if source_guard is not None and source_guard() is not True:
             raise RecoveryError("archive changed; preserve incomplete review")
+        verify_destination()
         report["status"] = "review_ready"
-        save_json(marker, report)
+        save_json(marker, report, expected_raw=marker_snapshot[0])
     return report
 
 
-def _review_inventory(dest, records, *, allowed_root=()):
+def _review_inventory(dest, records, *, allowed_root=(), with_generation=False):
     def safe_dir(path):
         return (path.is_dir() and not path.is_symlink()
                 and not getattr(path, "is_junction", lambda: False)())
@@ -1086,6 +1121,8 @@ def _review_inventory(dest, records, *, allowed_root=()):
     allowed_dirs |= {str(Path(name).parent).replace(os.sep, "/")
                      for name in tuple(allowed_dirs) if "/" in name}
     actual, unexpected = {}, 0
+    directories = {dest: runtime_journals._directory_generation(dest)}
+    retained = {}
     for index, path in enumerate(dest.iterdir()):
         if index > 4:
             raise RecoveryError("review root inventory exceeds bound")
@@ -1095,6 +1132,7 @@ def _review_inventory(dest, records, *, allowed_root=()):
     scanned = 0
     while stack:
         parent = stack.pop()
+        directories[parent] = runtime_journals._directory_generation(parent)
         for path in parent.iterdir():
             scanned += 1
             if scanned > MAX_FILES * 2 + 16:
@@ -1108,13 +1146,17 @@ def _review_inventory(dest, records, *, allowed_root=()):
                     # inode. Generation staging uses hardlinks separately.
                     if path.stat().st_nlink != 1 or getattr(path, "is_junction", lambda: False)():
                         raise RecoveryError("aliased review member")
-                    data = _raw(path, min(MAX_STATE_BYTES, len(records[name])))
-                    actual[name] = _hash(data)
+                    limit = min(MAX_STATE_BYTES, len(records[name]))
+                    snapshot = _retain_review_file(path, limit)
+                    actual[name] = _hash(snapshot[0])
+                    retained[path] = (limit, snapshot)
                 except (OSError, ValueError):
                     actual[name] = None
             else:
                 unexpected += 1
-    return actual, unexpected
+    generation = (directories, retained)
+    _verify_review_generation(generation)
+    return ((actual, unexpected), generation) if with_generation else (actual, unexpected)
 
 
 def verify_review(root, config, destination, *, generation=None, archive=None, archive_sha256=None):
@@ -1148,7 +1190,9 @@ def verify_review(root, config, destination, *, generation=None, archive=None, a
     def inventory():
         if dest.is_symlink() or not dest.is_dir():
             raise RecoveryError("existing quarantine directory required")
-        marker = _read_review_marker(dest / REVIEW_MARKER)
+        marker_path = dest / REVIEW_MARKER
+        marker_snapshot = _retain_review_file(marker_path, 8192)
+        marker = _json(marker_snapshot[0])
         if (not isinstance(marker, dict) or type(marker.get("schema")) is not int
                 or marker.get("schema") != VERSION
                 or marker.get("product") != PRODUCT or marker.get("generation") != generation
@@ -1165,11 +1209,14 @@ def verify_review(root, config, destination, *, generation=None, archive=None, a
         if (marker.get("activation_allowed", False) is not False
                 or ("archive_sha256" in marker and type(marker.get("independent_digest_checked")) is not bool)):
             raise RecoveryError("unsafe review marker")
-        actual, unexpected = _review_inventory(dest, records)
-        return marker, actual, unexpected
+        (actual, unexpected), generation = _review_inventory(dest, records, with_generation=True)
+        generation[1][marker_path] = (8192, marker_snapshot)
+        _verify_review_generation(generation)
+        return (marker, actual, unexpected), generation
     try:
-        first = inventory()
-        if inventory() != first:
+        first, retained_generation = inventory()
+        second, _ = inventory()
+        if second != first:
             return result
         _verify_retained_archive(source,snapshot,source_info)
         _, actual, unexpected = first
@@ -1184,6 +1231,7 @@ def verify_review(root, config, destination, *, generation=None, archive=None, a
             else:
                 result["changed"] += 1
         _verify_retained_archive(source,snapshot,source_info)
+        _verify_review_generation(retained_generation)
         if result["matching"] == len(records) and not unexpected:
             result["status"] = "review_bytes_verified"
     except (OSError, ValueError, RuntimeError, RecursionError):
