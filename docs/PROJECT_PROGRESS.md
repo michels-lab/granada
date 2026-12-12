@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-12 — P0: terminal continuation and independent bundle publication convergence
+
+**33% → 33% (4/12).** Both prior ceb4a83 Windows core jobs failed nine recovery errors from one shadowed archive selector; fixed in ab4315c. Distinguish storage-custody exceptions from invalid continuation input after durable settlement, and enforce the independent bundle serialization limit rather than the individual journal limit. Correct interrupted-initialization fixture to return actual publication custody. Three new regression methods; no weakened holds. Direct Git DNS failed; exact integrated canonical CI required. No real runtime, production or release. MASTER_SYNC_BLOCKED until central receipt validation.
+
 ## 2026-12-12 — P0: process cohort sample, repair and independent bundle custody
 
 **33% → 33% (4/12).** The fixed primary/origin/witness inventory now retains exact file identities and absence across initialization, sample publication, read-only status, missing/lagging primary repair and independent reference export/comparison. Every write advances only its own retained generation; an equal-byte replacement between witness and primary leaves a reviewable interruption, never an adopted successor. Three regression methods cover all three member substitutions and interrupted repair. No actual process inspection or dispatch. Exact successor CI pending; MASTER_SYNC_BLOCKED pending canonical receipt.
