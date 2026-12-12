@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from . import orca_observe as contract, quiet_process, strict_json, orca_custody
-from . import store
+from . import store, orca_fleet_pages
 from .config import resolve_command
 from .supervisor import LAB, SupervisorError
 from .util import iso
@@ -96,23 +96,17 @@ def observe(selector, *, runner=None, hostname=None):
     else:
         rows = []
         fleet = call("fleet", "orchestration", "worker-list", "--full", "--limit", "100")
-        if fleet is not None:
-            flags = contract.inventory_flags("worker_list", fleet)
-            if flags:
-                findings.append("fleet_scope_incomplete")
+        rows, fleet_finding = orca_fleet_pages.collect(call, fleet)
+        if fleet_finding:
+            findings.append(fleet_finding)
+            rows = []
+        else:
+            matches = [row for row in rows if row["dispatchId"] == dispatch]
+            if len(matches) != 1:
+                findings.append("fleet_dispatch_not_unique")
             else:
-                rows = fleet["result"]["workers"]
-                if any(not isinstance(row, dict) or not isinstance(row.get("dispatchId"), str)
-                       or not contract.DISPATCH_ID.fullmatch(row["dispatchId"]) for row in rows):
-                    findings.append("fleet_dispatch_identity_invalid")
-                else:
-                    ids = [row["dispatchId"] for row in rows]
-                    matches = [row for row in rows if row["dispatchId"] == dispatch]
-                    if len(set(ids)) != len(ids) or len(matches) != 1:
-                        findings.append("fleet_dispatch_not_unique")
-                    else:
-                        fleet_row = matches[0]
-                        fleet_state = contract.worker_observation(fleet_row)
+                fleet_row = matches[0]
+                fleet_state = contract.worker_observation(fleet_row)
         direct = call("worker", "orchestration", "worker-show", "--dispatch", dispatch, "--full")
         if direct is not None:
             direct_state = contract.worker_summary(direct, dispatch=dispatch)["status"]

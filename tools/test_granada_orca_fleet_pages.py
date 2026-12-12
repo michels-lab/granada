@@ -1,0 +1,80 @@
+"""Source-shaped bounded cursor traversal; fake CLI only."""
+import base64
+import copy
+import json
+import unittest
+from unittest.mock import Mock
+from granada_engine import orca_fleet_pages as pages, orca_request_receipt as req
+from granada_engine.supervisor import LAB
+from test_granada_orca_request_receipt import fixture, run_payloads, DISPATCH, SEL
+
+
+def cursor(last, *, total=2, boundary=50, position=49):
+    return base64.urlsafe_b64encode(json.dumps({
+        "version":2, "snapshot":{"databaseId":boundary},
+        "after":{"dispatchId":last,"createdAt":"2026-12-11","databaseId":position},
+        "inventory":{"total":total,"counts":{"owned":total}}
+    },separators=(",",":")).encode()).decode().rstrip("=")
+
+
+def page(rows, total, next_cursor=None):
+    doc={"scope":{"source":"all"},"workers":rows,
+         "page":{"limit":100,"total":total,"hasMore":next_cursor is not None,
+                 "nextCursor":next_cursor}}
+    if next_cursor is not None:
+        doc["warnings"]=[f"Showing {len(rows)} of {total} Dispatches, newest first; more are on later pages. Follow page.nextCursor with --cursor."]
+    return {"ok":True,"_meta":{"runtimeId":SEL["runtime_id"]},"result":doc}
+
+
+class FleetPageTests(unittest.TestCase):
+    def test_target_on_later_page_correlates_request(self):
+        data=fixture()
+        first=page([{"dispatchId":"other"}],2,cursor("other"))
+        last=page(data[2]["result"]["workers"],2)
+        runner=run_payloads([data[0],data[1],first,last,*data[3:]])
+        report=req.observe(SEL,runner=runner,hostname=LAB)
+        self.assertTrue(report["request_binding_observed"])
+        self.assertEqual(report["observations"],["status","request","fleet","fleet_page_2",
+                         "worker","request_end","status_end"])
+        self.assertIn("--cursor",runner.call_args_list[3].args[0])
+        self.assertNotIn(cursor("other"),json.dumps(report))
+        self.assertFalse(report["exit_confirmed"])
+
+    def test_duplicate_ids_across_pages_are_never_complete(self):
+        first=page([{"dispatchId":"one"}],2,cursor("one"))
+        call=Mock(return_value=page([{"dispatchId":"one"}],2))
+        self.assertEqual(pages.collect(call,first),(None,"fleet_dispatch_not_unique"))
+
+    def test_cursor_injection_and_unexpected_warning_never_call_cli(self):
+        for token in ("abc&bad",cursor("different"),cursor("one",total=3)):
+            call=Mock()
+            self.assertIsNone(pages.collect(call,page([{"dispatchId":"one"}],2,token))[0])
+            call.assert_not_called()
+        first=page([{"dispatchId":"one"}],2,cursor("one"))
+        first["result"]["warnings"].append("unverified warning")
+        call=Mock()
+        self.assertIsNone(pages.collect(call,first)[0])
+        call.assert_not_called()
+
+    def test_page_count_scope_and_snapshot_change_fail_closed(self):
+        first=page([{"dispatchId":"one"}],3,cursor("one",total=3))
+        second=page([{"dispatchId":"two"}],3,cursor("two",total=3,boundary=99))
+        self.assertIsNone(pages.collect(Mock(return_value=second),first)[0])
+        for bad in (page([{"dispatchId":"two"}],2),
+                    page([{"dispatchId":"two"}],3)):
+            self.assertIsNone(pages.collect(Mock(return_value=bad),first)[0])
+        final=page([{"dispatchId":"two"},{"dispatchId":"three"}],3)
+        final["result"]["scope"]["source"]="bound"
+        self.assertIsNone(pages.collect(Mock(return_value=final),first)[0])
+
+    def test_cursor_replay_and_position_regression_hold(self):
+        first=page([{"dispatchId":"one"}],3,cursor("one",total=3))
+        second=page([{"dispatchId":"two"}],3,cursor("two",total=3,position=49))
+        self.assertIsNone(pages.collect(Mock(return_value=second),first)[0])
+
+    def test_bound_observation_sequence_accepts_only_contiguous_pages(self):
+        prefix=["status","request","fleet"]
+        end=["worker","native_task","request_end","status_end"]
+        self.assertTrue(pages.bound_observations(prefix+["fleet_page_2","fleet_page_3"]+end))
+        self.assertFalse(pages.bound_observations(prefix+["fleet_page_3"]+end))
+        self.assertFalse(pages.bound_observations(prefix+["fleet_page_2","fleet_page_2"]+end))

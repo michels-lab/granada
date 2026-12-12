@@ -15,7 +15,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 from . import orca_observe as orca, orca_worker_receipt as worker, quiet_process, strict_json, orca_custody
-from . import store
+from . import store, orca_fleet_pages
 from .config import resolve_command
 from .supervisor import LAB, SupervisorError
 from .util import iso
@@ -147,21 +147,19 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
         if state in ("completed","pending_accepted"):
             rows = []
             fleet = call("fleet", "orchestration", "worker-list", "--full", "--limit", "100")
-            if fleet is not None and not orca.inventory_flags("worker_list", fleet):
-                rows = fleet["result"]["workers"]
-                ids = [r.get("dispatchId") if isinstance(r, dict) else None for r in rows]
-                if (all(isinstance(i, str) and orca.DISPATCH_ID.fullmatch(i) for i in ids)
-                        and len(set(ids)) == len(ids) and ids.count(dispatch) == 1):
-                    row = rows[ids.index(dispatch)]
-                    if row.get("taskId") == expected["task_id"] and row.get("runId") == expected["run_id"]:
-                        fleet_row = row
-                        fleet_state = orca.worker_observation(row)
-                    else:
-                        findings.append("fleet_task_run_mismatch")
-                else:
-                    findings.append("fleet_dispatch_not_unique")
+            rows, fleet_finding = orca_fleet_pages.collect(call, fleet)
+            if fleet_finding:
+                findings.append(fleet_finding)
+                rows = []
             else:
-                findings.append("fleet_scope_incomplete")
+                matches = [row for row in rows if row["dispatchId"] == dispatch]
+                if len(matches) != 1:
+                    findings.append("fleet_dispatch_not_unique")
+                elif matches[0].get("taskId") != expected["task_id"] or matches[0].get("runId") != expected["run_id"]:
+                    findings.append("fleet_task_run_mismatch")
+                else:
+                    fleet_row = matches[0]
+                    fleet_state = orca.worker_observation(fleet_row)
             stage = orca_custody._row(orca_custody._row(
                 orca_custody._row(fleet_row).get("projection")).get("stage")).get("worker")
             if expected_worktree is not None and (not isinstance(stage,str) or stage not in OBSERVABLE_WORKER_STATES):
@@ -245,8 +243,7 @@ def fresh_bound_projection(report, opening, closing):
             or report.get("source_contract") != orca.SOURCE_COMMIT
             or report.get("status") != "correlated_observation"
             or report.get("findings") != []
-            or report.get("observations") != ["status", "request", "fleet", "worker",
-                                              "native_task", "request_end", "status_end"]
+            or not orca_fleet_pages.bound_observations(report.get("observations"))
             or report.get("request_state") not in ("completed", "pending_accepted")
             or report.get("request_binding_observed") is not True
             or report.get("native_task_spec_observed") is not True
