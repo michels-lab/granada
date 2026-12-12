@@ -34,7 +34,7 @@ class LabBundleReviewTests(unittest.TestCase):
         from test_granada_lab_provider_probe import observe
         doc=bundle()
         provider,_,_=observe()
-        provider.update(capture_runtime_correlation="matched",started_at="2026-12-08T18:00:01Z",
+        provider.update(capture_runtime_correlation="matched",runtime_alias="a"*24,started_at="2026-12-08T18:00:01Z",
                         completed_at="2026-12-08T18:00:04Z")
         from granada_engine import lab_provider_review
         doc.update(provider_capture=provider,provider_review=lab_provider_review.review(provider,now=NOW),
@@ -49,6 +49,10 @@ class LabBundleReviewTests(unittest.TestCase):
             result=review.review(bad,now=NOW)
             self.assertIn(reason,result["findings"])
             self.assertFalse(result["dispatch_allowed"])
+        for alias in (None,"f"*24):
+            bad=copy.deepcopy(doc)
+            bad["provider_capture"]["runtime_alias"]=alias
+            self.assertIn("provider_runtime_alias_unverified",review.review(bad,now=NOW)["findings"])
         del doc["runtime_closing"]
         self.assertIn("closing_runtime_contract_invalid",review.review(doc,now=NOW)["findings"])
 

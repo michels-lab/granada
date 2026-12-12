@@ -31,7 +31,8 @@ def observe(*, hostname=None):
         scope=observation_scope.LOCAL_OBSERVER, _private=True,observation_deadline=deadline,
         identity_salt=salt)
     providers = lab_provider_probe.observe(hostname=hostname,
-        scope=observation_scope.LOCAL_OBSERVER, expected_runtime=runtime,observation_deadline=deadline)
+        scope=observation_scope.LOCAL_OBSERVER, expected_runtime=runtime,observation_deadline=deadline,
+        identity_salt=salt)
     closing=orca_observe.confirm_runtime(runtime,salt,hostname=hostname,
         scope=observation_scope.LOCAL_OBSERVER,observation_deadline=deadline)
     try:
@@ -91,8 +92,9 @@ def review(doc, *, now=None):
     # Legacy exports remain inspectable. A current composed report may
     # not claim structural continuity without a closing native receipt.
     if "runtime_closing" in doc or "budget_exhausted" in doc:
-        from .lab_evidence_review import closing_findings
+        from .lab_evidence_review import closing_findings, provider_binding_findings
         findings.extend(closing_findings(doc.get("runtime_closing"),rows,end,pe))
+        findings.extend(provider_binding_findings(providers,rows))
     # Only validated, allowlisted provider state is exposed; no raw host
     # name, runtime identity, process identifier, or account value.
     local = providers.get("ollama") if isinstance(providers,dict) else None

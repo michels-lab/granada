@@ -173,6 +173,7 @@ class ProviderTests(unittest.TestCase):
         fn.assert_called_once()
         closing.assert_called_once()
         self.assertEqual(closing.call_args.args[0],identity)
+        self.assertEqual(closing.call_args.args[1],fn.call_args.kwargs["identity_salt"])
         self.assertEqual(closing.call_args.kwargs["observation_deadline"],fn.call_args.kwargs["observation_deadline"])
         self.assertEqual(out["runtime_closing"],{"status":"unverified"})
         self.assertEqual(fn.call_args.kwargs["hostname"],LAB)
@@ -230,6 +231,21 @@ class ProviderTests(unittest.TestCase):
             if correlation!="matched":
                 self.assertIn("provider_runtime_correlation_unverified",review.review(result)["findings"])
             self.assertFalse(result["dispatch_allowed"])
+
+    def test_composed_provider_alias_is_report_local_and_requires_exact_runtime(self):
+        identity=(fx.SEL["runtime_id"],probe.orca.SOURCE_VERSION,42)
+        for expected in (identity,("another",identity[1],42)):
+            result=probe.observe(hostname=LAB,runner=fx.run_payloads(native_rows()),
+                          get=Mock(side_effect=local_rows()),
+                          memory=Mock(return_value=resources.MemoryInfo(16384,8192,"fixture","")),
+                          expected_runtime=expected,identity_salt=b"x"*32)
+            alias=probe.orca.identity_alias(identity[0],b"x"*32) if expected==identity else None
+            self.assertEqual(result["runtime_alias"],alias)
+            self.assertNotIn(identity[0],json.dumps(result))
+            if alias is not None:
+                self.assertEqual(review.review(result)["status"],"structural_checks_passed")
+                result["runtime_alias"]="private-invalid-alias"
+                self.assertIn("provider_runtime_alias_invalid",review.review(result)["findings"])
 
     def test_bundle_cannot_use_standalone_provider_report_as_correlated(self):
         doc=bundle_fx.bundle()

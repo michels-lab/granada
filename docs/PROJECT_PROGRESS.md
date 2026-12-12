@@ -1,5 +1,9 @@
 # Granada - Project Progress
 
+## 2026-12-12 — P0: provider evidence bound to composed runtime
+
+**33% → 33% (4/12).** Provider observations in current lab/local bundles now export only a report-local alias computed from the exact privately matched runtime, using the same private salt as the native capture and closing receipt. Shared review rejects substituted or missing aliases even when a stored correlation flag says matched. Standalone/legacy reports remain structurally readable but cannot substitute for current composed evidence. Added fixture coverage for exact/mismatched runtime, privacy and spliced provider reports. No authenticity, dispatch, native execution or release claimed. CI pending.
+
 ## 2026-12-12 — P0: local observer end-to-end runtime continuity
 
 **33% → 33% (4/12).** The local observer now closes native identity after provider observation using the same scoped read-only status receipt and private correlation salt as lab preflight. Shared independent closing validation rejects a missing/current, changed, late or mismatched receipt in both paths; old reports without budget/closing evidence remain inspectable. Prior exact 5ab43b2 run 48999379717 passed all six jobs (Windows core/package and Linux). Successor canonical CI pending; no actual runtime calls, release or new milestone.

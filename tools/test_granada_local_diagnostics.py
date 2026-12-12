@@ -56,7 +56,7 @@ class LocalDiagnosticsTests(unittest.TestCase):
                                   scope=observation_scope.LOCAL_OBSERVER,observation_deadline=deadline)
         self.assertEqual(observed["runtime_closing"],self.closing())
         b.assert_called_once_with(hostname="private-laptop",scope=observation_scope.LOCAL_OBSERVER,
-                                  expected_runtime=identity,observation_deadline=deadline)
+                                  expected_runtime=identity,observation_deadline=deadline,identity_salt=salt)
         self.assertNotIn("private-runtime",json.dumps(observed))
         self.assertNotIn("private-laptop",json.dumps(observed))
         self.assertFalse(observed["lab_admission"])
@@ -70,6 +70,7 @@ class LocalDiagnosticsTests(unittest.TestCase):
     def test_current_local_closing_receipt_and_replacement(self):
         doc=fixture()
         doc.update(budget_exhausted=False,runtime_closing=self.closing())
+        doc["provider_capture"]["runtime_alias"]="a"*24
         self.assertEqual(local.review(doc,now=NOW)["structural_status"],"structural_checks_passed")
         for change,reason in (
                 ({"runtime_alias":"f"*24},"closing_runtime_continuity_unverified"),
@@ -81,6 +82,10 @@ class LocalDiagnosticsTests(unittest.TestCase):
             out=local.review(bad,now=NOW)
             self.assertIn(reason,out["findings"])
             self.assertFalse(out["lab_admission"])
+        for alias in (None,"f"*24):
+            bad=copy.deepcopy(doc)
+            bad["provider_capture"]["runtime_alias"]=alias
+            self.assertIn("provider_runtime_alias_unverified",local.review(bad,now=NOW)["findings"])
         del doc["runtime_closing"]
         self.assertIn("closing_runtime_contract_invalid",local.review(doc,now=NOW)["findings"])
 

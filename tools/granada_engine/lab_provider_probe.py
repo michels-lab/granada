@@ -223,9 +223,12 @@ def valid_observation_window(start,end):
 
 
 def observe(*,hostname=None,runner=None,get=None,memory=None,expected_runtime=_UNSET,
-            scope=observation_scope.LAB_ONLY, observation_deadline=None):
+            scope=observation_scope.LAB_ONLY, observation_deadline=None, identity_salt=None):
     from . import observation_budget
     observation_scope.admit(hostname,scope)
+    if identity_salt is not None and (not isinstance(identity_salt,bytes) or len(identity_salt)!=32
+                                     or expected_runtime is _UNSET):
+        raise ValueError("invalid composed provider correlation context")
     runner=runner or quiet_process.run
     memory=memory or resources.memory
     started=datetime.now(timezone.utc)
@@ -331,6 +334,8 @@ def observe(*,hostname=None,runner=None,get=None,memory=None,expected_runtime=_U
             "orca_source_version":orca.SOURCE_VERSION,
             "native_inventory_stable":native_stable,"native_agent_count":native_count,
             "capture_runtime_correlation":correlation,
+            **({"runtime_alias":orca.identity_alias(opening[0],identity_salt) if correlation=="matched" else None}
+               if identity_salt is not None else {}),
             "providers":_provider_rows(known,native_stable),"ollama":local,
             "entitlement_verified":False,"host_idle_verified":False,
             "coordinator_verified":False,"dispatch_allowed":False,

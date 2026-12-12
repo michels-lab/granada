@@ -187,7 +187,7 @@ def run(*, master_checkout=None, expected=None, dispatch_ids=(), include_capture
     if include_providers:
         from . import lab_provider_probe, lab_provider_review
         providers=lab_provider_probe.observe(hostname=host,expected_runtime=runtime,
-                                             observation_deadline=deadline)
+                                             observation_deadline=deadline,identity_salt=correlation_salt)
         result["provider_capture"]=providers
         result["provider_review"]=lab_provider_review.review(providers)
     if master_checkout is None:

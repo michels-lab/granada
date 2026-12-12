@@ -45,7 +45,7 @@ def review(doc, *, now=None, local_observer=False):
             findings.append(reason)
     if not isinstance(doc,dict):
         doc={}
-    if (set(doc)!=TOP or type(doc.get("schema")) is not int or doc.get("schema")!=1
+    if (set(doc) not in (TOP,TOP|{"runtime_alias"}) or type(doc.get("schema")) is not int or doc.get("schema")!=1
             or doc.get("mode")!=("development_local_provider_observation" if local_observer
                                   else "development_provider_observation")
             or doc.get("orca_source_version")!=probe.orca.SOURCE_VERSION
@@ -69,6 +69,11 @@ def review(doc, *, now=None, local_observer=False):
         add("provider_runtime_correlation_invalid")
     elif correlation=="unverified":
         add("provider_runtime_correlation_unverified")
+    if "runtime_alias" in doc:
+        from .orca_capture_review import _alias
+        alias=doc["runtime_alias"]
+        if (correlation=="matched" and not _alias(alias)) or (correlation!="matched" and alias is not None):
+            add("provider_runtime_alias_invalid")
     stable=doc.get("native_inventory_stable")
     count=doc.get("native_agent_count")
     rows=doc.get("providers")

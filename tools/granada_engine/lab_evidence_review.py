@@ -110,6 +110,16 @@ def closing_findings(close, rows, completed, provider_end, master_at=None):
     return findings
 
 
+def provider_binding_findings(provider, rows):
+    """A matched flag alone cannot bind a provider export to this bundle."""
+    last=rows[-1] if isinstance(rows,list) and rows else None
+    alias=provider.get("runtime_alias") if isinstance(provider,dict) else None
+    if (not orca_capture_review._alias(alias) or not isinstance(last,dict)
+            or last.get("command")!="status_end" or alias!=last.get("runtime_alias")):
+        return ["provider_runtime_alias_unverified"]
+    return []
+
+
 def review(document, *, now=None):
     now = now or datetime.now(timezone.utc)
     findings = []
@@ -229,7 +239,7 @@ def review(document, *, now=None):
         pe=(orca_capture_review._stamp(provider_doc.get("completed_at"))
             if isinstance(provider_doc,dict) else None)
         for reason in closing_findings(document.get("runtime_closing"), rows,
-                                       completed, pe, master_at):
+                                       completed, pe, master_at)+provider_binding_findings(provider_doc,rows):
             add(reason)
 
     return {
