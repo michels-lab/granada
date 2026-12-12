@@ -263,8 +263,7 @@ def publish_new_bytes(path: Path, raw: bytes, *, prefix=".publication-", before_
                     & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)):
                 raise ValueError("publication identity changed; preserve both names")
         temporary.unlink()
-        _verify_staged(path, staged, raw)
-        return staged
+        return _verify_staged(path, staged, raw)
 
 
 def _json_bytes(payload):
@@ -304,6 +303,13 @@ def _replace_json_bytes(path, raw, *, expected_raw):
 
     require_preimage()
     path.parent.mkdir(parents=True, exist_ok=True)
+    if before is None:
+        # An absent preimage is a create-only operation, including at the
+        # final OS publication boundary. Never replace a competing creation.
+        try:
+            return publish_new_bytes(path, raw, prefix=path.name + ".", before_link=require_preimage)
+        except FileExistsError as exc:
+            raise ValueError("state preimage changed; preserve current snapshot") from exc
     with _stage_bytes(path.parent, path.name + ".", raw) as (temporary, staged):
         require_preimage()
         _verify_staged(temporary, staged, raw)
@@ -328,11 +334,20 @@ def append_jsonl(path: Path, payload: dict, *, expected_raw=_NO_EXPECTATION) -> 
     if len(raw) + (before.st_size if before is not None else 0) > MAX_STATE_BYTES:
         raise ValueError("progress journal exceeds bound; preserve original")
     path.parent.mkdir(parents=True, exist_ok=True)
+    if before is None:
+        # Do not open or adopt a competing empty journal. Publish the first
+        # complete record with the same create-only primitive as snapshots.
+        def require_absent():
+            if _state_stat(path) is not None:
+                raise ValueError("progress journal preimage changed; preserve original")
+        try:
+            publish_new_bytes(path, raw, prefix=path.name + ".", before_link=require_absent)
+        except FileExistsError as exc:
+            raise ValueError("progress journal preimage changed; preserve original") from exc
+        return
     with _open_guard(path) as handle:
         opened = os.fstat(handle.fileno())
-        if ((before is not None and (not _same_file(before, opened)
-                                    or not _same_snapshot(before, _state_stat(path))))
-                or (before is None and opened.st_size != 0)):
+        if not _same_file(before, opened) or not _same_snapshot(before, _state_stat(path)):
             raise ValueError("progress journal changed before append")
         if len(raw) + opened.st_size > MAX_STATE_BYTES:
             raise ValueError("progress journal exceeds bound; preserve original")

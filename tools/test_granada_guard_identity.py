@@ -84,6 +84,26 @@ class GuardIdentityTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), changed)
         self.assertFalse(lock.held)
 
+    def test_engine_acquire_never_overwrites_competing_marker_at_publication(self):
+        path = self.root / "engine.lock"
+        lock = store.EngineLock(path)
+        self.addCleanup(lock.release)
+        foreign = b'{"pid": 123}'
+        replace, link = os.replace, os.link
+        def competing(fn):
+            def call(src, dst, *args, **kwargs):
+                if Path(dst) == path:
+                    path.write_bytes(foreign)
+                return fn(src, dst, *args, **kwargs)
+            return call
+        with patch.object(store.os, "replace", side_effect=competing(replace)), patch.object(store.os, "link", side_effect=competing(link)):
+            with self.assertRaises(ValueError):
+                lock.acquire()
+        self.assertFalse(lock.held)
+        self.assertEqual(path.read_bytes(), foreign)
+        with store.try_file_lock(path.with_name(path.name + ".guard")):
+            self.assertEqual(path.read_bytes(), foreign)
+
     def test_engine_release_preserves_replaced_identical_marker(self):
         path = self.root / "engine.lock"
         lock = store.EngineLock(path)

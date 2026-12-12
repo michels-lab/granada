@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Managed generation anchor/binding and schedule four-copy preimage fencing across publication, checkpoint, receipt and retention; exact hosted Windows-first CI and physical acceptance pending.",
+  "current_phase": "Common create-only storage publication for new state, journals and engine markers; schedule/profile recovery preimages implemented; earlier exact CI 4/4, successor and physical acceptance pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "1a2d315dd94b22d5200260452d1405980865215d",
+  "source_sha": "50a5226ca201ea37ae5c2d0d1e0327e60e04e423",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -25,10 +25,10 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/48936396088",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/48937116027",
     "successful_jobs": 4,
     "total_jobs": 4,
-    "qualification": "Earlier exact 1a2d315 Windows-first matrix succeeded; parent 50a5226 in progress at intake, successor pending. Not live acceptance."
+    "qualification": "Exact earlier 50a5226 all four Windows-first matrix jobs successful; immediate parent 8494ff8 running; successor pending. Offline only."
   },
   "milestones": [
     {

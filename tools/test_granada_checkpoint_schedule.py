@@ -36,6 +36,23 @@ class CheckpointScheduleTests(unittest.TestCase):
         ledger.add_task(doc,task_id="one",title="fixture",repository="fixture/app")
         ledger.save(self.root,self.cfg,doc)
 
+    def test_schedule_creation_preserves_binding_at_final_os_publication(self):
+        import os
+        binding = s._binding_path(self.cfg)
+        replace, link = os.replace, os.link
+        def competing(fn):
+            def call(src, dst, *args, **kwargs):
+                if Path(dst) == binding:
+                    binding.write_bytes(b"foreign binding")
+                return fn(src, dst, *args, **kwargs)
+            return call
+        with patch.object(os, "replace", side_effect=competing(replace)), patch.object(os, "link", side_effect=competing(link)), patch.object(r, "_checkpoint_locked") as run:
+            with self.assertRaisesRegex(ValueError, "preimage changed"):
+                self.create()
+            run.assert_not_called()
+        self.assertEqual(binding.read_bytes(), b"foreign binding")
+        self.assertFalse(self.record.exists())
+
     def test_creation_does_not_overwrite_competing_binding(self):
         binding=s._binding_path(self.cfg)
         archive=s._archive

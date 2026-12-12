@@ -183,6 +183,71 @@ class SnapshotIdentityTests(unittest.TestCase):
                 store.append_jsonl(self.path, {"event": "new"}, expected_raw=before)
         self.assertEqual(self.path.read_bytes(), b'{"event":"bad"}\n{"event": "new"}\n')
 
+    def test_snapshot_final_syscall_collision(self):
+        replace, link = os.replace, os.link
+        def competing(fn):
+            def call(src, dst, *args, **kwargs):
+                if Path(dst) == self.path:
+                    self.path.write_bytes(b"foreign")
+                return fn(src, dst, *args, **kwargs)
+            return call
+        for kw in ({}, {"expected_raw": None}):
+            with self.subTest(kw=kw):
+                if self.path.exists():
+                    self.path.unlink()
+                with patch.object(store.os, "replace", side_effect=competing(replace)), patch.object(store.os, "link", side_effect=competing(link)):
+                    with self.assertRaises(ValueError):
+                        store.save_json(self.path, {"x": 1}, **kw)
+                self.assertEqual(self.path.read_bytes(), b"foreign")
+                self.assertEqual(list(self.root.glob("*.tmp")), [])
+
+    def test_first_journal_cannot_adopt_competing_empty_file(self):
+        real_link, real_open = os.link, store._open_guard
+        def competing_link(src, dst, *args, **kwargs):
+            if Path(dst) == self.path:
+                self.path.touch()
+            return real_link(src, dst, *args, **kwargs)
+        def competing_open(path):
+            if path == self.path:
+                path.touch()
+            return real_open(path)
+        for kw in ({}, {"expected_raw": None}):
+            with self.subTest(kw=kw):
+                if self.path.exists():
+                    self.path.unlink()
+                with patch.object(store.os, "link", side_effect=competing_link), patch.object(store, "_open_guard", side_effect=competing_open):
+                    with self.assertRaises(ValueError):
+                        store.append_jsonl(self.path, {"x": 1}, **kw)
+                self.assertEqual(self.path.read_bytes(), b"")
+                self.assertEqual(list(self.root.glob("*.tmp")), [])
+
+    def test_publication_returns_final_single_link_identity(self):
+        raw = b"first"
+        identity = store.publish_new_bytes(self.path, raw)
+        self.assertTrue(store._same_snapshot(identity, store._state_stat(self.path)))
+        self.assertEqual(self.path.stat().st_nlink, 1)
+        self.assertEqual(self.path.read_bytes(), raw)
+
+    def test_absent_snapshot_returns_final_identity(self):
+        raw = store._json_bytes({"a": 1})
+        identity = store._replace_json_bytes(self.path, raw, expected_raw=None)
+        self.assertTrue(store._same_snapshot(identity, store._state_stat(self.path)))
+        self.assertEqual(self.path.read_bytes(), raw)
+
+    def test_first_append_failure_leaves_no_partial_record(self):
+        with patch.object(store.os, "fsync", side_effect=OSError("fixture")):
+            with self.assertRaises(OSError):
+                store.append_jsonl(self.path, {"a": 1}, expected_raw=None)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(list(self.root.glob("*.tmp")), [])
+
+    def test_empty_existing_journal_is_distinct_from_absent(self):
+        self.path.touch()
+        with self.assertRaises(ValueError):
+            store.append_jsonl(self.path, {"a": 1}, expected_raw=None)
+        store.append_jsonl(self.path, {"a": 1}, expected_raw=b"")
+        self.assertEqual(self.path.read_bytes(), b'{"a": 1}\n')
+
     def test_normal_snapshot_and_append(self):
         store.save_json(self.path, {"v":1})
         self.assertEqual(store.load_json(self.path, {}), {"v":1})

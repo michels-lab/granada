@@ -1,5 +1,7 @@
 # Granada
 
+> **Storage convergence (2026-12-12):** common state creation and first journal append now use verified no-overwrite publication; engine markers and schedule bindings inherit it. Prior `50a5226` Windows-first 4/4 PASS; directed Linux storage regressions pass after reproducing failures, current full CI pending. Existing-file cooperative fencing and production hold remain. See [recovery](docs/STATE_RECOVERY.md) and [progress](docs/PROJECT_PROGRESS.md).
+
 > **Recovery convergence (2026-12-11):** existing vault now retains immutable package results with exact terminal watch bytes; independent archive result review, optional historical master handoff verification and explicit duplicate source selection. Windows CI budget adjusted to measured suite runtime without reducing coverage. Last exact complete 464d1af 4/4; latest QA pending, no production authority. See [recovery](docs/STATE_RECOVERY.md) and [progress](docs/PROJECT_PROGRESS.md).
 
 > **Supervisor recovery convergence (2026-12-10):** fixture-only queue regeneration, exact retained handoff history, idempotent terminal receipt acknowledgments and disposition-backed task exclusions/provider holds. Previous exact 464d1af CI 4/4 SUCCESS; new candidate QA pending. No real runtime or production dispatch. See [supervisor](docs/SUPERVISOR.md) and [progress](docs/PROJECT_PROGRESS.md).
