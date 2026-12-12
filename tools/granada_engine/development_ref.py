@@ -2,8 +2,9 @@
 
 The report is not a lock and cannot prove that another writer is absent.
 No fetch, checkout, staging, push, branch creation or provider effect.
-It compares one local single-parent commit against an expected existing
-remote branch and repeats the observations. Publication is external and
+It compares a local single-parent commit or bounded linear chain against
+an expected existing remote branch; an explicit published continuation
+mode observes a chain already on the remote. Publication is external and
 must still use a non-force expected-head transaction.
 """
 from __future__ import annotations
@@ -164,15 +165,21 @@ def _report(expected_head, candidate_sha):
 
 
 def compare(checkout, repository, branch, expected_head, candidate_sha, *, expected_paths=None, max_commits=1,
-            remote_at_candidate=False):
+            remote_at_candidate=False, published_continuation=False):
     _inputs(repository, branch, expected_head, candidate_sha)
     expected = _scope_paths(expected_paths)
-    if type(remote_at_candidate) is not bool or (remote_at_candidate and (expected is None or max_commits!=1)):
+    if type(published_continuation) is not bool or type(remote_at_candidate) is not bool:
+        raise RefError("invalid published observation mode")
+    if published_continuation and (remote_at_candidate or expected is None):
+        raise RefError("published continuation requires separate exact scope")
+    if remote_at_candidate and (expected is None or max_commits!=1):
         raise RefError("published candidate requires exact single-commit scope")
     if type(max_commits) is not int or not 1 <= max_commits <= 16 or (max_commits > 1 and expected is None):
         raise RefError("bounded multi-commit review requires exact expected paths")
     report = _report(expected_head,candidate_sha)
     report['scope_requested'] = expected is not None
+    if published_continuation:
+        report["continuation_observation"]=True
     try:
         root = Path(checkout).resolve(strict=True)
         if not root.is_dir() or Path(git._text(root,"rev-parse","--show-toplevel")).resolve() != root:
@@ -183,7 +190,7 @@ def compare(checkout, repository, branch, expected_head, candidate_sha, *, expec
         origin = _origin(root, repository)
         opening = _remote(root,ref)
         local = _local(root,ref)
-        if opening != (candidate_sha if remote_at_candidate else expected_head):
+        if opening != (candidate_sha if remote_at_candidate or published_continuation else expected_head):
             raise RefError("remote_head_changed")
         if local != candidate_sha:
             raise RefError("local_candidate_ref_changed")
@@ -191,12 +198,23 @@ def compare(checkout, repository, branch, expected_head, candidate_sha, *, expec
                 or git._text(root,"cat-file","-t",candidate_sha) != "commit"):
             raise RefError("non_commit_identity")
         history = None
-        if max_commits == 1:
+        if max_commits == 1 and not published_continuation:
             if git._text(root,"show","-s","--format=%P",candidate_sha) != expected_head:
                 raise RefError("candidate_not_exact_single_parent_successor")
         else:
             history = _history(root, expected_head, candidate_sha, expected, max_commits)
         scope = _committed_scope(root, expected_head, candidate_sha, expected) if expected is not None else None
+        if scope is not None:
+            if _committed_scope(root, expected_head, candidate_sha, expected) != scope:
+                raise RefError("committed_scope_changed_during_observation")
+
+        if history is not None:
+            if _history(root, expected_head, candidate_sha, expected, max_commits) != history:
+                raise RefError("candidate_chain_changed_during_observation")
+
+        # These bookends must follow the final scope/history verification,
+        # rather than leaving another potentially long read after the last
+        # remote observation. No result grants a lock or push permission.
         if _origin(root,repository) != origin:
             raise RefError("repository_origin_changed")
         if _local(root,ref) != local:
@@ -204,16 +222,13 @@ def compare(checkout, repository, branch, expected_head, candidate_sha, *, expec
         if _remote(root,ref) != opening:
             raise RefError("remote_head_changed_during_observation")
         if scope is not None:
-            if _committed_scope(root, expected_head, candidate_sha, expected) != scope:
-                raise RefError("committed_scope_changed_during_observation")
             report.update(scope_matches=True, changed_path_count=scope[0], committed_scope_sha256=scope[1])
         if history is not None:
-            if _history(root, expected_head, candidate_sha, expected, max_commits) != history:
-                raise RefError("candidate_chain_changed_during_observation")
             report.update(commit_count=history[0], commit_chain_sha256=history[1], history_scope_verified=True)
         else:
             report.update(commit_count=1)
-        report.update(status=("observed_published_successor" if remote_at_candidate else
+        report.update(status=("observed_published_continuation" if published_continuation else
+                              "observed_published_successor" if remote_at_candidate else
                               "observed_exact_chain" if history is not None else "observed_exact_successor"),
                       observations_match=True)
     except RefError as exc:

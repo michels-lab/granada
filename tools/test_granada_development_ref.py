@@ -146,6 +146,75 @@ class DevelopmentRefTests(unittest.TestCase):
         self.assertFalse(report["push_allowed"])
         self.assertEqual(self.git(self.remote,"rev-parse","refs/heads/"+BRANCH),self.base)
 
+    def test_published_continuation_reuses_exact_linear_chain_without_push(self):
+        self.commit("second")
+        final=self.git(self.repo,"rev-parse","HEAD")
+        self.git(self.repo,"push","origin","HEAD:refs/heads/"+BRANCH)
+        (self.repo/"file.txt").write_text("operator edits",encoding="utf-8")
+        before=self.git(self.repo,"status","--porcelain")
+        report=review.compare(self.repo,REPO,BRANCH,self.base,final,
+            expected_paths=["file.txt"],max_commits=4,published_continuation=True)
+        self.assertEqual(report["status"],"observed_published_continuation",report)
+        self.assertEqual(report["commit_count"],2)
+        self.assertTrue(report["history_scope_verified"])
+        self.assertFalse(report["push_allowed"])
+        self.assertFalse(report["write_authorization"])
+        self.assertEqual(self.git(self.repo,"status","--porcelain"),before)
+        self.assertEqual(self.git(self.remote,"rev-parse","refs/heads/"+BRANCH),final)
+        with self.assertRaises(review.RefError):
+            review.compare(self.repo,REPO,BRANCH,self.base,final,
+                expected_paths=["file.txt"],max_commits=4,remote_at_candidate=True)
+
+    def test_published_continuation_detects_remote_movement_after_last_scope_read(self):
+        self.git(self.repo,"push","origin","HEAD:refs/heads/"+BRANCH)
+        original=review._committed_scope
+        count=0
+        def changed(*args,**kwargs):
+            nonlocal count
+            count+=1
+            proof=original(*args,**kwargs)
+            if count==2:
+                self.commit("foreign update")
+                self.git(self.repo,"push","origin","HEAD:refs/heads/"+BRANCH)
+            return proof
+        with patch.object(review,"_committed_scope",side_effect=changed):
+            out=review.compare(self.repo,REPO,BRANCH,self.base,self.candidate,
+                expected_paths=["file.txt"],published_continuation=True)
+        self.assertFalse(out["observations_match"])
+        self.assertFalse(out["scope_matches"])
+        self.assertFalse(out["history_scope_verified"])
+        self.assertIn("local_candidate_ref_changed",out["findings"])
+
+    def test_published_continuation_refuses_missing_scope_and_transient_extra(self):
+        with self.assertRaises(review.RefError):
+            review.compare(self.repo,REPO,BRANCH,self.base,self.candidate,published_continuation=True)
+        extra=self.repo/"extra.txt"
+        extra.write_text("fixture",encoding="utf-8")
+        self.git(self.repo,"add","extra.txt")
+        self.git(self.repo,"commit","-m","extra")
+        self.git(self.repo,"rm","extra.txt")
+        self.git(self.repo,"commit","-m","remove extra")
+        final=self.git(self.repo,"rev-parse","HEAD")
+        self.git(self.repo,"push","origin","HEAD:refs/heads/"+BRANCH)
+        out=review.compare(self.repo,REPO,BRANCH,self.base,final,
+             expected_paths=["file.txt"],max_commits=4,published_continuation=True)
+        self.assertIn("intermediate_committed_scope_mismatch",out["findings"])
+        self.assertFalse(out["observations_match"])
+
+    def test_published_continuation_cli_preserves_readonly_result(self):
+        self.commit("second")
+        final=self.git(self.repo,"rev-parse","HEAD")
+        self.git(self.repo,"push","origin","HEAD:refs/heads/"+BRANCH)
+        args=["--checkout",str(self.repo),"--repository",REPO,"--branch",BRANCH,
+              "--expected-head",self.base,"--candidate-sha",final,"--expect-path","file.txt",
+              "--max-commits","4","--published-continuation"]
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(cli.main(args),0)
+        result=json.loads(output.getvalue())
+        self.assertEqual(result["status"],"observed_published_continuation")
+        self.assertFalse(result["push_allowed"])
+        self.assertFalse(result["dispatch_allowed"])
+
     def test_hidden_transient_out_of_scope_file_is_rejected(self):
         secret = self.repo / "transient.txt"
         secret.write_text("fixture", encoding="utf-8")
