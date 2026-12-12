@@ -189,6 +189,25 @@ class PackageCycleTests(unittest.TestCase):
             self.assertLessEqual(len(_json_bytes(retained)),limit)
         self.assertEqual(self.tick()["decision"],"proposal_recorded")
 
+
+    def test_known_quota_alias_component_requires_terminal_headroom(self):
+        from unittest.mock import patch
+        row=self.tick()["intent"]
+        doc=json.loads(self.path.read_bytes())
+        doc["account_edges"]=[{"agent":"grok","group":"grok"},
+                              {"agent":"grok","group":"alias-a"},
+                              {"agent":"opencode","group":"alias-a"}]
+        # Three graph edges fit, but two dispositions may need to be retained
+        # for each edge as quota exhaustion later escalates to billing.
+        doc["quota_holds"]=[{"agent":"grok","group":"grok","reason":"quota_exhausted"},
+                            {"agent":"grok","group":"alias-a","reason":"quota_exhausted"},
+                            {"agent":"opencode","group":"alias-a","reason":"quota_exhausted"}]
+        before=copy.deepcopy(doc)
+        with patch.object(supervisor_cycle,"LIMIT",4):
+            self.assertFalse(supervisor_cycle._terminal_headroom(doc,row))
+        self.assertEqual(doc,before)
+        self.assertTrue(supervisor_cycle._terminal_headroom(doc,row))
+
     def test_full_terminal_inventory_withholds_proposal_before_mutation(self):
         from unittest.mock import patch
         # Direct capacity contract: no need to fill a thousand records.
@@ -764,6 +783,22 @@ class PackageCycleTests(unittest.TestCase):
         self.assertIn({"agent": "grok", "group": "grok", "reason": "billing_required"}, after["quota_holds"])
         self.assertIsNone(after["pending"])
         self.assertEqual(self.tick()["intent"]["coordinator"], "antigravity")
+
+
+    def test_unverified_negative_alias_does_not_starve_verified_independent_provider(self):
+        from granada_engine import supervisor_provider_policy as policy
+        base=self.s["providers"][1]
+        negative={**base,"agent":"grok","state":"billing_required","runtime_id":"foreign"}
+        choice,eligible,withheld=policy.choose([negative,base],"fixture-runtime",NOW,
+                                        schema=2,snapshot_at=NOW.isoformat())
+        self.assertEqual(choice,"antigravity")
+        self.assertNotIn("grok",eligible)
+        self.assertIn("grok",withheld)
+        negative["runtime_id"]="fixture-runtime"
+        choice,eligible,withheld=policy.choose([negative,base],"fixture-runtime",NOW,
+                                        schema=2,snapshot_at=NOW.isoformat())
+        self.assertIsNone(choice)
+        self.assertIn("shared account",withheld["antigravity"])
 
     def test_unverified_negative_health_does_not_become_durable_authority(self):
         from datetime import timedelta

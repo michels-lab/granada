@@ -93,9 +93,13 @@ def choose(values, runtime, now, *, schema=1, snapshot_at=None, durable_holds=()
     held_groups = {hold["group"] for hold in holds}
     # Close the equivalence relation over previously held agents and current
     # groups. A renamed alias still holds the account now associated with it.
-    held_groups.update(row["quota_group"] for agent, row in rows.items() if agent in held_agents)
-    held_groups.update(row["quota_group"] for row in rows.values()
-                       if row["state"] in ("quota_exhausted", "billing_required"))
+    if schema == 1:
+        held_groups.update(row["quota_group"] for agent, row in rows.items() if agent in held_agents)
+        held_groups.update(row["quota_group"] for row in rows.values()
+                           if row["state"] in ("quota_exhausted", "billing_required"))
+    # Schema 2 already closes the verified current and historical graph in
+    # expand_holds. An unverified row may withhold itself, not manufacture
+    # an account relationship that suppresses an independent ready agent.
     eligible, withheld = {}, {}
     for agent, row in rows.items():
         group = row["quota_group"]

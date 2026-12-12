@@ -367,3 +367,7 @@ Schema-2 fixture rejection and settlement use the same runtime census as preview
 ## Admission headroom
 
 A new fixture intent requires count and serialized-byte space for an ordinary maximal normal settlement (including package proof, retained history and exclusion). Insufficient space withholds the proposal before publication; verified account observations are still preserved where writable. This is not a guarantee against later expansion of the account graph or arbitrary future observations, and never authorizes live dispatch or deletes history to make space.
+
+### Provider graph admission and terminal failure capacity
+
+Schema 2 chooses from the verified current/historical account graph; a negative row from another runtime cannot impose an invented shared-account hold on an otherwise verified independent provider. The row itself remains withheld, and all verified and durable negatives remain effective. Before proposal, admission also checks the count and serialized-byte capacity of quota and billing rejection across the known graph, including escalation while retaining earlier dispositions. Future graph growth is not preauthorized; no real provider calls are performed.

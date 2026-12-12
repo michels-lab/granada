@@ -470,10 +470,11 @@ def _observe_quota(doc, snapshot, now):
 
 
 def _terminal_headroom(doc, row):
-    """Admission capacity for a known request's normal terminal transition.
+    """Reserve capacity for normal settlement and known account failure.
 
-    Model a maximum-sized settlement proof without storing synthetic evidence.
-    A later account graph expansion can still require independent review.
+    Model the current verified graph, including transitive aliases, without
+    storing synthetic receipts or holds. Future graph expansion may require
+    independent review; it does not authorize discarding historical evidence.
     """
     from .store import _json_bytes
     if len(doc["history"]) >= LIMIT or len(doc["excluded"]) >= LIMIT:
@@ -499,6 +500,23 @@ def _terminal_headroom(doc, row):
         projected["excluded"].append(row["task_id"])
     try:
         _json_bytes(projected,max_bytes=supervisor_intent.MAX_JOURNAL_BYTES)
+        if doc["version"] == 2:
+            # Quota/billing rejection can grow the journal more than ordinary
+            # settlement if the verified account component has many aliases.
+            for reason in ("quota_exhausted","billing_required"):
+                rejected=copy.deepcopy(doc)
+                record={**row,"status":"rejected_no_effect","dispatch_id":None,
+                        "resolved_at":terminal["resolved_at"],"receipt_sha256":"a"*64,
+                        "rejection_reason":reason}
+                rejected["pending"]=None
+                rejected["last"]=record
+                rejected["history"].append(record)
+                rejected["quota_holds"].extend(supervisor_provider_policy.rejection_holds(
+                    [],row["coordinator"],row["quota_group"],reason,rejected["quota_holds"],
+                    runtime=row["runtime_id"],account_edges=rejected.get("account_edges",[])))
+                if len(rejected["quota_holds"])>LIMIT:
+                    return False
+                _json_bytes(rejected,max_bytes=supervisor_intent.MAX_JOURNAL_BYTES)
     except ValueError:
         return False
     return True
