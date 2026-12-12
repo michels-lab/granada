@@ -376,3 +376,5 @@ reconcile independently. No new dispatch, production or release authority.
 ## Checkpoint schedule publication preimages (2026-12-12)
 
 The schedule binds exact bytes of the binding, state-side witness, primary and seal before publication. Creation requires all four absent. Every member write uses the observed preimage and checks all other members before and after; intent/receipt and reconciliation retain their original snapshots through archive work. A changed or partially written copy remains review evidence, never automatic retry or repair. Existing cooperative guards remain mandatory; this is not a multi-file atomic transaction or physical durability certification.
+
+The managed vault generation anchor is published only against the previously verified raw anchor and both binding copies; the target digest comes from the already verified generation chain. Rotation is withheld if any metadata preimage changes, including otherwise valid JSON reserialization. Bootstrap uses absent-only binding/anchor publication. No automatic repair or replay is authorized.

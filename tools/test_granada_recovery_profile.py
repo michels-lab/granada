@@ -61,8 +61,63 @@ class RecoveryProfileTests(unittest.TestCase):
         before = anchor.read_bytes()
         target.write_bytes(b'{"invalid": true}')
         with self.assertRaises(ValueError):
-            profile.write_anchor(self.vault, target, cfg["recovery_profile_id"])
+            profile.write_anchor(self.vault, target, cfg["recovery_profile_id"],
+                                 expected_raw=before, expected_archive_sha256=json.loads(before)["archive_sha256"])
         self.assertEqual(anchor.read_bytes(), before)
+
+    def test_anchor_preimage_change_after_generation_publication_preserved(self):
+        cfg = self.create()
+        self.add(cfg, "one")
+        anchor = self.vault / profile.ANCHOR
+        before = anchor.read_bytes()
+        publish = recovery._write_generation
+        def competing(*args, **kwargs):
+            target = publish(*args, **kwargs)
+            anchor.write_bytes(before+b" ")
+            return target
+        with patch.object(recovery, "_write_generation", side_effect=competing):
+            with self.assertRaisesRegex(ValueError, "profile preimage changed"):
+                recovery.checkpoint(self.root, cfg)
+        self.assertEqual(anchor.read_bytes(), before+b" ")
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),2)
+
+    def test_anchor_write_checks_exact_preimage_at_store_boundary(self):
+        cfg = self.create()
+        self.add(cfg, "one")
+        anchor = self.vault / profile.ANCHOR
+        before = anchor.read_bytes()
+        original = profile.save_json
+        def competing(path, payload, **kwargs):
+            if path == anchor:
+                path.write_bytes(before+b" ")
+            return original(path, payload, **kwargs)
+        with patch.object(profile, "save_json", side_effect=competing):
+            with self.assertRaisesRegex(ValueError, "state preimage changed"):
+                recovery.checkpoint(self.root, cfg)
+        self.assertEqual(anchor.read_bytes(), before+b" ")
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),2)
+
+    def test_binding_byte_change_during_anchor_publication_prevents_rotation(self):
+        cfg = self.create()
+        self.add(cfg, "one")
+        recovery.checkpoint(self.root, cfg)
+        self.add(cfg, "two")
+        recovery.checkpoint(self.root, cfg)
+        old = list(self.vault.glob("generation-*.json"))
+        self.add(cfg, "three")
+        binding = self.vault / profile.BINDING
+        before = binding.read_bytes()
+        write = profile.write_anchor
+        def competing(*args, **kwargs):
+            raw = write(*args, **kwargs)
+            binding.write_bytes(before+b" ")
+            return raw
+        with patch.object(profile, "write_anchor", side_effect=competing):
+            with self.assertRaisesRegex(ValueError, "anchor or binding changed before retention"):
+                recovery.checkpoint(self.root, cfg)
+        self.assertEqual(binding.read_bytes(),before+b" ")
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),4)
+        self.assertTrue(all(path.exists() for path in old))
 
     def test_private_profile_relaunch_and_checkout_replacement_preserve_state(self):
         cfg = self.create()
@@ -121,8 +176,8 @@ class RecoveryProfileTests(unittest.TestCase):
             profile.create(self.root, self.legacy, self.dest, self.vault)
 
     def test_bootstrap_late_state_mutation_keeps_initialization_quarantine(self):
-        def write(path, payload):
-            save_json(path, payload)
+        def write(path, payload, **kwargs):
+            save_json(path, payload, **kwargs)
             if path == self.dest / "config.json":
                 (self.dest / "state" / "ledger.json").write_bytes(b"interrupted")
         with patch.object(profile, "save_json", side_effect=write):

@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Exact four-copy checkpoint schedule intent/receipt publication and review fencing; campaign and request continuity implemented; exact successor CI and physical acceptance pending.",
+  "current_phase": "Managed generation anchor/binding and schedule four-copy preimage fencing across publication, checkpoint, receipt and retention; exact hosted Windows-first CI and physical acceptance pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,

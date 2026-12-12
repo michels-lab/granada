@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import config as cfg, ledger, queue, state_recovery as r, runtime_journals, external_journals
-from .store import save_json, try_file_lock
+from .store import save_json, try_file_lock, _json_bytes
 
 BINDING = ".granada-profile.json"
 ANCHOR = ".granada-generation-anchor.json"
@@ -49,27 +49,40 @@ def _generation_anchor(path, profile):
             "generation": path.name, "archive_sha256": snapshot[2]}
 
 
-def write_anchor(directory, target, profile):
-    # Called only after successful publication and full archive verification,
-    # before any rotation. A missing anchor is never silently regenerated.
+def write_anchor(directory, target, profile, *, expected_raw, expected_archive_sha256):
+    # Bind the exact archive from the previously verified chain, not a later
+    # replacement at the same filename. A missing anchor is not regenerated.
     anchor = _generation_anchor(target, profile)
-    save_json(directory / ANCHOR, anchor)
+    if anchor["archive_sha256"] != expected_archive_sha256:
+        raise r.RecoveryError("checkpoint target changed before anchor publication")
+    path = directory / ANCHOR
+    save_json(path, anchor, expected_raw=expected_raw)
+    raw = _json_bytes(anchor)
+    if r._raw(path, 8192) != raw or _generation_anchor(target, profile) != anchor:
+        raise r.RecoveryError("checkpoint anchor or target changed after publication")
+    return raw
 
 
-def verify(root, config, directory):
+def verify(root, config, directory, *, with_raw=False):
     """Verify the durable identity and the anchored generation; no writes."""
-    return _verify_bound(cfg.state_dir(root, config), config, directory)
+    return _verify_bound(cfg.state_dir(root, config), config, directory, with_raw=with_raw)
 
 
-def _verify_bound(state, config, directory):
+def _profile_preimage(state, directory):
+    return (r._raw(state / BINDING, 8192), r._raw(directory / BINDING, 8192),
+            r._raw(directory / ANCHOR, 8192))
+
+
+def _verify_bound(state, config, directory, *, with_raw=False):
     """Private bootstrap check; never removes or bypasses quarantine for callers."""
     _private_directory(state)
     _private_directory(directory)
     profile = r._profile(config)
     expected = _binding(profile, state, directory)
-    if _read(state / BINDING) != expected or _read(directory / BINDING) != expected:
+    preimage = _profile_preimage(state, directory)
+    if r._json(preimage[0]) != expected or r._json(preimage[1]) != expected:
         raise r.RecoveryError("managed state/vault binding mismatch; preserve originals")
-    anchor = _read(directory / ANCHOR)
+    anchor = r._json(preimage[2])
     if (not isinstance(anchor, dict) or set(anchor) != {"schema", "product", "profile", "generation", "archive_sha256"}
             or type(anchor["schema"]) is not int or anchor["schema"] != 1
             or anchor["product"] != r.PRODUCT or anchor["profile"] != profile
@@ -79,14 +92,15 @@ def _verify_bound(state, config, directory):
     anchored = directory / anchor["generation"]
     if anchored not in paths or _generation_anchor(anchored, profile) != anchor:
         raise r.RecoveryError("anchored generation missing or changed; do not initialize empty")
-    if (_read(state / BINDING) != expected or _read(directory / BINDING) != expected
-            or _read(directory / ANCHOR) != anchor
-            or r._generations(directory) != paths):
+    if (_profile_preimage(state, directory) != preimage
+            or r._generations(directory) != paths
+            or _generation_anchor(anchored, profile) != anchor):
         raise r.RecoveryError("managed binding or generation inventory changed during verification")
     # A newer, already published generation may exist after an interrupted
     # checkpoint; the previous anchor must still exist until reconciliation.
-    return {"status": "anchored", "generation": anchor["generation"],
-            "generations": len(paths), "dispatch_allowed": False}
+    report = {"status": "anchored", "generation": anchor["generation"],
+              "generations": len(paths), "dispatch_allowed": False}
+    return (report, preimage) if with_raw else report
 
 
 def _new_external(root, config, target):
@@ -277,9 +291,13 @@ def create(root, source_config, destination, vault_path):
     generation = f"generation-{stamp}-{uuid.uuid4().hex}.json"
     target = r._write_generation(vault, generation, records, profile)
     binding = _binding(profile, state, vault)
-    save_json(state / BINDING, binding)
-    save_json(vault / BINDING, binding)
-    write_anchor(vault, target, profile)
+    save_json(state / BINDING, binding, expected_raw=None)
+    save_json(vault / BINDING, binding, expected_raw=None)
+    target_snapshot = r._archive_snapshot(target, profile)
+    if target_snapshot[1] != records:
+        raise r.RecoveryError("initial generation changed before profile binding")
+    write_anchor(vault, target, profile, expected_raw=None,
+                 expected_archive_sha256=target_snapshot[2])
     # Publish the explicit config only after all required data is verified.
     config_path = dest / "config.json"
     save_json(config_path, config)

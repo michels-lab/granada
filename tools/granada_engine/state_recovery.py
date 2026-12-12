@@ -518,7 +518,7 @@ def checkpoint(root, config, *, reference_archive=None, reference_sha256=None):
 
 
 def _final_checkpoint_bookend(root, config, directory, state, profile, paths,
-                              snapshots, baseline, records, reference):
+                              snapshots, baseline, records, reference, profile_preimage=None):
     """After publication/anchor writes, recheck all sources before pruning.
 
     Cooperative writers are locked; a late external change is not permission
@@ -531,8 +531,9 @@ def _final_checkpoint_bookend(root, config, directory, state, profile, paths,
         raise RecoveryError("generation chain changed before retention; preserve all files")
     if config.get("managed_recovery"):
         from . import recovery_profile
-        if recovery_profile.verify(root, config, directory)["generation"] != paths[-1].name:
-            raise RecoveryError("checkpoint anchor changed before retention; preserve all files")
+        report, observed = recovery_profile.verify(root, config, directory, with_raw=True)
+        if report["generation"] != paths[-1].name or observed != profile_preimage:
+            raise RecoveryError("checkpoint anchor or binding changed before retention; preserve all files")
     _reference_guard(reference, paths, snapshots, profile)
 
 
@@ -543,9 +544,22 @@ def _checkpoint_locked(root, config, directory, state, *, reference=None):
     profile = _profile(config)
     previous, snapshots = _generation_chain(directory, profile)
     _reference_guard(reference, previous, snapshots, profile)
+    profile_preimage = None
     if config.get("managed_recovery"):
         from . import recovery_profile
-        recovery_profile.verify(root, config, directory)
+        _, profile_preimage = recovery_profile.verify(root, config, directory, with_raw=True)
+
+    def advance_anchor(target, digest):
+        nonlocal profile_preimage
+        if profile_preimage is None:
+            return
+        _, observed = recovery_profile.verify(root, config, directory, with_raw=True)
+        if observed != profile_preimage:
+            raise RecoveryError("checkpoint profile preimage changed before anchor publication")
+        raw = recovery_profile.write_anchor(directory, target, profile,
+                    expected_raw=profile_preimage[2], expected_archive_sha256=digest)
+        profile_preimage = (*profile_preimage[:2], raw)
+
     old = [snapshot[1] for snapshot in snapshots]
     from . import checkpoint_schedule
     pending_baseline = checkpoint_schedule.retention_baseline(root, config, directory, old[-1] if old else {})
@@ -564,10 +578,9 @@ def _checkpoint_locked(root, config, directory, state, *, reference=None):
     if old and records == old[-1]:
         if len(previous) > MAX_GENERATIONS and previous[0].name == pending_baseline:
             raise RecoveryError("pending schedule baseline cannot be pruned")
-        if config.get("managed_recovery"):
-            recovery_profile.write_anchor(directory, previous[-1], profile)
+        advance_anchor(previous[-1], snapshots[-1][2])
         _final_checkpoint_bookend(root, config, directory, state, profile, previous,
-                                  snapshots, old[-1], records, reference)
+                                  snapshots, old[-1], records, reference, profile_preimage)
         status = "unchanged"
         if len(previous) > MAX_GENERATIONS:
             # Process died after verifying publication but before pruning.
@@ -594,10 +607,9 @@ def _checkpoint_locked(root, config, directory, state, *, reference=None):
     if paths != previous + [target] or current[:-1] != snapshots or current[-1][1] != records:
         raise RecoveryError("generation chain changed after publication; preserve all files")
     _reference_guard(reference, paths, current, profile)
-    if config.get("managed_recovery"):
-        recovery_profile.write_anchor(directory, target, profile)
+    advance_anchor(target, current[-1][2])
     _final_checkpoint_bookend(root, config, directory, state, profile, paths,
-                              current, old[-1] if old else {}, records, reference)
+                              current, old[-1] if old else {}, records, reference, profile_preimage)
     # Only after a complete verified generation may old known-good files rotate.
     for path in rotation:
         path.unlink()
