@@ -30,7 +30,7 @@
     "run_url": "https://github.com/michels-lab/granada/actions/runs/49015070655",
     "successful_jobs": 6,
     "total_jobs": 6,
-    "qualification": "Last fully verified 08e6628 6/6. Exact cb9a450: two Windows package jobs passed, two core jobs failed two of 187 tests each; Linux skipped. Shared crash fixture correction in d6d54f1; current integrated successor pending."
+    "qualification": "Last fully verified 08e6628 6/6. Exact cb9a450: two Windows package jobs passed, two core jobs failed two of 187 tests each; Linux skipped. Shared crash fixture correction in d6d54f1; current integrated successor pending. Intermediate d6d54f1 core: 3.14 promotion group 1 error/19; optional queued field fixture corrected."
   },
   "milestones": [
     {
@@ -108,7 +108,7 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Nine new regression methods and expanded two-slot disposable Git fixture; integrated successor CI pending. Exact cb9a450 package 2/2 success; core 0/2 (two outdated crash-fixture preimage assertions per 187 tests); Linux skipped. No new full local run.",
+    "result": "Nine new regression methods and expanded two-slot disposable Git fixture; integrated successor CI pending. Exact cb9a450 package 2/2 success; core 0/2 (two outdated crash-fixture preimage assertions per 187 tests); Linux skipped. No new full local run. Intermediate run 49080086626 core failed optional queued fixture assertion; corrected and stronger recovery assertions retained.",
     "compile_command": "python -B -m compileall -q tools",
     "compile_result": "Exact integrated successor compile and matrix pending.",
     "kind": "Offline fixtures and mocked CLI only. Native physical lab/Orca/provider acceptance unverified.",
@@ -246,15 +246,15 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "a31c82cdb0e1fe3214603a19f607d167c0cdfb57",
+    "code_sha": "f3e49e38d5cd2acd2de0bd0b045ad6994c865d70",
     "previous_verified_sha": "08e6628c4bf07369ab0c2e45d041b2c411096ea4",
     "previous_ci": "https://github.com/michels-lab/granada/actions/runs/49015070655",
-    "ci": "https://github.com/michels-lab/granada/actions/runs/49080620104",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/49080086626",
     "ci_status": "pending",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Five source blocks, nine new regression methods, expanded two-slot disposable Git fixture. Previous cb9a450 package jobs both passed, core jobs both failed two old fixture assertions; corrected in d6d54f1. Exact integrated successor pending. No native activation or release."
+    "qualification": "Five source blocks, nine new regression methods, expanded two-slot disposable Git fixture. Previous cb9a450 package jobs both passed, core jobs both failed two old fixture assertions; corrected in d6d54f1. Exact integrated successor pending. No native activation or release. Intermediate d6d54f1 core failed a newly introduced test assuming optional queued field always exists; corrected to schema-defined false with exact queue/recovery/idempotence assertions. Integrated successor pending."
   },
   "master_sync": {
     "status": "blocked",

@@ -1,5 +1,9 @@
 # Granada - Project Audit Log
 
+## 2026-12-13 — CI follow-through: interrupted promotion test
+
+Intermediate d6d54f1 run 49080086626 Windows core jobs failed at promotion tests; 3.14 reports 1 error in 19 tests, optional pre-promotion queued field absent. f3e49e3 checks schema-defined absence as false and verifies exact queue identity, post-recovery reservation and idempotent second recovery. Not a relaxation of production guards. No green result yet; integrated successor remains unverified.
+
 ## 2026-12-13 — P0: exclusive session scope, bounded scheduling and shared durable transitions
 
 **33% → 33% (4/12).** Exact preceding cb9a450 run 49061491781: Windows 3.12/3.14 package passed; both core jobs failed two of 187 tests (managed promotion interruption fixtures used outdated expected_raw assertions); Linux skipped. d6d54f1 aligns both crash fixtures with retained-generation publication and preserves recovery assertions. e468c54 shares queue continuity across writes, promotion replay and recovery; rejects concurrent duplicate active work and scope/attempt/terminal regression. 625020e bounds each tick's candidate frontier and withholds conflicting repository scope while allowing independent repositories to use the second slot. 6734a56 retains full session inventory custody through observation, update, recovery and launch admission. a31c82c preserves control FIFO acknowledgment and immutable result publication custody. Nine new regression methods, expanded two-slot disposable Git fixture. Exact integrated code run 49080620104 pending; metadata successor CI to be checked. No native worker, dispatch, production acceptance or release. Previous central receipt #266 merged; MASTER_SYNC_BLOCKED until new canonical receipt is validated and merged.
