@@ -22,6 +22,7 @@ from . import dispatch as dispatch_module
 from . import progress
 from . import providers as providers_module
 from . import queue as queue_module
+from . import queue_settlement
 from . import resources
 from . import sessions as sessions_module
 from .store import EngineLock, LockHeldError, load_json, save_json
@@ -188,15 +189,25 @@ class Engine:
             return []
         queue_doc = queue_module.load(self.root, self.config)
         standalone = (self.root / ".michelslab" / "standalone-granada.json").is_file()
-        # Preflight all correlations before changing any queue row. Missing
-        # ownership is not a receipt and must not clear a recovery marker.
+        # Replay only exact, already-recorded fixture queue effects. Never
+        # rerun verification/provider/claim commands on restart. Validate all
+        # pending settlements before publishing any queue mutation.
         for session in recovered:
+            if "queue_settlement" in session:
+                staged,_=queue_settlement.reconcile(queue_doc,session)
+                queue_doc["items"]=staged["items"]
+        # Preflight all legacy correlations before publishing the queue.
+        for session in recovered:
+            if "queue_settlement" in session:
+                continue
             item=queue_module.get(queue_doc,session["task_id"])
             if item is None or item.get("session_id") not in (None,session["id"]):
                 raise EngineError("recovery session conflicts with current queue ownership")
             if session.get("repository") is not None and item.get("repository")!=session["repository"]:
                 raise EngineError("recovery session conflicts with repository identity")
         for session in recovered:
+            if "queue_settlement" in session:
+                continue
             item=queue_module.get(queue_doc,session["task_id"])
             if item.get("state") not in ("running", "pending"):
                 continue
@@ -213,7 +224,10 @@ class Engine:
                 queue_module.touch(item, state="blocked", outcome="recovery_review",
                                    reason="interrupted dispatch; identity and authority review required")
             # Never decrement attempts or automatically release a reservation.
-        queue_module.save(self.root, self.config, queue_doc)
+        if dict(queue_doc)!=queue_doc.baseline:
+            queue_module.save(self.root,self.config,queue_doc)
+        else:
+            queue_doc.require_custody()
         for session in recovered:
             # Queue settlement is not process settlement. Retain a separate
             # capacity hold for ambiguous modern or tracked interrupted work.
@@ -863,20 +877,19 @@ class Engine:
                 pass
         outcome = providers_module.classify(result)
         item = queue_module.get(queue_doc, session.get("task_id", ""))
+        queue_doc.require_custody()
+        before=queue_module.snapshot(dict(queue_doc))
         detail = self._apply_outcome(session, item, outcome, result, queue_doc)
         verified_success = outcome == "ok" and item is not None and item.get("state") == "done"
         journal_outcome = "review_required" if outcome == "ok" and not verified_success else outcome
-        sessions_module.update(
-            self.root,
-            self.config,
-            session["id"],
-            state="finished" if verified_success else "failed",
-            outcome=journal_outcome,
-            recovery_pending=True,
-            exit_code=returncode,
-            ended_at=iso(),
-            detail=clip(detail, 2000),
-        )
+        fields=dict(state="finished" if verified_success else "failed",
+                    outcome=journal_outcome,recovery_pending=True,
+                    exit_code=returncode,ended_at=iso(),detail=clip(detail,2000))
+        if not session.get("tracked_task_id") and not item.get("tracked_task_id"):
+            sessions_module.record_completion(self.root,self.config,session,before,queue_doc,**fields)
+        else:
+            # Historical tracked authority effects are not locally replayable.
+            sessions_module.update(self.root,self.config,session["id"],**fields)
         if item is not None:
             queue_module.save(self.root, self.config, queue_doc)
         sessions_module.update(self.root, self.config, session["id"], recovery_pending=False)

@@ -25,6 +25,13 @@ class SessionTransactionTests(unittest.TestCase):
         sessions.save(self.root, self.cfg, row)
         return sessions.path(self.root, self.cfg, row["id"])
 
+    def test_generic_update_cannot_fabricate_fixture_settlement(self):
+        path=self.create()
+        before=path.read_bytes()
+        with self.assertRaisesRegex(ValueError,"explicit completion"):
+            sessions.update(self.root,self.cfg,"one",queue_settlement={})
+        self.assertEqual(path.read_bytes(),before)
+
     def test_creation_cannot_replace_existing_or_case_alias(self):
         path = self.create()
         before = path.read_bytes()

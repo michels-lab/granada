@@ -1082,6 +1082,59 @@ class EngineDispatch(unittest.TestCase):
         self.assertIsNone(sessions_module.repository_hold(
             [{"state":"finished","repository":"acme/Demo"}],"acme/Demo"))
 
+    def test_finished_fixture_queue_effect_recovers_without_reexecuting_verifier(self):
+        from unittest.mock import patch
+        engine,config,_=self.build([spec("codex")])
+        # Use a real stub process and owned child exit receipt. Simulate the
+        # precise crash window after session completion but before queue save.
+        engine.tick()
+        session=sessions_module.active(engine.root,config)[0]
+        proc=engine._procs[session["id"]]
+        rc=proc.wait(timeout=15)
+        session=sessions_module.record_child_exit(engine.root,config,session,proc,rc)
+        doc=queue_module.load(engine.root,config)
+        with patch.object(queue_module,"save",side_effect=OSError("fixture interrupted queue")):
+            with self.assertRaisesRegex(OSError,"interrupted queue"):
+                engine._finish(session,doc,returncode=rc,timed_out=False)
+        retained=sessions_module.find(engine.root,config,session["id"])
+        self.assertTrue(retained["recovery_pending"])
+        self.assertEqual(retained["state"],"finished")
+        self.assertEqual(queue_module.get(queue_module.load(engine.root,config),"block-1")["state"],"running")
+        queue_module.append_items(engine.root,config,[make_item("new-independent",repository="lab/other")])
+        restarted=engine_module.Engine(engine.root,config,adapters=[])
+        with patch.object(restarted,"_verify",side_effect=AssertionError("never replay verifier")), \
+             patch.object(restarted,"_close_claim",side_effect=AssertionError("never replay authority")):
+            self.assertEqual(len(restarted.recover_interrupted()),1)
+            self.assertEqual(restarted.recover_interrupted(),[])
+        live=queue_module.load(engine.root,config)
+        self.assertEqual(queue_module.get(live,"block-1")["state"],"done")
+        self.assertEqual(queue_module.get(live,"block-1")["attempts"],1)
+        self.assertEqual(queue_module.get(live,"new-independent")["state"],"pending")
+        self.assertFalse(sessions_module.find(engine.root,config,session["id"])["recovery_pending"])
+
+    def test_fixture_completion_after_queue_commit_does_not_rewrite_queue(self):
+        from unittest.mock import patch
+        engine,config,_=self.build([spec("codex")])
+        engine.tick()
+        session=sessions_module.active(engine.root,config)[0]
+        proc=engine._procs[session["id"]]
+        rc=proc.wait(timeout=15)
+        session=sessions_module.record_child_exit(engine.root,config,session,proc,rc)
+        doc=queue_module.load(engine.root,config)
+        real=sessions_module.update
+        def interrupted(*args,**kwargs):
+            if kwargs.get("recovery_pending") is False:
+                raise OSError("fixture interrupted acknowledgment")
+            return real(*args,**kwargs)
+        with patch.object(sessions_module,"update",side_effect=interrupted):
+            with self.assertRaisesRegex(OSError,"interrupted acknowledgment"):
+                engine._finish(session,doc,returncode=rc,timed_out=False)
+        before=queue_module.path(engine.root,config).read_bytes()
+        restarted=engine_module.Engine(engine.root,config,adapters=[])
+        with patch.object(queue_module,"save",side_effect=AssertionError("already applied")):
+            self.assertEqual(len(restarted.recover_interrupted()),1)
+        self.assertEqual(queue_module.path(engine.root,config).read_bytes(),before)
+
     def test_interrupted_session_is_recovered_and_requeued(self):
         engine, config, doc = self.build([spec("codex")], verify=False)
         worktree = self.fixture.jobs / "Demo" / "block-1"

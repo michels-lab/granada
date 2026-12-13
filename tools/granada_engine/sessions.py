@@ -73,6 +73,13 @@ def validate(doc, *, expected=None):
                 raise ValueError("invalid child exit chronology")
         except (ValueError,TypeError,KeyError,OverflowError) as exc:
             raise ValueError("invalid child exit chronology") from exc
+    if "queue_settlement" in doc:
+        from .queue_settlement import validate as validate_settlement
+        if doc["state"] not in ("finished","failed"):
+            raise ValueError("fixture settlement requires terminal session")
+        if doc.get("launch_phase")=="spawned" and receipt is None:
+            raise ValueError("fixture settlement lacks owned child exit")
+        validate_settlement(doc["queue_settlement"],doc)
     return doc
 
 
@@ -139,6 +146,10 @@ def guard_transition(old,new):
         raise ValueError("unresolved capacity hold is immutable")
     if old.get("child_exit") is not None and old["child_exit"]!=new.get("child_exit"):
         raise ValueError("owned child exit receipt is immutable")
+    if "queue_settlement" in old and old["queue_settlement"]!=new.get("queue_settlement"):
+        raise ValueError("fixture queue settlement is immutable")
+    if "queue_settlement" in new and "queue_settlement" not in old and old["state"]!="running":
+        raise ValueError("fixture queue settlement requires running preimage")
 
 
 def writer(root, config):
@@ -314,6 +325,8 @@ def save(root: Path, config: dict, session: dict) -> None:
     validate(session)
     if session.get("child_exit") is not None:
         raise ValueError("child exit receipt requires owned process observation")
+    if "queue_settlement" in session:
+        raise ValueError("fixture queue settlement requires explicit completion")
     with writer(root, config):
         _require_primary(root, config)
         existing = _snapshot(root, config)
@@ -356,6 +369,24 @@ def find(root: Path, config: dict, session_id: str) -> dict | None:
 
 
 def update(root: Path, config: dict, session_id: str, **fields) -> dict | None:
+    if "queue_settlement" in fields:
+        raise ValueError("fixture queue settlement requires explicit completion")
+    return _update(root,config,session_id,fields)
+
+
+def record_completion(root,config,session,before,after,**fields):
+    # Fixture-only: the runtime/managed profile is not authorized.
+    marker=Path(root)/".michelslab"/"standalone-granada.json"
+    if config.get("managed_recovery") or marker.exists() or marker.is_symlink():
+        raise ValueError("development fixture required")
+    from . import queue_settlement
+    if fields.get("state") not in ("finished","failed") or fields.get("recovery_pending") is not True:
+        raise ValueError("fixture completion must retain pending recovery")
+    receipt=queue_settlement.prepare(session,before,after)
+    return _update(root,config,session["id"],{**fields,"queue_settlement":receipt},expected=session)
+
+
+def _update(root,config,session_id,fields,*,expected=None):
     if "id" in fields or "task_id" in fields:
         raise ValueError("session identity is immutable")
     if "child_exit" in fields:
@@ -367,6 +398,8 @@ def update(root: Path, config: dict, session_id: str, **fields) -> dict | None:
         if session_id not in inventory:
             return None
         raw, old = inventory[session_id]
+        if expected is not None and old!=expected:
+            raise ValueError("fixture completion session preimage changed")
         session = {**old, **fields, "updated_at": iso()}
         if has_capacity_hold(session):
             if fields.get("capacity_hold") is False:
