@@ -10,6 +10,15 @@ from unittest.mock import patch
 from granada_engine import config, ledger, queue, promotion_tx as tx, store, cli
 
 
+def assert_publication_preimage(test, path, kwargs):
+    """All promotion fault injectors verify the same production custody contract."""
+    test.assertIn("expected_retained",kwargs)
+    retained=kwargs["expected_retained"]
+    expected=path.read_bytes() if path.exists() else None
+    test.assertEqual(retained[0],expected)
+    store.verify_retained_state(path,store.MAX_STATE_BYTES,retained)
+
+
 def crash_after_queue(root):
     """Spawn-safe process; actual abrupt exit after atomic queue replacement."""
     root=Path(root)

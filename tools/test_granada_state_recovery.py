@@ -1043,11 +1043,12 @@ class RecoveryTests(unittest.TestCase):
         first = self.checkpoint()
         cfg_path = self.base / "config.json"
         save_json(cfg_path, self.config)
+        from test_granada_promotion_tx import assert_publication_preimage
         def write(path, payload, **kwargs):
-            self.assertIn("expected_raw", kwargs)
+            assert_publication_preimage(self,path,kwargs)
             if path == ledger.path(self.root, self.config):
                 raise OSError("simulated power interruption")
-            save_json(path, payload, **kwargs)
+            return save_json(path, payload, **kwargs)
         command = ["--root", str(self.root), "--config", str(cfg_path), "ledger"]
         with patch.object(tx, "save_json", side_effect=write), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(cli.main(command + ["promote", "--limit", "1"]), 1)
