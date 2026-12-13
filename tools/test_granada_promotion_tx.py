@@ -16,9 +16,10 @@ def crash_after_queue(root):
     cfg=config.load(root)
     real=store.save_json
     def write(path,payload,**kwargs):
-        real(path,payload,**kwargs)
+        published=real(path,payload,**kwargs)
         if path==queue.path(root,cfg):
             os._exit(23)
+        return published
     with ledger.writer(root,cfg),queue._writer(root,cfg),patch.object(tx,"save_json",side_effect=write):
         tx.promote_locked(root,cfg,ledger.load(root,cfg),queue.load(root,cfg),limit=1)
 
@@ -60,10 +61,28 @@ class PromotionTests(unittest.TestCase):
         def write(path, payload, **kwargs):
             if path==target:
                 raise OSError("fixture interruption")
-            real(path,payload,**kwargs)
+            return real(path,payload,**kwargs)
         with patch.object(tx,"save_json",side_effect=write):
             with self.assertRaises(ledger.LedgerError):
                 self.promote()
+
+    def test_equal_byte_witness_replacement_after_queue_commit_preserves_pending_intent(self):
+        real=store.save_json
+        witness=tx.witness_path(self.root,self.cfg)
+        def write(path,payload,**kwargs):
+            published=real(path,payload,**kwargs)
+            if path==queue.path(self.root,self.cfg):
+                other=witness.with_suffix(".replacement")
+                other.write_bytes(witness.read_bytes())
+                other.replace(witness)
+            return published
+        with patch.object(tx,"save_json",side_effect=write):
+            with self.assertRaises(ledger.LedgerError):
+                self.promote()
+        self.assertTrue(witness.exists())
+        self.assertTrue(tx.path(self.root,self.cfg).exists())
+        self.assertFalse(ledger.task(ledger.load(self.root,self.cfg,allow_promotion=True),"one")["queued"])
+        self.assertEqual(self.recover()["status"],"ledger_recovered")
 
     def test_intent_before_queue_commit_aborts_without_new_reservation(self):
         self.interrupt(queue.path(self.root,self.cfg))

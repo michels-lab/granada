@@ -25,7 +25,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from .config import REPO_RE, state_dir
-from .store import file_lock, load_json_snapshot, save_json
+from .store import file_lock, load_json_custody, save_json, verify_retained_state
 from . import strict_json
 from .util import iso, utc_now
 
@@ -47,14 +47,23 @@ class LedgerError(ValueError):
 
 class LedgerSnapshot(dict):
     """Loaded logical state with a private source-bound compare-and-swap baseline."""
-    def __init__(self, doc, source, raw):
+    def __init__(self, doc, source, retained):
         super().__init__(doc)
         self.source = source
-        self.raw = raw
+        self.retained = retained
+        self.raw = retained[0]
         self.baseline = copy.deepcopy(dict(doc))
 
-    def accept(self, doc):
+    def require_custody(self):
+        try:
+            verify_retained_state(self.source,MAX_LEDGER_BYTES,self.retained)
+        except (OSError,ValueError) as exc:
+            raise LedgerError("stale ledger generation; reload and repeat validation") from exc
+
+    def accept(self, doc, retained):
         self.update(doc)
+        self.retained = retained
+        self.raw = retained[0]
         self.baseline = copy.deepcopy(dict(self))
 
 
@@ -69,10 +78,12 @@ MAX_TASKS = 20_000
 def _read_snapshot(source: Path):
     """Use the same bounded, identity-checked reader as all state journals."""
     try:
-        raw, doc = load_json_snapshot(source, _empty(), limit=MAX_LEDGER_BYTES)
+        retained, doc = load_json_custody(source, _empty(), limit=MAX_LEDGER_BYTES)
     except (OSError, ValueError, RecursionError) as exc:
         raise LedgerError("unreadable ledger; preserve for review") from exc
-    return raw, validate(doc)
+    validated=validate(doc)
+    verify_retained_state(source,MAX_LEDGER_BYTES,retained)
+    return retained,validated
 
 
 def read_file(source: Path) -> dict:
@@ -87,8 +98,8 @@ def load(root: Path, config: dict, *, allow_promotion=False) -> dict:
     if config.get("recovery_vault"):
         from . import state_recovery
         state_recovery.require_primary(root, config)
-    raw, doc = _read_snapshot(target)
-    return LedgerSnapshot(doc, target, raw)
+    retained, doc = _read_snapshot(target)
+    return LedgerSnapshot(doc,target,retained)
 
 
 def validate(doc: dict) -> dict:
@@ -240,13 +251,15 @@ def save_locked(root: Path, config: dict, doc: dict) -> None:
     if (not isinstance(doc, LedgerSnapshot) or doc.source != path(root,config)
             or doc.baseline != current or revision != current["revision"]):
         raise LedgerError("stale ledger snapshot or foreign source; reload and repeat validation")
+    doc.require_custody()
     updated = {**doc, "revision": revision + 1, "updated_at": iso()}
     guard_continuity(current, updated)
     if config.get("managed_recovery"):
         from .state_recovery import _no_secrets
         _no_secrets(updated)
-    save_json(path(root, config), updated, expected_raw=current.raw)
-    doc.accept(updated)
+    published=save_json(path(root,config),updated,expected_retained=doc.retained,max_bytes=MAX_LEDGER_BYTES)
+    verify_retained_state(path(root,config),MAX_LEDGER_BYTES,published)
+    doc.accept(updated,published)
 
 
 def save(root: Path, config: dict, doc: dict) -> None:

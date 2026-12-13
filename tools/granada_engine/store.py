@@ -225,6 +225,19 @@ def load_json_snapshot(path: Path, default, *, limit=None):
         raise ValueError(f"cannot decode state {path}; preserve for review") from error
 
 
+def load_json_custody(path: Path, default, *, limit=None):
+    """Decode a retained named generation, including an absent preimage."""
+    limit = MAX_STATE_BYTES if limit is None else limit
+    try:
+        retained = retain_state(path,limit)
+        raw = retained[0]
+        doc = default if raw is None else strict_json.loads(raw.decode("utf-8"))
+        verify_retained_state(path,limit,retained)
+        return retained,doc
+    except (OSError,ValueError,RecursionError) as exc:
+        raise ValueError(f"cannot decode state {path}; preserve for review") from exc
+
+
 def load_json(path: Path, default):
     return load_json_snapshot(path, default)[1]
 

@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 from .config import state_dir, REPO_RE
-from .store import file_lock, load_json_snapshot, save_json
+from .store import file_lock, load_json_custody, save_json, verify_retained_state, MAX_STATE_BYTES
 from .util import iso
 
 VERSION = 2
@@ -32,11 +32,23 @@ def path(root: Path, config: dict) -> Path:
 
 class QueueSnapshot(dict):
     """In-memory read baseline, never serialized into queue.json."""
-    def __init__(self, doc, source, raw):
+    def __init__(self, doc, source, retained):
         super().__init__(doc)
         self.source = source
-        self.raw = raw
+        self.retained = retained
+        self.raw = retained[0]
         self.baseline = copy.deepcopy(dict(doc))
+
+    def require_custody(self):
+        try:
+            verify_retained_state(self.source,MAX_STATE_BYTES,self.retained)
+        except (OSError,ValueError) as exc:
+            raise QueueError("stale queue generation; reload and repeat decision") from exc
+
+    def accept(self, retained):
+        self.retained = retained
+        self.raw = retained[0]
+        self.baseline = copy.deepcopy(dict(self))
 
 
 def validate(doc):
@@ -91,8 +103,10 @@ def load(root: Path, config: dict, *, allow_promotion=False) -> dict:
     if config.get("recovery_vault"):
         from . import state_recovery
         state_recovery.require_primary(root,config)
-    raw, doc = load_json_snapshot(target, {"version": VERSION, "items": []})
-    return QueueSnapshot(normalize_document(doc), target, raw)
+    retained, doc = load_json_custody(target,{"version":VERSION,"items":[]})
+    snapshot=QueueSnapshot(normalize_document(doc),target,retained)
+    snapshot.require_custody()
+    return snapshot
 
 
 def normalize_document(doc):
@@ -130,15 +144,20 @@ def save(root: Path, config: dict, doc: dict) -> None:
         if any(key in live and key not in base for key in proposed):
             raise QueueError("concurrent queue identity collision")
         new=[row for row in current["items"] if row["id"] not in base]
+        # The only supported stale-write exception is a real append.
+        # An identical or reformatted replacement is not an append.
+        if not new:
+            doc.require_custody()
         merged={**doc,"items":doc["items"]+new}
         validate(merged)
         if config.get("managed_recovery"):
             from .state_recovery import _no_secrets
             _no_secrets(merged)
-        save_json(path(root,config),merged,expected_raw=current.raw)
+        published=save_json(path(root,config),merged,expected_retained=current.retained)
+        verify_retained_state(path(root,config),MAX_STATE_BYTES,published)
         # Keep references to caller-owned rows used by dispatch/finish.
         doc["items"].extend(new)
-        doc.baseline=copy.deepcopy(dict(doc))
+        doc.accept(published)
 
 
 def _writer(root: Path, config: dict):
@@ -154,8 +173,9 @@ def append_items(root: Path, config: dict, items: list[dict]) -> dict:
         if config.get("managed_recovery"):
             from .state_recovery import _no_secrets
             _no_secrets(doc)
-        save_json(path(root, config), doc, expected_raw=doc.raw)
-        doc.baseline=copy.deepcopy(dict(doc))
+        published=save_json(path(root,config),doc,expected_retained=doc.retained)
+        verify_retained_state(path(root,config),MAX_STATE_BYTES,published)
+        doc.accept(published)
     return doc
 
 

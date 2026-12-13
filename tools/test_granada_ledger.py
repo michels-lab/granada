@@ -46,6 +46,19 @@ class LedgerTests(unittest.TestCase):
             self.doc, task_id=task_id, title=title or task_id,
             repository=repository, **kwargs)
 
+    def test_equal_byte_ledger_replacement_cannot_adopt_stale_decision(self):
+        self.add("one")
+        ledger.save(self.root,self.config,self.doc)
+        path=ledger.path(self.root,self.config)
+        old=path.read_bytes()
+        other=path.with_suffix(".replacement")
+        other.write_bytes(old)
+        other.replace(path)
+        self.add("two")
+        with self.assertRaisesRegex(ledger.LedgerError,"stale ledger generation"):
+            ledger.save(self.root,self.config,self.doc)
+        self.assertEqual(path.read_bytes(),old)
+
     def test_same_revision_replacement_rejects_stale_write(self):
         from granada_engine.store import save_json
         self.add("one")
@@ -613,6 +626,30 @@ class QueueDependencyTests(unittest.TestCase):
                         brief=item_id)
         defaults.update(kwargs)
         return queue_module.make_item(**defaults)
+
+    def test_equal_byte_queue_replacement_does_not_authorize_stale_transition(self):
+        queue_module.add(self.doc,self.item("one"))
+        queue_module.save(self.root,self.config,self.doc)
+        path=queue_module.path(self.root,self.config)
+        before=path.read_bytes()
+        other=path.with_suffix(".replacement")
+        other.write_bytes(before)
+        other.replace(path)
+        queue_module.touch(queue_module.get(self.doc,"one"),state="running")
+        with self.assertRaisesRegex(queue_module.QueueError,"stale queue generation"):
+            queue_module.save(self.root,self.config,self.doc)
+        self.assertEqual(path.read_bytes(),before)
+
+    def test_concurrent_real_append_still_merges_without_rewriting_existing_rows(self):
+        queue_module.add(self.doc,self.item("one"))
+        queue_module.save(self.root,self.config,self.doc)
+        queue_module.append_items(self.root,self.config,[self.item("two")])
+        queue_module.touch(queue_module.get(self.doc,"one"),state="done")
+        queue_module.save(self.root,self.config,self.doc)
+        self.assertEqual([row["id"] for row in self.doc["items"]],["one","two"])
+        self.assertEqual(queue_module.get(self.doc,"one")["state"],"done")
+        queue_module.save(self.root,self.config,self.doc)
+        self.assertEqual(queue_module.load(self.root,self.config),self.doc)
 
     def test_pending_respects_dependencies(self):
         queue_module.add(self.doc, self.item("parent"))
