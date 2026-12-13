@@ -138,28 +138,34 @@ def retain(path,commitment,*,recheck):
     path=_path(path)
     doc=_document(commitment)
     raw=_encoded(doc)
-    store.publish_new_bytes(path,raw,prefix=".granada-result-",before_link=recheck)
+    published=(raw,store.publish_new_bytes(path,raw,prefix=".granada-result-",before_link=recheck))
     # An ambiguous post-publication failure preserves the new file for
     # independent review, never rewrites or deletes it.
     recheck()
-    if store.read_existing_bytes(path,MAX_BYTES)!=raw:
-        raise SupervisorError("retained result changed; preserve evidence")
+    _require_custody(path,published)
     return _hash(raw)
+
+
+def _require_custody(path,retained):
+    try:
+        store.verify_retained_state(path,MAX_BYTES,retained)
+    except (OSError,ValueError) as exc:
+        raise SupervisorError("retained result changed; preserve evidence") from exc
 
 
 def recover(path,expected_digest,*,envelope_digest,watch_raw,base_sha):
     path=_path(path)
     if not _matches(expected_digest,HASH):
         raise SupervisorError("independently retained result file digest required")
-    raw=store.read_existing_bytes(path,MAX_BYTES)
-    if _hash(raw)!=expected_digest:
+    retained=store.retain_state(path,MAX_BYTES)
+    raw=retained[0]
+    if raw is None or _hash(raw)!=expected_digest:
         raise SupervisorError("result file digest differs from retained evidence")
     expected=validate_bytes(raw,watch_raw)
     proof=expected["commitment"]
     if (proof["envelope"]!=envelope_digest or proof["candidate"]==base_sha):
         raise SupervisorError("historical result does not match retained package/watch")
-    if store.read_existing_bytes(path,MAX_BYTES)!=raw:
-        raise SupervisorError("result file changed during recovery")
+    _require_custody(path,retained)
     return {"historical_result_retained":True,"result_file_sha256":expected_digest,
             "result_evidence_sha256":expected["result_evidence_sha256"],
             "historical_candidate_sha":proof["candidate"],

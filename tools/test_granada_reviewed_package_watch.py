@@ -364,6 +364,25 @@ class PackageWatchTests(unittest.TestCase):
                 selector=fx.SEL,watch_path=self.journal,result_file=output,
                 expected_result_digest=hashlib.sha256(altered).hexdigest())
 
+    def test_equal_byte_result_replacement_after_publication_has_no_receipt(self):
+        from unittest.mock import patch
+        f=self.fx
+        self.run_watch(self.observer(exited=True))
+        sha=f.candidate()
+        output=f.private/"package-result.json"
+        original=watch.store.publish_new_bytes
+        def publish(path,raw,**kwargs):
+            info=original(path,raw,**kwargs)
+            if path==output:
+                other=output.with_suffix(".replacement")
+                other.write_bytes(raw)
+                other.replace(output)
+            return info
+        with patch.object(watch.store,"publish_new_bytes",side_effect=publish):
+            with self.assertRaisesRegex(ValueError,"retained result changed"):
+                self.review(sha,self.observer(exited=True),result_output=output)
+        self.assertTrue(output.exists())
+
     def test_result_retention_failure_preserves_original_watch(self):
         from unittest.mock import patch
         f=self.fx

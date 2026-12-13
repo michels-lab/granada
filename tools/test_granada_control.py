@@ -99,6 +99,23 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(callback.call_count,1)
         self.assertEqual(control.peek(self.root,self.config)[0]["action"],"resume")
 
+    def test_equal_byte_control_replacement_after_apply_preserves_pending_head(self):
+        entry=control.request_action(self.root,self.config,action="pause")
+        control.request_action(self.root,self.config,action="resume")
+        path=control.path(self.root,self.config)
+        before=path.read_bytes()
+        called=[]
+        def apply(row):
+            called.append(row["id"])
+            other=path.with_suffix(".replacement")
+            other.write_bytes(before)
+            other.replace(path)
+        with self.assertRaisesRegex(ValueError,"control preimage changed"):
+            control.consume(self.root,self.config,apply)
+        self.assertEqual(called,[entry["id"]])
+        self.assertEqual(path.read_bytes(),before)
+        self.assertEqual(len(control.peek(self.root,self.config)),2)
+
     def test_state_write_failure_leaves_request_pending(self):
         entry=control.request_action(self.root,self.config,action="pause")
         engine=engine_module.Engine(self.root,self.config,adapters=[])
