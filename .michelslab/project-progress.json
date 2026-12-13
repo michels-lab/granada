@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Exclusive repository scope, bounded candidate frontier and durable queue/session/control/result transitions; exact integrated successor pending.",
+  "current_phase": "Durable fixture completion/recovery with exact queue acknowledgments, dependency-scope validation and quota continuity after cache loss; integrated successor pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -30,7 +30,7 @@
     "run_url": "https://github.com/michels-lab/granada/actions/runs/49015070655",
     "successful_jobs": 6,
     "total_jobs": 6,
-    "qualification": "Last fully verified 08e6628 6/6. Exact cb9a450: two Windows package jobs passed, two core jobs failed two of 187 tests each; Linux skipped. Shared crash fixture correction in d6d54f1; current integrated successor pending. Intermediate d6d54f1 core: 3.14 promotion group 1 error/19; optional queued field fixture corrected."
+    "qualification": "Last fully verified 08e6628 6/6. Exact 710abf9 Windows 3.12 core failed 3/550 due to lifecycle fixtures mutating persisted immutable scope or missing launch repository; corrected a09b64f. Other jobs pending at observation; exact successor pending."
   },
   "milestones": [
     {
@@ -108,9 +108,9 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Nine new regression methods and expanded two-slot disposable Git fixture; integrated successor CI pending. Exact cb9a450 package 2/2 success; core 0/2 (two outdated crash-fixture preimage assertions per 187 tests); Linux skipped. No new full local run. Intermediate run 49080086626 core failed optional queued fixture assertion; corrected and stronger recovery assertions retained.",
+    "result": "Eleven new regression methods. Local pure logic 105/105 directed/seeded DAG cases, 20,100 node instances, exact queue_settlement/queue/dependency_graph Git blobs; I/O dependencies disabled, not full CI. Exact previous 710abf9 Windows 3.12 core 3 errors/550 tests, corrected fixture admission and immutable scope setup. Integrated successor pending.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "Exact integrated successor compile and matrix pending.",
+    "compile_result": "Three exact pure modules imported/executed locally; complete successor compile and matrix pending.",
     "kind": "Offline fixtures and mocked CLI only. Native physical lab/Orca/provider acceptance unverified.",
     "total": 1199
   },
@@ -246,20 +246,20 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "f3e49e38d5cd2acd2de0bd0b045ad6994c865d70",
+    "code_sha": "a09b64fed4189ebfe599769161bc553580d2cf02",
     "previous_verified_sha": "08e6628c4bf07369ab0c2e45d041b2c411096ea4",
     "previous_ci": "https://github.com/michels-lab/granada/actions/runs/49015070655",
-    "ci": "https://github.com/michels-lab/granada/actions/runs/49080086626",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/49082425250",
     "ci_status": "pending",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Five source blocks, nine new regression methods, expanded two-slot disposable Git fixture. Previous cb9a450 package jobs both passed, core jobs both failed two old fixture assertions; corrected in d6d54f1. Exact integrated successor pending. No native activation or release. Intermediate d6d54f1 core failed a newly introduced test assuming optional queued field always exists; corrected to schema-defined false with exact queue/recovery/idempotence assertions. Integrated successor pending."
+    "qualification": "Four functional source blocks plus lifecycle QA correction. Eleven new regression methods; local exact pure modules 105/105 cases. Previous 710abf9 Windows 3.12 core failed 3/550 due to stale fixture setup; corrected a09b64f. Integrated successor pending. No native activation or release."
   },
   "master_sync": {
     "status": "blocked",
-    "note": "MASTER_SYNC_BLOCKED: new canonical current-base receipt required. Previous receipt #266 merged in master 9a80540.",
-    "master_sha": "de29208fbf4970bf86b4b33b646ad736e2d42d4d"
+    "note": "MASTER_SYNC_BLOCKED until current-base receipt passes and merges. #269 passed both on older base but remained open after main advanced.",
+    "master_sha": "5ccb175d364433c2bf92b21084f8ed10a404a4f0"
   },
   "qa_policy": {
     "primary": "native Windows / PowerShell",
