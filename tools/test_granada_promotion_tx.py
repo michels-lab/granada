@@ -90,8 +90,12 @@ class PromotionTests(unittest.TestCase):
                 self.promote()
         self.assertTrue(witness.exists())
         self.assertTrue(tx.path(self.root,self.cfg).exists())
-        self.assertFalse(ledger.task(ledger.load(self.root,self.cfg,allow_promotion=True),"one")["queued"])
+        before=ledger.load(self.root,self.cfg,allow_promotion=True)
+        self.assertFalse(ledger.task(before,"one").get("queued",False))
+        self.assertEqual([row["id"] for row in queue.load(self.root,self.cfg,allow_promotion=True)["items"]],["one"])
         self.assertEqual(self.recover()["status"],"ledger_recovered")
+        self.assertTrue(ledger.task(ledger.load(self.root,self.cfg),"one")["queued"])
+        self.assertEqual(self.recover()["status"],"no_pending_promotion")
 
     def test_intent_before_queue_commit_aborts_without_new_reservation(self):
         self.interrupt(queue.path(self.root,self.cfg))
