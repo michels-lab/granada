@@ -568,11 +568,16 @@ def candidate_models(
         yield model
 
 
-def candidates(adapters, cooldowns, now, *, skip_local=False, avoid_model=None):
-    """Deterministic rotation without invoking a provider."""
+def candidates(adapters, cooldowns, now, *, skip_local=False, avoid_model=None,
+               excluded_providers=()):
+    """Deterministic rotation without invoking a provider.
+
+    Durable quota exclusions are independent of ephemeral cooldown expiry.
+    """
+    excluded={name.casefold() for name in excluded_providers}
     providers = cooldowns.get("providers", {})
     for adapter in adapters:
-        if is_cooled(providers.get(adapter.name), now):
+        if adapter.name.casefold() in excluded or is_cooled(providers.get(adapter.name), now):
             continue
         for model in candidate_models(adapter,cooldowns,now,skip_local=skip_local,avoid_model=avoid_model):
             yield adapter, model

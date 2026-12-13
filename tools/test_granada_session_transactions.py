@@ -194,6 +194,14 @@ class SessionTransactionTests(unittest.TestCase):
         self.assertTrue(path.exists())
         self.assertEqual(sessions.find(self.root, self.cfg, "one")["child_exit"], receipt["child_exit"])
 
+    def test_legacy_quota_evidence_is_not_pruned_or_reset_by_age(self):
+        path=self.create(state="failed",outcome="quota_exhausted",provider="CoDeX")
+        self.assertEqual(sessions.prune(self.root,self.cfg,keep=0),0)
+        self.assertTrue(path.is_file())
+        self.assertEqual(sessions.quota_held_providers(sessions.load_all(self.root,self.cfg)),{"codex"})
+        with self.assertRaisesRegex(ValueError,"identity missing"):
+            sessions.quota_held_providers([self.row(state="failed",outcome="quota_exhausted")])
+
     def test_normal_lifecycle_and_retention(self):
         path = self.create()
         current = sessions.update(self.root, self.cfg, "one", state="finished", recovery_pending=True)

@@ -496,7 +496,9 @@ class Engine:
         now = self.clock()
         state = self.state
         cooldowns = self._cooldowns(state)
-        running = [s for s in sessions_module.load_all(self.root,self.config) if sessions_module.capacity_reserved(s)]
+        inventory=sessions_module.load_all(self.root,self.config)
+        running=[s for s in inventory if sessions_module.capacity_reserved(s)]
+        quota_exclusions=sessions_module.quota_held_providers(inventory)
         if any(s["task_id"]==item["id"] for s in running):
             reason="unresolved session already owns task; identity review required"
             queue_module.touch(item,state="blocked",outcome="recovery_review",reason=reason)
@@ -515,6 +517,7 @@ class Engine:
             self._eligible_adapters(running, item), cooldowns, now,
             skip_local=ram_cooled,
             avoid_model=item.get("native_previous_model") if item.get("native_target") else None,
+            excluded_providers=quota_exclusions,
         )
         first_hold = None
         probe = None
@@ -540,6 +543,8 @@ class Engine:
             reason = first_hold or "no provider/model available (all cooling down or disabled)"
             if first_hold is None and ram_cooled:
                 reason += "; local models held back by a RAM/resource cooldown"
+            if first_hold is None and quota_exclusions:
+                reason += "; durable quota rejection retained for independent review"
             queue_module.touch(item, reason=reason)
             return "blocked", reason
 

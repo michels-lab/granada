@@ -99,6 +99,23 @@ def capacity_reserved(doc):
     return doc["state"]=="running" or doc.get("recovery_pending") is True or has_capacity_hold(doc)
 
 
+def quota_held_providers(rows):
+    """Conservative fixture provider holds derived from durable terminal evidence.
+
+    A quota/billing rejection is not reset by losing state.json or waiting.
+    The production supervisor has a separate account-graph policy; this
+    fixture helper makes no inference about real account aliases.
+    """
+    held=set()
+    for row in rows:
+        if row.get("state")=="failed" and row.get("outcome")=="quota_exhausted":
+            name=row.get("provider")
+            if not isinstance(name,str) or not name.strip():
+                raise ValueError("quota rejection provider identity missing; review required")
+            held.add(name.casefold())
+    return held
+
+
 def repository_hold(sessions,repository):
     """Reserve the complete repository scope while any session owns capacity.
 
@@ -541,7 +558,8 @@ def prune(root: Path, config: dict, keep: int = 200) -> int:
         finished = []
         for ident, (raw, row) in inventory.items():
             if (row["state"] in ("finished", "failed") and not capacity_reserved(row)
-                    and not interruption_requires_hold(row) and row.get("child_exit") is None):
+                    and not interruption_requires_hold(row) and row.get("child_exit") is None
+                    and row.get("outcome")!="quota_exhausted"):
                 target = path(root, config, ident)
                 info = inventory.retained[target][1]
                 if info is None or _read_state_bytes(target, MAX_STATE_BYTES) != raw:

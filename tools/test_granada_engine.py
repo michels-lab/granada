@@ -953,6 +953,30 @@ class EngineDispatch(unittest.TestCase):
             (self.fixture.jobs / "Demo" / "block-1" / "WORKED.txt").exists()
         )
 
+    def test_quota_rotation_survives_loss_of_ephemeral_state(self):
+        cfg=self.fixture.configure([spec("codex",cooldown=600),spec("opencode",cooldown=600)])
+        adapters=[StubAdapter(cfg["providers"][0],self.fixture.root,cfg,STUB_QUOTA),
+                  StubAdapter(cfg["providers"][1],self.fixture.root,cfg,STUB_SUCCESS)]
+        engine=engine_module.Engine(self.fixture.root,cfg,adapters=adapters)
+        doc=queue_module.load(engine.root,cfg)
+        queue_module.add(doc,make_item("block-1",verify_command=VERIFY_EXISTS))
+        queue_module.save(engine.root,cfg,doc)
+        engine.tick()
+        session=sessions_module.active(engine.root,cfg)[0]
+        engine._procs[session["id"]].wait(timeout=15)
+        self.assertEqual(engine.poll(),1)
+        self.assertEqual(sessions_module.quota_held_providers(sessions_module.load_all(engine.root,cfg)),{"codex"})
+        engine_module._state_path(engine.root,cfg).unlink()
+        restarted=engine_module.Engine(engine.root,cfg,adapters=adapters)
+        restarted.tick()
+        active=sessions_module.active(engine.root,cfg)
+        self.assertEqual([row["provider"] for row in active],["opencode"])
+        restarted._procs[active[0]["id"]].wait(timeout=15)
+        self.assertEqual(restarted.poll(),1)
+        final=queue_module.get(queue_module.load(engine.root,cfg),"block-1")
+        self.assertEqual(final["state"],"done")
+        self.assertEqual(final["attempts"],2)
+
     def test_quota_hold_applies_to_all_models_in_provider(self):
         config = self.fixture.configure([
             spec("codex", cooldown=600, models=[
