@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from granada_engine import sessions, store
+from granada_engine import sessions, store, queue, queue_settlement
 from granada_engine.util import iso
 
 
@@ -210,6 +210,81 @@ class SessionTransactionTests(unittest.TestCase):
         sessions.update(self.root, self.cfg, "one", recovery_pending=False)
         self.assertEqual(sessions.prune(self.root, self.cfg, keep=0), 1)
         self.assertFalse(path.exists())
+
+
+class QueueSettlementTests(unittest.TestCase):
+    def fixture(self):
+        import copy
+        session={"id":"session-one","task_id":"root","repository":"lab/app",
+                 "branch":"granada/root","provider":"codex","model":"fixture",
+                 "state":"running"}
+        rows=[]
+        for ident,deps in (("root",[]),("child",["root"]),("grandchild",["child"]),
+                           ("completed",["root"]),("behind-completed",["completed"]),
+                           ("independent",[])):
+            rows.append(queue.make_item(item_id=ident,title=ident,repository="lab/app",
+                                        brief="fixture",depends_on=deps))
+        doc={"version":queue.VERSION,"items":rows}
+        queue.get(doc,"root").update(state="running",session_id=session["id"],
+            branch=session["branch"],provider=session["provider"],model=session["model"],attempts=1)
+        queue.touch(queue.get(doc,"completed"),state="done")
+        target=copy.deepcopy(doc)
+        queue.touch(queue.get(target,"root"),state="failed",reason="fixture error",outcome="error")
+        queue.block_dependents(target,"root","fixture error")
+        return session,doc,target
+
+    def terminal(self,session,before,after):
+        return {**session,"state":"failed","queue_settlement":queue_settlement.prepare(session,before,after)}
+
+    def test_failure_replay_preserves_completed_and_independent_work(self):
+        session,before,after=self.fixture()
+        terminal=self.terminal(session,before,after)
+        self.assertEqual({row["id"] for row in terminal["queue_settlement"]["rows"]},
+                         {"root","child","grandchild"})
+        staged,needed=queue_settlement.reconcile(before,terminal)
+        self.assertTrue(needed)
+        self.assertEqual(staged,after)
+        self.assertEqual(queue.get(staged,"completed")["state"],"done")
+        self.assertEqual(queue.get(staged,"behind-completed")["state"],"pending")
+        self.assertEqual(queue.get(staged,"independent")["state"],"pending")
+        self.assertEqual(queue_settlement.reconcile(staged,terminal),(after,False))
+
+    def test_mixed_generation_refused_without_mutating_input(self):
+        import copy
+        session,before,after=self.fixture()
+        terminal=self.terminal(session,before,after)
+        mixed=copy.deepcopy(before)
+        mixed["items"][0]=copy.deepcopy(after["items"][0])
+        retained=copy.deepcopy(mixed)
+        with self.assertRaisesRegex(ValueError,"mixed queue generation"):
+            queue_settlement.reconcile(mixed,terminal)
+        self.assertEqual(mixed,retained)
+
+    def test_failure_cannot_cross_completed_intermediate(self):
+        session,before,after=self.fixture()
+        queue.touch(queue.get(after,"behind-completed"),state="blocked",
+                    reason="forged propagation",outcome="dependency_failed")
+        with self.assertRaisesRegex(ValueError,"unrelated scope"):
+            self.terminal(session,before,after)
+
+    def test_applied_digest_does_not_excuse_changed_delta(self):
+        session,before,after=self.fixture()
+        terminal=self.terminal(session,before,after)
+        change=next(r for r in terminal["queue_settlement"]["rows"] if r["id"]=="child")
+        change["set"]["last_reason"]="different"
+        with self.assertRaisesRegex(ValueError,"target fields mismatch"):
+            queue_settlement.reconcile(after,terminal)
+
+    def test_retry_must_clear_previous_session_identity(self):
+        import copy
+        session,before,_=self.fixture()
+        target=copy.deepcopy(before)
+        queue.touch(queue.get(target,"root"),state="pending",outcome="quota_exhausted")
+        with self.assertRaisesRegex(ValueError,"stale session ownership"):
+            self.terminal(session,before,target)
+        queue.requeue(queue.get(target,"root"),"fixture rotation")
+        terminal=self.terminal(session,before,target)
+        self.assertEqual(queue_settlement.reconcile(before,terminal),(target,True))
 
 
 if __name__ == "__main__":

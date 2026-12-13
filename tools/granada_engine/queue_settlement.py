@@ -32,6 +32,7 @@ def validate(receipt,session):
             or not 1<=len(receipt["rows"])<=20000):
         raise ValueError("invalid fixture queue settlement")
     ids=set()
+    primary=None
     for change in receipt["rows"]:
         if (not isinstance(change,dict) or set(change)!={"id","before","after","set"}
                 or not isinstance(change["id"],str) or not change["id"] or change["id"] in ids
@@ -42,22 +43,45 @@ def validate(receipt,session):
         if change["id"]!=receipt["task"] and (change["set"].get("state")!="blocked"
                 or change["set"].get("last_outcome")!="dependency_failed"):
             raise ValueError("invalid fixture dependent settlement")
+        if change["id"]==receipt["task"]:
+            primary=change["set"].get("state")
         ids.add(change["id"])
-    if receipt["task"] not in ids:
-        raise ValueError("fixture settlement lacks primary task")
+    if primary not in ("done","failed","blocked","pending"):
+        raise ValueError("fixture settlement lacks resolved primary outcome")
+    if len(ids)>1 and primary!="failed":
+        raise ValueError("fixture settlement may propagate only terminal failure")
     return receipt
 
 
-def _descendants(doc,root):
+def _scope(doc,root,changed):
+    """A recorded failure can propagate only through changed descendants.
+
+    A completed/running intermediate or an unchanged pending intermediate
+    is not a valid path for this receipt. Later appends are not its effects.
+    """
     graph=Graph(doc["items"],queue.DEPENDENCY_BLOCKING)
     seen={root}
     frontier=[root]
     while frontier:
         for row in graph.children.get(frontier.pop(),()):
-            if row["id"] not in seen:
+            if row["id"] in changed and row["id"] not in seen:
                 seen.add(row["id"])
                 frontier.append(row["id"])
+    if seen!=changed:
+        raise ValueError("fixture settlement changed unrelated scope")
     return seen
+
+
+def _target(row,session):
+    if (row.get("repository")!=session.get("repository") or row.get("branch")!=session.get("branch")
+            or row.get("tracked_task_id") or row["state"] not in ("done","failed","blocked","pending")):
+        raise ValueError("fixture settlement target ownership conflict")
+    if row["state"]=="pending":
+        if any(row.get(k) is not None for k in ("session_id","provider","model")):
+            raise ValueError("fixture retry retains stale session ownership")
+    elif any(row.get(k)!=session.get(v) for k,v in
+             (("session_id","id"),("provider","provider"),("model","model"))):
+        raise ValueError("fixture settlement target ownership conflict")
 
 
 def _ownership(row,session):
@@ -74,7 +98,9 @@ def prepare(session,before,after):
     if list(old)!=list(new) or {k:v for k,v in before.items() if k!="items"}!={k:v for k,v in after.items() if k!="items"}:
         raise ValueError("fixture settlement changed queue inventory")
     _ownership(old[session["task_id"]],session)
-    permitted=_descendants(before,session["task_id"])
+    _target(new[session["task_id"]],session)
+    changed={ident for ident,row in old.items() if row!=new[ident]}
+    permitted=_scope(before,session["task_id"],changed)
     rows=[]
     for ident,row in old.items():
         target=new[ident]
@@ -82,19 +108,20 @@ def prepare(session,before,after):
             continue
         if ident not in permitted or not set(row)<=set(target):
             raise ValueError("fixture settlement changed unrelated scope")
+        if ident!=session["task_id"] and row["state"]!="pending":
+            raise ValueError("fixture dependent settlement requires pending preimage")
         delta={k:copy.deepcopy(v) for k,v in target.items() if k not in row or row[k]!=v}
         rows.append({"id":ident,"before":digest(row),"after":digest(target),"set":delta})
     result={"version":1,"session":session["id"],"task":session["task_id"],"rows":rows}
     validate(result,session)
-    if new[session["task_id"]]["state"] not in ("done","failed","blocked","pending"):
-        raise ValueError("fixture settlement has no resolved queue outcome")
     return result
 
 
 def reconcile(doc,session):
     """Return a staged copy or exact already-applied state; no file effects."""
+    queue.validate(doc)
     receipt=validate(session["queue_settlement"],session)
-    permitted=_descendants(doc,session["task_id"])
+    permitted=_scope(doc,session["task_id"],{r["id"] for r in receipt["rows"]})
     live={r["id"]:r for r in doc["items"]}
     before,after=0,0
     staged=copy.deepcopy(dict(doc))
@@ -106,11 +133,15 @@ def reconcile(doc,session):
         row=live[ident]
         value=digest(row)
         if value==change["after"]:
+            if any(k not in row or row[k]!=v for k,v in change["set"].items()):
+                raise ValueError("fixture settlement target fields mismatch")
             after+=1
         elif value==change["before"]:
             before+=1
             if ident==session["task_id"]:
                 _ownership(row,session)
+            elif row["state"]!="pending":
+                raise ValueError("fixture dependent settlement requires pending preimage")
             target=staged_rows[ident]
             target.update(copy.deepcopy(change["set"]))
             if digest(target)!=change["after"]:
@@ -121,7 +152,7 @@ def reconcile(doc,session):
         raise ValueError("fixture settlement mixed queue generation")
     queue.guard_continuity(doc,staged)
     primary=staged_rows[session["task_id"]]
-    if (primary["state"] not in ("done","failed","blocked","pending")
-            or (session["state"]=="finished")!=(primary["state"]=="done")):
+    _target(primary,session)
+    if (session["state"]=="finished")!=(primary["state"]=="done"):
         raise ValueError("fixture settlement terminal outcome conflict")
     return staged, bool(before)
