@@ -16,7 +16,7 @@ from itertools import islice
 from .config import state_dir
 from . import strict_json
 from .store import (MAX_STATE_BYTES, _read_state_bytes, _state_stat, _same_snapshot,
-                    load_json, save_json, try_file_lock)
+                    load_json, save_json, try_file_lock, retain_state, verify_retained_state)
 from .util import clip, iso, pid_alive
 
 VERSION = 1
@@ -165,11 +165,12 @@ def _directory(root, config):
     return _checked_directory(sessions_dir(root, config))
 
 
-def _read_file(target, limit=MAX_STATE_BYTES):
-    raw = _read_state_bytes(target, limit)
-    if raw is None:
-        return None, None
-    return raw, validate(strict_json.loads(raw.decode("utf-8")), expected=target.stem)
+def _read_file(target, limit=MAX_STATE_BYTES, *, with_custody=False):
+    retained=retain_state(target,limit)
+    raw=retained[0]
+    doc=None if raw is None else validate(strict_json.loads(raw.decode("utf-8")),expected=target.stem)
+    verify_retained_state(target,limit,retained)
+    return (retained,doc) if with_custody else (raw,doc)
 
 
 def _read(root, config, session_id):
@@ -193,30 +194,60 @@ def validate_inventory(rows):
     return rows
 
 
+def _directory_identity(directory):
+    directory=_checked_directory(directory)
+    try:
+        info=directory.stat()
+    except FileNotFoundError:
+        return None
+    return info.st_dev,info.st_ino
+
+
+def _session_names(directory,limit):
+    values=sorted(islice(directory.glob("*.json"),limit+1))
+    if len(values)>limit:
+        raise ValueError("session inventory exceeds review bound")
+    return values
+
+
+class SessionInventory(dict):
+    """A bounded logical inventory with private generation custody."""
+    def __init__(self,directory,identity,limit):
+        super().__init__()
+        self.directory,self.identity,self.limit=directory,identity,limit
+        self.retained={}
+
+    def require_custody(self):
+        try:
+            if (_directory_identity(self.directory)!=self.identity
+                    or set(_session_names(self.directory,self.limit))!=set(self.retained)):
+                raise ValueError("session inventory changed")
+            for member,retained in self.retained.items():
+                verify_retained_state(member,MAX_STATE_BYTES,retained)
+            if (_directory_identity(self.directory)!=self.identity
+                    or set(_session_names(self.directory,self.limit))!=set(self.retained)):
+                raise ValueError("session inventory changed")
+        except (OSError,ValueError) as exc:
+            raise ValueError("session preimage changed; preserve inventory") from exc
+
+    def advance(self,member,doc,published):
+        self.retained[member]=published
+        self[member.stem]=(published[0],doc)
+
+
 def _snapshot_directory(directory, *, limit=20000, max_bytes=64*1024*1024):
     """Bounded independent inventory; no writer lock or state creation."""
-    directory = _checked_directory(Path(directory))
-    if not directory.exists():
-        return {}
-
-    def names():
-        values = sorted(islice(directory.glob("*.json"), limit + 1))
-        if len(values) > limit:
-            raise ValueError("session inventory exceeds review bound")
-        return values
-
-    before = names()
-    rows, remaining = {}, max_bytes
-    for file in before:
-        raw, doc = _read_file(file, min(MAX_STATE_BYTES, remaining))
-        if raw is None:
+    directory=_checked_directory(Path(directory))
+    rows=SessionInventory(directory,_directory_identity(directory),limit)
+    remaining=max_bytes
+    for file in _session_names(directory,limit):
+        retained,doc=_read_file(file,min(MAX_STATE_BYTES,remaining),with_custody=True)
+        if retained[0] is None:
             raise ValueError("session disappeared during inventory; preserve evidence")
-        remaining -= len(raw)
-        rows[file.stem] = (raw, doc)
-    _checked_directory(directory)
-    if names() != before:
-        raise ValueError("session inventory changed during read")
-    validate_inventory([doc for _, doc in rows.values()])
+        remaining-=len(retained[0])
+        rows.advance(file,doc,retained)
+    validate_inventory([doc for _,doc in rows.values()])
+    rows.require_custody()
     return rows
 
 
@@ -240,22 +271,28 @@ def inspect_directory(directory, *, limit=500, max_bytes=16*1024*1024):
     after = _snapshot_directory(directory, limit=limit, max_bytes=max_bytes)
     if not directory.is_dir() or before != after:
         raise ValueError("session inventory changed during observation")
+    before.require_custody()
     return [doc for _, doc in before.values()]
 
 
-def _replace(root, config, session, old_raw, old):
+def _replace(root, config, session, retained, old):
     validate(session)
     guard_transition(old, session)
     if config.get("managed_recovery"):
         from .state_recovery import _no_secrets
         _no_secrets(session)
-    save_json(path(root, config, session["id"]), session, expected_raw=old_raw)
+    target=path(root,config,session["id"])
+    published=save_json(target,session,expected_retained=retained)
+    verify_retained_state(target,MAX_STATE_BYTES,published)
+    return published
 
 
 def record_child_exit(root,config,session,proc,returncode):
     with writer(root, config):
         _require_primary(root, config)
-        raw, current = _read(root, config, session["id"])
+        _directory(root,config)
+        target=path(root,config,session["id"])
+        retained,current=_read_file(target,with_custody=True)
         if (current!=session or current.get("state")!="running" or current.get("launch_phase")!="spawned"
                 or current.get("engine_pid")!=os.getpid() or current.get("pid")!=proc.pid
                 or type(returncode) is not int or proc.poll()!=returncode):
@@ -265,9 +302,10 @@ def record_child_exit(root,config,session,proc,returncode):
         if current.get("child_exit") is not None:
             if any(current["child_exit"][k]!=v for k,v in receipt.items() if k!="observed_at"):
                 raise ValueError("owned child exit receipt changed")
+            verify_retained_state(target,MAX_STATE_BYTES,retained)
             return current
         updated = {**current, "child_exit": receipt}
-        _replace(root, config, updated, raw, current)
+        _replace(root,config,updated,retained,current)
         return updated
 
 
@@ -281,11 +319,22 @@ def save(root: Path, config: dict, session: dict) -> None:
         existing = _snapshot(root, config)
         if any(ident.casefold() == session["id"].casefold() for ident in existing):
             raise ValueError("session already exists; use explicit update")
-        validate_inventory([doc for _, doc in existing.values()] + [session])
+        rows=[doc for _,doc in existing.values()]
+        validate_inventory(rows+[session])
+        if session.get("launch_phase")=="launch_intent" and session["state"]=="running":
+            reason=repository_hold(rows,session.get("repository"))
+            if reason:
+                raise ValueError(reason)
         if config.get("managed_recovery"):
             from .state_recovery import _no_secrets
             _no_secrets(session)
-        save_json(path(root,config,session["id"]),session,expected_raw=None)
+        existing.require_custody()
+        target=path(root,config,session["id"])
+        published=save_json(target,session,expected_retained=(None,None))
+        if existing.identity is None:
+            existing.identity=_directory_identity(existing.directory)
+        existing.advance(target,session,published)
+        existing.require_custody()
 
 
 def load_all(root: Path, config: dict) -> list[dict]:
@@ -293,6 +342,7 @@ def load_all(root: Path, config: dict) -> list[dict]:
     first = _snapshot(root, config)
     if _snapshot(root, config) != first:
         raise ValueError("session inventory changed during read")
+    first.require_custody()
     return [doc for _, doc in first.values()]
 
 
@@ -328,7 +378,11 @@ def update(root: Path, config: dict, session_id: str, **fields) -> dict | None:
             raise ValueError("spawned session requires an owned child exit receipt")
         validate_inventory([session if key == session_id else doc
                             for key, (_, doc) in inventory.items()])
-        _replace(root, config, session, raw, old)
+        inventory.require_custody()
+        target=path(root,config,session_id)
+        published=_replace(root,config,session,inventory.retained[target],old)
+        inventory.advance(target,session,published)
+        inventory.require_custody()
         return session
 
 
@@ -391,8 +445,12 @@ def recover(
                        "updated_at": iso(), "recovery_pending": True}
             if interruption_requires_hold(old):
                 session["capacity_hold"] = True
-            _replace(root, config, session, raw, old)
+            inventory.require_custody()
+            target=path(root,config,session["id"])
+            published=_replace(root,config,session,inventory.retained[target],old)
+            inventory.advance(target,session,published)
             recovered.append(session)
+        inventory.require_custody()
         return recovered
 
 
@@ -409,20 +467,24 @@ def prune(root: Path, config: dict, keep: int = 200) -> int:
             if (row["state"] in ("finished", "failed") and not capacity_reserved(row)
                     and not interruption_requires_hold(row) and row.get("child_exit") is None):
                 target = path(root, config, ident)
-                info = _state_stat(target)
+                info = inventory.retained[target][1]
                 if info is None or _read_state_bytes(target, MAX_STATE_BYTES) != raw:
                     raise ValueError("retention candidate changed; preserve evidence")
                 finished.append((info.st_mtime_ns, ident, raw, info))
         finished.sort(key=lambda item: (item[0], item[1]))
         removed = 0
         for _, ident, raw, info in finished[:max(0, len(finished) - keep)]:
+            inventory.require_custody()
             target = path(root, config, ident)
             if (not _same_snapshot(info, _state_stat(target))
                     or _read_state_bytes(target, MAX_STATE_BYTES) != raw
                     or not _same_snapshot(info, _state_stat(target))):
                 raise ValueError("retention candidate changed; preserve evidence")
             target.unlink()
+            del inventory.retained[target]
+            del inventory[ident]
             removed += 1
+        inventory.require_custody()
         return removed
 
 

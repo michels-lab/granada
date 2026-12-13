@@ -39,6 +39,31 @@ class SessionTransactionTests(unittest.TestCase):
             sessions.save(self.root, self.cfg, self.row(id="second"))
         self.assertEqual(len(sessions.load_all(self.root, self.cfg)), 1)
 
+    def test_new_launch_intent_checks_repository_under_writer_guard(self):
+        self.create(repository="lab/app",launch_phase="launch_intent")
+        before=sessions.path(self.root,self.cfg,"one").read_bytes()
+        with self.assertRaisesRegex(ValueError,"repository already reserved"):
+            sessions.save(self.root,self.cfg,self.row(id="two",task_id="other",
+                repository="LAB/APP",launch_phase="launch_intent"))
+        sessions.save(self.root,self.cfg,self.row(id="three",task_id="other",
+            repository="lab/independent",launch_phase="launch_intent"))
+        self.assertEqual(sessions.path(self.root,self.cfg,"one").read_bytes(),before)
+        self.assertEqual(len(sessions.load_all(self.root,self.cfg)),2)
+
+    def test_equal_byte_session_replacement_cannot_accept_update(self):
+        path=self.create()
+        before=path.read_bytes()
+        actual=sessions.save_json
+        def changed(target,doc,**kwargs):
+            other=path.with_suffix(".replacement")
+            other.write_bytes(before)
+            other.replace(path)
+            return actual(target,doc,**kwargs)
+        with patch.object(sessions,"save_json",side_effect=changed):
+            with self.assertRaisesRegex(ValueError,"preimage changed"):
+                sessions.update(self.root,self.cfg,"one",detail="stale decision")
+        self.assertEqual(path.read_bytes(),before)
+
     def test_explicit_update_requires_exact_preimage(self):
         path = self.create()
         actual = sessions.save_json
@@ -104,16 +129,15 @@ class SessionTransactionTests(unittest.TestCase):
     def test_prune_preserves_recovery_pending_and_changed_candidate(self):
         path = self.create(state="finished")
         replacement = store._json_bytes(self.row(state="finished", recovery_pending=True))
-        actual = sessions._read_state_bytes
+        actual = sessions.SessionInventory.require_custody
         count = 0
-        def changed(target, limit):
+        def changed(inventory):
             nonlocal count
-            if target == path:
-                count += 1
-                if count == 3:
-                    target.write_bytes(replacement)
-            return actual(target, limit)
-        with patch.object(sessions, "_read_state_bytes", side_effect=changed):
+            count += 1
+            if count == 2:
+                path.write_bytes(replacement)
+            return actual(inventory)
+        with patch.object(sessions.SessionInventory,"require_custody",changed):
             with self.assertRaises(ValueError):
                 sessions.prune(self.root, self.cfg, keep=0)
         self.assertEqual(path.read_bytes(), replacement)

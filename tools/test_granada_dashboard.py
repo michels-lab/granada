@@ -672,6 +672,27 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(),before)
         self.assertEqual(alias.read_bytes(),before)
 
+    def test_equal_byte_inventory_replacement_never_projects_complete(self):
+        from granada_engine import sessions
+        target=self.state/"sessions"/"worker.json"
+        before=target.read_bytes()
+        actual=sessions._snapshot_directory
+        changed=[]
+        def swap(*args,**kwargs):
+            rows=actual(*args,**kwargs)
+            if not changed:
+                other=target.with_suffix(".replacement")
+                other.write_bytes(before)
+                other.replace(target)
+                changed.append(True)
+            return rows
+        with patch.object(sessions,"_snapshot_directory",side_effect=swap):
+            doc=dashboard.snapshot(self.root)
+        self.assertFalse(doc["capacity"]["inventory_complete"])
+        self.assertIsNone(doc["capacity"]["journal_reservations"])
+        self.assertEqual(doc["active"],[])
+        self.assertEqual(target.read_bytes(),before)
+
     def test_inventory_mutation_between_bookends_never_projects_complete(self):
         from granada_engine import sessions
         target = self.state/"sessions"/"worker.json"
