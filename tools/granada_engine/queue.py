@@ -14,6 +14,7 @@ from pathlib import Path
 from .config import state_dir, REPO_RE
 from .store import file_lock, load_json_custody, save_json, verify_retained_state, MAX_STATE_BYTES
 from .util import iso
+from .dependency_graph import Graph
 
 VERSION = 2
 STATES = ("pending", "running", "done", "blocked", "failed", "cancelled")
@@ -273,42 +274,16 @@ def add(doc: dict, item: dict, *, allow_duplicate: bool = False) -> dict:
 
 
 def dependency_status(doc: dict, item: dict) -> tuple[str, list[str]]:
-    """Return ('ready'|'waiting'|'blocked', details) for an item's dependencies."""
-    waiting: list[str] = []
-    blocking: list[str] = []
-    for dep_id in item.get("depends_on", []) or []:
-        dependency = get(doc, dep_id)
-        if dependency is None:
-            blocking.append(f"{dep_id} is missing")
-            continue
-        state = dependency.get("state")
-        if state == "done":
-            continue
-        if state in DEPENDENCY_BLOCKING:
-            blocking.append(f"{dep_id} is {state}")
-        else:
-            waiting.append(f"{dep_id} is {state or 'pending'}")
-    if blocking:
-        return "blocked", blocking
-    if waiting:
-        return "waiting", waiting
-    return "ready", []
+    """Return ('ready'|'waiting'|'blocked', details) for dependencies."""
+    return Graph(doc.get("items",[]),DEPENDENCY_BLOCKING).status(item)
 
 
 def block_dependents(doc: dict, item_id: str, reason: str) -> list[str]:
     """Mark pending dependents, including descendants, blocked."""
-    blocked: list[str] = []
-    frontier = [item_id]
-    while frontier:
-        parent = frontier.pop(0)
-        for entry in doc.get("items", []):
-            if entry.get("state") != "pending" or parent not in (entry.get("depends_on") or []):
-                continue
-            touch(entry, state="blocked", reason=f"dependency {item_id}: {reason}",
-                  outcome="dependency_failed")
-            blocked.append(entry["id"])
-            frontier.append(entry["id"])
-    return blocked
+    def mark(entry):
+        touch(entry,state="blocked",reason=f"dependency {item_id}: {reason}",
+              outcome="dependency_failed")
+    return Graph(doc.get("items",[]),DEPENDENCY_BLOCKING).descendants(item_id,mark)
 
 
 def get(doc: dict, item_id: str) -> dict | None:
@@ -338,29 +313,32 @@ def order_key(item: dict) -> tuple:
 
 def pending(doc: dict, *, skip: set[str] | None = None) -> list[dict]:
     blocked = skip or set()
+    graph=Graph(doc.get("items",[]),DEPENDENCY_BLOCKING)
     return sorted(
         [entry for entry in doc.get("items", []) if entry.get("state") == "pending"
          and entry.get("id") not in blocked
-         and dependency_status(doc, entry)[0] == "ready"],
+         and graph.status(entry)[0] == "ready"],
         key=order_key,
     )
 
 
 def waiting(doc: dict) -> list[dict]:
     """Pending items held only by unfinished (non-terminal) dependencies."""
+    graph=Graph(doc.get("items",[]),DEPENDENCY_BLOCKING)
     return sorted(
         [entry for entry in doc.get("items", []) if entry.get("state") == "pending"
-         and dependency_status(doc, entry)[0] == "waiting"],
+         and graph.status(entry)[0] == "waiting"],
         key=order_key,
     )
 
 
 def blocked_by_dependency(doc: dict) -> list[dict]:
+    graph=Graph(doc.get("items",[]),DEPENDENCY_BLOCKING)
     rows = []
     for entry in doc.get("items", []):
         if entry.get("state") not in ("pending", "blocked"):
             continue
-        status, details = dependency_status(doc, entry)
+        status, details = graph.status(entry)
         if status == "blocked":
             rows.append({"id": entry.get("id"), "details": details})
     return rows
@@ -368,17 +346,11 @@ def blocked_by_dependency(doc: dict) -> list[dict]:
 
 def reconcile_dependencies(doc: dict) -> list[str]:
     """Block pending items whose dependency can no longer succeed."""
-    changed = []
-    for entry in list(doc.get("items", [])):
-        if entry.get("state") != "pending":
-            continue
-        status, details = dependency_status(doc, entry)
-        if status == "blocked":
-            touch(entry, state="blocked",
-                  reason="dependency cannot complete: " + "; ".join(details),
-                  outcome="dependency_failed")
-            changed.append(entry["id"])
-    return changed
+    def mark(entry,details):
+        touch(entry,state="blocked",
+              reason="dependency cannot complete: "+"; ".join(details),
+              outcome="dependency_failed")
+    return Graph(doc.get("items",[]),DEPENDENCY_BLOCKING).reconcile(mark)
 
 
 def counts(doc: dict) -> dict[str, int]:

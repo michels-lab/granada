@@ -27,6 +27,7 @@ from pathlib import Path
 from .config import REPO_RE, state_dir
 from .store import file_lock, load_json_custody, save_json, verify_retained_state
 from . import strict_json
+from .dependency_graph import Graph
 from .util import iso, utc_now
 
 VERSION = 1
@@ -441,25 +442,7 @@ def order_key(row: dict) -> tuple:
 
 
 def dependency_status(doc: dict, row: dict) -> tuple[str, list[str]]:
-    waiting: list[str] = []
-    blocking: list[str] = []
-    for dependency_id in row.get("depends_on", []) or []:
-        dependency = task(doc, dependency_id)
-        if dependency is None:
-            blocking.append(f"{dependency_id} is missing")
-            continue
-        state = dependency.get("state")
-        if state == "done":
-            continue
-        if state in DEPENDENCY_BLOCKING:
-            blocking.append(f"{dependency_id} is {state}")
-        else:
-            waiting.append(f"{dependency_id} is {state or 'pending'}")
-    if blocking:
-        return "blocked", blocking
-    if waiting:
-        return "waiting", waiting
-    return "ready", []
+    return Graph(doc.get("tasks",[]),DEPENDENCY_BLOCKING).status(row)
 
 
 def repository_reserved(doc: dict, row: dict) -> bool:
@@ -473,13 +456,17 @@ def repository_reserved(doc: dict, row: dict) -> bool:
 
 def ready_tasks(doc: dict, *, repository: str | None = None,
                 limit: int | None = None) -> list[dict]:
+    tasks=doc.get("tasks",[])
+    graph=Graph(tasks,DEPENDENCY_BLOCKING)
+    reserved={row["repository"].casefold() for row in tasks
+              if row.get("state")=="leased" or (row.get("queued") and row.get("state")=="pending")}
     rows = [
-        row for row in doc.get("tasks", [])
+        row for row in tasks
         if row.get("state") == "pending"
         and not row.get("queued")
-        and not repository_reserved(doc, row)
+        and row["repository"].casefold() not in reserved
         and (repository is None or row.get("repository") == repository)
-        and dependency_status(doc, row)[0] == "ready"
+        and graph.status(row)[0] == "ready"
     ]
     rows.sort(key=order_key)
     return rows[:limit] if limit else rows
@@ -498,17 +485,13 @@ def list_tasks(doc: dict, *, state: str | None = None,
 
 def reconcile(doc: dict) -> list[str]:
     """Block pending tasks whose dependencies can no longer complete."""
-    changed = []
-    for row in list(doc.get("tasks", [])):
-        if row.get("state") != "pending":
-            continue
-        status, details = dependency_status(doc, row)
-        if status == "blocked":
-            row["state"] = "blocked"
-            row["last_reason"] = "dependency cannot complete: " + "; ".join(details)
-            row["outcome"] = "dependency_failed"
-            row["updated_at"] = iso()
-            changed.append(row["id"])
+    graph=Graph(doc.get("tasks",[]),DEPENDENCY_BLOCKING)
+    def mark(row,details):
+        row["state"]="blocked"
+        row["last_reason"]="dependency cannot complete: "+"; ".join(details)
+        row["outcome"]="dependency_failed"
+        row["updated_at"]=iso()
+    changed=graph.reconcile(mark)
     if changed:
         _record(doc, "dependencies.blocked", tasks=changed)
     return changed
@@ -782,25 +765,12 @@ def finish_task(
 
 def _block_descendants(doc: dict, task_id: str, *, state: str, note: str | None,
                        now: datetime | None) -> list[str]:
-    blocked: list[str] = []
-    frontier = [task_id]
-    while frontier:
-        parent = frontier.pop(0)
-        for dependent in doc.get("tasks", []):
-            if dependent.get("state") != "pending":
-                continue
-            if parent not in (dependent.get("depends_on") or []):
-                continue
-            dependent["state"] = "blocked"
-            dependent["last_reason"] = (
-                f"dependency chain from {task_id} ({state}): {note or ''}"
-            ).strip()
-            dependent["outcome"] = "dependency_failed"
-            dependent["updated_at"] = _stamp(now)
-            blocked.append(dependent["id"])
-            frontier.append(dependent["id"])
-    return blocked
-
+    def mark(dependent):
+        dependent["state"]="blocked"
+        dependent["last_reason"]=(f"dependency chain from {task_id} ({state}): {note or ''}").strip()
+        dependent["outcome"]="dependency_failed"
+        dependent["updated_at"]=_stamp(now)
+    return Graph(doc.get("tasks",[]),DEPENDENCY_BLOCKING).descendants(task_id,mark)
 
 def summary(doc: dict) -> dict:
     counts = {state: 0 for state in STATES}
@@ -808,8 +778,9 @@ def summary(doc: dict) -> dict:
         state = row.get("state", "pending")
         counts[state] = counts.get(state, 0) + 1
     ready = ready_tasks(doc)
+    graph=Graph(doc.get("tasks",[]),DEPENDENCY_BLOCKING)
     waiting = [row for row in doc.get("tasks", [])
-               if row.get("state") == "pending" and dependency_status(doc, row)[0] == "waiting"]
+               if row.get("state") == "pending" and graph.status(row)[0] == "waiting"]
     repositories = sorted({row.get("repository") for row in doc.get("tasks", [])
                            if row.get("repository")})
     registry = workers(doc)

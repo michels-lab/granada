@@ -218,9 +218,10 @@ class PromotionTests(unittest.TestCase):
         real=store.save_json
         marker_path=tx.path(self.root,self.cfg)
         def write(path,payload,**kwargs):
-            real(path,payload,**kwargs)
+            published=real(path,payload,**kwargs)
             if path==queue.path(self.root,self.cfg):
                 marker_path.write_bytes(marker_path.read_bytes()+b" ")
+            return published
         with patch.object(tx,"save_json",side_effect=write):
             with self.assertRaises(ledger.LedgerError):
                 self.promote()

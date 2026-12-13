@@ -46,6 +46,17 @@ class LedgerTests(unittest.TestCase):
             self.doc, task_id=task_id, title=title or task_id,
             repository=repository, **kwargs)
 
+    def test_reconcile_reverse_order_blocks_transitive_dependencies_in_one_pass(self):
+        self.add("parent")
+        self.add("child",depends_on=["parent"])
+        self.add("grandchild",depends_on=["child"])
+        self.add("independent",repository="lab/other")
+        ledger.task(self.doc,"parent")["state"]="failed"
+        self.doc["tasks"].reverse()
+        self.assertEqual(set(ledger.reconcile(self.doc)),{"child","grandchild"})
+        self.assertEqual(ledger.reconcile(self.doc),[])
+        self.assertEqual([row["id"] for row in ledger.ready_tasks(self.doc)],["independent"])
+
     def test_equal_byte_ledger_replacement_cannot_adopt_stale_decision(self):
         self.add("one")
         ledger.save(self.root,self.config,self.doc)
@@ -626,6 +637,18 @@ class QueueDependencyTests(unittest.TestCase):
                         brief=item_id)
         defaults.update(kwargs)
         return queue_module.make_item(**defaults)
+
+    def test_reverse_order_long_dependency_chain_reconciles_in_one_pass(self):
+        # Import order is arbitrary; use a real bounded queue document.
+        rows=[self.item("item-"+str(i),depends_on=["item-"+str(i-1)] if i else [])
+              for i in range(1500)]
+        queue_module.touch(rows[0],state="failed")
+        self.doc["items"]=[self.item("independent"),*reversed(rows)]
+        queue_module.validate(self.doc)
+        changed=queue_module.reconcile_dependencies(self.doc)
+        self.assertEqual(len(changed),1499)
+        self.assertEqual(queue_module.reconcile_dependencies(self.doc),[])
+        self.assertEqual([row["id"] for row in queue_module.pending(self.doc)],["independent"])
 
     def test_equal_byte_queue_replacement_does_not_authorize_stale_transition(self):
         queue_module.add(self.doc,self.item("one"))
