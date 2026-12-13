@@ -23,14 +23,18 @@ class LifecycleTests(unittest.TestCase):
         self.engine = module.Engine(self.root, self.cfg, adapters=[
             StubAdapter(self.cfg["providers"][0], self.root, self.cfg, STUB_SUCCESS)])
         self.doc = queue.load(self.root, self.cfg)
-        self.item = make_item("block-1", verify_command=VERIFY_EXISTS)
+
+    def seed(self, **fields):
+        # Task scope is selected before its first durable publication.
+        self.item = make_item("block-1", **{"verify_command":VERIFY_EXISTS, **fields})
         queue.add(self.doc, self.item)
         queue.save(self.root, self.cfg, self.doc)
 
     def row(self, **fields):
         return {"id": "orphan", "task_id": "block-1", "state": "running",
                 "engine_pid": 4000000001, "pid": 4000000002,
-                "provider": "codex", "started_at": iso(), **fields}
+                "provider": "codex", "repository": self.item["repository"],
+                "started_at": iso(), **fields}
 
     def running(self, **fields):
         self.item.update(state="running", session_id="orphan", attempts=1, **fields)
@@ -40,6 +44,7 @@ class LifecycleTests(unittest.TestCase):
         return queue.get(queue.load(self.root, self.cfg), "block-1")
 
     def test_launch_intent_persisted_before_process(self):
+        self.seed()
         original = module.quiet_process.Popen
         seen = []
         def inspect(*args, **kwargs):
@@ -53,6 +58,7 @@ class LifecycleTests(unittest.TestCase):
         self.engine._suspend_running("test cleanup")
 
     def test_pause_of_owned_child_keeps_descendant_capacity_and_blocks_retry(self):
+        self.seed()
         self.engine.tick()
         row = sessions.load_all(self.root, self.cfg)[0]
         proc = self.engine._procs[row["id"]]
@@ -68,6 +74,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.engine.recover_interrupted(), [])
 
     def test_pause_rejects_mismatched_owned_handle_before_termination(self):
+        self.seed()
         self.running()
         sessions.save(self.root, self.cfg, self.row(pid=123, engine_pid=os.getpid(),
                       launch_phase="spawned"))
@@ -81,7 +88,15 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(sessions.find(self.root, self.cfg, "orphan")["state"], "running")
         self.assertEqual(self.current()["state"], "blocked")
 
+    def test_launch_intent_without_repository_is_rejected_before_publication(self):
+        self.seed()
+        with self.assertRaisesRegex(ValueError,"unverified task repository scope"):
+            sessions.save(self.root,self.cfg,self.row(pid=None,launch_phase="launch_intent",repository=None))
+        self.assertEqual(sessions.load_all(self.root,self.cfg),[])
+        self.assertEqual(self.current()["state"],"pending")
+
     def test_restart_between_spawn_and_pid_journal_blocks(self):
+        self.seed()
         self.running()
         sessions.save(self.root, self.cfg, self.row(pid=None, launch_phase="launch_intent"))
         self.engine.recover_interrupted()
@@ -90,6 +105,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertFalse(sessions.find(self.root, self.cfg, "orphan")["recovery_pending"])
 
     def test_crash_after_journal_before_queue_save_resumes(self):
+        self.seed()
         self.running()
         sessions.save(self.root, self.cfg, self.row(state="interrupted",
                       launch_phase="spawned", recovery_pending=True))
@@ -104,6 +120,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.engine.recover_interrupted(), [])
 
     def test_historical_live_pid_never_killed_or_released(self):
+        self.seed()
         self.running()
         sessions.save(self.root, self.cfg, self.row(pid=os.getpid()))
         with patch.object(sessions, "_terminate") as kill, patch.object(self.engine, "reservation") as reservation:
@@ -116,6 +133,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.current()["state"], "blocked")
 
     def test_unowned_process_logs_cannot_prove_success(self):
+        self.seed()
         self.running()
         sessions.save(self.root, self.cfg, self.row(pid=None))
         with patch.object(self.engine, "_verify") as verify:
@@ -125,8 +143,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.current()["state"], "blocked")
 
     def test_no_verification_never_reports_done(self):
-        self.item["verify_command"] = None
-        queue.save(self.root, self.cfg, self.doc)
+        self.seed(verify_command=None)
         self.engine.tick()
         proc = next(iter(self.engine._procs.values()))
         proc.wait(timeout=15)
@@ -136,7 +153,8 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.engine.state["counters"]["completed"], 0)
 
     def test_failed_claim_close_blocks_even_verified_result(self):
-        self.running(tracked_task_id="tracked")
+        self.seed(tracked_task_id="tracked")
+        self.running()
         session = self.row(claim_owner="granada-owner", tracked_task_id="tracked")
         sessions.save(self.root, self.cfg, session)
         with patch.object(self.engine, "_verify", return_value=("verified", "passed")), \
@@ -148,6 +166,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.engine.state["counters"]["completed"], 0)
 
     def test_foreign_queue_session_not_overwritten(self):
+        self.seed()
         self.running()
         self.item["session_id"] = "different"
         queue.save(self.root, self.cfg, self.doc)
@@ -157,6 +176,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.current()["session_id"], "different")
 
     def test_malformed_session_blocks_recovery_without_mutation(self):
+        self.seed()
         self.running()
         path=sessions.sessions_dir(self.root,self.cfg)/"orphan.json"
         path.parent.mkdir(parents=True,exist_ok=True)
@@ -168,6 +188,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.current()["state"],"running")
 
     def test_duplicate_unresolved_task_sessions_block_inventory(self):
+        self.seed()
         sessions.save(self.root,self.cfg,self.row(pid=None))
         second = {**self.row(pid=None), "id": "second"}
         with self.assertRaisesRegex(ValueError, "multiple unresolved"):
@@ -179,6 +200,7 @@ class LifecycleTests(unittest.TestCase):
             sessions.active(self.root,self.cfg)
 
     def test_prune_preserves_unresolved_or_tracked_sessions(self):
+        self.seed()
         for ident,fields in (("pending",{"recovery_pending":True}),
                              ("tracked",{"tracked_task_id":"task"}),
                              ("closed",{})):
@@ -187,6 +209,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual({x["id"] for x in sessions.load_all(self.root,self.cfg)},{"pending","tracked"})
 
     def test_owned_child_exit_is_durable_before_verification(self):
+        self.seed()
         self.engine.tick()
         proc=next(iter(self.engine._procs.values()))
         proc.wait(timeout=15)
@@ -206,6 +229,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(sessions.find(self.root,self.cfg,row["id"])["child_exit"],row["child_exit"])
 
     def test_owned_handle_cannot_finish_foreign_queue_session(self):
+        self.seed()
         self.engine.tick()
         proc=next(iter(self.engine._procs.values()))
         proc.wait(timeout=15)
@@ -220,12 +244,14 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(len(self.engine._procs),1)
 
     def test_missing_queue_identity_preserves_recovery_marker(self):
+        self.seed()
         sessions.save(self.root,self.cfg,self.row(task_id="missing",state="interrupted",recovery_pending=True))
         with self.assertRaisesRegex(module.EngineError,"conflicts"):
             self.engine.recover_interrupted()
         self.assertTrue(sessions.find(self.root,self.cfg,"orphan")["recovery_pending"])
 
     def test_pause_received_in_tick_prevents_dispatch(self):
+        self.seed()
         from granada_engine import control
         control.request_action(self.root,self.cfg,action="pause")
         with patch.object(self.engine,"dispatch") as dispatch:
@@ -236,6 +262,7 @@ class LifecycleTests(unittest.TestCase):
 
 
     def test_restart_retains_capacity_after_queue_settlement(self):
+        self.seed()
         self.running()
         sessions.save(self.root,self.cfg,self.row(pid=None,launch_phase="launch_intent",
                       repository="acme/Demo",local=True,ram_mb=4096))
@@ -251,6 +278,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertTrue(sessions.find(self.root,self.cfg,"orphan")["capacity_hold"])
 
     def test_interrupted_checkpoint_keeps_capacity_for_already_written_session(self):
+        self.seed()
         self.running()
         sessions.save(self.root,self.cfg,self.row(state="interrupted",launch_phase="spawned",
                       recovery_pending=True,local=False,ram_mb=256))
@@ -258,6 +286,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertTrue(sessions.find(self.root,self.cfg,"orphan")["capacity_hold"])
 
     def test_session_identity_and_terminal_transition_are_immutable(self):
+        self.seed()
         row=self.row(repository="acme/Demo",local=True,ram_mb=4096,launch_phase="spawned")
         sessions.save(self.root,self.cfg,row)
         path=sessions.path(self.root,self.cfg,"orphan")
@@ -272,6 +301,7 @@ class LifecycleTests(unittest.TestCase):
             sessions.update(self.root,self.cfg,"orphan",state="running")
 
     def test_same_task_or_held_repository_cannot_redispatch(self):
+        self.seed()
         sessions.save(self.root,self.cfg,self.row(state="interrupted",capacity_hold=True,
                       repository="ACME/demo",local=False,ram_mb=0))
         with patch.object(self.engine,"_prepare_worktree") as prepare:
@@ -287,6 +317,7 @@ class LifecycleTests(unittest.TestCase):
             prepare.assert_not_called()
 
     def test_transient_hold_does_not_starve_next_task(self):
+        self.seed()
         second=make_item("block-2")
         queue.add(self.doc,second)
         queue.save(self.root,self.cfg,self.doc)
