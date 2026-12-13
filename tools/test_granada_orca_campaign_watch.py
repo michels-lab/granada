@@ -54,6 +54,41 @@ class CampaignTests(unittest.TestCase):
                          samples=samples,interval=15,hostname=host,
                          watcher=watcher or self.watcher,sleep=Mock())
 
+    def test_same_byte_campaign_summary_swap_preserves_pending_sample(self):
+        path=self.state/"request-campaign.json"
+        def competing(*args,**kwargs):
+            result=self.watcher(*args,**kwargs)
+            replacement=self.state/"replacement.tmp"
+            replacement.write_bytes(path.read_bytes())
+            replacement.replace(path)
+            return result
+        with self.assertRaisesRegex(ValueError,"campaign preimage changed"):
+            self.run_campaign(samples=2,watcher=competing)
+        saved=json.loads(path.read_bytes())
+        self.assertIsNotNone(saved["inflight"])
+        self.assertEqual(saved["steps"],0)
+        self.assertEqual(self.calls,["task-photo"])
+        self.assertEqual(self.run_campaign()["slots"][0]["ticks"],1)
+        self.assertEqual(self.calls,["task-photo"])
+
+    def test_read_only_campaign_summary_swap_requires_review(self):
+        self.run_campaign()
+        path=self.state/"request-campaign.json"
+        real=campaign._verify_slot
+        replaced=[]
+        def competing(*args,**kwargs):
+            out=real(*args,**kwargs)
+            if not replaced:
+                other=self.state/"replacement.tmp"
+                other.write_bytes(path.read_bytes())
+                other.replace(path)
+                replaced.append(True)
+            return out
+        with patch.object(campaign,"_verify_slot",side_effect=competing):
+            report=campaign.review(campaign.decode(self.doc),self.state)
+        self.assertFalse(report["bookends_match"])
+        self.assertEqual(report["status"],"review_required")
+
     def test_campaign_summary_change_during_native_sample_preserved(self):
         path = self.state / "request-campaign.json"
         def competing(*args, **kwargs):
