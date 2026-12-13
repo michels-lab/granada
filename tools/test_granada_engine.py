@@ -1028,25 +1028,59 @@ class EngineDispatch(unittest.TestCase):
         self.assertEqual(sessions_module.load_all(self.fixture.root, config), [])
 
     def test_two_developer_slots_are_never_exceeded(self):
-        config = self.fixture.configure([spec("codex", timeout=60)])
-        adapters = [StubAdapter(config["providers"][0], self.fixture.root, config, STUB_SLOW)]
-        engine = engine_module.Engine(self.fixture.root, config, adapters=adapters)
-        doc = queue_module.load(self.fixture.root, config)
-        for index in range(3):
-            queue_module.add(doc, make_item(f"block-{index}"))
-        queue_module.save(self.fixture.root, config, doc)
-
+        # Exercise real isolated disposable repositories. Same-repository
+        # work, even with a different branch or spelling, cannot take slot 2.
+        second=self.fixture.root/"second-source"
+        third=self.fixture.root/"third-source"
+        for target in (second,third):
+            git(self.fixture.root,"clone","--local",str(self.fixture.source),str(target))
+        config=self.fixture.configure([spec("codex",timeout=60)],
+            repositories={"acme/Demo":str(self.fixture.source),"acme/Second":str(second),
+                          "acme/Third":str(third)})
+        adapters=[StubAdapter(config["providers"][0],self.fixture.root,config,STUB_SLOW)]
+        engine=engine_module.Engine(self.fixture.root,config,adapters=adapters)
+        self.addCleanup(engine._suspend_running,"test cleanup")
+        doc=queue_module.load(self.fixture.root,config)
+        for i,repo in enumerate(("acme/Demo","ACME/demo","acme/Second","acme/Third")):
+            queue_module.add(doc,make_item(f"block-{i}",repository=repo))
+        queue_module.save(self.fixture.root,config,doc)
         engine.tick()
+        doc=queue_module.load(self.fixture.root,config)
+        states=[queue_module.get(doc,f"block-{i}")["state"] for i in range(4)]
+        self.assertEqual(states,["running","pending","running","pending"])
+        self.assertEqual(len(sessions_module.active(self.fixture.root,config)),2)
+        self.assertIn("repository already reserved",queue_module.get(doc,"block-1")["last_reason"])
+        self.assertIn("developer slots 2/2",queue_module.get(doc,"block-3")["last_reason"])
 
-        doc = queue_module.load(self.fixture.root, config)
-        states = [queue_module.get(doc, f"block-{i}")["state"] for i in range(3)]
-        self.assertEqual(states.count("running"), 2, states)
-        self.assertEqual(states.count("pending"), 1, states)
-        running = sessions_module.active(self.fixture.root, config)
-        self.assertEqual(len(running), 2)
-        pending = queue_module.pending(doc)[0]
-        self.assertIn("developer slots 2/2", pending["last_reason"])
-        engine._suspend_running("test cleanup")
+    def test_tick_frontier_does_not_chase_concurrent_enqueues(self):
+        from unittest.mock import patch
+        engine,config,_=self.build([spec("codex")])
+        calls=[]
+        def held(item,doc):
+            calls.append(item["id"])
+            if len(calls)==1:
+                queue_module.append_items(engine.root,config,[make_item("concurrent")])
+            return "blocked","fixture hold"
+        with patch.object(engine,"dispatch",side_effect=held):
+            first=engine.tick()
+            self.assertEqual(calls,["block-1"])
+            self.assertEqual(len(first["blocked"]),1)
+            engine.tick()
+        self.assertEqual(calls,["block-1","block-1","concurrent"])
+        self.assertEqual(len(queue_module.load(engine.root,config)["items"]),2)
+
+    def test_repository_scope_admission_holds_unknown_or_interrupted_owner(self):
+        for session in (
+            {"state":"running","repository":"ACME/demo"},
+            {"state":"interrupted","capacity_hold":True,"repository":"acme/Demo"},
+            {"state":"finished","recovery_pending":True,"repository":"acme/Demo"},
+        ):
+            with self.subTest(session=session):
+                self.assertIsNotNone(sessions_module.repository_hold([session],"acme/Demo"))
+                self.assertIsNone(sessions_module.repository_hold([session],"acme/Other"))
+        self.assertIsNotNone(sessions_module.repository_hold([{"state":"running"}],"acme/Other"))
+        self.assertIsNone(sessions_module.repository_hold(
+            [{"state":"finished","repository":"acme/Demo"}],"acme/Demo"))
 
     def test_interrupted_session_is_recovered_and_requeued(self):
         engine, config, doc = self.build([spec("codex")], verify=False)

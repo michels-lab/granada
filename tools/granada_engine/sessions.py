@@ -92,6 +92,32 @@ def capacity_reserved(doc):
     return doc["state"]=="running" or doc.get("recovery_pending") is True or has_capacity_hold(doc)
 
 
+def repository_hold(sessions,repository):
+    """Reserve the complete repository scope while any session owns capacity.
+
+    Historical active records without an attributable repository cannot
+    establish that a new repository is independent. Never infer release
+    from a terminal-looking process or a different task identifier.
+    """
+    from .config import REPO_RE
+    if not isinstance(repository,str) or not REPO_RE.fullmatch(repository):
+        return "unverified task repository scope"
+    target=repository.casefold()
+    unknown=False
+    for session in sessions:
+        if not capacity_reserved(session):
+            continue
+        value=session.get("repository")
+        if not isinstance(value,str) or not REPO_RE.fullmatch(value):
+            unknown=True
+            continue
+        if value.casefold()==target:
+            return ("repository held by interrupted session; independent review required"
+                    if has_capacity_hold(session) else
+                    "repository already reserved by an unresolved session")
+    return "unverified active session repository scope; independent review required" if unknown else None
+
+
 def guard_transition(old,new):
     """Keep observed identity, terminal state and unresolved capacity monotonic."""
     for key in ("id","task_id","repository","branch","base_sha","worktree","provider","model",

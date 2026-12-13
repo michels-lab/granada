@@ -431,17 +431,21 @@ class Engine:
             return report
         report["polled"] = self.poll()
         report.update(self.heartbeat())
-        attempted=set()
-        while True:
+        # Freeze the eligible frontier for this tick. A concurrent producer
+        # may append indefinitely; it must not prevent heartbeat/control
+        # from being serviced in the next tick. Revalidate each item under
+        # a newly loaded snapshot immediately before its decision.
+        frontier=tuple(row["id"] for row in queue_module.pending(
+            queue_module.load(self.root,self.config)))
+        for ident in frontier:
             self.apply_control()
             if self.state.get("mode")=="paused":
                 break
-            queue_doc = queue_module.load(self.root, self.config)
-            pending = queue_module.pending(queue_doc,skip=attempted)
-            if not pending:
-                break
-            item = pending[0]
-            attempted.add(item["id"])
+            queue_doc=queue_module.load(self.root,self.config)
+            item=queue_module.get(queue_doc,ident)
+            if (item is None or item["state"]!="pending"
+                    or queue_module.dependency_status(queue_doc,item)[0]!="ready"):
+                continue
             outcome, detail = self.dispatch(item, queue_doc)
             queue_module.save(self.root, self.config, queue_doc)
             if outcome == "dispatched":
@@ -480,9 +484,10 @@ class Engine:
             reason="unresolved session already owns task; identity review required"
             queue_module.touch(item,state="blocked",outcome="recovery_review",reason=reason)
             return "blocked",reason
-        repo=(item.get("repository") or "").casefold()
-        if repo and any(sessions_module.has_capacity_hold(s) and (s.get("repository") or "").casefold()==repo for s in running):
-            reason="repository held by interrupted session; independent review required"
+        reason=sessions_module.repository_hold(running,item.get("repository"))
+        if reason:
+            # A scoped hold is transient and must not permanently block
+            # another task or prevent an independent repository from running.
             queue_module.touch(item,reason=reason)
             return "blocked",reason
         ram_cooled = providers_module.is_cooled(cooldowns.get("ram"), now)
