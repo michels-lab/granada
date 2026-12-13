@@ -1100,6 +1100,11 @@ class EngineDispatch(unittest.TestCase):
         self.assertTrue(retained["recovery_pending"])
         self.assertEqual(retained["state"],"finished")
         self.assertEqual(queue_module.get(queue_module.load(engine.root,config),"block-1")["state"],"running")
+        with self.assertRaisesRegex(ValueError,"checked acknowledgment"):
+            sessions_module.update(engine.root,config,session["id"],recovery_pending=False)
+        with self.assertRaisesRegex(ValueError,"not committed"):
+            sessions_module.acknowledge_completion(engine.root,config,retained)
+        self.assertTrue(sessions_module.find(engine.root,config,session["id"])["recovery_pending"])
         queue_module.append_items(engine.root,config,[make_item("new-independent",repository="lab/other")])
         restarted=engine_module.Engine(engine.root,config,adapters=[])
         with patch.object(restarted,"_verify",side_effect=AssertionError("never replay verifier")), \
@@ -1121,12 +1126,8 @@ class EngineDispatch(unittest.TestCase):
         rc=proc.wait(timeout=15)
         session=sessions_module.record_child_exit(engine.root,config,session,proc,rc)
         doc=queue_module.load(engine.root,config)
-        real=sessions_module.update
-        def interrupted(*args,**kwargs):
-            if kwargs.get("recovery_pending") is False:
-                raise OSError("fixture interrupted acknowledgment")
-            return real(*args,**kwargs)
-        with patch.object(sessions_module,"update",side_effect=interrupted):
+        with patch.object(sessions_module,"acknowledge_completion",
+                          side_effect=OSError("fixture interrupted acknowledgment")):
             with self.assertRaisesRegex(OSError,"interrupted acknowledgment"):
                 engine._finish(session,doc,returncode=rc,timed_out=False)
         before=queue_module.path(engine.root,config).read_bytes()

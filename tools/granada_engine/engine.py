@@ -231,6 +231,9 @@ class Engine:
         for session in recovered:
             # Queue settlement is not process settlement. Retain a separate
             # capacity hold for ambiguous modern or tracked interrupted work.
+            if "queue_settlement" in session:
+                sessions_module.acknowledge_completion(self.root,self.config,session)
+                continue
             held=sessions_module.has_capacity_hold(session)
             sessions_module.update(self.root, self.config, session["id"], recovery_pending=False,
                                    **({"capacity_hold":True} if held else {}))
@@ -886,13 +889,17 @@ class Engine:
                     outcome=journal_outcome,recovery_pending=True,
                     exit_code=returncode,ended_at=iso(),detail=clip(detail,2000))
         if not session.get("tracked_task_id") and not item.get("tracked_task_id"):
-            sessions_module.record_completion(self.root,self.config,session,before,queue_doc,**fields)
+            completed=sessions_module.record_completion(self.root,self.config,session,before,queue_doc,**fields)
         else:
             # Historical tracked authority effects are not locally replayable.
-            sessions_module.update(self.root,self.config,session["id"],**fields)
-        if item is not None:
-            queue_module.save(self.root, self.config, queue_doc)
-        sessions_module.update(self.root, self.config, session["id"], recovery_pending=False)
+            completed=sessions_module.update(self.root,self.config,session["id"],**fields)
+        if completed is None:
+            raise EngineError("completion journal disappeared; preserve queue")
+        queue_module.save(self.root,self.config,queue_doc)
+        if "queue_settlement" in completed:
+            sessions_module.acknowledge_completion(self.root,self.config,completed)
+        else:
+            sessions_module.update(self.root,self.config,session["id"],recovery_pending=False)
         self._record(
             "session.finished" if verified_success else "session.failed",
             task=session.get("task_id"),

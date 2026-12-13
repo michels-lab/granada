@@ -148,6 +148,8 @@ def guard_transition(old,new):
         raise ValueError("owned child exit receipt is immutable")
     if "queue_settlement" in old and old["queue_settlement"]!=new.get("queue_settlement"):
         raise ValueError("fixture queue settlement is immutable")
+    if "queue_settlement" in old and old.get("recovery_pending") is False and new.get("recovery_pending") is not False:
+        raise ValueError("fixture queue settlement acknowledgment regressed")
     if "queue_settlement" in new and "queue_settlement" not in old and old["state"]!="running":
         raise ValueError("fixture queue settlement requires running preimage")
 
@@ -374,19 +376,49 @@ def update(root: Path, config: dict, session_id: str, **fields) -> dict | None:
     return _update(root,config,session_id,fields)
 
 
-def record_completion(root,config,session,before,after,**fields):
-    # Fixture-only: the runtime/managed profile is not authorized.
+def _require_fixture(root,config):
     marker=Path(root)/".michelslab"/"standalone-granada.json"
     if config.get("managed_recovery") or marker.exists() or marker.is_symlink():
         raise ValueError("development fixture required")
-    from . import queue_settlement
+
+
+def record_completion(root,config,session,before,after,**fields):
+    _require_fixture(root,config)
+    from . import queue,queue_settlement
     if fields.get("state") not in ("finished","failed") or fields.get("recovery_pending") is not True:
         raise ValueError("fixture completion must retain pending recovery")
-    receipt=queue_settlement.prepare(session,before,after)
-    return _update(root,config,session["id"],{**fields,"queue_settlement":receipt},expected=session)
+    if not isinstance(after,queue.QueueSnapshot) or before!=after.baseline:
+        raise ValueError("fixture completion requires exact queue read baseline")
+    # Lock order matches recovery: queue -> sessions. The same queue planner
+    # guards prepare and publish, including a compatible concurrent append.
+    with queue._writer(root,config):
+        current,merged,_=queue.plan_save_locked(root,config,after)
+        receipt=queue_settlement.prepare(session,current,merged)
+        terminal={**session,**fields,"queue_settlement":receipt}
+        validate(terminal)
+        _,needed=queue_settlement.reconcile(merged,terminal)
+        if needed:
+            raise ValueError("fixture completion target is not exact")
+        return _update(root,config,session["id"],{**fields,"queue_settlement":receipt},
+                       expected=session,recheck=current.require_custody)
 
 
-def _update(root,config,session_id,fields,*,expected=None):
+def acknowledge_completion(root,config,session):
+    """Retire only the queue recovery marker, not native process authority."""
+    _require_fixture(root,config)
+    from . import queue,queue_settlement
+    if "queue_settlement" not in session or session.get("recovery_pending") is not True:
+        raise ValueError("pending fixture completion required")
+    with queue._writer(root,config):
+        current=queue.load(root,config)
+        _,needed=queue_settlement.reconcile(current,session)
+        if needed:
+            raise ValueError("fixture queue settlement not committed")
+        return _update(root,config,session["id"],{"recovery_pending":False},
+                       expected=session,acknowledge=True,recheck=current.require_custody)
+
+
+def _update(root,config,session_id,fields,*,expected=None,acknowledge=False,recheck=None):
     if "id" in fields or "task_id" in fields:
         raise ValueError("session identity is immutable")
     if "child_exit" in fields:
@@ -396,10 +428,17 @@ def _update(root,config,session_id,fields,*,expected=None):
         _require_primary(root, config)
         inventory = _snapshot(root, config)
         if session_id not in inventory:
+            if expected is not None:
+                raise ValueError("fixture completion session missing")
             return None
         raw, old = inventory[session_id]
         if expected is not None and old!=expected:
             raise ValueError("fixture completion session preimage changed")
+        if "queue_settlement" in old and "recovery_pending" in fields:
+            if fields["recovery_pending"] is not old.get("recovery_pending"):
+                if not (acknowledge and old.get("recovery_pending") is True
+                        and fields["recovery_pending"] is False):
+                    raise ValueError("fixture queue settlement requires checked acknowledgment")
         session = {**old, **fields, "updated_at": iso()}
         if has_capacity_hold(session):
             if fields.get("capacity_hold") is False:
@@ -412,10 +451,14 @@ def _update(root,config,session_id,fields,*,expected=None):
         validate_inventory([session if key == session_id else doc
                             for key, (_, doc) in inventory.items()])
         inventory.require_custody()
+        if recheck is not None:
+            recheck()
         target=path(root,config,session_id)
         published=_replace(root,config,session,inventory.retained[target],old)
         inventory.advance(target,session,published)
         inventory.require_custody()
+        if recheck is not None:
+            recheck()
         return session
 
 

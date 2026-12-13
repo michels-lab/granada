@@ -162,38 +162,49 @@ def guard_continuity(old, new):
     return new
 
 
-def save(root: Path, config: dict, doc: dict) -> None:
-    """Compare existing rows against their read baseline; merge only appends."""
-    if not isinstance(doc,QueueSnapshot) or doc.source != path(root,config):
+def plan_save_locked(root,config,doc):
+    """Validate a proposed queue write while the caller owns the writer.
+
+    Shared by publication and the durable session-completion prepare phase.
+    Only a compatible concurrent append can change the read generation.
+    """
+    if not isinstance(doc,QueueSnapshot) or doc.source!=path(root,config):
         raise QueueError("queue save requires a loaded snapshot from this source")
     validate(doc)
+    current=load(root,config)
+    base={row["id"]:row for row in doc.baseline["items"]}
+    live={row["id"]:row for row in current["items"]}
+    proposed={row["id"]:row for row in doc["items"]}
+    if ({k:v for k,v in current.items() if k!="items"}
+            != {k:v for k,v in doc.baseline.items() if k!="items"}):
+        raise QueueError("stale queue metadata; reload and repeat decision")
+    if any(key not in live or live[key]!=row or key not in proposed
+           for key,row in base.items()):
+        raise QueueError("stale queue snapshot; reload and repeat decision")
+    if any(key in live and key not in base for key in proposed):
+        raise QueueError("concurrent queue identity collision")
+    new=[row for row in current["items"] if row["id"] not in base]
+    # A concurrent append must retain the complete original prefix;
+    # reordering/replacing it is not the supported merge operation.
+    if new and current["items"][:len(base)]!=doc.baseline["items"]:
+        raise QueueError("concurrent queue append lost original prefix")
+    # The only supported stale-write exception is a real append.
+    # An identical or reformatted replacement is not an append.
+    if not new:
+        doc.require_custody()
+    merged={**doc,"items":doc["items"]+new}
+    guard_continuity(current,merged)
+    if config.get("managed_recovery"):
+        from .state_recovery import _no_secrets
+        _no_secrets(merged)
+    current.require_custody()
+    return current,merged,new
+
+
+def save(root: Path, config: dict, doc: dict) -> None:
+    """Compare existing rows against their read baseline; merge only appends."""
     with _writer(root,config):
-        current=load(root,config)
-        base={row["id"]:row for row in doc.baseline["items"]}
-        live={row["id"]:row for row in current["items"]}
-        proposed={row["id"]:row for row in doc["items"]}
-        if ({k:v for k,v in current.items() if k!="items"}
-                != {k:v for k,v in doc.baseline.items() if k!="items"}):
-            raise QueueError("stale queue metadata; reload and repeat decision")
-        if any(key not in live or live[key]!=row or key not in proposed
-               for key,row in base.items()):
-            raise QueueError("stale queue snapshot; reload and repeat decision")
-        if any(key in live and key not in base for key in proposed):
-            raise QueueError("concurrent queue identity collision")
-        new=[row for row in current["items"] if row["id"] not in base]
-        # A concurrent append must retain the complete original prefix;
-        # reordering/replacing it is not the supported merge operation.
-        if new and current["items"][:len(base)]!=doc.baseline["items"]:
-            raise QueueError("concurrent queue append lost original prefix")
-        # The only supported stale-write exception is a real append.
-        # An identical or reformatted replacement is not an append.
-        if not new:
-            doc.require_custody()
-        merged={**doc,"items":doc["items"]+new}
-        guard_continuity(current,merged)
-        if config.get("managed_recovery"):
-            from .state_recovery import _no_secrets
-            _no_secrets(merged)
+        current,merged,new=plan_save_locked(root,config,doc)
         published=save_json(path(root,config),merged,expected_retained=current.retained)
         verify_retained_state(path(root,config),MAX_STATE_BYTES,published)
         # Keep references to caller-owned rows used by dispatch/finish.
