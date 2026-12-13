@@ -599,10 +599,15 @@ path=Path(sys.argv[1])
 original=c.save_json
 def crash(target,doc,**kwargs):
     assert kwargs.get("max_bytes")==c.MAX_BYTES
-    assert kwargs.get("expected_raw")==target.read_bytes()
-    original(target,doc,**kwargs)
+    from granada_engine.store import verify_retained_state
+    retained=kwargs["expected_retained"]
+    assert retained[0]==target.read_bytes()
+    verify_retained_state(target,c.MAX_BYTES,retained)
+    published=original(target,doc,**kwargs)
     if target.name==c.WITNESS:
+        verify_retained_state(target,c.MAX_BYTES,published)
         os._exit(37)
+    return published
 c.save_json=crash
 c.sample(SELECTOR,path,hostname=LAB,reader=Reader({101:1,102:101},{101:1000,102:1001}),now=STAMP)
 """

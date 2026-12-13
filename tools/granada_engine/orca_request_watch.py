@@ -310,7 +310,12 @@ def _retained_result_preimage(path, watch_raw):
         raise SupervisorError("retained package result/watch pair unsafe or missing; preserve for review") from exc
 
 
-def _require_result_custody(path, watch_raw, baseline):
+def result_present(retained):
+    """Distinguish absent canonical member from an inapplicable sibling."""
+    return retained is not None and retained[0] is not None
+
+
+def _require_result_custody(path, watch_raw, baseline, *, boundary="during watch"):
     if baseline is None:
         return
     from .runtime_journals import RESULT
@@ -321,7 +326,7 @@ def _require_result_custody(path, watch_raw, baseline):
     try:
         verify_retained_state(path.with_name(RESULT), evidence.MAX_BYTES, baseline)
     except (OSError, ValueError) as exc:
-        raise SupervisorError("retained result changed during watch; preserve journal") from exc
+        raise SupervisorError("retained result changed " + boundary + "; preserve journal") from exc
 
 
 def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None, hostname=None, binding_context=None,

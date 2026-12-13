@@ -533,6 +533,24 @@ class PackageWatchTests(unittest.TestCase):
         self.assertEqual(output.read_bytes(),result)
         self.assertEqual(self.journal.read_bytes(),original+b" ")
 
+    def test_status_holds_equal_byte_watch_replacement_between_bookends(self):
+        from unittest.mock import patch
+        f=self.fx
+        self.run_watch(self.observer(exited=True))
+        before=self.journal.read_bytes()
+        real=watch.journal._retained_result_preimage
+        def changed(path,raw):
+            result=real(path,raw)
+            other=self.journal.with_suffix(".replacement")
+            other.write_bytes(before)
+            other.replace(self.journal)
+            return result
+        with patch.object(watch.journal,"_retained_result_preimage",side_effect=changed):
+            with self.assertRaisesRegex(ValueError,"watch preimage changed"):
+                watch.inspect(f.authority,f.app.root,f.dest,f.envelope,
+                    expected_digest=f.digest,selector=fx.SEL,watch_path=self.journal)
+        self.assertEqual(self.journal.read_bytes(),before)
+
     def test_status_holds_result_appearing_between_read_only_bookends(self):
         from unittest.mock import patch
         f=self.fx

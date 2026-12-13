@@ -40,7 +40,11 @@ class Context:
         self.watch_path=package._private(watch_path,authority,self.root,self.common)
         if self.watch_path==self.path or self.watch_path.name!= "request-watch.json":
             raise SupervisorError("separate recoverable request-watch.json required")
+        self.envelope_custody=store.retain_state(self.path,package.MAX_ENVELOPE)
         self.doc,self.contract,self.binding,self.raw=package._read(self.path,expected_digest)
+        if self.envelope_custody[0]!=self.raw:
+            raise SupervisorError("package envelope changed during context capture")
+        self.check_envelope()
         self.spec=package.native_spec(self.doc,self.raw)
         # Local workspace identity is private, not evidence of Orca's actual
         # native worktree path. The journal stores only a keyed selector hash.
@@ -48,7 +52,14 @@ class Context:
         payload=[expected_digest,hashlib.sha256(self.spec.encode("utf-8")).hexdigest(),locations]
         self.fingerprint=hashlib.sha256(json.dumps(payload,separators=(",",":"),ensure_ascii=False).encode("utf-8")).hexdigest()
 
+    def check_envelope(self):
+        try:
+            store.verify_retained_state(self.path,package.MAX_ENVELOPE,self.envelope_custody)
+        except (OSError,ValueError) as exc:
+            raise SupervisorError("package envelope identity changed") from exc
+
     def check(self,*,published_head=None,completed_handoff=False):
+        self.check_envelope()
         if (package._context(self.source,self.destination)!=(self.root,self.dest,self.common)
                 or package._private(self.envelope,self.authority,self.root,self.common)!=self.path
                 or package._private(self.watch_path,self.authority,self.root,self.common)!=self.watch_path
@@ -174,7 +185,9 @@ def _review_result(ctx,candidate_sha,host,observer,process_selector,process_jour
                    process_reference,process_reference_sha256,process_reader,qa_options,qa_runner,completed_handoff,target,
                    job_review,job_review_sha256):
     identity={"selector":ctx.selector,"binding":ctx.fingerprint}
-    doc,raw=journal._read(ctx.watch_path,identity,with_raw=True)
+    doc,watch_custody=journal._read(ctx.watch_path,identity,with_custody=True)
+    raw=watch_custody[0]
+    result_custody=journal._retained_result_preimage(ctx.watch_path,raw)
     if (raw is None or not doc["exit_seen"] or doc["quarantined"]
             or not doc["completed_seen"] or not journal._hash(doc.get("custody_digest"))):
         raise SupervisorError("durable bound exit review anchor required")
@@ -183,12 +196,13 @@ def _review_result(ctx,candidate_sha,host,observer,process_selector,process_jour
         # Refuse an unarchivable publication before any native polling.
         evidence.validate_terminal_watch(raw)
     process_doc=process_snapshot=reference=job_snapshot=None
+    process_custody=reference_custody=None
     if process_journal is not None:
-        process_doc=cohort.read(process_journal,process_selector)
-        process_snapshot=cohort_recovery.snapshot(process_journal,process_selector)
-        reference=cohort_bundle._read(process_reference,process_reference_sha256,process_selector)
+        process_snapshot,process_custody=cohort_recovery.snapshot(process_journal,process_selector,with_custody=True)
+        process_doc=process_snapshot[1][0].get(cohort.NAME)
+        reference,reference_custody=cohort_bundle._read(process_reference,process_reference_sha256,process_selector,with_custody=True)
         docs=process_snapshot[1][0]
-        if (docs.get(cohort.NAME)!=process_doc or docs.get(cohort.WITNESS)!=process_doc
+        if (process_doc is None or docs.get(cohort.WITNESS)!=process_doc
                 or cohort_bundle.compare_records(process_snapshot[1],reference[1][1])!="reference_history_retained"):
             raise SupervisorError("independent process reference not retained")
     if job_review is not None:
@@ -203,6 +217,14 @@ def _review_result(ctx,candidate_sha,host,observer,process_selector,process_jour
         if job_snapshot[2]!=reference or job_doc["schema"]!=2:
             raise SupervisorError("owned Job attachment lacks exact cohort coverage")
 
+    def check_inputs():
+        ctx.check_envelope()
+        journal._require_watch_custody(ctx.watch_path,watch_custody,"during package review")
+        journal._require_result_custody(ctx.watch_path,raw,result_custody,boundary="during package review")
+        if process_custody is not None:
+            cohort_recovery.require_custody(process_journal,process_custody)
+            cohort_bundle.require_custody(process_reference,reference_custody)
+
     def check_job():
         if job_snapshot is not None and owned_job_review.review_snapshot(job_review,job_review_sha256,
                  process_reference,process_reference_sha256)!=job_snapshot:
@@ -211,6 +233,7 @@ def _review_result(ctx,candidate_sha,host,observer,process_selector,process_jour
     published_head=candidate_sha if qa_options is not None else None
     last_at=journal._timestamp(doc["history"][-1]["at"])
     def bookend():
+        check_inputs()
         report,dispatch,sha=ctx.observe(host,observer,published_head=published_head,not_before=last_at,
                                        completed_handoff=completed_handoff)
         if (report.get("request_state")!="completed"
@@ -228,6 +251,7 @@ def _review_result(ctx,candidate_sha,host,observer,process_selector,process_jour
                     or cohort_bundle._read(process_reference,process_reference_sha256,process_selector)!=reference):
                 raise SupervisorError("process cohort or independent reference changed")
         check_job()
+        check_inputs()
         if store.read_existing_bytes(ctx.watch_path,journal.MAX_JOURNAL)!=raw:
             raise SupervisorError("native watch history changed during process review")
         return sha,process_report
@@ -260,6 +284,12 @@ def _review_result(ctx,candidate_sha,host,observer,process_selector,process_jour
     if target is not None:
         evidence.validate_bytes(evidence._encoded(evidence._document(commitment)),raw)
         def recheck():
+            # The canonical result is absent until our own publication.
+            ctx.check_envelope()
+            journal._require_watch_custody(ctx.watch_path,watch_custody,"during result retention")
+            if process_custody is not None:
+                cohort_recovery.require_custody(process_journal,process_custody)
+                cohort_bundle.require_custody(process_reference,reference_custody)
             if (package._private(target,ctx.authority,ctx.root,ctx.common)!=target
                     or store.read_existing_bytes(ctx.watch_path,journal.MAX_JOURNAL)!=raw
                     or ctx.check(published_head=published_head,completed_handoff=completed_handoff)!=before):
@@ -273,7 +303,10 @@ def _review_result(ctx,candidate_sha,host,observer,process_selector,process_jour
                     or cohort_bundle._read(process_reference,process_reference_sha256,process_selector)!=reference):
                 raise SupervisorError("process evidence changed during result retention")
             check_job()
+        check_inputs()
         retained=evidence.retain(target,commitment,recheck=recheck)
+    else:
+        check_inputs()
     return {**candidate,"result_file_sha256":retained,"historical_result_retained":retained is not None,"mode":"reservation_free_package_result_review",
             "result_evidence_sha256":evidence_sha,"evidence_authenticity_verified":False,
             "status":("native_exit_report_candidate_and_workflow_correlated" if qa_options is not None
@@ -302,7 +335,8 @@ def inspect(authority,source,destination,envelope,*,expected_digest,selector,wat
     from . import coordination_status
     ctx=Context(authority,source,destination,envelope,expected_digest,selector,watch_path)
     identity={"selector":ctx.selector,"binding":ctx.fingerprint}
-    doc,raw=journal._read(ctx.watch_path,identity,with_raw=True)
+    doc,watch_custody=journal._read(ctx.watch_path,identity,with_custody=True)
+    raw=watch_custody[0]
     report=coordination_status.request_watch(doc if raw is not None else None)
     historical={}
     if (result_file is None)!=(expected_result_digest is None):
@@ -326,17 +360,20 @@ def inspect(authority,source,destination,envelope,*,expected_digest,selector,wat
             or store.read_existing_bytes(ctx.path,package.MAX_ENVELOPE)!=ctx.raw
             or store._read_state_bytes(ctx.watch_path,journal.MAX_JOURNAL)!=raw):
         raise SupervisorError("historical package/watch snapshot changed")
-    if journal._retained_result_preimage(ctx.watch_path,raw)!=result_preimage:
-        raise SupervisorError("retained result changed during historical status review")
+    journal._require_result_custody(ctx.watch_path,raw,result_preimage,boundary="during historical status review")
     if result_file is not None and evidence.recover(path,expected_result_digest,
             envelope_digest=expected_digest,watch_raw=raw,
             base_sha=ctx.contract.base_sha)!=historical:
         raise SupervisorError("result evidence changed during status review")
+    ctx.check_envelope()
+    journal._require_watch_custody(ctx.watch_path,watch_custody,"during historical status review")
+    journal._require_result_custody(ctx.watch_path,raw,result_preimage,boundary="during historical status review")
+    present=journal.result_present(result_preimage)
     return {**report,**historical,"mode":"reservation_free_package_watch_status",
             "contract_sha256":ctx.contract.digest,"envelope_sha256":expected_digest,
             "retained_package_context_matched":raw is not None,
-            "canonical_result_pair_present":result_preimage is not None,
-            "canonical_result_pair_structurally_checked":result_preimage is not None,
+            "canonical_result_pair_present":present,
+            "canonical_result_pair_structurally_checked":present,
             "native_worktree_attribution_verified":False,"authenticity_verified":False,
             "functional_qa_verified":False,"provider_root_verified":False,
             "os_identity_verified":False,"retry_allowed":False,"release_allowed":False,
