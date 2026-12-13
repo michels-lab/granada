@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Retained-generation migration, supervisor, request-watch and process-cohort continuity; final candidate CI pending.",
+  "current_phase": "Package and campaign custody, exact ledger/queue promotion and indexed dependency closure; integrated successor CI pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -30,7 +30,7 @@
     "run_url": "https://github.com/michels-lab/granada/actions/runs/49015070655",
     "successful_jobs": 6,
     "total_jobs": 6,
-    "qualification": "Exact 08e6628 6/6 success; ceb4a83 both Windows core jobs failed nine errors each, archive selector shadowing corrected in ab4315c; final successor pending."
+    "qualification": "Last verified 08e6628 exact 6/6. dbec223 all four Windows jobs failed; Linux skipped. 00bf970 addresses both observed root causes; full successor pending."
   },
   "milestones": [
     {
@@ -108,9 +108,9 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "14 new repository regression methods across migration, shared publication, supervisor, watch and cohort; exact integrated CI pending. Prior ceb4a83 Windows core recovery suites 184 tests per job, nine errors each from one shadowed archive selector; fixed in ab4315c. No full local run (GitHub DNS unavailable).",
+    "result": "9 added repository regression methods, integrated CI pending. Exact new graph blob 78c4275 locally 105/105 directed/random checks (up to 20,000 graph nodes), not integrated ledger/queue CI. dbec223 all four Windows jobs failed: 3.14 core 1/187 fixture, package 1/183 absent-result projection (1 skipped); Linux skipped.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "Exact successor compile and matrix not yet certified.",
+    "compile_result": "Graph module imported and executed locally; complete successor compile/matrix pending.",
     "kind": "Offline fixtures and mocked CLI only. Native physical lab/Orca/provider acceptance unverified.",
     "total": 1199
   },
@@ -246,20 +246,20 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "9a841a2c672ab9e05b3e990fe3b08d4f9ee6dd34",
+    "code_sha": "c7d8112c9520e121bc1a2e2dc122d3c9e7a0ddbb",
     "previous_verified_sha": "08e6628c4bf07369ab0c2e45d041b2c411096ea4",
     "previous_ci": "https://github.com/michels-lab/granada/actions/runs/49015070655",
-    "ci": "https://github.com/michels-lab/granada/actions",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/49061392701",
     "ci_status": "pending",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Five functional code blocks, 14 added regression methods. Earlier intermediate workflow runs cancelled by canonical concurrency; exact final matrix pending. Native runtime, activation and release unverified."
+    "qualification": "Four connected code blocks, nine regression methods; exact graph module 105/105 local checks. Prior dbec223 Windows all four failed, two causes addressed; Linux skipped. Exact successor integrated CI pending. No native activation or release."
   },
   "master_sync": {
     "status": "blocked",
-    "note": "MASTER_SYNC_BLOCKED: local GitHub DNS unavailable; canonical current-base central receipt required.",
-    "master_sha": "70fa3124c253f7f0da764898e9804bf24107d0a4"
+    "note": "MASTER_SYNC_BLOCKED until canonical current-base central receipt validation and merge; last campaign receipt was merged d0f0535.",
+    "master_sha": "85019351854f370038f0e67b705408855e390842"
   },
   "qa_policy": {
     "primary": "native Windows / PowerShell",
