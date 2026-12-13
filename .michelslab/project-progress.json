@@ -1,6 +1,6 @@
 {
   "schema": "michels-lab-child-progress-v1",
-  "as_of": "2026-12-12",
+  "as_of": "2026-12-13",
   "repository": "michels-lab/granada",
   "name": "Granada",
   "state": "measured",
@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Package and campaign custody, exact ledger/queue promotion and indexed dependency closure; integrated successor CI pending.",
+  "current_phase": "Exclusive repository scope, bounded candidate frontier and durable queue/session/control/result transitions; exact integrated successor pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -30,7 +30,7 @@
     "run_url": "https://github.com/michels-lab/granada/actions/runs/49015070655",
     "successful_jobs": 6,
     "total_jobs": 6,
-    "qualification": "Last verified 08e6628 exact 6/6. dbec223 all four Windows jobs failed; Linux skipped. 00bf970 addresses both observed root causes; full successor pending."
+    "qualification": "Last fully verified 08e6628 6/6. Exact cb9a450: two Windows package jobs passed, two core jobs failed two of 187 tests each; Linux skipped. Shared crash fixture correction in d6d54f1; current integrated successor pending."
   },
   "milestones": [
     {
@@ -108,9 +108,9 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "9 added repository regression methods, integrated CI pending. Exact new graph blob 78c4275 locally 105/105 directed/random checks (up to 20,000 graph nodes), not integrated ledger/queue CI. dbec223 all four Windows jobs failed: 3.14 core 1/187 fixture, package 1/183 absent-result projection (1 skipped); Linux skipped.",
+    "result": "Nine new regression methods and expanded two-slot disposable Git fixture; integrated successor CI pending. Exact cb9a450 package 2/2 success; core 0/2 (two outdated crash-fixture preimage assertions per 187 tests); Linux skipped. No new full local run.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "Graph module imported and executed locally; complete successor compile/matrix pending.",
+    "compile_result": "Exact integrated successor compile and matrix pending.",
     "kind": "Offline fixtures and mocked CLI only. Native physical lab/Orca/provider acceptance unverified.",
     "total": 1199
   },
@@ -241,25 +241,25 @@
     "qualification": "Historical engineering block only; concurrency audit invalidated production-safety assumption."
   },
   "last_granada": {
-    "date": "2026-12-12",
+    "date": "2026-12-13",
     "progress_before": 33,
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "c7d8112c9520e121bc1a2e2dc122d3c9e7a0ddbb",
+    "code_sha": "a31c82cdb0e1fe3214603a19f607d167c0cdfb57",
     "previous_verified_sha": "08e6628c4bf07369ab0c2e45d041b2c411096ea4",
     "previous_ci": "https://github.com/michels-lab/granada/actions/runs/49015070655",
-    "ci": "https://github.com/michels-lab/granada/actions/runs/49061392701",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/49080620104",
     "ci_status": "pending",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Four connected code blocks, nine regression methods; exact graph module 105/105 local checks. Prior dbec223 Windows all four failed, two causes addressed; Linux skipped. Exact successor integrated CI pending. No native activation or release."
+    "qualification": "Five source blocks, nine new regression methods, expanded two-slot disposable Git fixture. Previous cb9a450 package jobs both passed, core jobs both failed two old fixture assertions; corrected in d6d54f1. Exact integrated successor pending. No native activation or release."
   },
   "master_sync": {
     "status": "blocked",
-    "note": "MASTER_SYNC_BLOCKED until canonical current-base central receipt validation and merge; last campaign receipt was merged d0f0535.",
-    "master_sha": "85019351854f370038f0e67b705408855e390842"
+    "note": "MASTER_SYNC_BLOCKED: new canonical current-base receipt required. Previous receipt #266 merged in master 9a80540.",
+    "master_sha": "de29208fbf4970bf86b4b33b646ad736e2d42d4d"
   },
   "qa_policy": {
     "primary": "native Windows / PowerShell",
