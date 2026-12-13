@@ -56,6 +56,7 @@ def _replay(before, before_queue, limit, stamp):
         raise ledger.LedgerError("empty promotion intent")
     target = {**doc, "revision": before["revision"] + 1, "updated_at": stamp}
     ledger.validate_bridge(target, q)
+    queue.guard_continuity(before_queue,q)
     return target, q, created
 
 

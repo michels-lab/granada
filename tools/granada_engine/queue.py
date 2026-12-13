@@ -126,6 +126,42 @@ def normalize_document(doc):
     return validate(doc)
 
 
+def guard_continuity(old, new):
+    """Shared write/recovery fence: a queue row is a durable work identity.
+
+    A missing branch may be bound once by worktree preparation. Runtime
+    outcomes may advance, but identity, attempt history and terminal rows
+    must not be rewritten. Legacy duplicates are retained for review;
+    no new active fingerprint may collide with retained active work.
+    """
+    old,new=validate(old),validate(new)
+    prior={row["id"]:row for row in old["items"]}
+    live={row["id"]:row for row in new["items"]}
+    scope=("repository","fingerprint","title","depends_on","brief","source",
+           "context","priority","tracked_task_id","verify_command","max_attempts",
+           "created_at","ledger_origin","native_target","native_extra_targets","native_edit")
+    for ident,row in prior.items():
+        successor=live.get(ident)
+        if (successor is None or any(successor.get(k)!=row.get(k) for k in scope)
+                or successor["attempts"]<row["attempts"]):
+            raise QueueError("durable queue identity or attempt counter regressed")
+        if row.get("branch") is not None and successor.get("branch")!=row["branch"]:
+            raise QueueError("durable queue branch binding changed")
+        if row.get("native_base_sha") is not None and successor.get("native_base_sha")!=row["native_base_sha"]:
+            raise QueueError("durable queue native base changed")
+        if row["state"] in TERMINAL and successor!=row:
+            raise QueueError("terminal queue evidence changed")
+    active={row["fingerprint"] for row in new["items"]
+            if row["id"] in prior and row["state"] not in TERMINAL}
+    for row in new["items"]:
+        if row["id"] in prior or row["state"] in TERMINAL:
+            continue
+        if row["fingerprint"] in active:
+            raise QueueError("new queue item duplicates active work")
+        active.add(row["fingerprint"])
+    return new
+
+
 def save(root: Path, config: dict, doc: dict) -> None:
     """Compare existing rows against their read baseline; merge only appends."""
     if not isinstance(doc,QueueSnapshot) or doc.source != path(root,config):
@@ -145,12 +181,16 @@ def save(root: Path, config: dict, doc: dict) -> None:
         if any(key in live and key not in base for key in proposed):
             raise QueueError("concurrent queue identity collision")
         new=[row for row in current["items"] if row["id"] not in base]
+        # A concurrent append must retain the complete original prefix;
+        # reordering/replacing it is not the supported merge operation.
+        if new and current["items"][:len(base)]!=doc.baseline["items"]:
+            raise QueueError("concurrent queue append lost original prefix")
         # The only supported stale-write exception is a real append.
         # An identical or reformatted replacement is not an append.
         if not new:
             doc.require_custody()
         merged={**doc,"items":doc["items"]+new}
-        validate(merged)
+        guard_continuity(current,merged)
         if config.get("managed_recovery"):
             from .state_recovery import _no_secrets
             _no_secrets(merged)
@@ -170,7 +210,7 @@ def append_items(root: Path, config: dict, items: list[dict]) -> dict:
         doc = load(root, config)
         for item in items:
             add(doc, item)
-        validate(doc)
+        guard_continuity(doc.baseline,doc)
         if config.get("managed_recovery"):
             from .state_recovery import _no_secrets
             _no_secrets(doc)

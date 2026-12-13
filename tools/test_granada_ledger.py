@@ -650,6 +650,45 @@ class QueueDependencyTests(unittest.TestCase):
         self.assertEqual(queue_module.reconcile_dependencies(self.doc),[])
         self.assertEqual([row["id"] for row in queue_module.pending(self.doc)],["independent"])
 
+    def test_concurrent_duplicate_fingerprint_is_rejected_without_losing_first_writer(self):
+        a=queue_module.load(self.root,self.config)
+        b=queue_module.load(self.root,self.config)
+        queue_module.add(a,self.item("first",title="Same work"))
+        queue_module.add(b,self.item("second",title="same WORK",repository="LAB/APP"))
+        queue_module.save(self.root,self.config,a)
+        path=queue_module.path(self.root,self.config)
+        before=path.read_bytes()
+        with self.assertRaisesRegex(queue_module.QueueError,"duplicates active work"):
+            queue_module.save(self.root,self.config,b)
+        self.assertEqual(path.read_bytes(),before)
+        self.assertEqual([r["id"] for r in queue_module.load(self.root,self.config)["items"]],["first"])
+
+    def test_queue_cannot_rewrite_task_scope_attempt_or_terminal_evidence(self):
+        queue_module.add(self.doc,self.item("one"))
+        queue_module.save(self.root,self.config,self.doc)
+        path=queue_module.path(self.root,self.config)
+        for key,value in (("brief","changed"),("priority","P3"),("verify_command",["other"])):
+            stale=queue_module.load(self.root,self.config)
+            before=path.read_bytes()
+            stale["items"][0][key]=value
+            with self.assertRaisesRegex(queue_module.QueueError,"durable queue identity"):
+                queue_module.save(self.root,self.config,stale)
+            self.assertEqual(path.read_bytes(),before)
+        self.doc["items"][0]["branch"]="granada/one"
+        self.doc["items"][0]["attempts"]=1
+        queue_module.save(self.root,self.config,self.doc)
+        stale=queue_module.load(self.root,self.config)
+        stale["items"][0]["attempts"]=0
+        with self.assertRaisesRegex(queue_module.QueueError,"attempt counter"):
+            queue_module.save(self.root,self.config,stale)
+        queue_module.touch(self.doc["items"][0],state="done",outcome="ok")
+        queue_module.save(self.root,self.config,self.doc)
+        before=path.read_bytes()
+        self.doc["items"][0]["last_outcome"]="other"
+        with self.assertRaisesRegex(queue_module.QueueError,"terminal queue evidence"):
+            queue_module.save(self.root,self.config,self.doc)
+        self.assertEqual(path.read_bytes(),before)
+
     def test_equal_byte_queue_replacement_does_not_authorize_stale_transition(self):
         queue_module.add(self.doc,self.item("one"))
         queue_module.save(self.root,self.config,self.doc)

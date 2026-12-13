@@ -524,15 +524,6 @@ def compare_reference(root, config, archive, archive_sha256):
 
 
 def _guard_continuity(previous, current):
-    def check_rows(old_rows, new_rows, immutable, terminal=()):
-        live = {row["id"]: row for row in new_rows}
-        for row in old_rows:
-            new = live.get(row["id"])
-            if new is None or any(new.get(k) != row.get(k) for k in immutable):
-                raise RecoveryError("primary lost or changed durable task identity; preserve evidence")
-            if row["state"] in terminal and new["state"] != row["state"]:
-                raise RecoveryError("terminal task regressed; preserve evidence")
-
     if "ledger.json" in previous:
         old = ledger.validate(_json(previous["ledger.json"]))
         new = ledger.validate(_json(current["ledger.json"]))
@@ -543,11 +534,10 @@ def _guard_continuity(previous, current):
     if "queue.json" in previous:
         old = queue.validate(_json(previous["queue.json"]))
         new = queue.validate(_json(current["queue.json"]))
-        check_rows(old["items"], new["items"], ("repository", "fingerprint", "title", "depends_on"),
-                   queue.TERMINAL)
-        live = {row["id"]: row for row in new["items"]}
-        if any(live[row["id"]]["attempts"] < row["attempts"] for row in old["items"]):
-            raise RecoveryError("queue attempt counter regressed; preserve evidence")
+        try:
+            queue.guard_continuity(old,new)
+        except queue.QueueError as exc:
+            raise RecoveryError("primary queue continuity failed; preserve evidence") from exc
     if "control.json" in previous:
         try:
             control.guard_continuity(_json(previous["control.json"]), _json(current["control.json"]))
