@@ -410,7 +410,12 @@ def record_completion(root,config,session,before,after,**fields):
     # guards prepare and publish, including a compatible concurrent append.
     with queue._writer(root,config):
         current,merged,_=queue.plan_save_locked(root,config,after)
-        receipt=queue_settlement.prepare(session,current,merged)
+        # The effect was computed against the retained decision baseline.
+        # Compatible appends after that decision are verified by the shared
+        # writer plan, but are not retroactively part of the failure receipt.
+        # Otherwise a newly appended dependent could prevent the terminal
+        # journal from being published after verification already ran.
+        receipt=queue_settlement.prepare(session,before,after)
         terminal={**session,**fields,"queue_settlement":receipt}
         validate(terminal)
         _,needed=queue_settlement.reconcile(merged,terminal)

@@ -1131,6 +1131,12 @@ class EngineDispatch(unittest.TestCase):
                     engine.dispatch(item,doc)
             prepare.assert_not_called()
         self.assertEqual(sessions_module.load_all(engine.root,config),[])
+        # Even a ready row from an older snapshot cannot reach preparation.
+        queue_module.append_items(engine.root,config,[make_item("late")])
+        with patch.object(engine,"_prepare_worktree") as prepare:
+            with self.assertRaisesRegex(queue_module.QueueError,"stale queue generation"):
+                engine.dispatch(queue_module.get(doc,"block-1"),doc)
+            prepare.assert_not_called()
 
     def test_repository_scope_admission_holds_unknown_or_interrupted_owner(self):
         for session in (
@@ -1179,6 +1185,39 @@ class EngineDispatch(unittest.TestCase):
         self.assertEqual(queue_module.get(live,"block-1")["attempts"],1)
         self.assertEqual(queue_module.get(live,"new-independent")["state"],"pending")
         self.assertFalse(sessions_module.find(engine.root,config,session["id"])["recovery_pending"])
+
+    def test_failure_completion_accepts_late_dependency_without_replaying_effect(self):
+        from unittest.mock import patch
+        engine,config,doc=self.build([spec("codex")],body=STUB_UNAVAILABLE)
+        root=queue_module.get(doc,"block-1")
+        root["attempts"]=root["max_attempts"]-1
+        queue_module.add(doc,make_item("original-child",depends_on=["block-1"]))
+        queue_module.save(engine.root,config,doc)
+        engine.tick()
+        session=sessions_module.active(engine.root,config)[0]
+        proc=engine._procs[session["id"]]
+        rc=proc.wait(timeout=15)
+        actual=engine._apply_outcome
+        def append_after_decision(*args):
+            note=actual(*args)
+            queue_module.append_items(engine.root,config,[
+                make_item("late-child",depends_on=["block-1"])])
+            return note
+        with patch.object(engine,"_apply_outcome",side_effect=append_after_decision) as apply:
+            self.assertEqual(engine.poll(),1)
+            apply.assert_called_once()
+        terminal=sessions_module.find(engine.root,config,session["id"])
+        self.assertFalse(terminal["recovery_pending"])
+        self.assertEqual({row["id"] for row in terminal["queue_settlement"]["rows"]},
+                         {"block-1","original-child"})
+        saved=queue_module.load(engine.root,config)
+        self.assertEqual(queue_module.get(saved,"block-1")["state"],"failed")
+        self.assertEqual(queue_module.get(saved,"original-child")["state"],"blocked")
+        self.assertEqual(queue_module.get(saved,"late-child")["state"],"pending")
+        self.assertEqual(engine.reconcile_queue_dependencies(),["late-child"])
+        self.assertEqual(engine.recover_interrupted(),[])
+        self.assertEqual(queue_module.get(queue_module.load(engine.root,config),
+                                         "late-child")["state"],"blocked")
 
     def test_fixture_completion_after_queue_commit_does_not_rewrite_queue(self):
         from unittest.mock import patch
