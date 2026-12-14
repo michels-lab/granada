@@ -1,6 +1,6 @@
 {
   "schema": "michels-lab-child-progress-v1",
-  "as_of": "2026-12-13",
+  "as_of": "2026-12-14",
   "repository": "michels-lab/granada",
   "name": "Granada",
   "state": "measured",
@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Durable fixture completion/recovery with exact queue acknowledgments, dependency-scope validation and quota continuity after cache loss; integrated successor pending.",
+  "current_phase": "Fixture admission attempt/identity fencing, complete failure settlement across concurrent append, unified retained resource capacity; successor hosted CI and physical integration pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "08e6628c4bf07369ab0c2e45d041b2c411096ea4",
+  "source_sha": "2ffb372108b8214319e68089a8e5760132b8a220",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -27,10 +27,10 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/49015070655",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/49082491512",
     "successful_jobs": 6,
     "total_jobs": 6,
-    "qualification": "Last fully verified 08e6628 6/6. Exact 710abf9 Windows 3.12 core failed 3/550 due to lifecycle fixtures mutating persisted immutable scope or missing launch repository; corrected a09b64f. Other jobs pending at observation; exact successor pending."
+    "qualification": "Exact preceding 2ffb372 verified 6/6. Current code e5429c9 run 49274378338 pending; no native acceptance."
   },
   "milestones": [
     {
@@ -108,9 +108,9 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Eleven new regression methods. Local pure logic 105/105 directed/seeded DAG cases, 20,100 node instances, exact queue_settlement/queue/dependency_graph Git blobs; I/O dependencies disabled, not full CI. Exact previous 710abf9 Windows 3.12 core 3 errors/550 tests, corrected fixture admission and immutable scope setup. Integrated successor pending.",
+    "result": "Seven new regression methods committed; exact predecessor 2ffb372 passed 6/6. Local Git DNS failed; canonical successor hosted QA pending.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "Three exact pure modules imported/executed locally; complete successor compile and matrix pending.",
+    "compile_result": "Full successor compile and matrix pending.",
     "kind": "Offline fixtures and mocked CLI only. Native physical lab/Orca/provider acceptance unverified.",
     "total": 1199
   },
@@ -134,7 +134,7 @@
     "lifecycle_campaign": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/GRANADA_LIFECYCLE_CAMPAIGN.md",
     "candidate_handoff": "https://github.com/michels-lab/granada/blob/a5597da7073d2a2a25f63db0b73930bf1b8fa68d/docs/CANDIDATE_HANDOFF.md"
   },
-  "last_updated": "2026-12-11",
+  "last_updated": "2026-12-14",
   "historical_block": {
     "as_of": "2026-12-01",
     "scope": "Production-readiness block for the standalone Granada engine: CI, persistent multi-repository coordination, dependencies and duplicate prevention, worker/host leases, safe dashboard controls and recovery, tests and documentation. No merge, release, deployment or self-development.",
@@ -241,25 +241,25 @@
     "qualification": "Historical engineering block only; concurrency audit invalidated production-safety assumption."
   },
   "last_granada": {
-    "date": "2026-12-13",
+    "date": "2026-12-14",
     "progress_before": 33,
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "a09b64fed4189ebfe599769161bc553580d2cf02",
-    "previous_verified_sha": "08e6628c4bf07369ab0c2e45d041b2c411096ea4",
-    "previous_ci": "https://github.com/michels-lab/granada/actions/runs/49015070655",
-    "ci": "https://github.com/michels-lab/granada/actions/runs/49082425250",
+    "code_sha": "e5429c994cc69af10eaa071c2254bef82c408af0",
+    "previous_verified_sha": "2ffb372108b8214319e68089a8e5760132b8a220",
+    "previous_ci": "https://github.com/michels-lab/granada/actions/runs/49082491512",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/49274378338",
     "ci_status": "pending",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Four functional source blocks plus lifecycle QA correction. Eleven new regression methods; local exact pure modules 105/105 cases. Previous 710abf9 Windows 3.12 core failed 3/550 due to stale fixture setup; corrected a09b64f. Integrated successor pending. No native activation or release."
+    "qualification": "Three source commits: direct admission/attempt ceiling, complete failure receipt and concurrent-append decision baseline, shared resource reservation and final state reporting; seven new regression methods. No local checkout due DNS, no native work or release."
   },
   "master_sync": {
     "status": "blocked",
-    "note": "MASTER_SYNC_BLOCKED until current-base receipt passes and merges. #269 passed both on older base but remained open after main advanced.",
-    "master_sha": "5ccb175d364433c2bf92b21084f8ed10a404a4f0"
+    "note": "MASTER_SYNC_BLOCKED: exact-base canonical report receipt not yet passed/merged; #269 on stale base. Reconcile latest row over current main, preserving other apps.",
+    "master_sha": "bb80a114d7773f2a06d9c43d2411fda28320858d"
   },
   "qa_policy": {
     "primary": "native Windows / PowerShell",
@@ -269,7 +269,7 @@
     ],
     "secondary": "Linux compatibility after both Windows jobs pass",
     "physical_acceptance": "pending; authorized lab host, Orca and Ollama separately",
-    "status": "New candidate: Windows 3.12/3.14 core and package shards mandatory, then Ubuntu 3.12/3.14; exact checkout bookends; 25-minute cap per Windows shard. Prior full confirmed e5a6903 4/4 equivalent PR tree; full successor pending.",
+    "status": "Exact 2ffb372 6/6 Windows-first and Linux compatibility. Current e5429c9 successor pending; physical acceptance withheld.",
     "owner_decision": "2026-12-09"
   }
 }

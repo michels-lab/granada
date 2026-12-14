@@ -1,5 +1,9 @@
 # Multi-repository task ledger
 
+## Fixture admission and completion boundary (2026-12-14)
+
+A dispatch decision must use the current retained ready row, not a detached or stale item. Exhausted retry budget settles a task without calling a provider or preparing a worktree, but cannot erase an unresolved session owner. A failure receipt includes the complete pending-descendant closure of the decision snapshot; compatible appends are published unchanged and reconciled separately. Legacy interrupted session identity remains reserved across developer, RAM and local-model accounting, even if the old journal omitted the explicit flag. Finalization counts the durable post-interruption queue. These are fixture-only safeguards; no live authority or production acceptance.
+
 ## Native Orca observation contract (2026-12-11)
 
 Targeted request and worker observers traverse at most 400 worker-list rows via pinned native v1/v2 cursors. Require complete all-Run membership, source-shaped page warnings, stable snapshot/inventory and unique dispatch identities. Native resource custody is represented in both projection.resource and row.resource; compare, never overwrite contradictory evidence. A worker-show requires a unique stable local worker stage and its returned state must agree. Partial observation never clears a pending request or permits redispatch. Public custody is not authenticated Windows process-tree ownership. No new dispatch or production path.
