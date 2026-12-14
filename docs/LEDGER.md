@@ -1,5 +1,9 @@
 # Multi-repository task ledger
 
+## Native observation continuity (2026-12-14)
+
+Broad and targeted native readers share the exact Run task inventory; partial, legacy-only, duplicate and contradictory scope are not coverage. A negative request requires a stable source-pinned runtime. Fresh runner-only transport loss may produce an unverified sample, never a claim of absence or release; actual authority/custody contradictions remain held. A pending-accepted worker exit retains the first observation tick and continues read-only correlation of the same request until the completed receipt; return to live after this marker quarantines. Preserve the marker across bounded histories, campaign sample seals and vault generations; dashboard distinguishes awaiting receipt from terminal exit review. Existing legacy terminal records are not rewritten. No native exit, retry or activation authority follows.
+
 ## Owned execution and outcome fencing (2026-12-14)
 
 Abort/stop/timeout signal only current correlated queue/session owned handles; an ambiguous handle stays preserved, not automatically killed or released. Record spawn against the exact launch intent. Retain a bounded ordered dispatch sweep between ticks (default 16 examinations), with fresh control and heartbeat; no hard time bound on external subprocesses. Seal bounded root-child stdout/stderr hashes and lengths before classification effects. Record outcome-application intent before verification; if no terminal settlement follows, preserve for independent recovery rather than replay effects. Schema-2 supervisor rejects invalid repository aliases and contradictory correlated manual observations. These are development fixture controls, not process-tree exit or native authority proof.

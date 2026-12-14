@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Owned-child shutdown fencing, fair bounded dispatch, durable output and outcome evidence, and supervisor census correlation; successor QA and native integration pending.",
+  "current_phase": "Source-pinned native task inventory, transport-loss continuity, pending-exit request reconciliation and recovery/dashboard visibility; exact successor QA and native integration pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -30,7 +30,7 @@
     "run_url": "https://github.com/michels-lab/granada/actions/runs/49299161668",
     "successful_jobs": 6,
     "total_jobs": 6,
-    "qualification": "Last fully verified exact e6e8a75 6/6. Current b6d950a code run 49329769265 pending."
+    "qualification": "Last fully verified e6e8a75 6/6; prior 69dcce6 run 49330063070 three Windows jobs passed, fourth in progress, Linux not yet observed; current 7865c9c pending."
   },
   "milestones": [
     {
@@ -108,9 +108,9 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Previous exact e6e8a75 6/6, 577 tests in final Windows 3.12 core engine batch; 1317 summed over reported batches, not deduplicated. Twelve new regression methods committed; successor hosted QA pending.",
+    "result": "Ten new regression methods committed; prior 69dcce6 Windows core 2/2 and 3.14 package passed, fourth Windows package in progress; current hosted QA pending.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "Previous exact matrix passed; successor compile and tests pending.",
+    "compile_result": "Exact successor compilation and matrix pending.",
     "kind": "Offline fixtures and mocked CLI only. Native physical lab/Orca/provider acceptance unverified.",
     "total": 1199
   },
@@ -246,20 +246,20 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "b6d950af02a472d56a967de5f27bed90f1273256",
+    "code_sha": "7865c9cfa0e408bb3d34f8f3e71574a4dc6da7ca",
     "previous_verified_sha": "e6e8a75c2a9dd0e848516e5eb78dc412bd686b8a",
     "previous_ci": "https://github.com/michels-lab/granada/actions/runs/49299161668",
-    "ci": "https://github.com/michels-lab/granada/actions/runs/49329769265",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/49337376173",
     "ci_status": "pending",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Five related functional blocks, twelve new regression methods, nine source/test files. Previous exact e6e8a75 6/6; current code pending. No native execution or acceptance."
+    "qualification": "Four related functional blocks, ten regression methods, seventeen source/test files. Last full e6e8a75 6/6; prior 69dcce6 3 Windows jobs passed at observation, current exact successor pending. No native execution."
   },
   "master_sync": {
     "status": "blocked",
-    "note": "MASTER_SYNC_BLOCKED: previous #277 passed but master advanced; current report requires fresh exact-base receipt preserving both campaigns.",
-    "master_sha": "9cdb874bc5d8f21cafce7cffbc9051117da009f0"
+    "note": "MASTER_SYNC_BLOCKED: previous #278 canonical checks passed but master advanced; current report requires fresh exact-base receipt preserving campaigns.",
+    "master_sha": "380f85c5cb2920f037141232b1d6b5730883f006"
   },
   "qa_policy": {
     "primary": "native Windows / PowerShell",
@@ -269,7 +269,7 @@
     ],
     "secondary": "Linux compatibility after both Windows jobs pass",
     "physical_acceptance": "pending; authorized lab host, Orca and Ollama separately",
-    "status": "Last fully verified e6e8a75 6/6. Current b6d950a successor pending; physical acceptance withheld.",
+    "status": "Last fully verified e6e8a75 6/6; prior 69dcce6 Windows core 2/2 and 3.14 package passed, remaining package running; current 7865c9c pending. Native acceptance withheld.",
     "owner_decision": "2026-12-09"
   }
 }
