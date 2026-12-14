@@ -335,6 +335,50 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(set(p.name for p in self.vault.glob("generation-*.json")),
                          {second, third, fourth})
 
+    def test_retention_refuses_replaced_oldest_after_final_bookend(self):
+        first=self.checkpoint()
+        for ident in ("two","three"):
+            self.add_task(ident)
+            self.checkpoint()
+        self.add_task("four")
+        target=self.vault/first
+        raw=target.read_bytes()
+        real=recovery._final_checkpoint_bookend
+        def changed(*args,**kwargs):
+            real(*args,**kwargs)
+            replacement=self.vault/"replacement.tmp"
+            replacement.write_bytes(raw)
+            replacement.replace(target)
+        with patch.object(recovery,"_final_checkpoint_bookend",side_effect=changed):
+            with self.assertRaisesRegex(ValueError,"generation chain changed"):
+                self.checkpoint()
+        self.assertEqual(target.read_bytes(),raw)
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),4)
+
+    def test_retention_reconciliation_refuses_replaced_oldest(self):
+        first=self.checkpoint()
+        for ident in ("two","three"):
+            self.add_task(ident)
+            self.checkpoint()
+        self.add_task("four")
+        with patch.object(recovery,"_retire_oldest",side_effect=OSError("interrupted rotation")):
+            with self.assertRaises(OSError):
+                self.checkpoint()
+        target=self.vault/first
+        raw=target.read_bytes()
+        real=recovery._final_checkpoint_bookend
+        def changed(*args,**kwargs):
+            real(*args,**kwargs)
+            replacement=self.vault/"replacement.tmp"
+            replacement.write_bytes(raw)
+            replacement.replace(target)
+        with patch.object(recovery,"_final_checkpoint_bookend",side_effect=changed):
+            with self.assertRaisesRegex(ValueError,"generation chain changed"):
+                self.checkpoint()
+        self.assertEqual(target.read_bytes(),raw)
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),4)
+        self.assertEqual(recovery.checkpoint(self.root,self.config)["status"],"retention_reconciled")
+
     def test_primary_changes_after_publication_preserves_old_generations(self):
         first = self.checkpoint()
         self.add_task("two")

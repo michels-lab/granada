@@ -692,6 +692,27 @@ def _final_checkpoint_bookend(root, config, directory, state, profile, paths,
     verify_archives()
 
 
+def _retire_oldest(directory,paths,snapshots,generation):
+    """Rotate one known archive, not whichever file now has its name.
+
+    Caller owns the vault guard. External non-cooperative mutation cannot
+    be made atomic with unlink portably; check at the last boundary and
+    never treat a changed chain as successful retention.
+    """
+    if len(paths)!=MAX_GENERATIONS+1:
+        raise RecoveryError("unexpected retention inventory; preserve all files")
+    _verify_archive_chain(directory,paths,snapshots,generation)
+    oldest=paths[0]
+    _verify_retained_archive(oldest,snapshots[0],generation[1][0])
+    if not _same_snapshot(generation[1][0],_state_stat(oldest)):
+        raise RecoveryError("retention target changed; preserve all files")
+    oldest.unlink()
+    if os.path.lexists(oldest):
+        raise RecoveryError("retention name reappeared; preserve remaining files")
+    _verify_archive_chain(directory,paths[1:],snapshots[1:],
+                          (generation[0],generation[1][1:]))
+
+
 def _checkpoint_locked(root, config, directory, state, *, reference=None):
     """Caller owns every checkpoint guard; no nested locks."""
     # Verify the complete retained chain before rotation; structurally
@@ -741,7 +762,7 @@ def _checkpoint_locked(root, config, directory, state, *, reference=None):
             # Process died after verifying publication but before pruning.
             # Exact current/last generation equality plus valid history is
             # required; never prune when the newest primary is ambiguous.
-            previous[0].unlink()
+            _retire_oldest(directory,previous,snapshots,archive_generation)
             status = "retention_reconciled"
         return {"status": status, "generation": previous[-1].name,
                 "files": len(records), "dispatch_allowed": False,
@@ -775,8 +796,8 @@ def _checkpoint_locked(root, config, directory, state, *, reference=None):
                               current, old[-1] if old else {}, records, reference, profile_preimage,generation=generation,
                               archive_generation=current_generation)
     # Only after a complete verified generation may old known-good files rotate.
-    for path in rotation:
-        path.unlink()
+    if rotation:
+        _retire_oldest(directory,paths,current,current_generation)
     return {"status": "checkpoint_verified", "generation": target.name,
             "files": len(records), "dispatch_allowed": False,
             "independent_reference_checked": reference is not None}
