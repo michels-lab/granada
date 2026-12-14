@@ -7,6 +7,7 @@ ambiguous sessions and their worktrees are preserved for review.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import os
 from datetime import datetime
@@ -84,6 +85,19 @@ def validate(doc, *, expected=None):
                 raise ValueError("invalid child exit chronology")
         except (ValueError,TypeError,KeyError,OverflowError) as exc:
             raise ValueError("invalid child exit chronology") from exc
+    if "output_receipt" in doc:
+        evidence=doc["output_receipt"]
+        if (receipt is None or "output_identity" not in doc or not isinstance(evidence,dict)
+                or set(evidence)!={"scope","stdout","stderr"}
+                or evidence["scope"]!="bounded_owned_child_output"
+                or any(not isinstance(evidence[key],dict)
+                       or set(evidence[key])!={"sha256","bytes"}
+                       or not isinstance(evidence[key]["sha256"],str)
+                       or not re.fullmatch(r"[0-9a-f]{64}",evidence[key]["sha256"])
+                       or type(evidence[key]["bytes"]) is not int
+                       or not 0<=evidence[key]["bytes"]<=MAX_PROVIDER_LOG_BYTES
+                       for key in ("stdout","stderr"))):
+            raise ValueError("invalid provider output receipt")
     if "queue_settlement" in doc:
         from .queue_settlement import validate as validate_settlement
         if doc["state"] not in ("finished","failed"):
@@ -174,6 +188,8 @@ def guard_transition(old,new):
         raise ValueError("unresolved capacity hold is immutable")
     if "output_identity" in old and old["output_identity"]!=new.get("output_identity"):
         raise ValueError("provider output identity is immutable")
+    if "output_receipt" in old and old["output_receipt"]!=new.get("output_receipt"):
+        raise ValueError("provider output receipt is immutable")
     if old.get("child_exit") is not None and old["child_exit"]!=new.get("child_exit"):
         raise ValueError("owned child exit receipt is immutable")
     if "queue_settlement" in old and old["queue_settlement"]!=new.get("queue_settlement"):
@@ -395,6 +411,8 @@ def save(root: Path, config: dict, session: dict) -> None:
         raise ValueError("child exit receipt requires owned process observation")
     if "output_identity" in session:
         raise ValueError("provider output identity requires owned handles")
+    if "output_receipt" in session:
+        raise ValueError("provider output receipt requires owned child exit")
     if "queue_settlement" in session:
         raise ValueError("fixture queue settlement requires explicit completion")
     with writer(root, config):
@@ -443,6 +461,8 @@ def update(root: Path, config: dict, session_id: str, **fields) -> dict | None:
         raise ValueError("fixture queue settlement requires explicit completion")
     if "output_identity" in fields:
         raise ValueError("provider output identity requires owned handles")
+    if "output_receipt" in fields:
+        raise ValueError("provider output receipt requires owned child exit")
     return _update(root,config,session_id,fields)
 
 
@@ -482,8 +502,8 @@ def record_output_identity(root,config,session,handles):
                    expected=session,recheck=recheck)
 
 
-def read_provider_output(root,config,session):
-    """Read both original, bounded log generations; never classify a partial log."""
+def _provider_output_observation(root,config,session):
+    """Retain both original, bounded log generations as one observation."""
     validate(session)
     identities=session.get("output_identity")
     if not identities:
@@ -496,10 +516,38 @@ def read_provider_output(root,config,session):
         if raw is None or identities[key]!={"device":info.st_dev,"inode":info.st_ino}:
             raise ValueError("provider output identity missing or replaced")
         observations[key]=retained
-    for key,target in paths.items():
-        verify_retained_state(target,MAX_PROVIDER_LOG_BYTES,observations[key])
+    def recheck():
+        for key,target in paths.items():
+            verify_retained_state(target,MAX_PROVIDER_LOG_BYTES,observations[key])
+    recheck()
+    return observations,recheck
+
+
+def read_provider_output(root,config,session):
+    observations,_=_provider_output_observation(root,config,session)
     return tuple(observations[key][0].decode("utf-8",errors="replace")
                  for key in ("stdout","stderr"))
+
+
+def record_provider_output(root,config,session):
+    """Bind exactly the bytes classified by the coordinator to the exit journal.
+
+    This is bounded root-child output evidence, not a process-tree exit or
+    proof that a provider completed its assigned task.
+    """
+    _require_fixture(root,config)
+    if session.get("state")!="running" or not session.get("child_exit"):
+        raise ValueError("provider output receipt requires owned child exit")
+    observations,recheck=_provider_output_observation(root,config,session)
+    evidence={"scope":"bounded_owned_child_output"}
+    for key,(raw,_) in observations.items():
+        evidence[key]={"sha256":hashlib.sha256(raw).hexdigest(),"bytes":len(raw)}
+    if "output_receipt" in session and session["output_receipt"]!=evidence:
+        raise ValueError("provider output changed after durable observation")
+    updated=_update(root,config,session["id"],{"output_receipt":evidence},
+                    expected=session,recheck=recheck)
+    return updated,*(observations[key][0].decode("utf-8",errors="replace")
+                     for key in ("stdout","stderr"))
 
 
 def record_completion(root,config,session,before,after,**fields):
@@ -507,6 +555,9 @@ def record_completion(root,config,session,before,after,**fields):
     from . import queue,queue_settlement
     if fields.get("state") not in ("finished","failed") or fields.get("recovery_pending") is not True:
         raise ValueError("fixture completion must retain pending recovery")
+    if (session.get("launch_phase")=="spawned" and "output_identity" in session
+            and "output_receipt" not in session):
+        raise ValueError("fixture completion lacks durable output receipt")
     if not isinstance(after,queue.QueueSnapshot) or before!=after.baseline:
         raise ValueError("fixture completion requires exact queue read baseline")
     # Lock order matches recovery: queue -> sessions. The same queue planner

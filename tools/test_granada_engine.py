@@ -419,6 +419,10 @@ class QuotaClassification(unittest.TestCase):
         result = RunResult(provider="codex", model="m", returncode=None, timed_out=True)
         self.assertEqual(classify(result), "timeout")
 
+    def test_missing_or_boolean_exit_never_certifies_success(self):
+        for code in (None,False,True,0.0,"0"):
+            self.check("useful output",code,"error")
+
     def test_quota_wins_over_other_patterns(self):
         self.check("429 rate limit and also connection refused", 1, "quota_exhausted")
 

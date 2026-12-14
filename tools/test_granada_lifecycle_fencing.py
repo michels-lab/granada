@@ -201,6 +201,50 @@ class LifecycleTests(unittest.TestCase):
             verify.assert_not_called()
         self.assertEqual(self.current()["state"], "blocked")
 
+    def test_spawned_completion_rejects_synthetic_output(self):
+        self.seed()
+        self.engine.tick()
+        row=sessions.load_all(self.root,self.cfg)[0]
+        proc=self.engine._procs[row["id"]]
+        rc=proc.wait(timeout=15)
+        row=sessions.record_child_exit(self.root,self.cfg,row,proc,rc)
+        doc=queue.load(self.root,self.cfg)
+        with patch.object(self.engine,"_verify") as verify:
+            with self.assertRaisesRegex(module.EngineError,"cannot substitute"):
+                self.engine._finish(row,doc,returncode=rc,timed_out=False,
+                    result=module.providers_module.RunResult(row["provider"],row["model"],rc,stdout="fake"))
+            verify.assert_not_called()
+        self.assertEqual(sessions.find(self.root,self.cfg,row["id"]),row)
+        self.assertEqual(self.current()["state"],"running")
+        self.assertEqual(self.engine.poll(),1)
+        terminal=sessions.find(self.root,self.cfg,row["id"])
+        self.assertEqual(terminal["state"],"finished")
+        import hashlib
+        for key,path in sessions.output_paths(self.root,self.cfg,row["id"]).items():
+            data=path.read_bytes()
+            self.assertEqual(terminal["output_receipt"][key],
+                             {"bytes":len(data),"sha256":hashlib.sha256(data).hexdigest()})
+        with self.assertRaisesRegex(ValueError,"owned child exit"):
+            sessions.update(self.root,self.cfg,row["id"],output_receipt={})
+
+    def test_same_file_output_change_after_receipt_preserves_recovery(self):
+        self.seed()
+        self.engine.tick()
+        row=sessions.load_all(self.root,self.cfg)[0]
+        proc=self.engine._procs[row["id"]]
+        rc=proc.wait(timeout=15)
+        row=sessions.record_child_exit(self.root,self.cfg,row,proc,rc)
+        retained,_,_=sessions.record_provider_output(self.root,self.cfg,row)
+        out=sessions.output_paths(self.root,self.cfg,row["id"])["stdout"]
+        with out.open("ab") as stream:
+            stream.write(b" changed after observation")
+        with patch.object(self.engine,"_verify") as verify:
+            with self.assertRaisesRegex(module.EngineError,"output custody"):
+                self.engine.poll()
+            verify.assert_not_called()
+        self.assertEqual(sessions.find(self.root,self.cfg,row["id"]),retained)
+        self.assertEqual(self.current()["state"],"running")
+
     def test_replaced_provider_output_cannot_reach_verifier_or_retry(self):
         self.seed()
         self.engine.tick()

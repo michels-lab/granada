@@ -153,7 +153,8 @@ def classify(result: RunResult) -> str:
     unavailable = _hits(UNAVAILABLE_PATTERNS, text)
     if unavailable and (result.returncode not in (0, None) or not result.stdout.strip()):
         return "unavailable"
-    if result.returncode not in (0, None):
+    # Missing or non-integer exit status cannot certify provider success.
+    if type(result.returncode) is not int or result.returncode != 0:
         return "error"
     if not result.stdout.strip():
         return "empty"
