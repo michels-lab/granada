@@ -1,5 +1,9 @@
 # Multi-repository task ledger
 
+## Source-bound fixture execution and recovery continuity (2026-12-14)
+
+Dispatch accepts only a current, unmodified, source-bound persisted decision. Interruption acknowledgment requires the retained session and exact committed queue row; unrelated append is not a conflict, ownership replacement is. New fixture launch intents bind both exclusively created output files to observed owned handles; missing, replaced or oversized logs do not authorize classification or verification. Queue exhaustion distinguishes review-held work from genuinely drained work, and unchanged transient holds do not rewrite queue snapshots. These are development-only controls; no native process-tree or authority acceptance follows.
+
 ## Fixture admission and completion boundary (2026-12-14)
 
 A dispatch decision must use the current retained ready row, not a detached or stale item. Exhausted retry budget settles a task without calling a provider or preparing a worktree, but cannot erase an unresolved session owner. A failure receipt includes the complete pending-descendant closure of the decision snapshot; compatible appends are published unchanged and reconciled separately. Legacy interrupted session identity remains reserved across developer, RAM and local-model accounting, even if the old journal omitted the explicit flag. Finalization counts the durable post-interruption queue. These are fixture-only safeguards; no live authority or production acceptance.

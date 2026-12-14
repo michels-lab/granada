@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Fixture admission attempt/identity fencing, complete failure settlement across concurrent append, unified retained resource capacity; successor hosted CI and physical integration pending.",
+  "current_phase": "Source-bound fixture admission, checked interruption settlement, bounded original provider log custody and review-aware queue continuity; successor CI and native integration pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -30,7 +30,7 @@
     "run_url": "https://github.com/michels-lab/granada/actions/runs/49082491512",
     "successful_jobs": 6,
     "total_jobs": 6,
-    "qualification": "Exact preceding 2ffb372 verified 6/6. Current code e5429c9 run 49274378338 pending; no native acceptance."
+    "qualification": "Last fully verified exact 2ffb372 6/6. Later c8699ee run 49274606512: both Windows core jobs failed one error/568, both Windows package jobs passed, Linux skipped. Corrected persisted product-hold fixture and admission boundary in c672a5a; current code 0228369 pending."
   },
   "milestones": [
     {
@@ -108,9 +108,9 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Seven new regression methods committed; exact predecessor 2ffb372 passed 6/6. Local Git DNS failed; canonical successor hosted QA pending.",
+    "result": "Nine new regression methods committed, prior exact c8699ee core failure isolated from both Windows logs, package 2/2 pass. No local checkout due DNS; current hosted QA pending.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "Full successor compile and matrix pending.",
+    "compile_result": "Exact successor compilation and matrix pending.",
     "kind": "Offline fixtures and mocked CLI only. Native physical lab/Orca/provider acceptance unverified.",
     "total": 1199
   },
@@ -246,20 +246,20 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "e5429c994cc69af10eaa071c2254bef82c408af0",
+    "code_sha": "0228369b06ac8972dd5059198ca6717d280d2e78",
     "previous_verified_sha": "2ffb372108b8214319e68089a8e5760132b8a220",
     "previous_ci": "https://github.com/michels-lab/granada/actions/runs/49082491512",
-    "ci": "https://github.com/michels-lab/granada/actions/runs/49274378338",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/49298867123",
     "ci_status": "pending",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Three source commits: direct admission/attempt ceiling, complete failure receipt and concurrent-append decision baseline, shared resource reservation and final state reporting; seven new regression methods. No local checkout due DNS, no native work or release."
+    "qualification": "Four functional source blocks plus fixture isolation; nine new regression methods. Previous c8699ee both Windows core jobs failed one error/568; packages passed, Linux skipped. Canonical successor pending. No native execution."
   },
   "master_sync": {
     "status": "blocked",
-    "note": "MASTER_SYNC_BLOCKED: exact-base canonical report receipt not yet passed/merged; #269 on stale base. Reconcile latest row over current main, preserving other apps.",
-    "master_sha": "bb80a114d7773f2a06d9c43d2411fda28320858d"
+    "note": "MASTER_SYNC_BLOCKED for current campaign pending canonical exact-base receipt; previous #276 passed and merged as f915348bfc14715dca30014046ba2800ea9e2c7a.",
+    "master_sha": "11a4982aafad3aa953098688c8a557ffc0fe0d15"
   },
   "qa_policy": {
     "primary": "native Windows / PowerShell",
@@ -269,7 +269,7 @@
     ],
     "secondary": "Linux compatibility after both Windows jobs pass",
     "physical_acceptance": "pending; authorized lab host, Orca and Ollama separately",
-    "status": "Exact 2ffb372 6/6 Windows-first and Linux compatibility. Current e5429c9 successor pending; physical acceptance withheld.",
+    "status": "Last fully verified 2ffb372 6/6; c8699ee core failed, package passed, Linux skipped. Current 0228369 pending; physical acceptance withheld.",
     "owner_decision": "2026-12-09"
   }
 }
