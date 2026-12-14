@@ -144,6 +144,45 @@ class LedgerTests(unittest.TestCase):
                    now=now-timedelta(seconds=5))
         self.assertEqual(before,self.doc)
 
+    def test_worker_heartbeat_rollback_blocks_every_lease_disposition(self):
+        self.add("one")
+        now=utc_now()
+        ledger.register_worker(self.doc,worker_id="w1",host="lab",now=now)
+        token=ledger.lease_task(self.doc,task_id="one",worker_id="w1",now=now)["lease"]["token"]
+        ledger.heartbeat_worker(self.doc,worker_id="w1",now=now+timedelta(seconds=20))
+        before=ledger.snapshot(self.doc)
+        for action in (ledger.renew_lease,ledger.release_lease,ledger.finish_task):
+            kwargs={"state":"done"} if action is ledger.finish_task else {}
+            with self.assertRaisesRegex(ledger.LedgerError,"heartbeat clock rollback"):
+                action(self.doc,task_id="one",worker_id="w1",lease_token=token,
+                       now=now+timedelta(seconds=10),**kwargs)
+            self.assertEqual(self.doc,before)
+        ledger.release_lease(self.doc,task_id="one",worker_id="w1",lease_token=token,
+                             now=now+timedelta(seconds=21))
+        self.assertEqual(ledger.task(self.doc,"one")["state"],"pending")
+
+    def test_persisted_retained_lease_cannot_change_owner_or_acquisition(self):
+        self.add("one")
+        now=utc_now()
+        ledger.register_worker(self.doc,worker_id="w1",host="lab",now=now)
+        ledger.register_worker(self.doc,worker_id="w2",host="other",now=now)
+        ledger.lease_task(self.doc,task_id="one",worker_id="w1",now=now)
+        ledger.save(self.root,self.config,self.doc)
+        path=ledger.path(self.root,self.config)
+        raw=path.read_bytes()
+        for fields in ({"worker_id":"w2","host":"other"},
+                       {"acquired_at":ledger._stamp(now-timedelta(seconds=1))}):
+            candidate=ledger.load(self.root,self.config)
+            ledger.task(candidate,"one")["lease"].update(fields)
+            with self.assertRaisesRegex(ledger.LedgerError,"retained lease identity"):
+                ledger.save(self.root,self.config,candidate)
+            self.assertEqual(path.read_bytes(),raw)
+        candidate=ledger.load(self.root,self.config)
+        candidate["workers"]["w1"]["capacity"]=2
+        with self.assertRaisesRegex(ledger.LedgerError,"retained lease worker identity"):
+            ledger.save(self.root,self.config,candidate)
+        self.assertEqual(path.read_bytes(),raw)
+
     def test_worker_identity_cannot_change_with_active_lease(self):
         self.add("one")
         ledger.register_worker(self.doc,worker_id="w1",host="lab",node_id="one")

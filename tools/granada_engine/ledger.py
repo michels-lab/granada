@@ -215,6 +215,21 @@ def guard_continuity(old, new):
         if row["state"] in TERMINAL and current != row:
             raise LedgerError("terminal task evidence changed")
         prior = row.get("lease") or {}
+        later = current.get("lease") or {}
+        if (prior.get("token") is not None and prior.get("token")==later.get("token")):
+            if (current.get("queued") or any(prior.get(k)!=later.get(k)
+                    for k in ("worker_id","host","acquired_at"))
+                    or _moment(later["heartbeat_at"])<_moment(prior["heartbeat_at"])):
+                raise LedgerError("retained lease identity or heartbeat regressed")
+            old_worker=old["workers"][prior["worker_id"]]
+            new_worker=new["workers"][later["worker_id"]]
+            if any(old_worker.get(k)!=new_worker.get(k) for k in ("host","node_id","capacity")):
+                raise LedgerError("retained lease worker identity changed")
+            if (later["expires_at"]!=prior["expires_at"]
+                    and _moment(later["heartbeat_at"])==_moment(prior["heartbeat_at"])
+                    and not any(e.get("event")=="lease.renewed" and e.get("task")==row["id"]
+                        for e in new["history"])):
+                raise LedgerError("lease expiry changed without renewal evidence")
         if prior.get("quarantined_at") and current.get("lease") != prior:
             # No ordinary release can settle an expired/ambiguous lease.
             # Repeated sync may refresh a queue quarantine timestamp, but
@@ -659,7 +674,7 @@ def lease_task(
     return row
 
 
-def _require_live_lease(row: dict, worker_id: str | None,
+def _require_live_lease(doc: dict,row: dict, worker_id: str | None,
                         lease_token: str | None, now: datetime) -> dict:
     lease = row.get("lease") or {}
     if row.get("queued"):
@@ -670,6 +685,12 @@ def _require_live_lease(row: dict, worker_id: str | None,
         raise LedgerError("lease expired or quarantined; independent exit review required")
     if not lease_token or not lease.get("token") or lease_token != lease["token"]:
         raise LedgerError("missing or stale lease token")
+    worker=workers(doc).get(worker_id)
+    heartbeat=_moment(worker.get("heartbeat_at")) if worker else None
+    if (worker is None or worker.get("state")!="active"
+            or worker.get("host","").casefold()!=lease.get("host","").casefold()
+            or heartbeat is None or now<heartbeat):
+        raise LedgerError("worker identity or heartbeat clock rollback")
     return lease
 
 
@@ -686,12 +707,9 @@ def renew_lease(
     row = task(doc, task_id)
     if row is None:
         raise LedgerError(f"unknown task {task_id!r}")
-    lease = _require_live_lease(row, worker_id, lease_token, moment)
+    lease = _require_live_lease(doc,row, worker_id, lease_token, moment)
     if not isinstance(ttl_seconds, int) or isinstance(ttl_seconds, bool) or not 60 <= ttl_seconds <= 86400:
         raise LedgerError("lease ttl must be between 60 and 86400 seconds")
-    worker = workers(doc).get(worker_id)
-    if worker is None or _moment(worker.get("heartbeat_at")) is None or moment < _moment(worker["heartbeat_at"]):
-        raise LedgerError("worker heartbeat clock rollback")
     lease["heartbeat_at"] = _stamp(now)
     lease["expires_at"] = iso(moment + timedelta(seconds=ttl_seconds))
     row["updated_at"] = _stamp(now)
@@ -712,7 +730,7 @@ def release_lease(
     row = task(doc, task_id)
     if row is None:
         raise LedgerError(f"unknown task {task_id!r}")
-    _require_live_lease(row, worker_id, lease_token, _now(now))
+    _require_live_lease(doc,row, worker_id, lease_token, _now(now))
     row["lease"] = None
     row["state"] = "pending"
     row["last_reason"] = reason
@@ -741,7 +759,7 @@ def finish_task(
     if row.get("queued"):
         raise LedgerError("queue-owned task must be synchronized through the queue")
     if row.get("state") == "leased" or worker_id is not None or lease_token is not None:
-        _require_live_lease(row, worker_id, lease_token, _now(now))
+        _require_live_lease(doc,row, worker_id, lease_token, _now(now))
     if row.get("state") in TERMINAL:
         if (state != row["state"] or (outcome is not None and outcome != row.get("outcome"))
                 or (note is not None and note != row.get("last_reason"))):
