@@ -41,6 +41,16 @@ def _id(value, name):
     return value
 
 
+def _repository(value,name):
+    # A syntactically opaque observation is not proof of independent scope.
+    # Reject URL/.git aliases and non-repository IDs before receipt settlement.
+    if (not isinstance(value,str) or not product_policy.REPO.fullmatch(value)
+            or any(part in (".","..") for part in value.split("/"))
+            or value.casefold().endswith(".git")):
+        raise SupervisorError("invalid "+name)
+    return value
+
+
 def _fresh(value, now):
     if not isinstance(value, str):
         return False
@@ -92,9 +102,10 @@ def runtime_census(snapshot, runtime, now, *, schema, not_before=None):
                 if request in requests:
                     raise SupervisorError("duplicate worker request identity")
                 requests.add(request)
-            for key in ("task_id", "repository"):
-                if row.get(key) is not None:
-                    _id(row[key], "worker " + key)
+            if row.get("task_id") is not None:
+                _id(row["task_id"],"worker task_id")
+            if row.get("repository") is not None:
+                _repository(row["repository"],"worker repository")
         workers[ident] = row
         if (not fresh(row) or state in ("unknown", "lost")
                 or (state == "stopped" and row.get("exit_confirmed") is not True)):
@@ -104,6 +115,7 @@ def runtime_census(snapshot, runtime, now, *, schema, not_before=None):
 
     manual_complete = snapshot.get("manual_inventory_complete") is True
     sessions, manual_active, manual_uncertain = {}, [], []
+    manual_requests=set()
     if manual_complete:
         for value in _array(snapshot.get("manual_sessions"), "manual sessions"):
             row = _object(value, "manual session")
@@ -111,9 +123,16 @@ def runtime_census(snapshot, runtime, now, *, schema, not_before=None):
             if ident in sessions:
                 raise SupervisorError("duplicate manual session id")
             if schema == 2:
-                for key in ("request_id", "task_id", "repository"):
-                    if row.get(key) is not None:
-                        _id(row[key], "manual session " + key)
+                request=row.get("request_id")
+                if request is not None:
+                    _id(request,"manual session request_id")
+                    if request in manual_requests:
+                        raise SupervisorError("duplicate manual session request identity")
+                    manual_requests.add(request)
+                if row.get("task_id") is not None:
+                    _id(row["task_id"],"manual session task_id")
+                if row.get("repository") is not None:
+                    _repository(row["repository"],"manual session repository")
             sessions[ident] = row
             state = row.get("state")
             if (not fresh(row) or state not in ("running", "waiting", "stopped")

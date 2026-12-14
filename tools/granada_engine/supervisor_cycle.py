@@ -235,6 +235,13 @@ def _receipt_census(snapshot, row, receipt, now):
             if (any(conflicts(census["workers"][ident]) for ident in census["active_dispatches"])
                     or any(conflicts(census["sessions"][ident]) for ident in census["active_sessions"])):
                 raise supervisor.SupervisorError("settlement scope still has active or unbound work")
+        # Correlated manual observations are a separate census surface.
+        # They cannot contradict the identity of an accepted/settled request.
+        for ident,manual in census["sessions"].items():
+            if manual.get("request_id")==row["request_id"]:
+                if (any(manual.get(key)!=row[key] for key in ("task_id","repository","runtime_id"))
+                        or ident in census["uncertain_sessions"]):
+                    raise supervisor.SupervisorError("receipt contradicts correlated manual session")
         dispatch = receipt.get("dispatch_id")
         for ident, worker in census["workers"].items():
             if ident == dispatch or worker.get("request_id") == row["request_id"]:

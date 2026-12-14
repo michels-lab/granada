@@ -773,6 +773,42 @@ class PackageCycleTests(unittest.TestCase):
         self.assertEqual(result["continuation"]["decision"],"preserve")
         self.assertIsNone(json.loads(self.path.read_bytes())["pending"])
 
+    def test_invalid_repository_alias_cannot_prove_independent_settlement(self):
+        row=self.accept()
+        receipt=self.settle(row)
+        before=self.path.read_bytes()
+        for key,identity in (("workers",{"dispatch_id":"other"}),
+                             ("manual_sessions",{"session_id":"other"})):
+            prior=copy.deepcopy(self.s[key])
+            for alias in ("unknown","other//repo","../repo",row["repository"]+".git",
+                          "https://github.com/"+row["repository"]):
+                self.s[key]=prior+[{**identity,"state":"running","runtime_id":row["runtime_id"],
+                    "observed_at":NOW.isoformat(),"repository":alias}]
+                with self.assertRaisesRegex(supervisor.SupervisorError,"repository"):
+                    self.tick(receipt)
+                self.assertEqual(self.path.read_bytes(),before)
+            self.s[key]=prior
+        self.assertEqual(self.tick(receipt)["decision"],"reconciled")
+
+    def test_accepted_receipt_rejects_contradictory_manual_request(self):
+        row=self.tick()["intent"]
+        before=self.path.read_bytes()
+        manual={"session_id":"manual","request_id":row["request_id"],
+                "runtime_id":row["runtime_id"],"observed_at":NOW.isoformat(),
+                "state":"waiting","task_id":row["task_id"],"repository":"other/repo"}
+        self.s["manual_sessions"]=[manual]
+        receipt=self.receipt(row,"accepted",dispatch_id="d1")
+        with self.assertRaisesRegex(supervisor.SupervisorError,"correlated manual session"):
+            self.tick(receipt)
+        self.assertEqual(self.path.read_bytes(),before)
+        manual["repository"]=row["repository"]
+        self.s["manual_sessions"].append({**manual,"session_id":"duplicate"})
+        with self.assertRaisesRegex(supervisor.SupervisorError,"duplicate manual session request"):
+            self.tick(receipt)
+        self.assertEqual(self.path.read_bytes(),before)
+        self.s["manual_sessions"]=[manual]
+        self.assertEqual(self.tick(receipt)["decision"],"preserve")
+
     def test_manual_binding_invalid_never_settles_or_proposes(self):
         self.s["manual_sessions"]=[{"session_id":"manual","state":"stopped","exit_confirmed":True,
             "runtime_id":"fixture-runtime","observed_at":NOW.isoformat(),"repository":{"bad":"shape"}}]
