@@ -227,6 +227,35 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"owned child exit"):
             sessions.update(self.root,self.cfg,row["id"],output_receipt={})
 
+    def test_crash_after_outcome_effect_does_not_replay_verification(self):
+        self.seed()
+        self.engine.tick()
+        row=sessions.load_all(self.root,self.cfg)[0]
+        proc=self.engine._procs[row["id"]]
+        proc.wait(timeout=15)
+        actual=self.engine._apply_outcome
+        def interrupted(*args):
+            actual(*args)
+            raise OSError("crash after outcome application")
+        with patch.object(self.engine,"_apply_outcome",side_effect=interrupted) as apply, \
+             patch.object(self.engine,"_verify",wraps=self.engine._verify) as verify:
+            with self.assertRaisesRegex(OSError,"crash after outcome"):
+                self.engine.poll()
+            self.assertEqual(verify.call_count,1)
+            retained=sessions.find(self.root,self.cfg,row["id"])
+            self.assertEqual(retained["outcome_intent"]["classification"],"ok")
+            self.assertIs(self.engine._procs[row["id"]],proc)
+            with self.assertRaisesRegex(module.EngineError,"already attempted"):
+                self.engine.poll()
+            self.assertEqual(apply.call_count,1)
+            self.assertEqual(verify.call_count,1)
+        self.assertEqual(self.current()["state"],"running")
+        self.assertEqual(sessions.find(self.root,self.cfg,row["id"]),retained)
+        restarted=module.Engine(self.root,self.cfg,adapters=[])
+        self.assertEqual(len(restarted.recover_interrupted()),1)
+        self.assertEqual(self.current()["state"],"blocked")
+        self.assertTrue(sessions.capacity_reserved(sessions.find(self.root,self.cfg,row["id"])))
+
     def test_same_file_output_change_after_receipt_preserves_recovery(self):
         self.seed()
         self.engine.tick()

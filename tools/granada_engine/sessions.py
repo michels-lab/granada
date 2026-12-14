@@ -98,6 +98,14 @@ def validate(doc, *, expected=None):
                        or not 0<=evidence[key]["bytes"]<=MAX_PROVIDER_LOG_BYTES
                        for key in ("stdout","stderr"))):
             raise ValueError("invalid provider output receipt")
+    if "outcome_intent" in doc:
+        intent=doc["outcome_intent"]
+        if ("output_receipt" not in doc or not isinstance(intent,dict)
+                or set(intent)!={"scope","classification"}
+                or intent["scope"]!="fixture_outcome_application"
+                or intent["classification"] not in ("ok","error","empty","timeout","spawn_error",
+                    "quota_exhausted","resource_exhausted","unavailable")):
+            raise ValueError("invalid fixture outcome intent")
     if "queue_settlement" in doc:
         from .queue_settlement import validate as validate_settlement
         if doc["state"] not in ("finished","failed"):
@@ -190,6 +198,8 @@ def guard_transition(old,new):
         raise ValueError("provider output identity is immutable")
     if "output_receipt" in old and old["output_receipt"]!=new.get("output_receipt"):
         raise ValueError("provider output receipt is immutable")
+    if "outcome_intent" in old and old["outcome_intent"]!=new.get("outcome_intent"):
+        raise ValueError("fixture outcome intent is immutable")
     if old.get("child_exit") is not None and old["child_exit"]!=new.get("child_exit"):
         raise ValueError("owned child exit receipt is immutable")
     if "queue_settlement" in old and old["queue_settlement"]!=new.get("queue_settlement"):
@@ -413,6 +423,8 @@ def save(root: Path, config: dict, session: dict) -> None:
         raise ValueError("provider output identity requires owned handles")
     if "output_receipt" in session:
         raise ValueError("provider output receipt requires owned child exit")
+    if "outcome_intent" in session:
+        raise ValueError("fixture outcome intent requires explicit admission")
     if "queue_settlement" in session:
         raise ValueError("fixture queue settlement requires explicit completion")
     with writer(root, config):
@@ -463,6 +475,8 @@ def update(root: Path, config: dict, session_id: str, **fields) -> dict | None:
         raise ValueError("provider output identity requires owned handles")
     if "output_receipt" in fields:
         raise ValueError("provider output receipt requires owned child exit")
+    if "outcome_intent" in fields:
+        raise ValueError("fixture outcome intent requires explicit admission")
     return _update(root,config,session_id,fields)
 
 
@@ -550,14 +564,30 @@ def record_provider_output(root,config,session):
                      for key in ("stdout","stderr"))
 
 
+def record_outcome_intent(root,config,session,classification,*,recheck):
+    """Fence outcome/verification effects before they may be attempted.
+
+    A surviving intent without a terminal settlement cannot tell us whether
+    verification, cooldown publication or authority closure already ran.
+    It is deliberately not a replay authorization.
+    """
+    _require_fixture(root,config)
+    if (session.get("state")!="running" or not session.get("output_receipt")
+            or "outcome_intent" in session):
+        raise ValueError("fixture outcome already attempted or missing output receipt")
+    return _update(root,config,session["id"],{"outcome_intent":{
+        "scope":"fixture_outcome_application","classification":classification}},
+        expected=session,recheck=recheck)
+
+
 def record_completion(root,config,session,before,after,**fields):
     _require_fixture(root,config)
     from . import queue,queue_settlement
     if fields.get("state") not in ("finished","failed") or fields.get("recovery_pending") is not True:
         raise ValueError("fixture completion must retain pending recovery")
     if (session.get("launch_phase")=="spawned" and "output_identity" in session
-            and "output_receipt" not in session):
-        raise ValueError("fixture completion lacks durable output receipt")
+            and ("output_receipt" not in session or "outcome_intent" not in session)):
+        raise ValueError("fixture completion lacks durable output and outcome intent")
     if not isinstance(after,queue.QueueSnapshot) or before!=after.baseline:
         raise ValueError("fixture completion requires exact queue read baseline")
     # Lock order matches recovery: queue -> sessions. The same queue planner

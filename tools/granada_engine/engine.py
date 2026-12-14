@@ -897,8 +897,10 @@ class Engine:
             # Record the owned child exit before verification/claim effects.
             # This does not attest that descendants have stopped.
             session=sessions_module.record_child_exit(self.root,self.config,session,proc,rc)
-            self._procs.pop(session["id"], None)
             self._finish(session, queue_doc, returncode=rc, timed_out=session_timeout)
+            # Until the terminal journal and queue effect are published, the
+            # owned exit handle is still useful recovery evidence.
+            self._procs.pop(session["id"], None)
             finished += 1
         return finished
 
@@ -932,6 +934,8 @@ class Engine:
                 raise EngineError("completion lacks durable owned child exit receipt")
             if result is not None:
                 raise EngineError("spawned completion cannot substitute provider output")
+            if "outcome_intent" in session:
+                raise EngineError("outcome application already attempted; independent recovery review required")
         elif session.get("launch_phase")=="launch_intent":
             if (result is None or result.returncode!=returncode
                     or providers_module.classify(result)=="ok"):
@@ -965,6 +969,11 @@ class Engine:
         item = queue_module.get(queue_doc, session.get("task_id", ""))
         queue_doc.require_custody()
         before=queue_module.snapshot(dict(queue_doc))
+        if session.get("launch_phase")=="spawned":
+            with queue_module._writer(self.root,self.config):
+                queue_doc.require_custody()
+                session=sessions_module.record_outcome_intent(self.root,self.config,session,outcome,
+                    recheck=queue_doc.require_custody)
         detail = self._apply_outcome(session, item, outcome, result, queue_doc)
         verified_success = outcome == "ok" and item is not None and item.get("state") == "done"
         journal_outcome = "review_required" if outcome == "ok" and not verified_success else outcome
