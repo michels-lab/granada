@@ -435,5 +435,11 @@ def requeue(item: dict, reason: str) -> None:
     touch(item, state="pending", reason=reason)
 
 
+def note_hold(item: dict, reason: str) -> None:
+    """Retain the first observation of an unchanged transient hold."""
+    if item.get("last_reason")!=reason:
+        touch(item,reason=reason)
+
+
 def snapshot(doc: dict) -> dict:
     return copy.deepcopy(doc)

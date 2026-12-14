@@ -1138,6 +1138,20 @@ class EngineDispatch(unittest.TestCase):
                 engine.dispatch(queue_module.get(doc,"block-1"),doc)
             prepare.assert_not_called()
 
+    def test_unchanged_provider_hold_does_not_rewrite_queue(self):
+        from unittest.mock import patch
+        engine,config,_=self.build([spec("codex")])
+        engine.adapters=[]
+        first=engine.tick()
+        self.assertEqual(first["dispatched"],0)
+        target=queue_module.path(engine.root,config)
+        before=target.read_bytes()
+        with patch.object(queue_module,"save",side_effect=AssertionError("unchanged hold write")):
+            second=engine.tick()
+        self.assertEqual(first["blocked"],second["blocked"])
+        self.assertEqual(target.read_bytes(),before)
+        self.assertEqual(engine._work_status()["state"],"work_remaining")
+
     def test_dispatch_rejects_unpersisted_or_foreign_decision_before_effects(self):
         from unittest.mock import patch
         engine,config,doc=self.build([spec("codex")])

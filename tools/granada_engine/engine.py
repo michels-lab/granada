@@ -303,9 +303,13 @@ class Engine:
                 save_state(self.root, self.config, state)
                 if max_ticks is not None and ticks >= max_ticks:
                     break
-                if exit_when_idle and self._idle():
-                    self._record("queue.drained", ticks=ticks)
-                    break
+                if exit_when_idle:
+                    work=self._work_status()
+                    if work["state"]!="work_remaining":
+                        event=("queue.drained" if work["state"]=="drained"
+                               else "queue.review_required")
+                        self._record(event,ticks=ticks,work_status=work)
+                        break
                 self.sleep(self._tick_seconds())
             return self.finalize()
         except BaseException:
@@ -334,10 +338,33 @@ class Engine:
         except (TypeError, ValueError):
             return 2.0
 
+    def _work_status(self) -> dict:
+        """Distinguish completed work from blocked or unresolved work.
+
+        Journal state is not a claim of real process liveness. With no
+        recorded running child, an exhausted durable slot budget cannot
+        progress through another dispatch; exit-on-idle must surface review,
+        not announce completion or spin forever on those reservations.
+        """
+        doc=queue_module.load(self.root,self.config)
+        inventory=sessions_module.load_all(self.root,self.config)
+        ready=len(queue_module.pending(doc))
+        running=sum(row["state"]=="running" for row in inventory)
+        reserved=sum(sessions_module.capacity_reserved(row) for row in inventory)
+        counts=queue_module.counts(doc)
+        slots=int(self.engine_config["max_developers"])
+        if running or (ready and reserved<slots):
+            state="work_remaining"
+        elif reserved or any(counts.get(key,0) for key in
+                             ("pending","running","blocked","failed","cancelled")):
+            state="review_required"
+        else:
+            state="drained"
+        return {"state":state,"ready":ready,"running_sessions":running,
+                "reserved_slots":reserved,"slot_limit":slots,"queue":counts}
+
     def _idle(self) -> bool:
-        queue_doc = queue_module.load(self.root, self.config)
-        pending = queue_module.pending(queue_doc)
-        return not pending and not self._running_sessions()
+        return self._work_status()["state"]!="work_remaining"
 
     def _running_sessions(self) -> list[dict]:
         return [
@@ -467,7 +494,10 @@ class Engine:
                     or queue_module.dependency_status(queue_doc,item)[0]!="ready"):
                 continue
             outcome, detail = self.dispatch(item, queue_doc)
-            queue_module.save(self.root, self.config, queue_doc)
+            # A repeated hold is observation, not a fresh transition. Do
+            # not churn the queue inode or journal timestamps every tick.
+            if dict(queue_doc)!=queue_doc.baseline:
+                queue_module.save(self.root, self.config, queue_doc)
             if outcome == "dispatched":
                 report["dispatched"] += 1
                 continue
@@ -527,7 +557,7 @@ class Engine:
         if reason:
             # A scoped hold is transient and must not permanently block
             # another task or prevent an independent repository from running.
-            queue_module.touch(item,reason=reason)
+            queue_module.note_hold(item,reason)
             return "blocked",reason
         ram_cooled = providers_module.is_cooled(cooldowns.get("ram"), now)
 
@@ -565,7 +595,7 @@ class Engine:
                 reason += "; local models held back by a RAM/resource cooldown"
             if first_hold is None and quota_exclusions:
                 reason += "; durable quota rejection retained for independent review"
-            queue_module.touch(item, reason=reason)
+            queue_module.note_hold(item,reason)
             return "blocked", reason
 
         adapter, model, admission = chosen
@@ -1214,8 +1244,9 @@ class Engine:
         )
         save_state(self.root, self.config, state)
         counts = queue_module.counts(queue_doc)
-        self._record("engine.stopped", queue=counts)
-        return {"queue": counts, "interrupted": interrupted}
+        work=self._work_status()
+        self._record("engine.stopped", queue=counts,work_status=work)
+        return {"queue": counts, "interrupted": interrupted,"work_status":work}
 
 
 def finalize_offline(root: Path, config: dict, *, reservation=None) -> dict:

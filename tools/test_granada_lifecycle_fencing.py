@@ -316,6 +316,33 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.engine.state["mode"],"paused")
 
 
+    def test_idle_with_full_unresolved_capacity_reports_review_not_drained(self):
+        self.seed()
+        self.cfg["engine"]["max_developers"]=1
+        sessions.save(self.root,self.cfg,self.row(task_id="other-task",
+            repository="other/repo",state="interrupted",launch_phase="spawned",
+            capacity_hold=True,local=False,ram_mb=256))
+        with patch.object(self.engine,"_record",wraps=self.engine._record) as record:
+            result=self.engine.run(exit_when_idle=True,max_ticks=3)
+        events=[call.args[0] for call in record.call_args_list]
+        self.assertIn("queue.review_required",events)
+        self.assertNotIn("queue.drained",events)
+        self.assertEqual(result["work_status"]["state"],"review_required")
+        self.assertEqual(result["work_status"]["reserved_slots"],1)
+        self.assertEqual(self.current()["state"],"pending")
+        self.assertEqual(self.current()["attempts"],0)
+
+    def test_idle_distinguishes_done_from_blocked(self):
+        self.seed()
+        self.assertEqual(self.engine._work_status()["state"],"work_remaining")
+        queue.touch(self.item,state="blocked",reason="review")
+        queue.save(self.root,self.cfg,self.doc)
+        self.assertEqual(self.engine._work_status()["state"],"review_required")
+        # A separate disposable root with a genuinely empty queue is drained.
+        with tempfile.TemporaryDirectory() as other:
+            empty=module.Engine(Path(other),self.cfg,adapters=[])
+            self.assertEqual(empty._work_status()["state"],"drained")
+
     def test_interruption_ack_rejects_uncommitted_and_changed_queue(self):
         self.seed()
         self.running()
