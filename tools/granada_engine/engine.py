@@ -312,22 +312,17 @@ class Engine:
                         break
                 self.sleep(self._tick_seconds())
             return self.finalize()
-        except BaseException:
-            # Only terminate handles created by this coordinator. Never kill a
-            # process solely because its numeric PID is in a historical journal.
+        except BaseException as original:
+            # One shutdown path for normal stop, timeout and incident abort.
+            # Never clear an unmatched handle or mask the initiating failure.
             try:
-                for proc in list(self._procs.values()):
-                    if proc.poll() is None:
-                        proc.terminate()
-                        try:
-                            proc.wait(timeout=5)
-                        except subprocess.TimeoutExpired:
-                            proc.kill()
-                            proc.wait(timeout=5)
                 self._suspend_running("aborted by incident guard or operator")
-                self._mutate(mode="stopped", pid=None, last_reason="aborted; manual review required")
-            finally:
-                self._procs.clear()
+            except Exception as cleanup:
+                original.add_note("shutdown requires review: "+type(cleanup).__name__)
+            try:
+                self._mutate(mode="stopped",pid=None,last_reason="aborted; manual review required")
+            except Exception as cleanup:
+                original.add_note("engine state publication requires review: "+type(cleanup).__name__)
             raise
         finally:
             self.lock.release()
@@ -373,6 +368,35 @@ class Engine:
             if session.get("state") == "running"
         ]
 
+    def _owned_queue_identity(self,session,item,proc):
+        return (proc is not None and item is not None
+                and session.get("launch_phase")=="spawned"
+                and session.get("pid")==proc.pid and session.get("engine_pid")==os.getpid()
+                and item.get("state")=="running" and item.get("session_id")==session["id"]
+                and all(item.get(k)==session.get(k) for k in ("repository","branch","provider","model")))
+
+    def _stop_owned_child(self,session,proc,queue_doc):
+        item=queue_module.get(queue_doc,session["task_id"])
+        if not self._owned_queue_identity(session,item,proc):
+            return False
+        # Order matches completion and recovery: queue -> sessions.
+        # Reload the decision if a prior shutdown settled another row.
+        def signal(action):
+            with queue_module._writer(self.root,self.config):
+                queue_doc.require_custody()
+                sessions_module.signal_owned_child(self.root,self.config,session,proc,action,
+                                                   recheck=queue_doc.require_custody)
+        try:
+            signal("terminate")
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                signal("kill")
+                proc.wait(timeout=5)
+            return proc.poll() is not None
+        except (OSError,subprocess.TimeoutExpired):
+            return False
+
     def _suspend_running(self, reason: str, *, only_session: str | None = None) -> list[str]:
         self._require_development_fixture()
         queue_doc = queue_module.load(self.root, self.config)
@@ -382,20 +406,7 @@ class Engine:
             if only_session is not None and session["id"] != only_session:
                 continue
             proc = self._procs.get(session["id"])
-            confirmed = False
-            if (proc is not None and session.get("pid") == proc.pid
-                    and session.get("engine_pid") == os.getpid()):
-                try:
-                    if proc.poll() is None:
-                        proc.terminate()
-                        try:
-                            proc.wait(timeout=5)
-                        except subprocess.TimeoutExpired:
-                            proc.kill()
-                            proc.wait(timeout=5)
-                    confirmed = proc.poll() is not None
-                except (OSError, subprocess.TimeoutExpired):
-                    confirmed = False
+            confirmed=self._stop_owned_child(session,proc,queue_doc)
             item = queue_module.get(queue_doc, session.get("task_id", ""))
             matches = (item is not None and item.get("session_id") in (None, session["id"])
                        and (session.get("repository") is None or item.get("repository") == session["repository"]))
@@ -709,9 +720,7 @@ class Engine:
             self._finish(session, queue_doc, returncode=None, timed_out=False, result=result)
             return "blocked", f"spawn error: {spawn_error}"
 
-        session = sessions_module.update(
-            self.root, self.config, session_id, pid=process.pid, launch_phase="spawned"
-        ) or session
+        session=sessions_module.record_spawn(self.root,self.config,session,process)
         queue_module.touch(item, state="running", reason=f"dispatched to {adapter.name}/{model_id}")
         self._bump("dispatched")
         self._record(
@@ -846,27 +855,18 @@ class Engine:
                 self._mutate(mode="paused", last_reason="unowned worker; review required")
                 raise EngineError("unowned worker; no new dispatch until review")
             item=queue_module.get(queue_doc,session["task_id"])
-            if (item is None or item.get("state")!="running" or item.get("session_id")!=session["id"]
-                    or session.get("pid")!=proc.pid or session.get("engine_pid")!=os.getpid()
-                    or any(item.get(key)!=session.get(key) for key in ("repository","branch","provider","model"))):
+            if not self._owned_queue_identity(session,item,proc):
                 self._mutate(mode="paused",last_reason="owned process identity conflict")
                 raise EngineError("owned process identity conflict; preserve handle and reservation")
             rc = proc.poll()
             if rc is None and not session_timeout:
                 started = session.get("started_at")
                 if started and (now - _parse(started)).total_seconds() > timeout:
-                    proc.terminate()
-                    try:
-                        proc.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
-                        try:
-                            proc.wait(timeout=5)
-                        except subprocess.TimeoutExpired:
-                            self._mutate(mode="paused", last_reason="worker exit unconfirmed")
-                            raise EngineError("worker exit unconfirmed; review required")
-                    rc = proc.poll()
-                    session_timeout = True
+                    session_timeout=True
+                    if not self._stop_owned_child(session,proc,queue_doc):
+                        self._mutate(mode="paused",last_reason="worker exit unconfirmed")
+                        raise EngineError("worker exit unconfirmed; review required")
+                    rc=proc.poll()
             if rc is None:
                 continue
             if session_timeout:

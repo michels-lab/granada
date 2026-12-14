@@ -101,6 +101,52 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(sessions.find(self.root, self.cfg, "orphan")["state"], "running")
         self.assertEqual(self.current()["state"], "blocked")
 
+    def test_incident_abort_does_not_signal_or_discard_mismatched_handle(self):
+        self.seed()
+        self.running()
+        sessions.save(self.root,self.cfg,self.row(pid=os.getpid(),engine_pid=os.getpid(),
+                                                 launch_phase="spawned"))
+        wrong=Mock(pid=os.getpid()+1)
+        self.engine._procs["orphan"]=wrong
+        with patch.object(self.engine,"recover_interrupted",return_value=[]), \
+             patch.object(self.engine,"tick",side_effect=module.EngineError("original failure")):
+            with self.assertRaisesRegex(module.EngineError,"original failure"):
+                self.engine.run(max_ticks=1)
+        wrong.poll.assert_not_called()
+        wrong.terminate.assert_not_called()
+        wrong.kill.assert_not_called()
+        self.assertIs(self.engine._procs["orphan"],wrong)
+        self.assertTrue(sessions.capacity_reserved(sessions.find(self.root,self.cfg,"orphan")))
+
+    def test_stop_does_not_signal_when_queue_owner_changed(self):
+        self.seed()
+        self.engine.tick()
+        row=sessions.load_all(self.root,self.cfg)[0]
+        proc=self.engine._procs[row["id"]]
+        proc.wait(timeout=15)
+        doc=queue.load(self.root,self.cfg)
+        queue.get(doc,"block-1")["session_id"]="foreign"
+        queue.save(self.root,self.cfg,doc)
+        with patch.object(proc,"terminate") as terminate,patch.object(proc,"kill") as kill:
+            self.assertEqual(self.engine._suspend_running("stop"),[])
+            terminate.assert_not_called()
+            kill.assert_not_called()
+        self.assertIs(self.engine._procs[row["id"]],proc)
+        self.assertEqual(self.current()["session_id"],"foreign")
+
+    def test_spawn_journal_failure_preserves_handle_and_intent(self):
+        self.seed()
+        with patch.object(sessions,"record_spawn",side_effect=ValueError("spawn journal conflict")):
+            with self.assertRaisesRegex(ValueError,"spawn journal conflict"):
+                self.engine.run(max_ticks=1)
+        row=sessions.load_all(self.root,self.cfg)[0]
+        proc=self.engine._procs[row["id"]]
+        proc.wait(timeout=15)
+        self.assertEqual(row["launch_phase"],"launch_intent")
+        self.assertIsNone(row["pid"])
+        self.assertTrue(sessions.capacity_reserved(row))
+        self.assertEqual(self.current()["state"],"blocked")
+
     def test_launch_intent_without_repository_is_rejected_before_publication(self):
         self.seed()
         with self.assertRaisesRegex(ValueError,"unverified task repository scope"):

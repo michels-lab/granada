@@ -330,6 +330,42 @@ def _replace(root, config, session, retained, old):
     return published
 
 
+def record_spawn(root,config,session,proc):
+    """Bind a newly returned owned handle to its exact launch-intent journal."""
+    _require_fixture(root,config)
+    if (session.get("state")!="running" or session.get("launch_phase")!="launch_intent"
+            or session.get("engine_pid")!=os.getpid()
+            or not session.get("output_identity") or type(proc.pid) is not int or proc.pid<=0):
+        raise ValueError("spawn requires exact owned launch intent")
+    return _update(root,config,session["id"],{"pid":proc.pid,"launch_phase":"spawned"},
+                   expected=session)
+
+
+def signal_owned_child(root,config,session,proc,action,*,recheck):
+    """Signal only the retained current coordinator's handle, never a PID.
+
+    Serialize the identity check and signal with cooperative journal writers.
+    Revalidate queue custody immediately before either termination signal.
+    Waiting for process exit is separate from signaling and from settlement.
+    """
+    _require_fixture(root,config)
+    if action not in ("terminate","kill"):
+        raise ValueError("invalid owned child signal")
+    with writer(root,config):
+        _require_primary(root,config)
+        _directory(root,config)
+        target=path(root,config,session["id"])
+        retained,current=_read_file(target,with_custody=True)
+        if (current!=session or current.get("state")!="running"
+                or current.get("launch_phase")!="spawned"
+                or current.get("engine_pid")!=os.getpid() or current.get("pid")!=proc.pid):
+            raise ValueError("owned child signal identity mismatch")
+        verify_retained_state(target,MAX_STATE_BYTES,retained)
+        recheck()
+        if proc.poll() is None:
+            getattr(proc,action)()
+
+
 def record_child_exit(root,config,session,proc,returncode):
     with writer(root, config):
         _require_primary(root, config)
