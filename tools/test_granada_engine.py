@@ -1138,6 +1138,29 @@ class EngineDispatch(unittest.TestCase):
                 engine.dispatch(queue_module.get(doc,"block-1"),doc)
             prepare.assert_not_called()
 
+    def test_dispatch_rejects_unpersisted_or_foreign_decision_before_effects(self):
+        from unittest.mock import patch
+        engine,config,doc=self.build([spec("codex")])
+        item=queue_module.get(doc,"block-1")
+        with tempfile.TemporaryDirectory() as tmp:
+            foreign=queue_module.load(Path(tmp),config)
+            queue_module.add(foreign,make_item("foreign"))
+            queue_module.save(Path(tmp),config,foreign)
+            with patch.object(engine,"_prepare_worktree") as prepare, \
+                 patch.object(providers_module,"candidates") as candidates:
+                for row,decision in ((item,dict(doc)),
+                                     (queue_module.get(foreign,"foreign"),foreign)):
+                    with self.assertRaisesRegex(queue_module.QueueError,"retained queue snapshot"):
+                        engine.dispatch(row,decision)
+                item["brief"]="not the persisted contract"
+                with self.assertRaisesRegex(queue_module.QueueError,"unmodified persisted"):
+                    engine.dispatch(item,doc)
+                prepare.assert_not_called()
+                candidates.assert_not_called()
+        self.assertEqual(sessions_module.load_all(engine.root,config),[])
+        self.assertNotEqual(queue_module.get(queue_module.load(engine.root,config),
+                                             "block-1")["brief"],item["brief"])
+
     def test_repository_scope_admission_holds_unknown_or_interrupted_owner(self):
         for session in (
             {"state":"running","repository":"ACME/demo"},

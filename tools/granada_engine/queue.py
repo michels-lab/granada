@@ -162,6 +162,21 @@ def guard_continuity(old, new):
     return new
 
 
+def require_decision(root,config,doc):
+    """Require an unmodified, source-bound queue generation before effects.
+
+    A valid-looking dict, a snapshot of another root, or a locally edited
+    decision can never authorize a launch. Persist intentional changes first
+    and load a new decision; do not adopt them while preparing a worktree.
+    """
+    if not isinstance(doc,QueueSnapshot) or doc.source!=path(root,config):
+        raise QueueError("dispatch requires a retained queue snapshot from this source")
+    doc.require_custody()
+    if dict(doc)!=doc.baseline:
+        raise QueueError("dispatch requires an unmodified persisted queue decision")
+    return doc
+
+
 def plan_save_locked(root,config,doc):
     """Validate a proposed queue write while the caller owns the writer.
 

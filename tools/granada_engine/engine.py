@@ -488,13 +488,13 @@ class Engine:
 
     def dispatch(self, item: dict, queue_doc: dict) -> tuple[str, str]:
         self._require_development_fixture()
-        # Direct callers must obey the same frontier contract as tick().
-        # Never prepare a worktree or provider for an obsolete/detached row.
+        # Enforce the same persisted decision boundary for direct and tick
+        # callers, before even a product-policy mutation or resource probe.
+        queue_module.require_decision(self.root,self.config,queue_doc)
         if (queue_module.get(queue_doc,item.get("id")) is not item
                 or item.get("state")!="pending"
                 or queue_module.dependency_status(queue_doc,item)[0]!="ready"):
             raise EngineError("dispatch requires the current ready queue row")
-        queue_doc.require_custody()
         from .product_policy import blocked_reason
         reason = blocked_reason(item.get("repository"))
         if reason:

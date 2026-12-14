@@ -31,19 +31,31 @@ class ProductionHoldTests(unittest.TestCase):
 
     def test_held_repositories_never_reach_provider(self):
         from granada_engine.engine import Engine
-        from granada_engine import config
+        from granada_engine import config, queue
         from granada_engine.product_policy import blocked_reason
         from pathlib import Path
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             instance = Engine(Path(tmp), config.default_config(), adapters=[])
-            for repo in ("michels-lab/granada", "MICHELS-LAB/GRANADA",
-                     "realmichelduarte/LouderMe", "michels-lab/LouderMe-Releases"):
-                item = {"id": "held", "repository": repo, "state": "pending"}
-                outcome, reason = instance.dispatch(item, {"items": [item]})
-                self.assertEqual(outcome, "blocked")
-                self.assertEqual(item["state"], "blocked")
-                self.assertEqual(reason, blocked_reason(repo))
+            doc=queue.load(instance.root,instance.config)
+            repos=("michels-lab/granada", "MICHELS-LAB/GRANADA",
+                   "realmichelduarte/LouderMe", "michels-lab/LouderMe-Releases")
+            for index,repo in enumerate(repos):
+                ident=f"held-{index}"
+                queue.add(doc,queue.make_item(item_id=ident,title=ident,
+                          repository=repo,brief="held policy fixture"))
+            queue.save(instance.root,instance.config,doc)
+            with patch.object(instance,"_prepare_worktree") as prepare:
+                for index,repo in enumerate(repos):
+                    item=queue.get(doc,f"held-{index}")
+                    outcome,reason=instance.dispatch(item,doc)
+                    self.assertEqual(outcome,"blocked")
+                    self.assertEqual(item["state"],"blocked")
+                    self.assertEqual(reason,blocked_reason(repo))
+                    queue.save(instance.root,instance.config,doc)
+                prepare.assert_not_called()
+            self.assertTrue(all(row["state"]=="blocked" for row in
+                                queue.load(instance.root,instance.config)["items"]))
         self.assertIsNone(blocked_reason("michels-lab/FoamLens"))
         self.assertIsNone(blocked_reason("michels-lab/MichelsLife"))
 
