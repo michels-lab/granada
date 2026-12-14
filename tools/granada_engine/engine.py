@@ -207,10 +207,8 @@ class Engine:
             if "queue_settlement" in session:
                 continue
             item=queue_module.get(queue_doc,session["task_id"])
-            if item is None or item.get("session_id") not in (None,session["id"]):
-                raise EngineError("recovery session conflicts with current queue ownership")
-            if session.get("repository") is not None and item.get("repository")!=session["repository"]:
-                raise EngineError("recovery session conflicts with repository identity")
+            if not self._queue_session_scope(session,item):
+                raise EngineError("recovery session conflicts with current queue ownership or dispatch scope")
         for session in recovered:
             if "queue_settlement" in session:
                 continue
@@ -392,6 +390,23 @@ class Engine:
         self._procs.pop(ident,None)
         self._launch_ticks.pop(ident,None)
 
+    def _queue_session_scope(self,session,item):
+        if (item is None or item.get("session_id") not in (None,session["id"])
+                or (session.get("repository") is not None
+                    and item.get("repository")!=session["repository"])):
+            return False
+        # Modern journals have complete dispatch scope. Legacy fixtures may
+        # lack fields; absence is not authority to overwrite contradictory
+        # nonempty evidence. A not-yet-bound row must remain unbound.
+        for key in ("branch","provider","model","tracked_task_id"):
+            expected=session.get(key)
+            actual=item.get(key)
+            if expected is not None and actual is not None and expected!=actual:
+                return False
+            if item.get("session_id")==session["id"] and session.get("output_identity") and actual!=expected:
+                return False
+        return True
+
     def _owned_queue_identity(self,session,item,proc):
         return (proc is not None and item is not None
                 and session.get("launch_phase")=="spawned"
@@ -432,13 +447,12 @@ class Engine:
             proc = self._procs.get(session["id"])
             confirmed=self._stop_owned_child(session,proc,queue_doc)
             item = queue_module.get(queue_doc, session.get("task_id", ""))
-            matches = (item is not None and item.get("session_id") in (None, session["id"])
-                       and (session.get("repository") is None or item.get("repository") == session["repository"]))
+            matches=self._queue_session_scope(session,item)
             if not confirmed:
                 # Preserve the live/ambiguous session and any claim. A PID
                 # without an owned handle is never safe to terminate.
-                sessions_module.update(self.root, self.config, session["id"],
-                                       detail="worker exit unconfirmed; manual review required")
+                sessions_module.record_uncertain_exit(self.root,self.config,session,
+                    "worker exit unconfirmed; manual review required")
                 if matches and item.get("state") in ("running", "pending"):
                     queue_module.touch(item, state="blocked", outcome="recovery_review",
                                        reason="worker exit unconfirmed; reservation preserved")
@@ -460,7 +474,10 @@ class Engine:
                 settled.append(interrupted_row)
             interrupted.append(session["id"])
             self._bump("interrupted")
-        queue_module.save(self.root, self.config, queue_doc)
+        if dict(queue_doc)!=queue_doc.baseline:
+            queue_module.save(self.root,self.config,queue_doc)
+        else:
+            queue_doc.require_custody()
         for session in settled:
             sessions_module.acknowledge_interruption(self.root,self.config,session,
                 queue_module.get(queue_doc,session["task_id"]))
@@ -947,13 +964,12 @@ class Engine:
         # Provider logs and a vanished numeric PID are not exit receipts.
         # Preserve the journal/claim and block automatic retry.
         item = queue_module.get(queue_doc, session.get("task_id", ""))
-        if item is not None and item.get("session_id") in (None, session["id"]):
-            if item.get("state") in ("pending", "running"):
-                queue_module.touch(item, state="blocked", outcome="recovery_review",
-                                   reason="missing owned process exit receipt")
-                queue_module.save(self.root, self.config, queue_doc)
-        sessions_module.update(self.root, self.config, session["id"],
-                               detail="missing owned process exit receipt; manual review required")
+        sessions_module.record_uncertain_exit(self.root,self.config,session,
+            "missing owned process exit receipt; manual review required")
+        if self._queue_session_scope(session,item) and item.get("state") in ("pending","running"):
+            queue_module.touch(item,state="blocked",outcome="recovery_review",
+                               reason="missing owned process exit receipt")
+            queue_module.save(self.root,self.config,queue_doc)
 
     def _finish(self, session, queue_doc, *, returncode: int | None, timed_out: bool,
                 result: providers_module.RunResult | None = None) -> None:

@@ -679,6 +679,15 @@ def acknowledge_completion(root,config,session):
                        expected=session,acknowledge=True,recheck=current.require_custody)
 
 
+def record_uncertain_exit(root,config,session,detail):
+    """Record uncertainty only against the session actually observed."""
+    _require_fixture(root,config)
+    if session.get("state")!="running":
+        raise ValueError("uncertain exit requires running session")
+    return _update(root,config,session["id"],{"detail":clip(detail)},
+                   expected=session)
+
+
 def record_interruption(root,config,session,reason):
     """Publish interruption against the exact observed running session."""
     _require_fixture(root,config)

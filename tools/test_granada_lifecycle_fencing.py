@@ -207,6 +207,36 @@ class LifecycleTests(unittest.TestCase):
         self.assertIs(self.engine._procs["orphan"],wrong)
         self.assertTrue(sessions.capacity_reserved(sessions.find(self.root,self.cfg,"orphan")))
 
+    def test_uncertain_exit_preserves_conflicting_same_session_scope(self):
+        self.seed()
+        self.engine.tick()
+        row=sessions.load_all(self.root,self.cfg)[0]
+        proc=self.engine._procs[row["id"]]
+        proc.wait(timeout=15)
+        doc=queue.load(self.root,self.cfg)
+        queue.get(doc,"block-1")["model"]="foreign-model"
+        queue.save(self.root,self.cfg,doc)
+        before=queue.path(self.root,self.cfg).read_bytes()
+        with patch.object(proc,"terminate") as terminate,patch.object(proc,"kill") as kill:
+            self.assertEqual(self.engine._suspend_running("stop"),[])
+            terminate.assert_not_called()
+            kill.assert_not_called()
+        self.assertEqual(queue.path(self.root,self.cfg).read_bytes(),before)
+        self.assertIs(self.engine._procs[row["id"]],proc)
+        self.assertTrue(sessions.capacity_reserved(sessions.find(self.root,self.cfg,row["id"])))
+
+    def test_uncertain_exit_cannot_overwrite_changed_session_preimage(self):
+        self.seed()
+        self.running()
+        row=self.row(pid=None)
+        sessions.save(self.root,self.cfg,row)
+        sessions.update(self.root,self.cfg,row["id"],detail="new evidence")
+        before=queue.path(self.root,self.cfg).read_bytes()
+        with self.assertRaisesRegex(ValueError,"preimage changed"):
+            self.engine._finish_without_exit_code(row,queue.load(self.root,self.cfg))
+        self.assertEqual(queue.path(self.root,self.cfg).read_bytes(),before)
+        self.assertEqual(sessions.find(self.root,self.cfg,row["id"])["detail"],"new evidence")
+
     def test_stop_does_not_signal_when_queue_owner_changed(self):
         self.seed()
         self.engine.tick()
