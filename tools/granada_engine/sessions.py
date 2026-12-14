@@ -356,6 +356,36 @@ def _replace(root, config, session, retained, old):
     return published
 
 
+def launch_owned_child(root,config,session,handles,launch,*,recheck):
+    """Last launch boundary; serialize the exact queue and session preimages.
+
+    The caller already owns the queue writer. No provider may be invoked
+    on a replaced session, changed task or changed output destination.
+    The callback retains its newly created handle before returning.
+    """
+    _require_fixture(root,config)
+    if (session.get("state")!="running" or session.get("launch_phase")!="launch_intent"
+            or session.get("engine_pid")!=os.getpid() or session.get("pid") is not None
+            or not session.get("output_identity") or set(handles)!={"stdout","stderr"}):
+        raise ValueError("launch requires current owned intent and output handles")
+    with writer(root,config):
+        _require_primary(root,config)
+        inventory=_snapshot(root,config)
+        found=inventory.get(session["id"])
+        if found is None or found[1]!=session:
+            raise ValueError("launch intent preimage changed")
+        paths=output_paths(root,config,session["id"])
+        for key,target in paths.items():
+            named=_state_stat(target)
+            opened=os.fstat(handles[key].fileno())
+            if (named is None or not os.path.samestat(named,opened)
+                    or session["output_identity"][key]!={"device":named.st_dev,"inode":named.st_ino}):
+                raise ValueError("launch output identity changed")
+        inventory.require_custody()
+        recheck()
+        return launch()
+
+
 def record_spawn(root,config,session,proc):
     """Bind a newly returned owned handle to its exact launch-intent journal."""
     _require_fixture(root,config)

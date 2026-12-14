@@ -716,20 +716,26 @@ class Engine:
                  output_paths["stderr"].open("xb") as err_handle:
                 session=sessions_module.record_output_identity(self.root,self.config,session,
                     {"stdout":out_handle,"stderr":err_handle})
-                try:
-                    process = quiet_process.Popen(
-                        command,
-                        cwd=str(worktree),
-                        stdin=subprocess.DEVNULL,
-                        stdout=out_handle,
-                        stderr=err_handle,
-                        env=self._environment(adapter, model_id, worktree),
-                        creationflags=(subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0),
-                    )
-                except OSError as error:
-                    spawn_error=error
-                else:
+                def launch():
+                    nonlocal spawn_error
+                    try:
+                        process=quiet_process.Popen(
+                            command,cwd=str(worktree),stdin=subprocess.DEVNULL,
+                            stdout=out_handle,stderr=err_handle,
+                            env=self._environment(adapter,model_id,worktree),
+                            creationflags=(subprocess.CREATE_NEW_PROCESS_GROUP if os.name=="nt" else 0))
+                    except OSError as error:
+                        spawn_error=error
+                        return None
                     self._procs[session_id]=process
+                    return process
+                # Compatible independent appends may be observed, but no old
+                # row or session may change between admission and launch.
+                with queue_module._writer(self.root,self.config):
+                    current,_,_=queue_module.plan_save_locked(self.root,self.config,queue_doc)
+                    process=sessions_module.launch_owned_child(self.root,self.config,session,
+                        {"stdout":out_handle,"stderr":err_handle},launch,
+                        recheck=current.require_custody)
         except (OSError,ValueError) as error:
             raise EngineError("provider output custody unavailable; preserve launch intent") from error
         if spawn_error is not None:

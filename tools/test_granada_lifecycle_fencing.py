@@ -57,6 +57,51 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(seen, [("running", 1, "launch_intent")])
         self.engine._suspend_running("test cleanup")
 
+    def test_pre_run_queue_owner_change_prevents_process_creation(self):
+        self.seed()
+        def change(*args):
+            doc=queue.load(self.root,self.cfg)
+            queue.get(doc,"block-1")["session_id"]="foreign"
+            queue.save(self.root,self.cfg,doc)
+            return None
+        with patch.object(self.engine.adapters[0],"pre_run",side_effect=change), \
+             patch.object(module.quiet_process,"Popen") as launch:
+            with self.assertRaisesRegex(module.EngineError,"output custody"):
+                self.engine.tick()
+            launch.assert_not_called()
+        self.assertEqual(self.current()["session_id"],"foreign")
+        row=sessions.load_all(self.root,self.cfg)[0]
+        self.assertEqual(row["launch_phase"],"launch_intent")
+        self.assertTrue(sessions.capacity_reserved(row))
+
+    def test_changed_launch_journal_prevents_process_creation(self):
+        self.seed()
+        real=sessions.record_output_identity
+        def changed(*args,**kwargs):
+            row=real(*args,**kwargs)
+            sessions.update(self.root,self.cfg,row["id"],detail="foreign edit")
+            return row
+        with patch.object(sessions,"record_output_identity",side_effect=changed), \
+             patch.object(module.quiet_process,"Popen") as launch:
+            with self.assertRaisesRegex(module.EngineError,"output custody"):
+                self.engine.tick()
+            launch.assert_not_called()
+        self.assertEqual(sessions.load_all(self.root,self.cfg)[0]["detail"],"foreign edit")
+        self.assertEqual(self.current()["attempts"],1)
+
+    def test_launch_allows_independent_concurrent_append(self):
+        self.seed()
+        def append(*args):
+            queue.append_items(self.root,self.cfg,[make_item("independent",repository="lab/other")])
+            return None
+        with patch.object(self.engine.adapters[0],"pre_run",side_effect=append):
+            self.engine.tick()
+        row=sessions.load_all(self.root,self.cfg)[0]
+        self.engine._procs[row["id"]].wait(timeout=15)
+        self.assertEqual(self.engine.poll(),1)
+        self.assertEqual(self.current()["state"],"done")
+        self.assertEqual(queue.get(queue.load(self.root,self.cfg),"independent")["state"],"pending")
+
     def test_pause_of_owned_child_keeps_descendant_capacity_and_blocks_retry(self):
         self.seed()
         self.engine.tick()
