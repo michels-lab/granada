@@ -28,6 +28,37 @@ class CapacityTests(unittest.TestCase):
         self.assertFalse(self.check([row],local=True,ram_mb=4096).allowed)
         self.assertTrue(self.check([row]).allowed)
 
+    def test_legacy_interrupted_scope_reserves_all_capacity_dimensions(self):
+        # Each row is an older journal without an explicit capacity_hold.
+        # Neither a terminal-looking state nor a missing PID proves release.
+        for identity in (dict(launch_phase="launch_intent"),
+                         dict(launch_phase="spawned"),
+                         dict(tracked_task_id="historical-task"),
+                         dict(claim_owner="historical-owner")):
+            row=dict(state="interrupted",recovery_pending=False,
+                     local=True,ram_mb=4096,**identity)
+            with self.subTest(identity=identity):
+                self.assertTrue(sessions.capacity_reserved(row))
+                full=self.check([row],max_developers=1)
+                self.assertFalse(full.allowed)
+                self.assertEqual(full.slots_used,1)
+                self.assertEqual(full.local_used,1)
+                self.assertEqual(full.committed_mb,4096)
+                self.assertFalse(self.check([row],local=True,ram_mb=0).allowed)
+                self.assertFalse(self.check([row],ram_mb=5000).allowed)
+                self.assertTrue(self.check([row]).allowed)
+                self.assertFalse(self.check([{k:v for k,v in row.items()
+                                               if k!="ram_mb"}]).allowed)
+        released=dict(state="interrupted",recovery_pending=False,
+                      local=True,ram_mb=4096)
+        self.assertFalse(sessions.capacity_reserved(released))
+        self.assertTrue(self.check([released],max_developers=1).allowed)
+
+    def test_inconsistent_capacity_flags_fail_closed(self):
+        for row in (dict(state="finished",capacity_hold=True),
+                    dict(state="interrupted",launch_phase="unknown")):
+            self.assertFalse(self.check([row]).allowed)
+
     def test_unknown_and_invalid_reservations_fail_closed(self):
         for row in (dict(state="unknown"),dict(state="running",local=True),
                     dict(state="running",local=False,ram_mb=-1),

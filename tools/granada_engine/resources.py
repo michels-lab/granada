@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .util import iso, pid_alive
+from .sessions import capacity_reserved
 
 
 @dataclass
@@ -111,9 +112,10 @@ class Admission:
 
 
 def _live_sessions(sessions: list[dict]) -> list[dict]:
-    # Durable reservations own capacity. Missing PID is not proven exit.
-    return [s for s in sessions if s.get("state") == "running" or s.get("recovery_pending") is True
-            or s.get("capacity_hold") is True]
+    # Use exactly the same rule as session inventory and repository admission.
+    # Older interrupted journals may omit capacity_hold while retaining a
+    # launch or authority identity; that omission does not prove release.
+    return [s for s in sessions if capacity_reserved(s)]
 
 
 def admission(
@@ -140,7 +142,10 @@ def admission(
             or type(local) is not bool):
         return held("invalid capacity policy or inventory; fail closed")
     if any(s.get("state") not in ("running","finished","failed","interrupted","terminated")
-           or any(k in s and type(s[k]) is not bool for k in ("recovery_pending","capacity_hold")) for s in sessions):
+           or any(k in s and type(s[k]) is not bool for k in ("recovery_pending","capacity_hold"))
+           or s.get("launch_phase") not in (None,"launch_intent","spawned")
+           or (s.get("capacity_hold") is True and s["state"]!="interrupted")
+           for s in sessions):
         return held("unverified session state; capacity held")
     live = _live_sessions(sessions)
     if any(type(s.get("local")) is not bool or not valid_int(s.get("ram_mb")) for s in live):

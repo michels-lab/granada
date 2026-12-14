@@ -73,6 +73,19 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.current()["attempts"], 1)
         self.assertEqual(self.engine.recover_interrupted(), [])
 
+    def test_finalization_reports_durable_interruption_not_old_running_count(self):
+        self.seed()
+        self.engine.tick()
+        row=sessions.load_all(self.root,self.cfg)[0]
+        self.engine._procs[row["id"]].wait(timeout=15)
+        result=self.engine.finalize()
+        self.assertEqual(result["interrupted"],[row["id"]])
+        self.assertEqual(result["queue"],queue.counts(queue.load(self.root,self.cfg)))
+        self.assertEqual(result["queue"]["running"],0)
+        self.assertEqual(result["queue"]["blocked"],1)
+        self.assertTrue(sessions.capacity_reserved(
+            sessions.find(self.root,self.cfg,row["id"])))
+
     def test_pause_rejects_mismatched_owned_handle_before_termination(self):
         self.seed()
         self.running()

@@ -1195,8 +1195,10 @@ class Engine:
 
     # -- shutdown -------------------------------------------------------------
     def finalize(self) -> dict:
-        queue_doc = queue_module.load(self.root, self.config)
         interrupted = self._suspend_running("engine stopped")
+        # Finalize reports the published queue, not the pre-interruption
+        # snapshot (which may still show the worker as running).
+        queue_doc = queue_module.load(self.root, self.config)
         state = self.state
         state.update(
             mode="stopped",
