@@ -102,17 +102,20 @@ def _require_watch_custody(path, retained, boundary):
         raise SupervisorError("watch preimage changed " + boundary + "; preserve journal") from exc
 
 
-def request_regression(state, bound, *, dispatch_seen, completed_seen):
+def request_regression(state, bound, *, dispatch_seen, completed_seen,
+                       pending_exit_seen=False,liveness=None):
     """Shared irreversible transition rule for recording, replay and recovery."""
     return ((bound and state == "pending_accepted" and completed_seen)
-            or (not bound and state in ("absent", "pending") and dispatch_seen))
+            or (not bound and state in ("absent", "pending") and dispatch_seen)
+            or (pending_exit_seen and bound and liveness=="live"))
 
 
 def validate(doc, *, selector=None):
     """Shared structural validation. Without selector, no identity proof."""
     fields = {"schema","salt","selector_digest","dispatch_digest","ticks","history",
               "quarantined","completed_seen","exit_seen"}
-    if (not isinstance(doc,dict) or set(doc) not in (fields, fields | {"custody_digest"})
+    if (not isinstance(doc,dict) or not fields.issubset(doc)
+            or set(doc)-fields-{"custody_digest","pending_exit_tick"}
             or ("custody_digest" in doc and (not _hash(doc["custody_digest"])
                                                or doc.get("dispatch_digest") is None))
             or type(doc["schema"]) is not int
@@ -121,6 +124,10 @@ def validate(doc, *, selector=None):
             or type(doc["ticks"]) is not int or not 0 <= doc["ticks"] <= 10**9
             or type(doc["quarantined"]) is not bool or type(doc["completed_seen"]) is not bool
             or type(doc["exit_seen"]) is not bool
+            or ("pending_exit_tick" in doc and
+                (type(doc["pending_exit_tick"]) is not int
+                 or not 1<=doc["pending_exit_tick"]<=doc["ticks"]
+                 or doc["dispatch_digest"] is None))
             or ((doc["completed_seen"] or doc["exit_seen"]) and doc["dispatch_digest"] is None)
             or not isinstance(doc["history"],list)
             or len(doc["history"]) != min(doc["ticks"],MAX_HISTORY)):
@@ -132,6 +139,7 @@ def validate(doc, *, selector=None):
     completed_in_history = False
     correlated_in_history = False
     retained_pending = False
+    pending_exit=doc.get("pending_exit_tick")
     for i,row in enumerate(doc["history"],doc["ticks"]-len(doc["history"])+1):
         if (terminal or not isinstance(row,dict) or set(row) not in ({"tick","at","state","liveness","binding","status"},
                                   {"tick","at","state","liveness","binding","status","sample_token"},
@@ -141,7 +149,8 @@ def validate(doc, *, selector=None):
                 or not isinstance(row["state"],str) or row["state"] not in STATES
                 or not isinstance(row["liveness"],str) or row["liveness"] not in LIVENESS
                 or type(row["binding"]) is not bool or row["status"] not in
-                ("correlated","review_required","identity_conflict","exit_review_required","authority_review_required")):
+                ("correlated","review_required","identity_conflict","exit_review_required",
+                 "authority_review_required","exit_pending_completion")):
             raise SupervisorError("invalid watch history")
         moment = _timestamp(row["at"])
         if previous is not None and moment < previous:
@@ -154,15 +163,22 @@ def validate(doc, *, selector=None):
                       or doc["dispatch_digest"] is None):
             raise SupervisorError("contradictory bound watch history")
         if (status == "correlated" and (not bound or live != "live")
-                or status == "exit_review_required" and (not bound or live != "exit_reported_not_authorized")
+                or status == "exit_review_required" and (not bound or live != "exit_reported_not_authorized"
+                    or (pending_exit is not None and state!="completed"))
+                or status == "exit_pending_completion" and
+                    (not bound or state!="pending_accepted" or live!="exit_reported_not_authorized"
+                     or pending_exit is None or i<pending_exit)
+                or (i==pending_exit and status!="exit_pending_completion")
                 or status == "authority_review_required" and (bound or state != "unverifiable" or live != "unverifiable")
                 or status == "review_required" and bound):
             raise SupervisorError("contradictory observation history")
         # Reconstruct the same irreversible transitions enforced by _record.
         # A correlated regression cannot be restored as ordinary progress.
         if status != "identity_conflict":
-            if request_regression(state, bound, dispatch_seen=correlated_in_history,
-                                  completed_seen=completed_in_history):
+            if request_regression(state,bound,dispatch_seen=correlated_in_history,
+                                  completed_seen=completed_in_history,
+                                  pending_exit_seen=pending_exit is not None and i>pending_exit,
+                                  liveness=live):
                 raise SupervisorError("watch request state regressed without quarantine")
             if bound:
                 correlated_in_history = True
@@ -262,8 +278,9 @@ def _record(doc, report, dispatch):
         ident = digest(doc["salt"], dispatch)
         custody_ident = digest(doc["salt"], private_identity) if private_identity is not None else None
         if (doc["dispatch_digest"] not in (None,ident)
-                or request_regression(state, bound, dispatch_seen=doc["dispatch_digest"] is not None,
-                                      completed_seen=doc["completed_seen"])
+                or request_regression(state,bound,dispatch_seen=doc["dispatch_digest"] is not None,
+                                      completed_seen=doc["completed_seen"],
+                                      pending_exit_seen="pending_exit_tick" in doc,liveness=live)
                 or (doc.get("custody_digest") is not None and doc["custody_digest"] != custody_ident)):
             doc["quarantined"] = True
             status = "identity_conflict"
@@ -272,9 +289,17 @@ def _record(doc, report, dispatch):
             if custody_ident is not None:
                 doc["custody_digest"] = custody_ident
             doc["completed_seen"] = doc["completed_seen"] or state=="completed"
-            if live == "exit_reported_not_authorized":
-                status = "exit_review_required"
-                doc["exit_seen"] = True
+            if live=="exit_reported_not_authorized":
+                # A durable accepted checkpoint can precede the completed
+                # mutation receipt, even if the worker already exited.
+                # Preserve that exit observation, continue read-only polls
+                # and never reinterpret the same identity as live again.
+                if state=="pending_accepted":
+                    doc.setdefault("pending_exit_tick",doc["ticks"]+1)
+                    status="exit_pending_completion"
+                else:
+                    status="exit_review_required"
+                    doc["exit_seen"]=True
     elif request_regression(state, bound, dispatch_seen=doc["dispatch_digest"] is not None,
                             completed_seen=doc["completed_seen"]):
         # A durable accepted or completed request regressed or was pruned. Never forget
@@ -404,6 +429,8 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
         return {"schema":1,"mode":"development_request_watch","ticks_this_run":count,
                 "total_ticks":doc["ticks"],"last":doc["history"][-1] if doc["history"] else None,
                 "identity_quarantined":doc["quarantined"],"exit_review_required":doc["exit_seen"],
+                "exit_observed_awaiting_request_completion":("pending_exit_tick" in doc
+                    and not doc["exit_seen"] and not doc["quarantined"]),
                 "public_custody_anchor_present":doc.get("custody_digest") is not None,
                 "dispatch_allowed":False,"retry_allowed":False,"exit_confirmed":False,
                 "claim_mutation_allowed":False,"production_hold":True}

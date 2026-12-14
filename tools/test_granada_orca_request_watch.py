@@ -52,6 +52,48 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(out["last"]["status"],"exit_review_required")
         self.assertFalse(out["exit_confirmed"])
 
+    def test_pending_accepted_exit_waits_for_completion_across_restart(self):
+        from granada_engine import coordination_status
+        first=self.run_watch(Mock(return_value=obs("pending_accepted","exit_reported_not_authorized")),ticks=1)
+        self.assertTrue(first["exit_observed_awaiting_request_completion"])
+        self.assertFalse(first["exit_review_required"])
+        prior=json.loads(self.path.read_bytes())
+        self.assertEqual(prior["pending_exit_tick"],1)
+        self.assertEqual(coordination_status.request_watch(prior)["state"],
+                         "watch_exit_awaiting_request_completion")
+        final=self.run_watch(Mock(side_effect=[obs("unverifiable"),
+            obs("pending_accepted","exit_reported_not_authorized"),
+            obs("completed","exit_reported_not_authorized")]),ticks=3)
+        self.assertEqual(final["ticks_this_run"],3)
+        self.assertTrue(final["exit_review_required"])
+        self.assertFalse(final["exit_confirmed"])
+        saved=json.loads(self.path.read_bytes())
+        self.assertEqual(saved["pending_exit_tick"],1)
+        self.assertTrue(saved["completed_seen"])
+        self.assertEqual(saved["dispatch_digest"],prior["dispatch_digest"])
+        observer=Mock()
+        self.assertEqual(self.run_watch(observer,ticks=2)["ticks_this_run"],0)
+        observer.assert_not_called()
+
+    def test_pending_exit_cannot_return_to_live_after_history_truncation(self):
+        from granada_engine import runtime_journals
+        self.run_watch(Mock(return_value=obs("pending_accepted","exit_reported_not_authorized")),ticks=1)
+        old=json.loads(self.path.read_bytes())
+        self.run_watch(Mock(return_value=obs("unverifiable")),ticks=watch.MAX_HISTORY)
+        current=json.loads(self.path.read_bytes())
+        self.assertEqual(current["pending_exit_tick"],1)
+        watch.validate(current)
+        runtime_journals._watch_progress(old,current)
+        out=self.run_watch(Mock(return_value=obs("completed","live")),ticks=1)
+        self.assertTrue(out["identity_quarantined"])
+        saved=json.loads(self.path.read_bytes())
+        self.assertFalse(saved["exit_seen"])
+        self.assertEqual(saved["pending_exit_tick"],1)
+        runtime_journals._watch_progress(current,saved)
+        forged={**saved,"pending_exit_tick":2}
+        with self.assertRaises(ValueError):
+            runtime_journals._watch_progress(current,forged)
+
     def test_pending_acceptance_survives_restart_then_completed(self):
         self.run_watch(Mock(return_value=obs("pending_accepted")),ticks=1)
         result=self.run_watch(Mock(return_value=obs()),ticks=1)

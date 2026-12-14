@@ -196,16 +196,23 @@ def _verify_slot(path,slot,contract,claim,selector, *, with_raw=False, with_cust
 def _prior(doc):
     if doc is None:
         return None
-    return {"identity":journal_module.snapshot_digest([doc["salt"],doc["selector_digest"]]),
-            "dispatch_digest":doc["dispatch_digest"],"custody_digest":doc.get("custody_digest"),
-            "completed_seen":doc["completed_seen"]}
+    prior={"identity":journal_module.snapshot_digest([doc["salt"],doc["selector_digest"]]),
+           "dispatch_digest":doc["dispatch_digest"],"custody_digest":doc.get("custody_digest"),
+           "completed_seen":doc["completed_seen"]}
+    if "pending_exit_tick" in doc:
+        prior["pending_exit_tick"]=doc["pending_exit_tick"]
+    return prior
 
 
 def _valid_prior(prior,ticks,baseline):
     if prior is None:
         return ticks==0 and baseline==journal_module.snapshot_digest(None)
     return (isinstance(prior,dict)
-            and set(prior)=={"identity","dispatch_digest","custody_digest","completed_seen"}
+            and set(prior) in ({"identity","dispatch_digest","custody_digest","completed_seen"},
+                               {"identity","dispatch_digest","custody_digest","completed_seen","pending_exit_tick"})
+            and ("pending_exit_tick" not in prior or
+                 (type(prior["pending_exit_tick"]) is int and 1<=prior["pending_exit_tick"]<=ticks
+                  and prior["dispatch_digest"] is not None))
             and journal_module._hash(prior["identity"])
             and all(prior[k] is None or journal_module._hash(prior[k])
                     for k in ("dispatch_digest","custody_digest"))
@@ -228,11 +235,15 @@ def _retains_prior(intent,observed):
             and all(prior[k] is None or prior[k]==current[k]
                     for k in ("dispatch_digest","custody_digest"))
             and (not prior["completed_seen"] or current["completed_seen"])
+            and (prior.get("pending_exit_tick")==current.get("pending_exit_tick")
+                 or ("pending_exit_tick" not in prior
+                     and current.get("pending_exit_tick")==intent["ticks"]+1))
             and not any(row["tick"] > intent["ticks"] and row["status"] != "identity_conflict"
                         and journal_module.request_regression(
                             row["state"], row["binding"],
                             dispatch_seen=prior["dispatch_digest"] is not None,
-                            completed_seen=prior["completed_seen"])
+                            completed_seen=prior["completed_seen"],
+                            pending_exit_seen="pending_exit_tick" in prior,liveness=row["liveness"])
                         for row in observed["history"]))
 
 

@@ -514,6 +514,10 @@ def _watch_progress(old, new):
     for flag in ("completed_seen", "exit_seen", "quarantined"):
         if old[flag] and not new[flag]:
             _fail("irreversible watch marker lost")
+    old_exit,new_exit=old.get("pending_exit_tick"),new.get("pending_exit_tick")
+    if ((old_exit is not None and old_exit!=new_exit)
+            or (old_exit is None and new_exit is not None and new_exit<=old["ticks"])):
+        _fail("pending exit observation marker changed")
     if new["ticks"] == old["ticks"] and old != new:
         _fail("watch changed at same tick")
     if (old["exit_seen"] or old["quarantined"]) and old != new:
@@ -532,7 +536,8 @@ def _watch_progress(old, new):
         if any(row["tick"] > old["ticks"] and row["status"] != "identity_conflict"
                 and request_regression(row["state"], row["binding"],
                                        dispatch_seen=old["dispatch_digest"] is not None,
-                                       completed_seen=old["completed_seen"])
+                                       completed_seen=old["completed_seen"],
+                                       pending_exit_seen=old_exit is not None,liveness=row["liveness"])
                 for row in new["history"]):
             _fail("watch request completion regressed across generations" if old["completed_seen"]
                   else "watch bound request regressed across generations")

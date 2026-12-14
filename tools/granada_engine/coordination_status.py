@@ -141,6 +141,8 @@ def request_watch(doc):
         state,action="watch_quarantined","preserve_journal"
     elif doc["exit_seen"]:
         state,action="watch_exit_review","verify_worker_exit"
+    elif "pending_exit_tick" in doc:
+        state,action="watch_exit_awaiting_request_completion","observe_existing_request"
     elif not doc["history"]:
         state,action="not_observed","inspect_existing_journal"
     else:
@@ -150,6 +152,8 @@ def request_watch(doc):
             "last_liveness":doc["history"][-1]["liveness"] if doc["history"] else None,
             "public_custody_anchor_present":doc.get("custody_digest") is not None,
             "native_request_completion_recorded":doc["completed_seen"],
+            "exit_observed_awaiting_request_completion":("pending_exit_tick" in doc
+                and not doc["exit_seen"] and not doc["quarantined"]),
             "historical_only":True,"exit_confirmed":False,"selector_binding_verified":False,
             "provider_root_verified":False,"os_identity_verified":False}
 
