@@ -124,6 +124,28 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.current()["state"],"done")
         self.assertEqual(queue.get(queue.load(self.root,self.cfg),"independent")["state"],"pending")
 
+    def test_timeout_uses_monotonic_age_despite_wall_clock_rollback(self):
+        from datetime import timedelta
+        from test_granada_engine import STUB_SLOW
+        self.seed()
+        self.engine.adapters=[StubAdapter(self.cfg["providers"][0],self.root,self.cfg,STUB_SLOW)]
+        self.engine.monotonic=lambda:100.0
+        self.engine.tick()
+        row=sessions.load_all(self.root,self.cfg)[0]
+        proc=self.engine._procs[row["id"]]
+        self.addCleanup(lambda:proc.wait(timeout=15))
+        self.engine.clock=lambda:module.utc_now()-timedelta(days=1)
+        self.engine.monotonic=lambda:101.0
+        self.assertEqual(self.engine.poll(),0)
+        self.engine.monotonic=lambda:10000.0
+        self.assertEqual(self.engine.poll(),1)
+        self.assertIsNotNone(proc.poll())
+        retained=sessions.find(self.root,self.cfg,row["id"])
+        self.assertEqual(retained["state"],"interrupted")
+        self.assertTrue(sessions.capacity_reserved(retained))
+        self.assertEqual(self.current()["state"],"blocked")
+        self.assertNotIn(row["id"],self.engine._launch_ticks)
+
     def test_pause_of_owned_child_keeps_descendant_capacity_and_blocks_retry(self):
         self.seed()
         self.engine.tick()

@@ -105,6 +105,7 @@ class Engine:
         publisher: progress.Publisher | None = None,
         clock=None,
         sleeper=None,
+        monotonic=None,
     ):
         self.root = Path(root)
         self.config = config
@@ -118,7 +119,9 @@ class Engine:
         self.publisher = publisher or progress.Publisher(self.root, config)
         self.clock = clock or utc_now
         self.sleep = sleeper or time.sleep
+        self.monotonic=monotonic or time.monotonic
         self._procs: dict[str, subprocess.Popen] = {}
+        self._launch_ticks={}
         self.lock = EngineLock(self.state_dir / "engine.lock")
         self.last_heartbeat: dict[str, str] = {}
         self._frontier=deque()
@@ -375,6 +378,20 @@ class Engine:
             if session.get("state") == "running"
         ]
 
+    def _owned_elapsed(self,session,proc):
+        import math
+        observed=self._launch_ticks.get(session["id"])
+        now=self.monotonic()
+        if (observed is None or observed[0] is not proc
+                or not math.isfinite(now) or not math.isfinite(observed[1])
+                or now<observed[1]):
+            raise EngineError("owned process elapsed clock unavailable; preserve handle")
+        return now-observed[1]
+
+    def _forget_owned_child(self,ident):
+        self._procs.pop(ident,None)
+        self._launch_ticks.pop(ident,None)
+
     def _owned_queue_identity(self,session,item,proc):
         return (proc is not None and item is not None
                 and session.get("launch_phase")=="spawned"
@@ -432,7 +449,7 @@ class Engine:
             interrupted_row=sessions_module.record_interruption(
                 self.root,self.config,session,reason)
             # Do not drop the owned handle until interruption evidence is durable.
-            self._procs.pop(session["id"], None)
+            self._forget_owned_child(session["id"])
             if matches:
                 if item.get("state") in ("running", "pending"):
                     if standalone or held or item.get("tracked_task_id"):
@@ -723,6 +740,10 @@ class Engine:
                     {"stdout":out_handle,"stderr":err_handle})
                 def launch():
                     nonlocal spawn_error
+                    import math
+                    started=self.monotonic()
+                    if not math.isfinite(started):
+                        raise ValueError("invalid monotonic launch clock")
                     try:
                         process=quiet_process.Popen(
                             command,cwd=str(worktree),stdin=subprocess.DEVNULL,
@@ -733,6 +754,7 @@ class Engine:
                         spawn_error=error
                         return None
                     self._procs[session_id]=process
+                    self._launch_ticks[session_id]=(process,started)
                     return process
                 # Compatible independent appends may be observed, but no old
                 # row or session may change between admission and launch.
@@ -870,7 +892,6 @@ class Engine:
     def poll(self) -> int:
         self._require_development_fixture()
         finished = 0
-        now = self.clock()
         queue_doc = queue_module.load(self.root, self.config)
         ceiling = int(self.engine_config.get("session_timeout_seconds", 1800))
         for session in list(self._running_sessions()):
@@ -888,8 +909,9 @@ class Engine:
                 raise EngineError("owned process identity conflict; preserve handle and reservation")
             rc = proc.poll()
             if rc is None and not session_timeout:
-                started = session.get("started_at")
-                if started and (now - _parse(started)).total_seconds() > timeout:
+                # Wall time belongs to the audit journal, not an in-process
+                # timeout. A clock correction must not reset worker age.
+                if self._owned_elapsed(session,proc)>=timeout:
                     session_timeout=True
                     if not self._stop_owned_child(session,proc,queue_doc):
                         self._mutate(mode="paused",last_reason="worker exit unconfirmed")
@@ -911,7 +933,7 @@ class Engine:
             self._finish(session, queue_doc, returncode=rc, timed_out=session_timeout)
             # Until the terminal journal and queue effect are published, the
             # owned exit handle is still useful recovery evidence.
-            self._procs.pop(session["id"], None)
+            self._forget_owned_child(session["id"])
             finished += 1
         return finished
 
@@ -971,10 +993,12 @@ class Engine:
                 stderr=result.stderr,
                 timed_out=True,
             )
-        if session.get("started_at"):
+        if session["id"] in self._launch_ticks:
+            result.seconds=self._owned_elapsed(session,self._procs[session["id"]])
+        elif session.get("started_at"):
             try:
-                result.seconds = max(0.0, (self.clock() - _parse(session["started_at"])).total_seconds())
-            except (ValueError, TypeError):
+                result.seconds=max(0.0,(self.clock()-_parse(session["started_at"])).total_seconds())
+            except (ValueError,TypeError):
                 pass
         outcome = providers_module.classify(result)
         item = queue_module.get(queue_doc, session.get("task_id", ""))
