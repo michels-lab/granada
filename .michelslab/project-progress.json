@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Source-pinned native task inventory, transport-loss continuity, pending-exit request reconciliation and recovery/dashboard visibility; exact successor QA and native integration pending.",
+  "current_phase": "Full recovery-chain admission, lease identity and clock fencing, retained archive rotation and managed profile custody; successor QA and native integration pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "e6e8a75c2a9dd0e848516e5eb78dc412bd686b8a",
+  "source_sha": "22c4d51476351634c4cba1bc67c3d04924d0d5fd",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -27,10 +27,10 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/49299161668",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/49337619580",
     "successful_jobs": 6,
     "total_jobs": 6,
-    "qualification": "Last fully verified e6e8a75 6/6; prior 69dcce6 run 49330063070 three Windows jobs passed, fourth in progress, Linux not yet observed; current 7865c9c pending."
+    "qualification": "Last fully verified exact 22c4d51 6/6; previous 69dcce6 also 6/6. Current 280e83e run 49350339971 pending."
   },
   "milestones": [
     {
@@ -108,9 +108,9 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Ten new regression methods committed; prior 69dcce6 Windows core 2/2 and 3.14 package passed, fourth Windows package in progress; current hosted QA pending.",
+    "result": "Third/fourth exact matrices 6/6 each. Fourth Windows 3.12 core final engine batch 588 tests; 1336 summed across reported batches, not deduplicated. Eight new regression methods committed; successor hosted QA pending.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "Exact successor compilation and matrix pending.",
+    "compile_result": "Previous exact matrices passed; current successor pending.",
     "kind": "Offline fixtures and mocked CLI only. Native physical lab/Orca/provider acceptance unverified.",
     "total": 1199
   },
@@ -246,20 +246,20 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "7865c9cfa0e408bb3d34f8f3e71574a4dc6da7ca",
-    "previous_verified_sha": "e6e8a75c2a9dd0e848516e5eb78dc412bd686b8a",
-    "previous_ci": "https://github.com/michels-lab/granada/actions/runs/49299161668",
-    "ci": "https://github.com/michels-lab/granada/actions/runs/49337376173",
+    "code_sha": "280e83ee5456a261b0f43bd5c55310c6f463124b",
+    "previous_verified_sha": "22c4d51476351634c4cba1bc67c3d04924d0d5fd",
+    "previous_ci": "https://github.com/michels-lab/granada/actions/runs/49337619580",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/49350339971",
     "ci_status": "pending",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Four related functional blocks, ten regression methods, seventeen source/test files. Last full e6e8a75 6/6; prior 69dcce6 3 Windows jobs passed at observation, current exact successor pending. No native execution."
+    "qualification": "Four related functional blocks, eight new regression methods, seven source/test files. Previous exact 22c4d51 and 69dcce6 6/6 each. Current exact successor pending. No native execution."
   },
   "master_sync": {
     "status": "blocked",
-    "note": "MASTER_SYNC_BLOCKED: previous #278 canonical checks passed but master advanced; current report requires fresh exact-base receipt preserving campaigns.",
-    "master_sha": "380f85c5cb2920f037141232b1d6b5730883f006"
+    "note": "MASTER_SYNC_BLOCKED: prior #279 passed canonical checks but main advanced; fresh exact-base report receipt required.",
+    "master_sha": "8ebc2535867da0aeab84fbda863f6747a3db28bb"
   },
   "qa_policy": {
     "primary": "native Windows / PowerShell",
@@ -269,7 +269,7 @@
     ],
     "secondary": "Linux compatibility after both Windows jobs pass",
     "physical_acceptance": "pending; authorized lab host, Orca and Ollama separately",
-    "status": "Last fully verified e6e8a75 6/6; prior 69dcce6 Windows core 2/2 and 3.14 package passed, remaining package running; current 7865c9c pending. Native acceptance withheld.",
+    "status": "Exact 22c4d51 and 69dcce6 both 6/6. Current 280e83e successor pending; native acceptance withheld.",
     "owner_decision": "2026-12-09"
   }
 }

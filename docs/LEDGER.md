@@ -1,5 +1,9 @@
 # Multi-repository task ledger
 
+## Full-chain admission and retained ownership (2026-12-14)
+
+Live continuity gates verify every retained recovery generation and preserve the original primary file identities through validation, without recursively locking offline checkpoint writers. All explicit live lease dispositions require the retained worker identity and most recent worker heartbeat; same-token ownership/acquisition cannot silently change. Rotation and interrupted rotation recheck the exact oldest archive and survivor chain at retirement. Managed profile verification retains both bindings and the anchor as named generations throughout live admission and projection. Non-cooperative external mutation is not an atomic filesystem CAS; no automatic activation or new live authority follows.
+
 ## Native observation continuity (2026-12-14)
 
 Broad and targeted native readers share the exact Run task inventory; partial, legacy-only, duplicate and contradictory scope are not coverage. A negative request requires a stable source-pinned runtime. Fresh runner-only transport loss may produce an unverified sample, never a claim of absence or release; actual authority/custody contradictions remain held. A pending-accepted worker exit retains the first observation tick and continues read-only correlation of the same request until the completed receipt; return to live after this marker quarantines. Preserve the marker across bounded histories, campaign sample seals and vault generations; dashboard distinguishes awaiting receipt from terminal exit review. Existing legacy terminal records are not rewritten. No native exit, retry or activation authority follows.
