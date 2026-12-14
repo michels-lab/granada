@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Source-bound fixture admission, checked interruption settlement, bounded original provider log custody and review-aware queue continuity; successor CI and native integration pending.",
+  "current_phase": "Owned-child shutdown fencing, fair bounded dispatch, durable output and outcome evidence, and supervisor census correlation; successor QA and native integration pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "2ffb372108b8214319e68089a8e5760132b8a220",
+  "source_sha": "e6e8a75c2a9dd0e848516e5eb78dc412bd686b8a",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -27,10 +27,10 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/49082491512",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/49299161668",
     "successful_jobs": 6,
     "total_jobs": 6,
-    "qualification": "Last fully verified exact 2ffb372 6/6. Later c8699ee run 49274606512: both Windows core jobs failed one error/568, both Windows package jobs passed, Linux skipped. Corrected persisted product-hold fixture and admission boundary in c672a5a; current code 0228369 pending."
+    "qualification": "Last fully verified exact e6e8a75 6/6. Current b6d950a code run 49329769265 pending."
   },
   "milestones": [
     {
@@ -108,9 +108,9 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Nine new regression methods committed, prior exact c8699ee core failure isolated from both Windows logs, package 2/2 pass. No local checkout due DNS; current hosted QA pending.",
+    "result": "Previous exact e6e8a75 6/6, 577 tests in final Windows 3.12 core engine batch; 1317 summed over reported batches, not deduplicated. Twelve new regression methods committed; successor hosted QA pending.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "Exact successor compilation and matrix pending.",
+    "compile_result": "Previous exact matrix passed; successor compile and tests pending.",
     "kind": "Offline fixtures and mocked CLI only. Native physical lab/Orca/provider acceptance unverified.",
     "total": 1199
   },
@@ -246,20 +246,20 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "0228369b06ac8972dd5059198ca6717d280d2e78",
-    "previous_verified_sha": "2ffb372108b8214319e68089a8e5760132b8a220",
-    "previous_ci": "https://github.com/michels-lab/granada/actions/runs/49082491512",
-    "ci": "https://github.com/michels-lab/granada/actions/runs/49298867123",
+    "code_sha": "b6d950af02a472d56a967de5f27bed90f1273256",
+    "previous_verified_sha": "e6e8a75c2a9dd0e848516e5eb78dc412bd686b8a",
+    "previous_ci": "https://github.com/michels-lab/granada/actions/runs/49299161668",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/49329769265",
     "ci_status": "pending",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Four functional source blocks plus fixture isolation; nine new regression methods. Previous c8699ee both Windows core jobs failed one error/568; packages passed, Linux skipped. Canonical successor pending. No native execution."
+    "qualification": "Five related functional blocks, twelve new regression methods, nine source/test files. Previous exact e6e8a75 6/6; current code pending. No native execution or acceptance."
   },
   "master_sync": {
     "status": "blocked",
-    "note": "MASTER_SYNC_BLOCKED for current campaign pending canonical exact-base receipt; previous #276 passed and merged as f915348bfc14715dca30014046ba2800ea9e2c7a.",
-    "master_sha": "11a4982aafad3aa953098688c8a557ffc0fe0d15"
+    "note": "MASTER_SYNC_BLOCKED: previous #277 passed but master advanced; current report requires fresh exact-base receipt preserving both campaigns.",
+    "master_sha": "9cdb874bc5d8f21cafce7cffbc9051117da009f0"
   },
   "qa_policy": {
     "primary": "native Windows / PowerShell",
@@ -269,7 +269,7 @@
     ],
     "secondary": "Linux compatibility after both Windows jobs pass",
     "physical_acceptance": "pending; authorized lab host, Orca and Ollama separately",
-    "status": "Last fully verified 2ffb372 6/6; c8699ee core failed, package passed, Linux skipped. Current 0228369 pending; physical acceptance withheld.",
+    "status": "Last fully verified e6e8a75 6/6. Current b6d950a successor pending; physical acceptance withheld.",
     "owner_decision": "2026-12-09"
   }
 }

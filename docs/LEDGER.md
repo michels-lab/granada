@@ -1,5 +1,9 @@
 # Multi-repository task ledger
 
+## Owned execution and outcome fencing (2026-12-14)
+
+Abort/stop/timeout signal only current correlated queue/session owned handles; an ambiguous handle stays preserved, not automatically killed or released. Record spawn against the exact launch intent. Retain a bounded ordered dispatch sweep between ticks (default 16 examinations), with fresh control and heartbeat; no hard time bound on external subprocesses. Seal bounded root-child stdout/stderr hashes and lengths before classification effects. Record outcome-application intent before verification; if no terminal settlement follows, preserve for independent recovery rather than replay effects. Schema-2 supervisor rejects invalid repository aliases and contradictory correlated manual observations. These are development fixture controls, not process-tree exit or native authority proof.
+
 ## Source-bound fixture execution and recovery continuity (2026-12-14)
 
 Dispatch accepts only a current, unmodified, source-bound persisted decision. Interruption acknowledgment requires the retained session and exact committed queue row; unrelated append is not a conflict, ownership replacement is. New fixture launch intents bind both exclusively created output files to observed owned handles; missing, replaced or oversized logs do not authorize classification or verification. Queue exhaustion distinguishes review-held work from genuinely drained work, and unchanged transient holds do not rewrite queue snapshots. These are development-only controls; no native process-tree or authority acceptance follows.
