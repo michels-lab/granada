@@ -274,6 +274,49 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.engine.state["mode"],"paused")
 
 
+    def test_interruption_ack_rejects_uncommitted_and_changed_queue(self):
+        self.seed()
+        self.running()
+        sessions.save(self.root,self.cfg,self.row(state="interrupted",
+            launch_phase="spawned",recovery_pending=True,local=False,ram_mb=256))
+        retained=sessions.find(self.root,self.cfg,"orphan")
+        with self.assertRaisesRegex(ValueError,"checked acknowledgment"):
+            sessions.update(self.root,self.cfg,"orphan",recovery_pending=False)
+        with self.assertRaisesRegex(ValueError,"not committed"):
+            sessions.acknowledge_interruption(self.root,self.cfg,retained,self.current())
+        actual=sessions.acknowledge_interruption
+        def replace_after_publication(root,config,session,expected_item):
+            live=queue.load(root,config)
+            row=queue.get(live,"block-1")
+            row["session_id"]="foreign"
+            queue.save(root,config,live)
+            return actual(root,config,session,expected_item)
+        with patch.object(sessions,"acknowledge_interruption",side_effect=replace_after_publication):
+            with self.assertRaisesRegex(ValueError,"preimage conflict"):
+                self.engine.recover_interrupted()
+        self.assertEqual(sessions.find(self.root,self.cfg,"orphan"),retained)
+        self.assertEqual(self.current()["session_id"],"foreign")
+        self.assertTrue(sessions.capacity_reserved(retained))
+        with self.assertRaisesRegex(module.EngineError,"ownership"):
+            self.engine.recover_interrupted()
+
+    def test_interruption_ack_accepts_independent_append_and_preserves_capacity(self):
+        self.seed()
+        self.running()
+        sessions.save(self.root,self.cfg,self.row(state="interrupted",
+            launch_phase="spawned",recovery_pending=True,local=False,ram_mb=256))
+        actual=sessions.acknowledge_interruption
+        def append_after_publication(root,config,session,expected_item):
+            queue.append_items(root,config,[make_item("independent",repository="lab/other")])
+            return actual(root,config,session,expected_item)
+        with patch.object(sessions,"acknowledge_interruption",side_effect=append_after_publication):
+            self.assertEqual(len(self.engine.recover_interrupted()),1)
+        row=sessions.find(self.root,self.cfg,"orphan")
+        self.assertFalse(row["recovery_pending"])
+        self.assertTrue(row["capacity_hold"])
+        self.assertEqual(queue.get(queue.load(self.root,self.cfg),"independent")["state"],"pending")
+        self.assertEqual(self.engine.recover_interrupted(),[])
+
     def test_restart_retains_capacity_after_queue_settlement(self):
         self.seed()
         self.running()

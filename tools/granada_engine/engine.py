@@ -234,9 +234,13 @@ class Engine:
             if "queue_settlement" in session:
                 sessions_module.acknowledge_completion(self.root,self.config,session)
                 continue
-            held=sessions_module.has_capacity_hold(session)
-            sessions_module.update(self.root, self.config, session["id"], recovery_pending=False,
-                                   **({"capacity_hold":True} if held else {}))
+            if session["state"]=="interrupted":
+                sessions_module.acknowledge_interruption(self.root,self.config,session,
+                    queue_module.get(queue_doc,session["task_id"]))
+                continue
+            # Historical tracked terminal journals have no local replay
+            # contract. Preserve their existing review behavior.
+            sessions_module.update(self.root,self.config,session["id"],recovery_pending=False)
         self._bump("recovered", len(recovered))
         self._record("engine.recovered", sessions=[s["id"] for s in recovered],
                      worktrees=[s.get("worktree") for s in recovered])
@@ -380,10 +384,8 @@ class Engine:
             if session.get("launch_phase") == "spawned":
                 session = sessions_module.record_child_exit(self.root, self.config, session, proc, proc.poll())
             held = sessions_module.interruption_requires_hold(session)
-            sessions_module.update(self.root, self.config, session["id"],
-                                   state="interrupted", outcome="interrupted", ended_at=iso(),
-                                   recovery_pending=True, detail=clip(reason + "; worktree preserved"),
-                                   **({"capacity_hold": True} if held else {}))
+            interrupted_row=sessions_module.record_interruption(
+                self.root,self.config,session,reason)
             # Do not drop the owned handle until interruption evidence is durable.
             self._procs.pop(session["id"], None)
             if matches:
@@ -393,12 +395,13 @@ class Engine:
                                            outcome="recovery_review")
                     else:
                         queue_module.requeue(item, reason)
-                settled.append(session["id"])
+                settled.append(interrupted_row)
             interrupted.append(session["id"])
             self._bump("interrupted")
         queue_module.save(self.root, self.config, queue_doc)
-        for session_id in settled:
-            sessions_module.update(self.root, self.config, session_id, recovery_pending=False)
+        for session in settled:
+            sessions_module.acknowledge_interruption(self.root,self.config,session,
+                queue_module.get(queue_doc,session["task_id"]))
         return interrupted
 
     def reconcile_queue_dependencies(self) -> list[str]:

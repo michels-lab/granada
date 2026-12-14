@@ -440,6 +440,53 @@ def acknowledge_completion(root,config,session):
                        expected=session,acknowledge=True,recheck=current.require_custody)
 
 
+def record_interruption(root,config,session,reason):
+    """Publish interruption against the exact observed running session."""
+    _require_fixture(root,config)
+    if session.get("state")!="running":
+        raise ValueError("interruption requires running session")
+    if session.get("launch_phase")=="spawned" and session.get("child_exit") is None:
+        raise ValueError("owned interruption lacks child exit observation")
+    fields=dict(state="interrupted",outcome="interrupted",ended_at=iso(),
+                recovery_pending=True,detail=clip(reason+"; worktree preserved"))
+    if interruption_requires_hold(session):
+        fields["capacity_hold"]=True
+    return _update(root,config,session["id"],fields,expected=session)
+
+
+def acknowledge_interruption(root,config,session,expected_item):
+    """Retire only a committed queue interruption; never release capacity.
+
+    The caller's published row and session are the preimages. A changed
+    queue owner, a new outcome, or a running row cannot erase recovery.
+    Compatible appends do not invalidate an unchanged settled row.
+    """
+    _require_fixture(root,config)
+    from . import queue
+    if (session.get("state")!="interrupted" or session.get("recovery_pending") is not True
+            or "queue_settlement" in session):
+        raise ValueError("pending interruption required")
+    with queue._writer(root,config):
+        current=queue.load(root,config)
+        row=queue.get(current,session["task_id"])
+        if (row is None or row!=expected_item
+                or (session.get("repository") is not None
+                    and row.get("repository")!=session["repository"])
+                or row.get("session_id") not in (None,session["id"])):
+            raise ValueError("interruption queue acknowledgment preimage conflict")
+        if row["state"]=="pending":
+            if (interruption_requires_hold(session) or row.get("tracked_task_id")
+                    or any(row.get(k) is not None for k in ("session_id","provider","model"))):
+                raise ValueError("interruption retry retains unresolved ownership")
+        elif row["state"]!="blocked":
+            raise ValueError("interruption queue settlement not committed")
+        fields={"recovery_pending":False}
+        if has_capacity_hold(session):
+            fields["capacity_hold"]=True
+        return _update(root,config,session["id"],fields,expected=session,
+                       acknowledge=True,recheck=current.require_custody)
+
+
 def _update(root,config,session_id,fields,*,expected=None,acknowledge=False,recheck=None):
     if "id" in fields or "task_id" in fields:
         raise ValueError("session identity is immutable")
@@ -461,6 +508,9 @@ def _update(root,config,session_id,fields,*,expected=None,acknowledge=False,rech
                 if not (acknowledge and old.get("recovery_pending") is True
                         and fields["recovery_pending"] is False):
                     raise ValueError("fixture queue settlement requires checked acknowledgment")
+        if (old["state"]=="interrupted" and old.get("recovery_pending") is True
+                and fields.get("recovery_pending") is False and not acknowledge):
+            raise ValueError("interruption requires checked acknowledgment")
         session = {**old, **fields, "updated_at": iso()}
         if has_capacity_hold(session):
             if fields.get("capacity_hold") is False:
