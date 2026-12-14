@@ -63,9 +63,30 @@ def write_anchor(directory, target, profile, *, expected_raw, expected_archive_s
     return raw
 
 
-def verify(root, config, directory, *, with_raw=False):
-    """Verify the durable identity and the anchored generation; no writes."""
-    return _verify_bound(cfg.state_dir(root, config), config, directory, with_raw=with_raw)
+def verify(root, config, directory, *, with_raw=False, with_custody=False):
+    """Verify durable identity; optionally retain named profile generations."""
+    return _verify_bound(cfg.state_dir(root,config),config,directory,
+                         with_raw=with_raw,with_custody=with_custody)
+
+
+def retain_profile(state,directory):
+    from . import store
+    retained={}
+    for path in (state/BINDING,directory/BINDING,directory/ANCHOR):
+        snapshot=store.retain_state(path,8192)
+        if snapshot[0] is None:
+            raise r.RecoveryError("managed profile record missing; preserve originals")
+        retained[path]=snapshot
+    return retained
+
+
+def require_profile(retained):
+    from . import store
+    try:
+        for path,snapshot in retained.items():
+            store.verify_retained_state(path,8192,snapshot)
+    except (OSError,ValueError) as exc:
+        raise r.RecoveryError("managed profile identity changed; preserve originals") from exc
 
 
 def _profile_preimage(state, directory):
@@ -73,13 +94,14 @@ def _profile_preimage(state, directory):
             r._raw(directory / ANCHOR, 8192))
 
 
-def _verify_bound(state, config, directory, *, with_raw=False):
+def _verify_bound(state, config, directory, *, with_raw=False, with_custody=False):
     """Private bootstrap check; never removes or bypasses quarantine for callers."""
     _private_directory(state)
     _private_directory(directory)
     profile = r._profile(config)
     expected = _binding(profile, state, directory)
-    preimage = _profile_preimage(state, directory)
+    retained=retain_profile(state,directory)
+    preimage=tuple(value[0] for value in retained.values())
     if r._json(preimage[0]) != expected or r._json(preimage[1]) != expected:
         raise r.RecoveryError("managed state/vault binding mismatch; preserve originals")
     anchor = r._json(preimage[2])
@@ -90,17 +112,21 @@ def _verify_bound(state, config, directory, *, with_raw=False):
         raise r.RecoveryError("invalid managed generation anchor")
     paths = r._generations(directory)
     anchored = directory / anchor["generation"]
-    if anchored not in paths or _generation_anchor(anchored, profile) != anchor:
+    if anchored not in paths:
         raise r.RecoveryError("anchored generation missing or changed; do not initialize empty")
-    if (_profile_preimage(state, directory) != preimage
-            or r._generations(directory) != paths
-            or _generation_anchor(anchored, profile) != anchor):
+    snapshot,info=r._retain_archive(anchored,profile,anchor["archive_sha256"])
+    require_profile(retained)
+    r._verify_retained_archive(anchored,snapshot,info)
+    if r._generations(directory)!=paths:
         raise r.RecoveryError("managed binding or generation inventory changed during verification")
+    require_profile(retained)
     # A newer, already published generation may exist after an interrupted
     # checkpoint; the previous anchor must still exist until reconciliation.
     report = {"status": "anchored", "generation": anchor["generation"],
               "generations": len(paths), "dispatch_allowed": False}
-    return (report, preimage) if with_raw else report
+    if with_custody:
+        return report,retained
+    return (report,preimage) if with_raw else report
 
 
 def _new_external(root, config, target):
@@ -209,7 +235,7 @@ def status(root, config):
     try:
         state = cfg.state_dir(root, config)
         directory = r.vault(root, config)
-        anchor = verify(root, config, directory)
+        anchor,profile_custody=verify(root,config,directory,with_custody=True)
         profile = r._profile(config)
         paths,chain,archive_generation=r._generation_chain(directory,profile,with_generation=True)
         snapshots = [snapshot[1] for snapshot in chain]
@@ -230,11 +256,13 @@ def status(root, config):
         r._guard_continuity(snapshots[-1], records)
         excluded = _inventory(state, records, managed=True)
         def verify_observation():
+            require_profile(profile_custody)
             if (_inventory(state,records,managed=True)!=excluded
                     or verify(root,config,directory)!=anchor):
                 raise r.RecoveryError("profile changed during projection")
             r._verify_profile_generation(root,config,state,generation)
             r._verify_archive_chain(directory,paths,chain,archive_generation)
+            require_profile(profile_custody)
         verify_observation()
         if excluded:
             result["status"] = "inventory_review_required"

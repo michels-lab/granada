@@ -314,11 +314,12 @@ def read_projection(root, config):
     try:
         records, generation = collect(state,with_generation=True)
         previous = {}
+        profile_custody=None
         if config.get("recovery_vault"):
             directory = r.vault(root, config)
             if config.get("managed_recovery"):
                 from . import recovery_profile
-                recovery_profile.verify(root, config, directory)
+                _,profile_custody=recovery_profile.verify(root,config,directory,with_custody=True)
             paths,snapshots,archive_generation=r._generation_chain(directory,r._profile(config),with_generation=True)
             previous=snapshots[-1][1] if snapshots else {}
             guard_continuity(previous, records, r._json)
@@ -348,6 +349,8 @@ def read_projection(root, config):
             r._verify_archive_chain(directory,paths,snapshots,archive_generation)
             ext.verify_generation(root,config,external_generation)
             verify_generation(state,generation)
+            if profile_custody is not None:
+                recovery_profile.require_profile(profile_custody)
         return result
     except (OSError, ValueError, TypeError, RuntimeError, RecursionError):
         return {"status": "runtime_review_required", "journal_count": None,

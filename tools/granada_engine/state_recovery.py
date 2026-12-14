@@ -575,9 +575,10 @@ def require_primary(root, config):
     try:
         directory = vault(root, config)
         state = cfg.state_dir(root, config)
+        profile_custody=None
         if config.get("managed_recovery"):
             from . import recovery_profile
-            recovery_profile.verify(root, config, directory)
+            _,profile_custody=recovery_profile.verify(root,config,directory,with_custody=True)
         from . import store
         profile=_profile(config)
         paths,snapshots,archive_generation=_generation_chain(directory,profile,with_generation=True)
@@ -606,6 +607,8 @@ def require_primary(root, config):
         current.update(external)
         _guard_continuity(previous,current)
         def recheck():
+            if profile_custody is not None:
+                recovery_profile.require_profile(profile_custody)
             for name,value in retained.items():
                 store.verify_retained_state(state/name,MAX_STATE_BYTES,value)
             runtime_journals.verify_generation(state,runtime_generation)

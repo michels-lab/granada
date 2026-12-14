@@ -54,6 +54,39 @@ class RecoveryProfileTests(unittest.TestCase):
             finally:
                 alias.unlink()
 
+    def test_equal_byte_binding_replacement_inside_verification_is_held(self):
+        cfg=self.create()
+        state=config.state_dir(self.root,cfg)
+        target=state/profile.BINDING
+        raw=target.read_bytes()
+        retain=recovery._retain_archive
+        def competing(*args,**kwargs):
+            result=retain(*args,**kwargs)
+            replacement=state/"replacement.tmp"
+            replacement.write_bytes(raw)
+            replacement.replace(target)
+            return result
+        with patch.object(recovery,"_retain_archive",side_effect=competing):
+            with self.assertRaisesRegex(ValueError,"managed profile identity changed"):
+                profile.verify(self.root,cfg,self.vault)
+        self.assertEqual(target.read_bytes(),raw)
+
+    def test_live_gate_holds_equal_byte_anchor_replacement_after_chain_read(self):
+        cfg=self.create()
+        target=self.vault/profile.ANCHOR
+        raw=target.read_bytes()
+        chain=recovery._generation_chain
+        def competing(*args,**kwargs):
+            result=chain(*args,**kwargs)
+            replacement=self.vault/"replacement.tmp"
+            replacement.write_bytes(raw)
+            replacement.replace(target)
+            return result
+        with patch.object(recovery,"_generation_chain",side_effect=competing):
+            with self.assertRaisesRegex(ValueError,"managed profile identity changed"):
+                ledger.load(self.root,cfg)
+        self.assertEqual(target.read_bytes(),raw)
+
     def test_anchor_does_not_bind_unvalidated_archive_bytes(self):
         cfg = self.create()
         target = next(self.vault.glob("generation-*.json"))
