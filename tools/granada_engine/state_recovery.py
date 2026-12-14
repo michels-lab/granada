@@ -524,6 +524,8 @@ def compare_reference(root, config, archive, archive_sha256):
 
 
 def _guard_continuity(previous, current):
+    if not set(previous).issubset(current):
+        raise RecoveryError("previously recorded primary state missing; preserve evidence")
     if "ledger.json" in previous:
         old = ledger.validate(_json(previous["ledger.json"]))
         new = ledger.validate(_json(current["ledger.json"]))
@@ -576,20 +578,42 @@ def require_primary(root, config):
         if config.get("managed_recovery"):
             from . import recovery_profile
             recovery_profile.verify(root, config, directory)
-        previous = _latest(directory, _profile(config))
+        from . import store
+        profile=_profile(config)
+        paths,snapshots,archive_generation=_generation_chain(directory,profile,with_generation=True)
+        previous=snapshots[-1][1] if snapshots else {}
+        # This is a live continuity gate, not an offline checkpoint. Do not
+        # require quiescence or acquire writer locks recursively. Retain the
+        # exact named generations across validation, including volatile state
+        # previously recorded in the vault.
+        retained={}
+        current={}
         for name in previous:
-            if external_journals.member(name):
-                continue  # resolved separately against explicit registered sources
-            path = state / name
-            if not path.is_file() or path.is_symlink() or ("/" in name and path.parent.is_symlink()):
+            if external_journals.member(name) or name in runtime_journals.NAMES:
+                continue
+            path=state/name
+            if (not path.is_file() or path.is_symlink()
+                    or ("/" in name and path.parent.is_symlink())):
                 raise RecoveryError("previously recorded primary state missing; use recovery preview")
-        current = {name: _raw(state / name, MAX_STATE_BYTES)
-                   for name in previous if name in ("ledger.json", "queue.json", "control.json", "progress.jsonl", SCHEDULE_BINDING)
-                   or name.startswith("sessions/")}
-        current.update(runtime_journals.collect(state))
-        current.update(external_journals.collect(root, config, previous))
-        _guard_continuity(previous, current)
-    except (OSError, RecursionError) as exc:
+            value=store.retain_state(path,MAX_STATE_BYTES)
+            if value[0] is None:
+                raise RecoveryError("previously recorded primary state missing; use recovery preview")
+            retained[name]=value
+            current[name]=value[0]
+        runtime,runtime_generation=runtime_journals.collect(state,with_generation=True)
+        external,external_generation=external_journals.collect(root,config,previous,with_generation=True)
+        current.update(runtime)
+        current.update(external)
+        _guard_continuity(previous,current)
+        def recheck():
+            for name,value in retained.items():
+                store.verify_retained_state(state/name,MAX_STATE_BYTES,value)
+            runtime_journals.verify_generation(state,runtime_generation)
+            external_journals.verify_generation(root,config,external_generation)
+        recheck()
+        _verify_archive_chain(directory,paths,snapshots,archive_generation)
+        recheck()
+    except (OSError, RecursionError, TypeError, KeyError) as exc:
         raise RecoveryError("recovery inventory unavailable; preserve primary") from exc
 
 

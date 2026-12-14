@@ -280,6 +280,34 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(recovery.preview(self.root, self.config, first)["primary"]["missing"], 1)
         self.assertTrue((self.vault / first).exists())
 
+    def test_live_gate_rejects_corrupt_older_generation_even_with_valid_latest(self):
+        first=self.checkpoint()
+        self.add_task("two")
+        second=self.checkpoint()
+        primary=(self.state/"ledger.json").read_bytes()
+        (self.vault/first).write_bytes(b"invalid older generation")
+        with self.assertRaises(config.ConfigError):
+            ledger.load(self.root,self.config)
+        self.assertEqual((self.state/"ledger.json").read_bytes(),primary)
+        self.assertTrue((self.vault/second).exists())
+        from granada_engine import runtime_journals
+        self.assertIsNone(runtime_journals.read_projection(self.root,self.config)["journal_count"])
+
+    def test_live_gate_rejects_equal_byte_primary_replacement_during_continuity(self):
+        self.checkpoint()
+        target=self.state/"ledger.json"
+        raw=target.read_bytes()
+        real=recovery._guard_continuity
+        def changed(*args):
+            real(*args)
+            replacement=self.state/"replacement.tmp"
+            replacement.write_bytes(raw)
+            replacement.replace(target)
+        with patch.object(recovery,"_guard_continuity",side_effect=changed):
+            with self.assertRaises(ValueError):
+                ledger.load(self.root,self.config)
+        self.assertEqual(target.read_bytes(),raw)
+
     def test_corrupt_primary_or_interrupted_write_preserves_last_good(self):
         first = self.checkpoint()
         good = (self.vault / first).read_bytes()
