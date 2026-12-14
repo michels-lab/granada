@@ -1,5 +1,9 @@
 # Multi-repository task ledger
 
+## Owned launch and elapsed-time custody (2026-12-14)
+
+Recheck exact queue and session identity and owned output destinations at the final process creation boundary, while holding cooperative queue and session writers. Reserve capacity using current durable session inventory and current memory/quota policy under the writer, not only a pre-worktree estimate. Use process-local monotonic age for owned child timeouts; retain the clock paired with its handle until settlement. An uncertain exit can only modify the observed session preimage and correlated queue scope. This does not prove descendant exit, cross-process time, or an atomic Popen/journal transaction; uncertain crash windows retain review holds. Production execution remains prohibited.
+
 ## Full-chain admission and retained ownership (2026-12-14)
 
 Live continuity gates verify every retained recovery generation and preserve the original primary file identities through validation, without recursively locking offline checkpoint writers. All explicit live lease dispositions require the retained worker identity and most recent worker heartbeat; same-token ownership/acquisition cannot silently change. Rotation and interrupted rotation recheck the exact oldest archive and survivor chain at retirement. Managed profile verification retains both bindings and the anchor as named generations throughout live admission and projection. Non-cooperative external mutation is not an atomic filesystem CAS; no automatic activation or new live authority follows.

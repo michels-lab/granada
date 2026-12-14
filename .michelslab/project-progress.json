@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Full recovery-chain admission, lease identity and clock fencing, retained archive rotation and managed profile custody; successor QA and native integration pending.",
+  "current_phase": "Owned launch custody, atomic capacity admission, monotonic worker timeout and uncertainty scope; cumulative candidate QA and native integration pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -30,7 +30,7 @@
     "run_url": "https://github.com/michels-lab/granada/actions/runs/49337619580",
     "successful_jobs": 6,
     "total_jobs": 6,
-    "qualification": "Last fully verified exact 22c4d51 6/6; previous 69dcce6 also 6/6. Current 280e83e run 49350339971 pending."
+    "qualification": "Last fully verified exact 22c4d51 6/6. Fifth exact 83c065b run 49350566812 cancelled without observed jobs. Sixth code 863a896 run 49353021784 pending."
   },
   "milestones": [
     {
@@ -108,9 +108,9 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Third/fourth exact matrices 6/6 each. Fourth Windows 3.12 core final engine batch 588 tests; 1336 summed across reported batches, not deduplicated. Eight new regression methods committed; successor hosted QA pending.",
+    "result": "Fourth exact matrix 6/6; fifth final run cancelled. Seven new regression methods committed; cumulative successor QA pending.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "Previous exact matrices passed; current successor pending.",
+    "compile_result": "Last verified exact fourth matrix passed; cumulative successor pending.",
     "kind": "Offline fixtures and mocked CLI only. Native physical lab/Orca/provider acceptance unverified.",
     "total": 1199
   },
@@ -246,20 +246,20 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "280e83ee5456a261b0f43bd5c55310c6f463124b",
+    "code_sha": "863a8960f7769e63f842c5c70633e3fc0908ba9c",
     "previous_verified_sha": "22c4d51476351634c4cba1bc67c3d04924d0d5fd",
     "previous_ci": "https://github.com/michels-lab/granada/actions/runs/49337619580",
-    "ci": "https://github.com/michels-lab/granada/actions/runs/49350339971",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/49353021784",
     "ci_status": "pending",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Four related functional blocks, eight new regression methods, seven source/test files. Previous exact 22c4d51 and 69dcce6 6/6 each. Current exact successor pending. No native execution."
+    "qualification": "Four functional blocks; seven regression methods; three source/test files. Fifth candidate cancelled; sixth cumulative QA pending. No native execution."
   },
   "master_sync": {
     "status": "blocked",
-    "note": "MASTER_SYNC_BLOCKED: prior #279 passed canonical checks but main advanced; fresh exact-base report receipt required.",
-    "master_sha": "8ebc2535867da0aeab84fbda863f6747a3db28bb"
+    "note": "Previous #281 merged after both required checks, main 5522d97. MASTER_SYNC_BLOCKED only for new sixth report pending canonical validation and merge.",
+    "master_sha": "5522d97c9f4cbcd06260b24632b4aeff7da76c56"
   },
   "qa_policy": {
     "primary": "native Windows / PowerShell",
@@ -269,7 +269,7 @@
     ],
     "secondary": "Linux compatibility after both Windows jobs pass",
     "physical_acceptance": "pending; authorized lab host, Orca and Ollama separately",
-    "status": "Exact 22c4d51 and 69dcce6 both 6/6. Current 280e83e successor pending; native acceptance withheld.",
+    "status": "Last exact 22c4d51 6/6; fifth exact cancelled, sixth cumulative successor pending; native acceptance withheld.",
     "owner_decision": "2026-12-09"
   }
 }
