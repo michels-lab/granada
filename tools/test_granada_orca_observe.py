@@ -416,6 +416,29 @@ class ScopedTaskTests(unittest.TestCase):
             "task_run_command_failed", "task_run_inventory_unverified"})
         self.assertNotIn("private-error", json.dumps(row))
 
+    def test_duplicate_or_partial_task_inventory_does_not_certify_run(self):
+        for case in ("duplicate","invalid_id","foreign_run","cursor","legacy","truncated","warnings"):
+            payload=self.task_payload("run_one")
+            result=payload["result"]
+            if case=="duplicate":
+                result["tasks"]*=2
+                result["count"]=2
+            elif case=="invalid_id":
+                result["tasks"][0]["id"]="--bad"
+            elif case=="foreign_run":
+                result["tasks"][0]["runId"]="other"
+            elif case=="cursor":
+                result["nextCursor"]="more"
+            elif case=="legacy":
+                result["legacyReadOnly"]=True
+            elif case=="truncated":
+                result["truncated"]=True
+            else:
+                result["warnings"]=["unknown coverage"]
+            row=self.scoped(Mock(return_value=output(payload)),self.run_payload(["run_one"]))
+            self.assertEqual(row["task_run_coverage"]["observed"],0)
+            self.assertIn("task_run_inventory_unverified",row["inventory_flags"])
+
     def test_integrated_capture_uses_observed_run_and_keeps_hold(self):
         first = ready_status()
         calls = []

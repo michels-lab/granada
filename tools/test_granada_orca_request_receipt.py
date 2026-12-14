@@ -71,6 +71,26 @@ class RequestTests(unittest.TestCase):
             self.assertFalse(out["request_binding_observed"])
             self.assertFalse(out["retry_allowed"])
 
+    def test_negative_request_requires_stable_closing_runtime(self):
+        for state in ("absent","pending"):
+            data=fixture()
+            request=env({"requestId":SEL["request_id"],"state":state,
+                         "method":"orchestration.workerStart"})
+            closing=copy.deepcopy(data[-1])
+            closing["result"]["app"]["pid"]=99
+            stable=self.observe([data[0],request,data[-1]])
+            self.assertEqual(stable["request_state"],state)
+            changed=self.observe([data[0],request,closing])
+            self.assertEqual(changed["request_state"],"unverifiable")
+            self.assertFalse(changed["request_binding_observed"])
+            self.assertFalse(changed["retry_allowed"])
+
+    def test_contradictory_negative_request_is_unverifiable(self):
+        for state,receipt in (("absent",{"accepted":{}}),("pending","invalid")):
+            payload=env({"requestId":SEL["request_id"],"state":state,
+                         "method":"orchestration.workerStart","receipt":receipt})
+            self.assertEqual(req.request_result(payload,SEL),("unverifiable",None))
+
     def test_receipt_run_and_task_mismatch(self):
         for key in ("runId","taskId"):
             data = fixture()

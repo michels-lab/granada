@@ -52,6 +52,9 @@ def request_result(payload, expected):
         return "unverifiable", None
     state = result.get("state")
     if state == "absent":
+        # A receipt-bearing absence contradicts the no-row projection.
+        if result.get("receipt") is not None:
+            return "unverifiable",None
         return "absent", None
     if result.get("method") != "orchestration.workerStart":
         return "unverifiable", None
@@ -61,6 +64,8 @@ def request_result(payload, expected):
         checkpoint = result.get("receipt")
         accepted = checkpoint.get("accepted") if isinstance(checkpoint,dict) else None
         if accepted is None:
+            if checkpoint is not None and not isinstance(checkpoint,dict):
+                return "unverifiable",None
             return "pending", None
         if (not isinstance(accepted,dict) or accepted.get("taskId") != expected["task_id"]
                 or ("runId" in accepted and accepted["runId"] != expected["run_id"])
@@ -187,7 +192,15 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
         if closing != opening:
             findings.append("runtime_changed_during_observation")
             binding = False
+            # An absent/pending record is a durable regression only inside
+            # a stable source-pinned runtime window. A failed bookend is not
+            # evidence that a previously accepted request disappeared.
+            if state in ("absent","pending"):
+                state="unverifiable"
     observed_at = reader.finish()
+    if any(item in findings for item in ("observation_wall_window_invalid","observation_window_exceeded")):
+        if state in ("absent","pending"):
+            state="unverifiable"
     binding = binding and not findings
     report = {"schema": 1, "mode": "development_request_correlation",
               "capture_started_at": reader.started_at,
@@ -276,19 +289,14 @@ def fresh_bound_projection(report, opening, closing, *, require_spec=True):
 
 
 def native_task_matches(payload, expected, dispatch, spec):
-    if orca.receipt_runtime(payload) != expected["runtime_id"]:
+    tasks,finding=orca.task_inventory(payload,expected["runtime_id"],expected["run_id"])
+    if finding:
         return False
-    result = payload.get("result")
-    if not isinstance(result,dict) or result.get("runId") != expected["run_id"] or result.get("legacyReadOnly") not in (None,False) or ("legacyReadOnly" in result and result["legacyReadOnly"] is not False):
+    matches=[row for row in tasks if row["id"]==expected["task_id"]]
+    if len(matches)!=1:
         return False
-    tasks = result.get("tasks")
-    if (not isinstance(tasks,list) or type(result.get("count")) is not int
-            or result["count"] != len(tasks)):
-        return False
-    ids = [t.get("id") if isinstance(t,dict) else None for t in tasks]
-    if (any(not isinstance(i,str) or not orca.RUN_ID.fullmatch(i) for i in ids)
-            or len(set(ids)) != len(ids) or ids.count(expected["task_id"]) != 1):
-        return False
-    row = tasks[ids.index(expected["task_id"])]
-    return (row.get("spec") == spec and (row.get("spec_truncated") is None or row.get("spec_truncated") is False)
-            and row.get("dispatch_id") == dispatch)
+    row=matches[0]
+    return (row.get("spec")==spec
+            and ("spec_truncated" not in row or row["spec_truncated"] is False)
+            and row.get("dispatch_id")==dispatch
+            and ("dispatchId" not in row or row["dispatchId"]==dispatch))

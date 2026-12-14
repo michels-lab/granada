@@ -31,6 +31,14 @@ class NativeSpecTests(unittest.TestCase):
         self.assertIn("--full",cmd)
         self.assertNotIn("--brief",cmd)
 
+    def test_full_spec_requires_complete_shared_task_inventory(self):
+        for fields,row_fields in (({"nextCursor":"more"},{}),({"legacyReadOnly":True},{}),
+                ({"warnings":["partial"]},{}),({},{"runId":"foreign"}),
+                ({},{"spec_truncated":None}),({},{"dispatchId":"foreign"})):
+            row={"id":fx.SEL["task_id"],"spec":"reviewed","dispatch_id":fx.DISPATCH,**row_fields}
+            payload=fx.env({"runId":fx.SEL["run_id"],"count":1,"tasks":[row],**fields})
+            self.assertFalse(req.native_task_matches(payload,fx.SEL,fx.DISPATCH,"reviewed"))
+
     def test_truncated_wrong_dispatch_and_duplicate_task_refused(self):
         for case in ("truncated","dispatch","duplicate","spec"):
             task={"id":fx.SEL["task_id"],"spec":"reviewed","dispatch_id":fx.DISPATCH}

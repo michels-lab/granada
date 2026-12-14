@@ -441,6 +441,34 @@ def task_run_scope(payload, runtime_id):
     return ids[:MAX_TASK_RUNS], flags
 
 
+def task_inventory(payload, runtime_id, run_id):
+    """One exact Run task inventory contract for broad and targeted reads.
+
+    A count alone cannot certify coverage: duplicate or unaddressable IDs,
+    a partial page, a legacy-only projection or conflicting row scope hold
+    the entire Run. Missing optional row scope remains legacy-compatible.
+    """
+    if receipt_runtime(payload)!=runtime_id or not runtime_id:
+        return None,"task_run_receipt_identity_unverified"
+    result=payload.get("result")
+    if not isinstance(result,dict) or result.get("runId")!=run_id:
+        return None,"task_run_receipt_identity_unverified"
+    tasks=result.get("tasks")
+    if (not isinstance(tasks,list) or type(result.get("count")) is not int
+            or result["count"]!=len(tasks)
+            or ("legacyReadOnly" in result and result["legacyReadOnly"] is not False)
+            or result.get("nextCursor") is not None
+            or ("truncated" in result and result["truncated"] is not False)
+            or result.get("warnings") or result.get("partialHostErrors")):
+        return None,"task_run_inventory_unverified"
+    ids=[row.get("id") if isinstance(row,dict) else None for row in tasks]
+    if (any(not isinstance(i,str) or not RUN_ID.fullmatch(i) for i in ids)
+            or len(set(ids))!=len(ids)
+            or any("runId" in row and row["runId"]!=run_id for row in tasks)):
+        return None,"task_run_inventory_unverified"
+    return tasks,None
+
+
 def observation_stamp(value):
     """Strict offset-aware wall time; never infer UTC for a naive timestamp."""
     if not isinstance(value,str):
@@ -508,17 +536,9 @@ def observe_scoped_tasks(runner, run_payload, runtime_id, salt, *, deadline=None
                 flags.append("task_run_output_too_large")
                 continue
             payload = strict_json.loads(proc.stdout)
-            result = payload.get("result") if isinstance(payload, dict) else None
-            meta = payload.get("_meta") if isinstance(payload, dict) else None
-            if (not isinstance(result, dict) or not isinstance(meta, dict)
-                    or payload.get("ok") is not True
-                    or meta.get("runtimeId") != runtime_id or result.get("runId") != ident):
-                flags.append("task_run_receipt_identity_unverified")
-                continue
-            tasks = result.get("tasks")
-            if (not isinstance(tasks, list) or type(result.get("count")) is not int
-                    or result["count"] != len(tasks)):
-                flags.append("task_run_inventory_unverified")
+            tasks,finding=task_inventory(payload,runtime_id,ident)
+            if finding:
+                flags.append(finding)
                 continue
             if deadline is not None and time.monotonic()>=deadline:
                 flags.append("task_capture_budget_exhausted")
