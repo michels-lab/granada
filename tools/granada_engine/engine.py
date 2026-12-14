@@ -936,7 +936,7 @@ class Engine:
             if (result is None or result.returncode!=returncode
                     or providers_module.classify(result)=="ok"):
                 raise EngineError("unspawned launch intent cannot certify success")
-        queue_module.require_custody()
+        queue_doc.require_custody()
         if result is None:
             session,out,err=self._read_output(session)
             result = providers_module.RunResult(
