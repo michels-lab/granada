@@ -25,6 +25,26 @@ class SessionTransactionTests(unittest.TestCase):
         sessions.save(self.root, self.cfg, row)
         return sessions.path(self.root, self.cfg, row["id"])
 
+    def test_provider_output_pair_requires_original_bounded_files(self):
+        row=self.row(launch_phase="launch_intent",repository="lab/app")
+        sessions.save(self.root,self.cfg,row)
+        paths=sessions.output_paths(self.root,self.cfg,row["id"])
+        with paths["stdout"].open("xb") as out, paths["stderr"].open("xb") as err:
+            bound=sessions.record_output_identity(self.root,self.cfg,row,
+                {"stdout":out,"stderr":err})
+            out.write(b"output")
+            err.write(b"warning")
+        self.assertEqual(sessions.read_provider_output(self.root,self.cfg,bound),
+                         ("output","warning"))
+        with self.assertRaisesRegex(ValueError,"owned handles"):
+            sessions.update(self.root,self.cfg,row["id"],output_identity={})
+        with patch.object(sessions,"MAX_PROVIDER_LOG_BYTES",4):
+            with self.assertRaisesRegex(ValueError,"size bound"):
+                sessions.read_provider_output(self.root,self.cfg,bound)
+        paths["stderr"].unlink()
+        with self.assertRaisesRegex(ValueError,"missing or replaced"):
+            sessions.read_provider_output(self.root,self.cfg,bound)
+
     def test_generic_update_cannot_fabricate_fixture_settlement(self):
         path=self.create()
         before=path.read_bytes()

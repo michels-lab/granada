@@ -20,6 +20,7 @@ from .store import (MAX_STATE_BYTES, _read_state_bytes, _state_stat, _same_snaps
 from .util import clip, iso, pid_alive
 
 VERSION = 1
+MAX_PROVIDER_LOG_BYTES = 4_000_000
 STATES = ("running", "finished", "failed", "interrupted", "terminated")
 
 
@@ -59,6 +60,16 @@ def validate(doc, *, expected=None):
         raise ValueError("inconsistent session launch identity")
     if doc["id"].endswith(".") or re.fullmatch(r"(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])",doc["id"].split(".")[0]):
         raise ValueError("invalid session identity")
+    if "output_identity" in doc:
+        identities=doc["output_identity"]
+        if (not isinstance(identities,dict) or set(identities)!={"stdout","stderr"}
+                or any(not isinstance(v,dict) or set(v)!={"device","inode"}
+                       or type(v["device"]) is not int or v["device"]<0
+                       or type(v["inode"]) is not int or v["inode"]<=0
+                       for v in identities.values())
+                or identities["stdout"]==identities["stderr"]
+                or doc.get("launch_phase") not in ("launch_intent","spawned")):
+            raise ValueError("invalid provider output identity")
     receipt=doc.get("child_exit")
     if receipt is not None:
         if (not isinstance(receipt,dict) or set(receipt)!={"scope","pid","engine_pid","returncode","observed_at","descendants_confirmed"}
@@ -161,6 +172,8 @@ def guard_transition(old,new):
         raise ValueError("unresolved capacity hold is immutable")
     if has_capacity_hold(old) and not has_capacity_hold(new):
         raise ValueError("unresolved capacity hold is immutable")
+    if "output_identity" in old and old["output_identity"]!=new.get("output_identity"):
+        raise ValueError("provider output identity is immutable")
     if old.get("child_exit") is not None and old["child_exit"]!=new.get("child_exit"):
         raise ValueError("owned child exit receipt is immutable")
     if "queue_settlement" in old and old["queue_settlement"]!=new.get("queue_settlement"):
@@ -344,6 +357,8 @@ def save(root: Path, config: dict, session: dict) -> None:
     validate(session)
     if session.get("child_exit") is not None:
         raise ValueError("child exit receipt requires owned process observation")
+    if "output_identity" in session:
+        raise ValueError("provider output identity requires owned handles")
     if "queue_settlement" in session:
         raise ValueError("fixture queue settlement requires explicit completion")
     with writer(root, config):
@@ -390,6 +405,8 @@ def find(root: Path, config: dict, session_id: str) -> dict | None:
 def update(root: Path, config: dict, session_id: str, **fields) -> dict | None:
     if "queue_settlement" in fields:
         raise ValueError("fixture queue settlement requires explicit completion")
+    if "output_identity" in fields:
+        raise ValueError("provider output identity requires owned handles")
     return _update(root,config,session_id,fields)
 
 
@@ -397,6 +414,56 @@ def _require_fixture(root,config):
     marker=Path(root)/".michelslab"/"standalone-granada.json"
     if config.get("managed_recovery") or marker.exists() or marker.is_symlink():
         raise ValueError("development fixture required")
+
+
+def output_paths(root,config,session_id):
+    target=path(root,config,session_id)
+    _directory(root,config)
+    return {"stdout":target.with_suffix(".out"),"stderr":target.with_suffix(".err")}
+
+
+def record_output_identity(root,config,session,handles):
+    """Bind newly created provider logs before any subprocess launch."""
+    _require_fixture(root,config)
+    if (session.get("state")!="running" or session.get("launch_phase")!="launch_intent"
+            or "output_identity" in session or set(handles)!={"stdout","stderr"}):
+        raise ValueError("provider output requires fresh launch intent")
+    paths=output_paths(root,config,session["id"])
+    def observe():
+        result={}
+        for key,target in paths.items():
+            named=_state_stat(target)
+            opened=os.fstat(handles[key].fileno())
+            if named is None or not _same_snapshot(named,_state_stat(target)) or not os.path.samestat(named,opened):
+                raise ValueError("provider output handle identity changed")
+            result[key]={"device":named.st_dev,"inode":named.st_ino}
+        return result
+    identity=observe()
+    def recheck():
+        if observe()!=identity:
+            raise ValueError("provider output handle identity changed")
+    return _update(root,config,session["id"],{"output_identity":identity},
+                   expected=session,recheck=recheck)
+
+
+def read_provider_output(root,config,session):
+    """Read both original, bounded log generations; never classify a partial log."""
+    validate(session)
+    identities=session.get("output_identity")
+    if not identities:
+        raise ValueError("provider output identity unavailable")
+    paths=output_paths(root,config,session["id"])
+    observations={}
+    for key,target in paths.items():
+        retained=retain_state(target,MAX_PROVIDER_LOG_BYTES)
+        raw,info=retained
+        if raw is None or identities[key]!={"device":info.st_dev,"inode":info.st_ino}:
+            raise ValueError("provider output identity missing or replaced")
+        observations[key]=retained
+    for key,target in paths.items():
+        verify_retained_state(target,MAX_PROVIDER_LOG_BYTES,observations[key])
+    return tuple(observations[key][0].decode("utf-8",errors="replace")
+                 for key in ("stdout","stderr"))
 
 
 def record_completion(root,config,session,before,after,**fields):

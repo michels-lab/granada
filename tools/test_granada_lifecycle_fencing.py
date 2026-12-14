@@ -155,6 +155,48 @@ class LifecycleTests(unittest.TestCase):
             verify.assert_not_called()
         self.assertEqual(self.current()["state"], "blocked")
 
+    def test_replaced_provider_output_cannot_reach_verifier_or_retry(self):
+        self.seed()
+        self.engine.tick()
+        row=sessions.load_all(self.root,self.cfg)[0]
+        self.engine._procs[row["id"]].wait(timeout=15)
+        target=sessions.output_paths(self.root,self.cfg,row["id"])["stdout"]
+        replacement=target.with_suffix(".replacement")
+        replacement.write_bytes(target.read_bytes())
+        os.replace(replacement,target)
+        with patch.object(self.engine,"_verify") as verify, \
+             patch.object(self.engine,"_apply_outcome") as apply:
+            with self.assertRaisesRegex(module.EngineError,"output custody"):
+                self.engine.poll()
+            verify.assert_not_called()
+            apply.assert_not_called()
+        retained=sessions.find(self.root,self.cfg,row["id"])
+        self.assertEqual(retained["state"],"running")
+        self.assertIsNotNone(retained["child_exit"])
+        self.assertEqual(self.current()["attempts"],1)
+        self.assertEqual(self.current()["state"],"running")
+        restarted=module.Engine(self.root,self.cfg,adapters=[])
+        restarted.recover_interrupted()
+        self.assertEqual(self.current()["state"],"blocked")
+        self.assertTrue(sessions.capacity_reserved(sessions.find(self.root,self.cfg,row["id"])))
+
+    def test_existing_provider_output_is_never_truncated(self):
+        self.seed()
+        ident="block-1-123456789"
+        outputs=sessions.output_paths(self.root,self.cfg,ident)
+        outputs["stderr"].parent.mkdir(parents=True,exist_ok=True)
+        outputs["stderr"].write_bytes(b"retained evidence")
+        with patch.object(module.time,"time_ns",return_value=123456789), \
+             patch.object(module.quiet_process,"Popen") as launch:
+            with self.assertRaisesRegex(module.EngineError,"output custody"):
+                self.engine.tick()
+            launch.assert_not_called()
+        self.assertEqual(outputs["stderr"].read_bytes(),b"retained evidence")
+        row=sessions.find(self.root,self.cfg,ident)
+        self.assertEqual(row["launch_phase"],"launch_intent")
+        self.assertNotIn("output_identity",row)
+        self.assertEqual(self.current()["state"],"running")
+
     def test_no_verification_never_reports_done(self):
         self.seed(verify_command=None)
         self.engine.tick()

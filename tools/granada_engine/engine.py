@@ -644,36 +644,41 @@ class Engine:
         queue_module.touch(item, state="running", reason="provider launch intent persisted")
         queue_module.save(self.root, self.config, queue_doc)
 
-        out_path = self.state_dir / "sessions" / f"{session_id}.out"
-        err_path = self.state_dir / "sessions" / f"{session_id}.err"
+        output_paths=sessions_module.output_paths(self.root,self.config,session_id)
         problem = adapter.pre_run(worktree, model_id)
         if problem:
             result = providers_module.RunResult(adapter.name, model_id, 1, stderr="unavailable: " + problem)
             self._finish(session, queue_doc, returncode=1, timed_out=False, result=result)
             return "blocked", problem
-        out_path.parent.mkdir(parents=True, exist_ok=True)
+        spawn_error=None
         try:
-            out_handle = out_path.open("w", encoding="utf-8")
-            err_handle = err_path.open("w", encoding="utf-8")
-            try:
-                process = quiet_process.Popen(
-                    command,
-                    cwd=str(worktree),
-                    stdin=subprocess.DEVNULL,
-                    stdout=out_handle,
-                    stderr=err_handle,
-                    env=self._environment(adapter, model_id, worktree),
-                    creationflags=(subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0),
-                )
-            finally:
-                out_handle.close()
-                err_handle.close()
-        except OSError as error:
-            result = providers_module.RunResult(adapter.name, model_id, None, spawn_error=str(error))
+            # A launch must never truncate existing evidence or follow an
+            # output alias. Bind both created files to the durable intent.
+            with output_paths["stdout"].open("xb") as out_handle, \
+                 output_paths["stderr"].open("xb") as err_handle:
+                session=sessions_module.record_output_identity(self.root,self.config,session,
+                    {"stdout":out_handle,"stderr":err_handle})
+                try:
+                    process = quiet_process.Popen(
+                        command,
+                        cwd=str(worktree),
+                        stdin=subprocess.DEVNULL,
+                        stdout=out_handle,
+                        stderr=err_handle,
+                        env=self._environment(adapter, model_id, worktree),
+                        creationflags=(subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0),
+                    )
+                except OSError as error:
+                    spawn_error=error
+                else:
+                    self._procs[session_id]=process
+        except (OSError,ValueError) as error:
+            raise EngineError("provider output custody unavailable; preserve launch intent") from error
+        if spawn_error is not None:
+            result = providers_module.RunResult(adapter.name, model_id, None, spawn_error=str(spawn_error))
             self._finish(session, queue_doc, returncode=None, timed_out=False, result=result)
-            return "blocked", f"spawn error: {error}"
+            return "blocked", f"spawn error: {spawn_error}"
 
-        self._procs[session_id] = process
         session = sessions_module.update(
             self.root, self.config, session_id, pid=process.pid, launch_phase="spawned"
         ) or session
@@ -850,12 +855,11 @@ class Engine:
             finished += 1
         return finished
 
-    def _read_output(self, session_id: str) -> tuple[str, str]:
-        out_path = self.state_dir / "sessions" / f"{session_id}.out"
-        err_path = self.state_dir / "sessions" / f"{session_id}.err"
-        out = out_path.read_text(encoding="utf-8", errors="replace") if out_path.exists() else ""
-        err = err_path.read_text(encoding="utf-8", errors="replace") if err_path.exists() else ""
-        return out, err
+    def _read_output(self, session: dict) -> tuple[str, str]:
+        try:
+            return sessions_module.read_provider_output(self.root,self.config,session)
+        except (OSError,ValueError) as error:
+            raise EngineError("provider output custody unavailable; preserve exit and reservation") from error
 
     def _finish_without_exit_code(self, session: dict, queue_doc: dict) -> None:
         # Provider logs and a vanished numeric PID are not exit receipts.
@@ -879,8 +883,8 @@ class Engine:
             durable=sessions_module.find(self.root,self.config,session["id"])
             if durable!=session or not isinstance(session.get("child_exit"),dict) or session["child_exit"]["returncode"]!=returncode:
                 raise EngineError("completion lacks durable owned child exit receipt")
-        out, err = self._read_output(session["id"])
         if result is None:
+            out,err=self._read_output(session)
             result = providers_module.RunResult(
                 provider=session.get("provider", ""),
                 model=session.get("model", ""),
@@ -894,8 +898,8 @@ class Engine:
                 provider=result.provider,
                 model=result.model,
                 returncode=returncode,
-                stdout=out,
-                stderr=err,
+                stdout=result.stdout,
+                stderr=result.stderr,
                 timed_out=True,
             )
         if session.get("started_at"):
