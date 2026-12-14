@@ -1093,6 +1093,45 @@ class EngineDispatch(unittest.TestCase):
         self.assertEqual(calls,["block-1","block-1","concurrent"])
         self.assertEqual(len(queue_module.load(engine.root,config)["items"]),2)
 
+    def test_exhausted_attempt_budget_blocks_descendants_without_provider_effect(self):
+        from unittest.mock import patch
+        engine,config,doc=self.build([spec("codex")])
+        root=queue_module.get(doc,"block-1")
+        root["attempts"]=root["max_attempts"]
+        queue_module.add(doc,make_item("child",depends_on=["block-1"]))
+        queue_module.add(doc,make_item("grandchild",depends_on=["child"]))
+        queue_module.save(engine.root,config,doc)
+        with patch.object(engine,"_prepare_worktree") as prepare, \
+             patch.object(providers_module,"candidates") as candidates, \
+             patch.object(engine,"_claim") as claim:
+            report=engine.tick()
+            prepare.assert_not_called()
+            candidates.assert_not_called()
+            claim.assert_not_called()
+        self.assertEqual(report["dispatched"],0)
+        saved=queue_module.load(engine.root,config)
+        self.assertEqual(queue_module.get(saved,"block-1")["state"],"failed")
+        self.assertEqual(queue_module.get(saved,"block-1")["last_outcome"],"attempt_limit")
+        self.assertEqual(queue_module.get(saved,"block-1")["attempts"],root["max_attempts"])
+        for ident in ("child","grandchild"):
+            self.assertEqual(queue_module.get(saved,ident)["state"],"blocked")
+        self.assertEqual(sessions_module.load_all(engine.root,config),[])
+        self.assertEqual(engine.tick()["dispatched"],0)
+
+    def test_dispatch_rejects_detached_and_dependency_waiting_rows(self):
+        import copy
+        from unittest.mock import patch
+        engine,config,doc=self.build([spec("codex")])
+        queue_module.add(doc,make_item("child",depends_on=["block-1"]))
+        queue_module.save(engine.root,config,doc)
+        with patch.object(engine,"_prepare_worktree") as prepare:
+            for item in (copy.deepcopy(queue_module.get(doc,"block-1")),
+                         queue_module.get(doc,"child")):
+                with self.assertRaisesRegex(engine_module.EngineError,"current ready queue row"):
+                    engine.dispatch(item,doc)
+            prepare.assert_not_called()
+        self.assertEqual(sessions_module.load_all(engine.root,config),[])
+
     def test_repository_scope_admission_holds_unknown_or_interrupted_owner(self):
         for session in (
             {"state":"running","repository":"ACME/demo"},

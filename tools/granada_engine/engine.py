@@ -488,6 +488,13 @@ class Engine:
 
     def dispatch(self, item: dict, queue_doc: dict) -> tuple[str, str]:
         self._require_development_fixture()
+        # Direct callers must obey the same frontier contract as tick().
+        # Never prepare a worktree or provider for an obsolete/detached row.
+        if (queue_module.get(queue_doc,item.get("id")) is not item
+                or item.get("state")!="pending"
+                or queue_module.dependency_status(queue_doc,item)[0]!="ready"):
+            raise EngineError("dispatch requires the current ready queue row")
+        queue_doc.require_custody()
         from .product_policy import blocked_reason
         reason = blocked_reason(item.get("repository"))
         if reason:
@@ -502,6 +509,16 @@ class Engine:
         if any(s["task_id"]==item["id"] for s in running):
             reason="unresolved session already owns task; identity review required"
             queue_module.touch(item,state="blocked",outcome="recovery_review",reason=reason)
+            return "blocked",reason
+        # Recovery may leave a pending row at (or beyond) its retry limit.
+        # Check only after excluding an unresolved owner: exhausted budget
+        # does not establish that a previous process exited.
+        if item["attempts"] >= item["max_attempts"]:
+            reason="task attempt budget exhausted before dispatch"
+            queue_module.touch(item,state="failed",reason=reason,outcome="attempt_limit")
+            dependents=queue_module.block_dependents(queue_doc,item["id"],reason)
+            if dependents:
+                self._record("queue.dependents_blocked",task=item["id"],tasks=dependents)
             return "blocked",reason
         reason=sessions_module.repository_hold(running,item.get("repository"))
         if reason:

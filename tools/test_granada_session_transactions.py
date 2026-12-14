@@ -249,6 +249,26 @@ class QueueSettlementTests(unittest.TestCase):
         self.assertEqual(queue.get(staged,"independent")["state"],"pending")
         self.assertEqual(queue_settlement.reconcile(staged,terminal),(after,False))
 
+    def test_prepare_rejects_incomplete_failure_closure(self):
+        import copy
+        session,before,after=self.fixture()
+        for omitted in ("child","grandchild"):
+            target=copy.deepcopy(after)
+            position=next(i for i,row in enumerate(target["items"]) if row["id"]==omitted)
+            target["items"][position]=copy.deepcopy(before["items"][position])
+            with self.subTest(omitted=omitted), self.assertRaisesRegex(
+                    ValueError,"omitted pending descendants|unrelated scope"):
+                self.terminal(session,before,target)
+        # A valid receipt continues to exclude a task appended after prepare.
+        terminal=self.terminal(session,before,after)
+        later=copy.deepcopy(before)
+        queue.add(later,queue.make_item(item_id="late",title="late",repository="lab/app",
+                                       brief="fixture",depends_on=["root"]))
+        staged,needed=queue_settlement.reconcile(later,terminal)
+        self.assertTrue(needed)
+        self.assertEqual(queue.get(staged,"late")["state"],"pending")
+        self.assertEqual(queue.reconcile_dependencies(staged),["late"])
+
     def test_mixed_generation_refused_without_mutating_input(self):
         import copy
         session,before,after=self.fixture()

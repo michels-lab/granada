@@ -101,6 +101,15 @@ def prepare(session,before,after):
     _target(new[session["task_id"]],session)
     changed={ident for ident,row in old.items() if row!=new[ident]}
     permitted=_scope(before,session["task_id"],changed)
+    if new[session["task_id"]]["state"]=="failed":
+        # A receipt is the complete failure effect at prepare time, not a
+        # selectable subset of descendants. Reuse the queue's actual traversal
+        # on an isolated copy; later appends remain outside this receipt.
+        shadow=copy.deepcopy(before["items"])
+        descendants=Graph(shadow,queue.DEPENDENCY_BLOCKING).descendants(
+            session["task_id"],lambda row: row.update(state="blocked"))
+        if changed!={session["task_id"],*descendants}:
+            raise ValueError("fixture settlement omitted pending descendants")
     rows=[]
     for ident,row in old.items():
         target=new[ident]
