@@ -46,6 +46,8 @@ def watch(authority, contract, claim, selector, path, *, ticks=6, interval=30,
             return _hold()
         if before!=after or not isinstance(report,dict):
             return _hold()
+        if native.transient_transport_only(report,opening,closing):
+            return native.uncertain_sample() if dispatch is None else _hold()
         if report.get("request_binding_observed") is True or report.get("request_state") in ("completed","pending_accepted"):
             if not native.fresh_bound_projection(report,opening,closing):
                 return _hold()

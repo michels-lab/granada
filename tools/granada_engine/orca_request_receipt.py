@@ -208,7 +208,8 @@ def observe(selector, *, runner=None, hostname=None, _private=False, expected_sp
               "status": "correlated_observation" if binding else "review_required",
               "request_state": state, "fleet_liveness": fleet_state,
               "direct_liveness": direct_state, "observations": observations,
-              "findings": findings, "custody": custody, "request_binding_observed": binding,
+              "findings": findings, "transport_failures":reader.transport_failures,
+              "custody": custody, "request_binding_observed": binding,
               "native_task_spec_observed": spec_observed and binding,
               "contract_binding_verified": False, "authenticity_verified": False,
               "native_internal_reconciliation_excluded": False,
@@ -241,6 +242,64 @@ def fresh_native_window(report, opening, closing):
         return False
     return native_receipt_reader.valid_window(report.get("capture_started_at"),
         report.get("observed_at"),MAX_DURATION,opening=opening,closing=closing)
+
+
+def uncertain_sample():
+    """A negative diagnostic with no claim about native request state."""
+    return {"request_state":"unverifiable","direct_liveness":"unverifiable",
+            "request_binding_observed":False,"dispatch_allowed":False,
+            "exit_confirmed":False,"retry_allowed":False},None
+
+
+def transient_transport_only(report, opening, closing):
+    """Permit another read after transport loss, never after a contradiction.
+
+    The failure labels originate at the runner boundary. Only the expected
+    consequences of the missing observations are permitted; extra findings,
+    invalid windows, or contradictory custody are not normalized away.
+    """
+    if (not fresh_native_window(report,opening,closing)
+            or report.get("request_binding_observed") is not False
+            or report.get("production_hold") is not True
+            or any(report.get(k) is not False for k in
+                   ("authenticity_verified","contract_binding_verified","claim_mutation_allowed",
+                    "exit_confirmed","retry_allowed","dispatch_allowed"))
+            or (report.get("custody") is not None and
+                (not orca_custody.valid_report(report["custody"]) or
+                 report["custody"]["status"]=="contradictory"))):
+        return False
+    failures=report.get("transport_failures")
+    allowed={"status","request","fleet","worker","native_task","request_end","status_end",
+             *("fleet_page_"+str(i) for i in range(2,orca_fleet_pages.MAX_PAGES+1))}
+    if (not isinstance(failures,list) or not failures
+            or any(not isinstance(v,str) or v not in allowed for v in failures)
+            or len(set(failures))!=len(failures)
+            or not isinstance(report.get("observations"),list)
+            or any(v in report["observations"] for v in failures)):
+        return False
+    findings=set(report["findings"])
+    required={v+"_unavailable" for v in failures}
+    if not required.issubset(findings):
+        return False
+    permitted=set(required)
+    if "status" in failures:
+        permitted.add("runtime_not_source_pinned")
+    if "request" in failures:
+        permitted.add("request_unverifiable_preserve_intent")
+    if any(v=="fleet" or v.startswith("fleet_page_") for v in failures):
+        permitted.update(("fleet_scope_incomplete","native_worker_transition_or_stage_unverified",
+                          "worker_liveness_unverified"))
+    if "worker" in failures:
+        permitted.add("worker_liveness_unverified")
+    if "native_task" in failures:
+        permitted.add("native_task_spec_or_dispatch_mismatch")
+    if "request_end" in failures:
+        permitted.add("request_changed_during_observation")
+    if "status_end" in failures:
+        permitted.add("runtime_changed_during_observation")
+        if report.get("request_state")=="unverifiable":
+            permitted.update(("request_absent_preserve_intent","request_pending_preserve_intent"))
+    return findings.issubset(permitted)
 
 
 def fresh_bound_projection(report, opening, closing, *, require_spec=True):

@@ -85,8 +85,14 @@ class Context:
         closing=datetime.now(timezone.utc)
         if self.check(published_head=published_head,completed_handoff=completed_handoff)!=before or not isinstance(report,dict):
             raise SupervisorError("authority changed during request observation")
+        lower=max(opening,not_before) if not_before else opening
+        if native.transient_transport_only(report,lower,closing):
+            if dispatch is not None:
+                raise SupervisorError("uncertain transport returned dispatch identity")
+            report,dispatch=native.uncertain_sample()
+            return report,dispatch,before
         if report.get("request_binding_observed") is True or report.get("request_state") in ("completed","pending_accepted"):
-            if not native.fresh_bound_projection(report,max(opening,not_before) if not_before else opening,closing):
+            if not native.fresh_bound_projection(report,lower,closing):
                 raise SupervisorError("exact native package projection unavailable")
             if (not isinstance(dispatch,str) or not native.orca.DISPATCH_ID.fullmatch(dispatch)
                     or not orca_custody.valid_report(report.get("custody"))

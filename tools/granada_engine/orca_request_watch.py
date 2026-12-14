@@ -383,6 +383,10 @@ def watch(selector, journal, *, ticks=6, interval=30, observer=None, sleep=None,
                             and not receipt.fresh_bound_projection(report,opening,closing,
                                                                   require_spec=binding_context is not None)):
                         raise SupervisorError("native receipt projection invalid; preserve journal")
+                    if receipt.transient_transport_only(report,opening,closing):
+                        if dispatch is not None:
+                            raise SupervisorError("uncertain transport returned dispatch identity")
+                        report,dispatch=receipt.uncertain_sample()
                 row = _record(doc,report,dispatch)
                 if sample_token is not None:
                     seal_sample(doc,sample_token,expected_snapshot)

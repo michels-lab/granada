@@ -98,6 +98,37 @@ class PackageWatchTests(unittest.TestCase):
         self.assertEqual(self.run_watch(obs)["ticks_this_run"],0)
         obs.assert_not_called()
 
+    def test_transient_native_transport_loss_keeps_bound_package_watch_running(self):
+        import subprocess
+        def timed_out(selector,*,hostname,_private,expected_spec,expected_worktree):
+            data=fx.fixture()
+            task=fx.env({"runId":fx.SEL["run_id"],"count":1,"tasks":[
+                {"id":fx.SEL["task_id"],"spec":expected_spec,"dispatch_id":fx.DISPATCH}]})
+            data.insert(4,task)
+            runner=fx.run_payloads(data)
+            from types import SimpleNamespace
+            seq=[SimpleNamespace(returncode=0,stdout=json.dumps(p)) for p in data]
+            seq[3]=subprocess.TimeoutExpired("private",20)
+            runner.side_effect=seq
+            return native.observe(selector,hostname=hostname,_private=_private,
+                expected_spec=expected_spec,expected_worktree=expected_worktree,runner=runner)
+        self.run_watch(self.observer())
+        before=json.loads(self.journal.read_bytes())
+        next_observer=self.observer()
+        calls=Mock(side_effect=[None,None])
+        def mixed(*args,**kwargs):
+            calls()
+            return timed_out(*args,**kwargs) if calls.call_count==1 else next_observer(*args,**kwargs)
+        result=self.run_watch(mixed,ticks=2)
+        saved=json.loads(self.journal.read_bytes())
+        self.assertEqual(result["ticks_this_run"],2)
+        self.assertFalse(result["identity_quarantined"])
+        self.assertEqual(saved["history"][-2]["state"],"unverifiable")
+        self.assertEqual(saved["history"][-2]["status"],"review_required")
+        self.assertEqual(saved["history"][-1]["status"],"correlated")
+        self.assertEqual(saved["dispatch_digest"],before["dispatch_digest"])
+        self.assertEqual(saved["custody_digest"],before["custody_digest"])
+
     def test_exact_spec_mismatch_never_establishes_binding(self):
         out=self.run_watch(self.observer(wrong_spec=True))
         self.assertTrue(out["identity_quarantined"])

@@ -29,6 +29,7 @@ class Reader:
         self.duration, self.wall_clock = duration, wall_clock
         self.started_at = wall_clock()
         self.findings, self.observations = findings, observations
+        self.transport_failures=[]
 
     def expired(self):
         return time.monotonic() >= self.deadline
@@ -53,9 +54,18 @@ class Reader:
             remaining = self.deadline - time.monotonic()
             if remaining <= 0:
                 return exhausted()
-            proc = self.runner(command, capture_output=True, text=True,
-                               encoding="utf-8", errors="strict",
-                               stdin=subprocess.DEVNULL, timeout=min(20, remaining))
+            try:
+                proc = self.runner(command,capture_output=True,text=True,
+                                   encoding="utf-8",errors="strict",
+                                   stdin=subprocess.DEVNULL,timeout=min(20,remaining))
+            except (OSError,subprocess.TimeoutExpired):
+                # A transport failure is not a contradictory native payload.
+                # Only exceptions from the runner itself qualify, never
+                # command resolution, source custody or JSON decoding.
+                self.source.check()
+                if not self.expired():
+                    self.transport_failures.append(label)
+                raise
             self.source.check()
             if self.expired():
                 return exhausted()

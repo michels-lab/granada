@@ -68,6 +68,29 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(self.run_watch(worker)["ticks_this_run"],0)
         worker.assert_not_called()
 
+    def test_failed_closing_status_cannot_quarantine_retained_request_as_absent(self):
+        import subprocess
+        from types import SimpleNamespace
+        self.run_watch(Mock(return_value=obs()),ticks=1)
+        before=json.loads(self.path.read_bytes())
+        status=fx.fixture()[0]
+        absent=fx.env({"requestId":fx.SEL["request_id"],"state":"absent"})
+        runner=Mock(side_effect=[SimpleNamespace(returncode=0,stdout=json.dumps(status)),
+            SimpleNamespace(returncode=0,stdout=json.dumps(absent)),
+            subprocess.TimeoutExpired("private",20)])
+        def observe(selector):
+            return native.observe(selector,runner=runner,hostname=LAB,_private=True)
+        n=[0]
+        def poll(selector):
+            n[0]+=1
+            return observe(selector) if n[0]==1 else obs()
+        result=self.run_watch(poll,ticks=2)
+        doc=json.loads(self.path.read_bytes())
+        self.assertFalse(result["identity_quarantined"])
+        self.assertEqual(result["ticks_this_run"],2)
+        self.assertEqual(doc["history"][-2]["state"],"unverifiable")
+        self.assertEqual(doc["dispatch_digest"],before["dispatch_digest"])
+
     def test_absent_after_completed_preserves_identity(self):
         self.run_watch(Mock(return_value=obs()),ticks=1)
         prior = json.loads(self.path.read_text())["dispatch_digest"]
