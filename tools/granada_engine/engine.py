@@ -694,7 +694,12 @@ class Engine:
             "outcome": None,
             "detail": None,
         }
-        sessions_module.save(self.root, self.config, session)
+        try:
+            sessions_module.reserve_launch(self.root,self.config,session)
+        except sessions_module.AdmissionRejected as error:
+            reason=str(error)
+            queue_module.note_hold(item,reason)
+            return "blocked",reason
         # Fence the task durably before any provider side effect. A restart
         # after Popen but before PID journaling must not launch a duplicate.
         item["attempts"] = int(item.get("attempts", 0)) + 1

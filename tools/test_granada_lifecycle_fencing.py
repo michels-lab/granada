@@ -89,6 +89,28 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(sessions.load_all(self.root,self.cfg)[0]["detail"],"foreign edit")
         self.assertEqual(self.current()["attempts"],1)
 
+    def test_capacity_rechecked_at_durable_launch_reservation(self):
+        self.seed()
+        self.cfg["engine"]["max_developers"]=1
+        real=self.engine._prepare_worktree
+        def competing(*args,**kwargs):
+            prepared=real(*args,**kwargs)
+            sessions.save(self.root,self.cfg,{"id":"independent-owner","task_id":"other",
+                "repository":"lab/other","state":"running","provider":"codex",
+                "engine_pid":os.getpid(),"pid":None,"launch_phase":"launch_intent",
+                "local":False,"ram_mb":0})
+            return prepared
+        with patch.object(self.engine,"_prepare_worktree",side_effect=competing), \
+             patch.object(module.quiet_process,"Popen") as launch:
+            report=self.engine.tick()
+            launch.assert_not_called()
+        self.assertEqual(report["dispatched"],0)
+        self.assertIn("developer slots 1/1",self.current()["last_reason"])
+        self.assertEqual(self.current()["state"],"pending")
+        self.assertEqual(self.current()["attempts"],0)
+        self.assertEqual([row["id"] for row in sessions.load_all(self.root,self.cfg)],
+                         ["independent-owner"])
+
     def test_launch_allows_independent_concurrent_append(self):
         self.seed()
         def append(*args):

@@ -444,7 +444,30 @@ def record_child_exit(root,config,session,proc,returncode):
         return updated
 
 
-def save(root: Path, config: dict, session: dict) -> None:
+class AdmissionRejected(ValueError):
+    """The current durable inventory no longer supports an intended launch."""
+
+
+def reserve_launch(root,config,session):
+    """Recompute capacity inside the same writer transaction that reserves it."""
+    _require_fixture(root,config)
+    if session.get("launch_phase")!="launch_intent" or session.get("state")!="running":
+        raise ValueError("fresh launch intent required")
+    from . import resources
+    policy=config["engine"]
+    def check(rows):
+        if session["provider"].casefold() in quota_held_providers(rows):
+            raise AdmissionRejected("durable quota rejection retained for independent review")
+        result=resources.admission(rows,max_developers=policy["max_developers"],
+            max_local_models=policy["max_local_models"],ram_mb=session["ram_mb"],
+            local=session["local"],reserved_mb=policy["ram"]["reserved_mb"],
+            max_committed_mb=policy["ram"]["max_committed_mb"])
+        if not result.allowed:
+            raise AdmissionRejected(result.reason)
+    save(root,config,session,_admission_check=check)
+
+
+def save(root: Path, config: dict, session: dict, *, _admission_check=None) -> None:
     """Create a new session only; existing identities require an explicit update."""
     validate(session)
     if session.get("child_exit") is not None:
@@ -467,7 +490,9 @@ def save(root: Path, config: dict, session: dict) -> None:
         if session.get("launch_phase")=="launch_intent" and session["state"]=="running":
             reason=repository_hold(rows,session.get("repository"))
             if reason:
-                raise ValueError(reason)
+                raise AdmissionRejected(reason)
+        if _admission_check is not None:
+            _admission_check(rows)
         if config.get("managed_recovery"):
             from .state_recovery import _no_secrets
             _no_secrets(session)
