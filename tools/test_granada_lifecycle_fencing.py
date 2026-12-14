@@ -351,6 +351,47 @@ class LifecycleTests(unittest.TestCase):
             self.engine.recover_interrupted()
         self.assertTrue(sessions.find(self.root,self.cfg,"orphan")["recovery_pending"])
 
+    def test_bounded_frontier_preserves_progress_under_continuous_append(self):
+        self.seed()
+        for i in range(2,8):
+            queue.add(self.doc,make_item(f"block-{i}",title=f"work {i}"))
+        queue.save(self.root,self.cfg,self.doc)
+        self.cfg["engine"]["max_dispatch_checks_per_tick"]=2
+        self.engine.adapters=[]
+        seen=[]
+        real=self.engine.dispatch
+        def dispatch(item,doc):
+            seen.append(item["id"])
+            return real(item,doc)
+        with patch.object(self.engine,"dispatch",side_effect=dispatch), \
+             patch.object(self.engine,"heartbeat",wraps=self.engine.heartbeat) as heart:
+            for i in range(4):
+                report=self.engine.tick()
+                self.assertLessEqual(report["examined"],2)
+                queue.append_items(self.root,self.cfg,[make_item(f"new-{i}",
+                    title=f"higher priority {i}",priority="P0")])
+            self.assertEqual(heart.call_count,4)
+            self.assertEqual(set(seen),{f"block-{i}" for i in range(1,8)})
+            self.assertEqual(len(seen),7)
+            self.assertEqual(report["frontier_remaining"],0)
+            self.engine.tick()
+            self.assertTrue(any(x.startswith("new-") for x in seen))
+
+    def test_stop_observed_inside_run_tick_prevents_launch(self):
+        self.seed()
+        real=self.engine.heartbeat
+        def heartbeat():
+            result=real()
+            self.engine.request("stopped")
+            return result
+        with patch.object(self.engine,"heartbeat",side_effect=heartbeat), \
+             patch.object(self.engine,"dispatch") as dispatch:
+            result=self.engine.run(max_ticks=3)
+            dispatch.assert_not_called()
+        self.assertEqual(result["queue"]["pending"],1)
+        self.assertEqual(self.current()["attempts"],0)
+        self.assertEqual(self.engine.state["mode"],"stopped")
+
     def test_pause_received_in_tick_prevents_dispatch(self):
         self.seed()
         from granada_engine import control

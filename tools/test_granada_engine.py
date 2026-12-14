@@ -235,6 +235,17 @@ def make_item(item_id="block-1", **kwargs):
 
 # --------------------------------------------------------------------------- #
 class ConfigGuards(unittest.TestCase):
+    def test_dispatch_examination_budget_is_bounded_and_strict(self):
+        for invalid in (0,129,True,1.5,"16"):
+            cfg=config_module.default_config()
+            cfg["engine"]["max_dispatch_checks_per_tick"]=invalid
+            self.assertTrue(any("max_dispatch_checks_per_tick" in e
+                                for e in config_module.validate(cfg)))
+        for valid in (1,16,128):
+            cfg=config_module.default_config()
+            cfg["engine"]["max_dispatch_checks_per_tick"]=valid
+            self.assertEqual(config_module.validate(cfg),[])
+
     def test_default_configuration_is_valid(self):
         self.assertEqual(config_module.validate(config_module.default_config()), [])
 

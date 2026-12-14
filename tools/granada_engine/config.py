@@ -41,6 +41,7 @@ def default_config() -> dict:
             "max_developers": 2,
             "max_local_models": 1,
             "tick_seconds": 2.0,
+            "max_dispatch_checks_per_tick": 16,
             "heartbeat_seconds": 60,
             "attempt_limit": 3,
             "session_timeout_seconds": 1800,
@@ -159,6 +160,9 @@ def validate(config: dict) -> list[str]:
     tick = engine.get("tick_seconds")
     if not isinstance(tick, (int, float)) or tick <= 0:
         errors.append("engine.tick_seconds must be a positive number")
+    checks=engine.get("max_dispatch_checks_per_tick",16)
+    if type(checks) is not int or not 1<=checks<=128:
+        errors.append("engine.max_dispatch_checks_per_tick must be an integer from 1 to 128")
     for key in ("heartbeat_seconds", "attempt_limit", "session_timeout_seconds"):
         value = engine.get(key)
         if not isinstance(value, int) or isinstance(value, bool) or value <= 0:

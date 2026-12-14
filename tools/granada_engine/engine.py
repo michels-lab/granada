@@ -8,6 +8,7 @@ rotation) pass.
 
 from __future__ import annotations
 
+from collections import deque
 import os
 import re
 import subprocess
@@ -120,6 +121,8 @@ class Engine:
         self._procs: dict[str, subprocess.Popen] = {}
         self.lock = EngineLock(self.state_dir / "engine.lock")
         self.last_heartbeat: dict[str, str] = {}
+        self._frontier=deque()
+        self._in_run=False
 
     # -- persistence helpers ------------------------------------------------
     @property
@@ -253,6 +256,7 @@ class Engine:
             self.lock.acquire()
         except LockHeldError as error:
             raise EngineError(str(error)) from error
+        self._in_run=True
         try:
             recovered = self.recover_interrupted()
             self.reconcile_queue_dependencies()
@@ -301,6 +305,8 @@ class Engine:
                 state = self.state
                 state["ticks"] = int(state.get("ticks", 0)) + 1
                 save_state(self.root, self.config, state)
+                if state.get("mode")=="stopped":
+                    break
                 if max_ticks is not None and ticks >= max_ticks:
                     break
                 if exit_when_idle:
@@ -325,6 +331,7 @@ class Engine:
                 original.add_note("engine state publication requires review: "+type(cleanup).__name__)
             raise
         finally:
+            self._in_run=False
             self.lock.release()
 
     def _tick_seconds(self) -> float:
@@ -476,29 +483,40 @@ class Engine:
             # inbox. Existing workers are not killed by this path.
             raise EngineError("control inbox requires recovery; no new dispatch") from error
 
+    def _dispatch_suspended(self):
+        mode=self.state.get("mode")
+        # Standalone disposable tick() tests do not need to start a daemon.
+        # A running loop must also honor a stop observed inside a tick.
+        return mode=="paused" or (self._in_run and mode=="stopped")
+
     # -- tick ----------------------------------------------------------------
     def tick(self) -> dict:
         """One deterministic iteration: control, poll, heartbeat, then dispatch."""
         self._require_development_fixture()
         self.apply_control()
         self.reconcile_queue_dependencies()
-        report = {"polled": 0, "dispatched": 0, "blocked": []}
-        # A pause may arrive after the outer run loop read its mode. Do not
-        # dispatch after applying that request in the inner tick.
-        if self.state.get("mode")=="paused":
+        report={"polled":0,"dispatched":0,"blocked":[],"examined":0,
+                "frontier_remaining":len(self._frontier)}
+        if self._dispatch_suspended():
             return report
         report["polled"] = self.poll()
         report.update(self.heartbeat())
-        # Freeze the eligible frontier for this tick. A concurrent producer
-        # may append indefinitely; it must not prevent heartbeat/control
-        # from being serviced in the next tick. Revalidate each item under
-        # a newly loaded snapshot immediately before its decision.
-        frontier=tuple(row["id"] for row in queue_module.pending(
-            queue_module.load(self.root,self.config)))
-        for ident in frontier:
+        # Keep a finite ordered sweep across ticks, not a prefix that restarts
+        # after every budget exhaustion. Every old eligible task gets a turn
+        # even when producers append higher-priority work or slots are held.
+        # Poll, heartbeat and control run again between bounded slices.
+        budget=self.engine_config.get("max_dispatch_checks_per_tick",16)
+        if type(budget) is not int or not 1<=budget<=128:
+            raise EngineError("invalid dispatch examination budget")
+        if not self._frontier:
+            self._frontier.extend(row["id"] for row in queue_module.pending(
+                queue_module.load(self.root,self.config)))
+        while self._frontier and report["examined"]<budget:
             self.apply_control()
-            if self.state.get("mode")=="paused":
+            if self._dispatch_suspended():
                 break
+            ident=self._frontier.popleft()
+            report["examined"]+=1
             queue_doc=queue_module.load(self.root,self.config)
             item=queue_module.get(queue_doc,ident)
             if (item is None or item["state"]!="pending"
@@ -513,9 +531,8 @@ class Engine:
                 report["dispatched"] += 1
                 continue
             report["blocked"].append({"task": item.get("id"), "reason": detail})
-            # Try each eligible task at most once per tick, including after a
-            # transient hold. A native-only task must not starve an independent
-            # task that can use another configured provider.
+            # Try each eligible task once per sweep, even after a transient hold.
+        report["frontier_remaining"]=len(self._frontier)
         return report
 
     # -- dispatch -------------------------------------------------------------
