@@ -243,7 +243,7 @@ def _retains_prior(intent,observed):
                             row["state"], row["binding"],
                             dispatch_seen=prior["dispatch_digest"] is not None,
                             completed_seen=prior["completed_seen"],
-                            pending_exit_seen="pending_exit_tick" in prior,liveness=row["liveness"])
+                            pending_exit_seen="pending_exit_tick" in prior,liveness=row.get("liveness"))
                         for row in observed["history"]))
 
 

@@ -145,6 +145,32 @@ class CampaignTests(unittest.TestCase):
         observed["history"][0]["state"]="unverifiable"
         self.assertTrue(campaign._retains_prior(intent,observed))
 
+    def test_campaign_continues_pending_exit_and_independent_slot(self):
+        counts={}
+        def observe(selector,**kwargs):
+            task=selector["task_id"]
+            self.calls.append(task)
+            counts[task]=counts.get(task,0)+1
+            if task=="task-photo":
+                return watchfx.obs("pending_accepted" if counts[task]==1 else "completed",
+                                   "exit_reported_not_authorized")
+            return watchfx.obs()
+        def watcher(*args,**kwargs):
+            return bound.watch(*args,**kwargs,observer=observe)
+        first=self.run_campaign(samples=1,watcher=watcher)
+        self.assertEqual(first["slots"][0]["state"],"review_required")
+        prior=json.loads((self.state/"request-slot-1.json").read_bytes())
+        self.assertEqual(prior["pending_exit_tick"],1)
+        self.assertFalse(prior["exit_seen"])
+        following=self.run_campaign(samples=2,watcher=watcher)
+        self.assertEqual(self.calls,["task-photo","task-history","task-photo"])
+        self.assertEqual(following["slots"][0]["state"],"exit_review")
+        self.assertEqual(following["slots"][1]["state"],"observed")
+        saved=json.loads((self.state/"request-slot-1.json").read_bytes())
+        self.assertEqual(saved["pending_exit_tick"],1)
+        self.assertEqual(saved["dispatch_digest"],prior["dispatch_digest"])
+        self.assertTrue(saved["completed_seen"])
+
     def test_campaign_alias_is_rejected_before_polling(self):
         self.run_campaign()
         path = self.state / "request-campaign.json"

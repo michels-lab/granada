@@ -250,6 +250,8 @@ def projection(docs):
             "account_edge_count": len(supervisor.get("account_edges", [])),
             "watch_count": len(watches), "watch_ticks": sum(w["ticks"] for w in watches),
             "watch_held_count": sum(w["quarantined"] or w["exit_seen"] for w in watches),
+            "watch_exit_awaiting_completion_count":sum("pending_exit_tick" in w
+                         and not w["quarantined"] and not w["exit_seen"] for w in watches),
             "watch_custody_anchor_count": sum(w.get("custody_digest") is not None for w in watches),
             "campaign_inflight": campaign.get("inflight") is not None,
             "campaign_anchored_slots": sum("journal_digest" in slot for slot in campaign.get("slots",[])),

@@ -44,6 +44,7 @@ const coordinationLabels={
  fixture_no_outstanding_record:'Ensayo sin solicitud pendiente'
 };
 const nextActionLabels={
+ observe_existing_request:'Continuar observación de la misma solicitud; no lanzar ni reintentar.',
  inspect_existing_journal:'Selecciona un journal existente; no inicia trabajo.',
  preserve_journal:'Conserva el journal para revisión independiente.',
  verify_runtime_and_authority:'Verifica Orca y el maestro antes de cualquier despacho.',
@@ -125,11 +126,12 @@ function renderCoordination(d){
  add(s,'div',nextActionLabels[supervisor?.next_action]||'No demuestra estado real de proveedores.','muted');
  const w=add(root,'article',null,'card');add(w,'strong','Observación de solicitud Orca');
  const watch=d.coordination?.request_watch;
- const watchLabels={watch_quarantined:'Cuarentena · no reintentar',watch_exit_review:'Salida observada · revisión pendiente',watch_observation_recorded:'Observación histórica',not_observed:'Sin registro observado',invalid:'Registro inválido'};
+ const watchLabels={watch_quarantined:'Cuarentena · no reintentar',watch_exit_review:'Salida observada · revisión pendiente',watch_exit_awaiting_request_completion:'Salida observada · recibo aún pendiente',watch_observation_recorded:'Observación histórica',not_observed:'Sin registro observado',invalid:'Registro inválido'};
  add(w,'h3',watchLabels[watch?.state]||'Sin evidencia');
  if(Number.isInteger(watch?.ticks))add(w,'div','Muestras registradas: '+watch.ticks);
  if(watch?.public_custody_anchor_present===true)add(w,'small','Identidad pública de custodia retenida; propiedad de proceso Windows no demostrada.');
  if(watch?.native_request_completion_recorded===true)add(w,'small','Recibo nativo completado; no equivale a ejecución o QA completadas.');
+ if(watch?.exit_observed_awaiting_request_completion===true)add(w,'small','Conservar identidad y salida reportada; esperar un recibo completo antes de revisar el resultado.');
  if(watch?.last_liveness==='exit_reported_not_authorized')add(w,'small','Salida reportada; requiere prueba de contención y revisión independiente del candidato.');
  add(w,'div',nextActionLabels[watch?.next_action]||'Verifica la evidencia.','muted');
  add(w,'small','No demuestra liveness actual ni autoriza liberar, repetir o iniciar trabajo.');

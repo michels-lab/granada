@@ -122,6 +122,27 @@ class RuntimeRecoveryTests(unittest.TestCase):
         self.assertNotEqual(original,successor)
         self.assertTrue((self.vault/original).exists())
 
+    def test_checkpoint_preserves_pending_exit_and_allows_exact_completed_successor(self):
+        previous=watch_doc()
+        previous["pending_exit_tick"]=1
+        previous["history"][0].update(liveness="exit_reported_not_authorized",
+                                      status="exit_pending_completion")
+        self.put(j.WATCH,previous)
+        original=self.checkpoint()
+        self.assertEqual(j.projection({j.WATCH:previous})["watch_exit_awaiting_completion_count"],1)
+        current=copy.deepcopy(previous)
+        current["ticks"]=2
+        current["history"].append({**previous["history"][0],"tick":2,
+            "state":"completed","status":"exit_review_required"})
+        current.update(completed_seen=True,exit_seen=True)
+        self.put(j.WATCH,current)
+        successor=self.checkpoint()
+        self.assertNotEqual(original,successor)
+        self.assertEqual(j.projection({j.WATCH:current})["watch_exit_awaiting_completion_count"],0)
+        dest=self.base/"pending-exit-review"
+        r.restore_review(self.root,self.cfg,successor,dest)
+        self.assertEqual((dest/"data"/j.WATCH).read_bytes(),(self.state/j.WATCH).read_bytes())
+
     def test_checkpoint_refuses_unobserved_watch_gap_preserving_generation(self):
         self.put(j.WATCH,watch_doc(2))
         original=self.checkpoint()
