@@ -340,7 +340,8 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.engine._work_status()["state"],"review_required")
         # A separate disposable root with a genuinely empty queue is drained.
         with tempfile.TemporaryDirectory() as other:
-            empty=module.Engine(Path(other),self.cfg,adapters=[])
+            isolated={**self.cfg,"state_dir":str(Path(other)/"state")}
+            empty=module.Engine(Path(other),isolated,adapters=[])
             self.assertEqual(empty._work_status()["state"],"drained")
 
     def test_interruption_ack_rejects_uncommitted_and_changed_queue(self):

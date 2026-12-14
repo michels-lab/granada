@@ -1157,9 +1157,10 @@ class EngineDispatch(unittest.TestCase):
         engine,config,doc=self.build([spec("codex")])
         item=queue_module.get(doc,"block-1")
         with tempfile.TemporaryDirectory() as tmp:
-            foreign=queue_module.load(Path(tmp),config)
+            foreign_config={**config,"state_dir":str(Path(tmp)/"state")}
+            foreign=queue_module.load(Path(tmp),foreign_config)
             queue_module.add(foreign,make_item("foreign"))
-            queue_module.save(Path(tmp),config,foreign)
+            queue_module.save(Path(tmp),foreign_config,foreign)
             with patch.object(engine,"_prepare_worktree") as prepare, \
                  patch.object(providers_module,"candidates") as candidates:
                 for row,decision in ((item,dict(doc)),
