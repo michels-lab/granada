@@ -11,11 +11,11 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Failed CI recovery, single-use spawn intent, serialized queue admission and scheduled recovery continuity; cumulative exact QA and native integration pending.",
+  "current_phase": "Indexed promotion, reciprocal ledger/queue admission, lease history and archive publication identity. Exact successor Windows/Linux CI and native integration pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
-  "source_sha": "22c4d51476351634c4cba1bc67c3d04924d0d5fd",
+  "source_sha": "6275c66b90ccd109c2ab468ac064a502559718cf",
   "exact_head_ci": {
     "status": "success",
     "workflow": "granada-ci",
@@ -27,10 +27,10 @@
       "ubuntu-latest/py3.12",
       "ubuntu-latest/py3.14"
     ],
-    "run_url": "https://github.com/michels-lab/granada/actions/runs/49337619580",
+    "run_url": "https://github.com/michels-lab/granada/actions/runs/49859942350",
     "successful_jobs": 6,
     "total_jobs": 6,
-    "qualification": "Last fully verified 22c4d51 6/6. Exact f89cd36 run 49353289171 failed both core jobs, package 2/2, Linux skipped. Current ff5f78a pending."
+    "qualification": "6275c66 verified 6/6. This result applies only to the previous exact candidate."
   },
   "milestones": [
     {
@@ -108,15 +108,15 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Previous f89cd36 both Windows core failed at recovery test; Windows package 2/2 passed. Six new regression methods and strengthened existing assertions; cumulative successor QA pending.",
+    "result": "Linux Python 3.12.16 offline 1546 passed, 10 skipped. Exact successor hosted QA pending.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "Previous Windows core reached recovery suite; successor validation pending.",
+    "compile_result": "Local Python 3.12.16 passed",
     "kind": "Offline fixtures and mocked CLI only. Native physical lab/Orca/provider acceptance unverified.",
-    "total": 1199
+    "total": 1556
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
-    "Authoritative master claim integration",
+    "Authorized non-claim runtime concurrency and master evidence integration",
     "Live Orca worker dispatch, isolated edits and verified tests",
     "Quota exhaustion and multi-provider failover",
     "Continuous deterministic supervision with non-overlapping restart",
@@ -246,20 +246,20 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "ff5f78a834779cd3b57f14bc4ddcda92b2f3594f",
-    "previous_verified_sha": "22c4d51476351634c4cba1bc67c3d04924d0d5fd",
-    "previous_ci": "https://github.com/michels-lab/granada/actions/runs/49337619580",
-    "ci": "https://github.com/michels-lab/granada/actions/runs/49859755489",
+    "code_sha": "42242af25759c03cfb7edd018edb97a30109fc17",
+    "previous_verified_sha": "6275c66b90ccd109c2ab468ac064a502559718cf",
+    "previous_ci": "https://github.com/michels-lab/granada/actions/runs/49859942350",
+    "ci": null,
     "ci_status": "pending",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Four functional/QA blocks, six regression methods, nine code/test/CI files. Previous f89cd36 failed recovery suite; current exact successor pending. No native execution."
+    "qualification": "Eleven new tests across queue, ledger and recovery. Local full suite passed with ten skips. No native acceptance."
   },
   "master_sync": {
     "status": "blocked",
-    "note": "Prior #281 merged. #283 passed both required canonical jobs on old base but is unmergeable; MASTER_SYNC_BLOCKED pending fresh cumulative receipt.",
-    "master_sha": "a978d4f0b21f744c1eb03e7645b8a0fa8616c691"
+    "note": "MASTER_SYNC_BLOCKED at writing pending #284 current-base reconciliation and verification on main.",
+    "master_sha": "e24f975ef0080a1ce44a69a55a0548303c99f052"
   },
   "qa_policy": {
     "primary": "native Windows / PowerShell",
@@ -269,7 +269,7 @@
     ],
     "secondary": "Linux compatibility after both Windows jobs pass",
     "physical_acceptance": "pending; authorized lab host, Orca and Ollama separately",
-    "status": "Last exact 22c4d51 6/6; exact f89cd36 Windows core failed, package passed, Linux skipped; cumulative successor pending.",
+    "status": "6275c66 verified 6/6. This result applies only to the previous exact candidate.",
     "owner_decision": "2026-12-09"
   }
 }

@@ -1,5 +1,11 @@
 # Multi-repository task ledger
 
+## Cross-inventory admission and retained lease history (2026-12-16)
+
+The queue writer serializes both CLI lease acquisition and queue admission. A manual acquisition takes ledger then queue. Snapshot appends and transitions into pending/running read and check the ledger while holding the queue writer, without taking a nested ledger lock. A different task ID or mixed case cannot evade a manual repository reservation. A blocked mirror with unresolved exit also excludes foreign queue work. Ordinary untracked pending rows can still share a backlog. Promotion and replay use operation-local repository, ID and active fingerprint indexes. The indexes never survive publication.
+
+Continuity compares the appended suffix of the bounded journal. A previous renewal cannot explain a new deadline. New renewals record both clocks, and a manual token change requires a release and new acquisition in order. The journal is local evidence, not an authenticated runtime receipt. Preserve unresolved history for review. No expired reservation permits takeover.
+
 ## Single-use launch and scheduled chain continuity (2026-12-16)
 
 A fixture spawn invocation requires a durable single-use attempt before Popen; an exception or crash cannot authorize replay. A returned rejection without a handle is recorded separately and is not descendant-exit evidence. Queue admission and session creation are serialized under queue→session writers; journal first, then queue, with exact custody rechecks. A crash may leave an unresolved intent, not unjournaled authorization. Scheduled checkpoint observations and pending review use the complete retained chain and matching archive bytes; absent schedule metadata does not conceal corrupt history or invalidate an otherwise recoverable interrupted publication. No native activation or new authority follows.
