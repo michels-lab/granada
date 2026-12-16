@@ -248,34 +248,46 @@ def retention_baseline(root, config, directory, previous):
         return None
     intent = doc["pending"]
     path = directory / intent["generation"]
-    r._decode(path, r._profile(config))
-    if r._hash(r._raw(path, r.MAX_ARCHIVE)) != intent["archive_sha256"]:
-        _fail("pending schedule baseline missing or changed")
+    try:
+        retained,info=r._retain_archive(path,r._profile(config),intent["archive_sha256"])
+        r._verify_retained_archive(path,retained,info)
+    except (OSError,ValueError) as exc:
+        raise r.RecoveryError("pending schedule baseline missing or changed") from exc
     return path.name
 
 
-def _archive(directory, config, *, current_anchor=True, schedule_doc=None):
-    anchor = profile.verify(Path(config["_root"]), config, directory)
-    paths = r._generations(directory)
-    if not paths or len(paths) > r.MAX_GENERATIONS:
+def _archive(directory,config,*,current_anchor=True,schedule_doc=None,with_records=False):
+    # One shared retained-chain contract with live admission and checkpoint.
+    # The returned digest and records must come from the same observation.
+    anchor,custody=profile.verify(Path(config["_root"]),config,directory,with_custody=True)
+    paths,snapshots,generation=r._generation_chain(directory,r._profile(config),with_generation=True)
+    if not paths or len(paths)>r.MAX_GENERATIONS:
         _fail("generation retention requires review")
-    snapshots = [r._decode(path, r._profile(config)) for path in paths]
-    latest = paths[-1]
+    latest=paths[-1]
+    by_name={path.name:snapshot for path,snapshot in zip(paths,snapshots)}
+    anchored=by_name.get(anchor["generation"])
+    anchor_record=r._json(custody[directory/profile.ANCHOR][0])
+    if anchored is None or anchored[2]!=anchor_record["archive_sha256"]:
+        _fail("checkpoint anchor generation changed")
     if schedule_doc is not None:
-        member = snapshots[-1].get(r.SCHEDULE_BINDING)
+        member=snapshots[-1][1].get(r.SCHEDULE_BINDING)
         if member is None or validate_binding(r._json(member)) != _binding(schedule_doc):
             _fail("schedule identity is not in the current verified generation")
         receipt = schedule_doc["receipt"]
         if receipt is not None:
             retained = directory / receipt["generation"]
             if retained in paths:
-                if r._hash(r._raw(retained, r.MAX_ARCHIVE)) != receipt["archive_sha256"]:
+                if by_name[retained.name][2]!=receipt["archive_sha256"]:
                     _fail("schedule receipt archive changed")
             elif receipt["generation"] >= paths[0].name:
                 _fail("schedule receipt archive unexpectedly missing or generation regressed")
     if current_anchor and latest.name != anchor["generation"]:
         _fail("checkpoint anchor requires review")
-    return {"generation": latest.name, "archive_sha256": r._hash(r._raw(latest, r.MAX_ARCHIVE))}
+    profile.require_profile(custody)
+    r._verify_archive_chain(directory,paths,snapshots,generation)
+    profile.require_profile(custody)
+    evidence={"generation":latest.name,"archive_sha256":snapshots[-1][2]}
+    return (evidence,snapshots[-1][1]) if with_records else evidence
 
 
 def _report(status, doc=None):
@@ -321,7 +333,7 @@ def status(root, config, *, now=None):
         directory = r.vault(root, config)
         path = directory / RECORD
         if not any(_exists(item) for item in (path, _binding_path(config), _witness_path(config), directory / SEAL)):
-            previous = r._latest(directory, r._profile(config))
+            _,previous=_archive(directory,config,with_records=True)
             if r.SCHEDULE_BINDING in previous:
                 metadata = "metadata_incomplete"
                 return report("schedule_invalid")
@@ -436,18 +448,21 @@ def _review_locked(root, config, directory, state, doc):
     if evidence["generation"] < intent["generation"]:
         _fail("generation regressed after pending intent")
     baseline = directory / intent["generation"]
-    baseline_records = r._decode(baseline, r._profile(config))
-    if r._hash(r._raw(baseline, r.MAX_ARCHIVE)) != intent["archive_sha256"]:
-        _fail("pending baseline generation changed")
-    records = r._decode(directory / evidence["generation"], r._profile(config))
+    baseline_snapshot,baseline_info=r._retain_archive(baseline,r._profile(config),intent["archive_sha256"])
+    baseline_records=baseline_snapshot[1]
+    latest=directory/evidence["generation"]
+    latest_snapshot,latest_info=r._retain_archive(latest,r._profile(config),evidence["archive_sha256"])
+    records=latest_snapshot[1]
     if not set(baseline_records).issubset(records):
         _fail("existing generation lost pending baseline members")
     r._guard_continuity(baseline_records, records)
-    observed = r._collect_profile(root, config, state, records)
-    if (observed != records or profile._inventory(state, records, managed=True)
-            or r._collect_profile(root, config, state, records) != records
-            or _archive(directory, config) != evidence or _bound(root, config) != directory):
+    observed,generation=r._collect_profile(root,config,state,records,with_generation=True)
+    if (observed!=records or profile._inventory(state,records,managed=True)
+            or _archive(directory,config)!=evidence or _bound(root,config)!=directory):
         _fail("existing generation is not an exact current checkpoint")
+    r._verify_profile_generation(root,config,state,generation)
+    r._verify_retained_archive(baseline,baseline_snapshot,baseline_info)
+    r._verify_retained_archive(latest,latest_snapshot,latest_info)
     return evidence
 
 

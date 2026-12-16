@@ -36,6 +36,35 @@ class CheckpointScheduleTests(unittest.TestCase):
         ledger.add_task(doc,task_id="one",title="fixture",repository="fixture/app")
         ledger.save(self.root,self.cfg,doc)
 
+    def test_schedule_refuses_structurally_valid_regressed_archive_chain(self):
+        ident=self.create()
+        self.add()
+        r.checkpoint(self.root,self.cfg)
+        paths=sorted(self.vault.glob("generation-*.json"))
+        self.assertEqual(len(paths),3)
+        older=r._decode(paths[0],self.cfg["recovery_profile_id"])
+        latest=r._decode(paths[-1],self.cfg["recovery_profile_id"])
+        older["ledger.json"]=latest["ledger.json"]
+        save_json(paths[0],r._encode(older,paths[0].name,self.cfg["recovery_profile_id"]))
+        before={path:path.read_bytes() for path in paths}
+        metadata=self.record.read_bytes()
+        self.assertEqual(s.status(self.root,self.cfg,now=DUE)["status"],"schedule_invalid")
+        with patch.object(r,"_checkpoint_locked") as checkpoint:
+            with self.assertRaises(ValueError):
+                s.tick(self.root,self.cfg,ident,now=DUE)
+            checkpoint.assert_not_called()
+        self.assertEqual(self.record.read_bytes(),metadata)
+        self.assertEqual({path:path.read_bytes() for path in paths},before)
+
+    def test_schedule_without_metadata_does_not_hide_corrupt_vault(self):
+        self.add()
+        r.checkpoint(self.root,self.cfg)
+        first=sorted(self.vault.glob("generation-*.json"))[0]
+        first.write_bytes(b"corrupt earlier archive")
+        self.assertEqual(s.status(self.root,self.cfg,now=NOW)["status"],"schedule_invalid")
+        self.assertFalse(self.record.exists())
+        self.assertEqual(first.read_bytes(),b"corrupt earlier archive")
+
     def test_schedule_creation_preserves_binding_at_final_os_publication(self):
         import os
         binding = s._binding_path(self.cfg)
