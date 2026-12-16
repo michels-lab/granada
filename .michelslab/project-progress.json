@@ -1,6 +1,6 @@
 {
   "schema": "michels-lab-child-progress-v1",
-  "as_of": "2026-12-14",
+  "as_of": "2026-12-16",
   "repository": "michels-lab/granada",
   "name": "Granada",
   "state": "measured",
@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Owned launch custody, atomic capacity admission, monotonic worker timeout and uncertainty scope; cumulative candidate QA and native integration pending.",
+  "current_phase": "Failed CI recovery, single-use spawn intent, serialized queue admission and scheduled recovery continuity; cumulative exact QA and native integration pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -30,7 +30,7 @@
     "run_url": "https://github.com/michels-lab/granada/actions/runs/49337619580",
     "successful_jobs": 6,
     "total_jobs": 6,
-    "qualification": "Last fully verified exact 22c4d51 6/6. Fifth exact 83c065b run 49350566812 cancelled without observed jobs. Sixth code 863a896 run 49353021784 pending."
+    "qualification": "Last fully verified 22c4d51 6/6. Exact f89cd36 run 49353289171 failed both core jobs, package 2/2, Linux skipped. Current ff5f78a pending."
   },
   "milestones": [
     {
@@ -108,9 +108,9 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Fourth exact matrix 6/6; fifth final run cancelled. Seven new regression methods committed; cumulative successor QA pending.",
+    "result": "Previous f89cd36 both Windows core failed at recovery test; Windows package 2/2 passed. Six new regression methods and strengthened existing assertions; cumulative successor QA pending.",
     "compile_command": "python -B -m compileall -q tools",
-    "compile_result": "Last verified exact fourth matrix passed; cumulative successor pending.",
+    "compile_result": "Previous Windows core reached recovery suite; successor validation pending.",
     "kind": "Offline fixtures and mocked CLI only. Native physical lab/Orca/provider acceptance unverified.",
     "total": 1199
   },
@@ -134,7 +134,7 @@
     "lifecycle_campaign": "https://github.com/michels-lab/granada/blob/granada/production-readiness-20261201/docs/GRANADA_LIFECYCLE_CAMPAIGN.md",
     "candidate_handoff": "https://github.com/michels-lab/granada/blob/a5597da7073d2a2a25f63db0b73930bf1b8fa68d/docs/CANDIDATE_HANDOFF.md"
   },
-  "last_updated": "2026-12-14",
+  "last_updated": "2026-12-16",
   "historical_block": {
     "as_of": "2026-12-01",
     "scope": "Production-readiness block for the standalone Granada engine: CI, persistent multi-repository coordination, dependencies and duplicate prevention, worker/host leases, safe dashboard controls and recovery, tests and documentation. No merge, release, deployment or self-development.",
@@ -241,25 +241,25 @@
     "qualification": "Historical engineering block only; concurrency audit invalidated production-safety assumption."
   },
   "last_granada": {
-    "date": "2026-12-14",
+    "date": "2026-12-16",
     "progress_before": 33,
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "863a8960f7769e63f842c5c70633e3fc0908ba9c",
+    "code_sha": "ff5f78a834779cd3b57f14bc4ddcda92b2f3594f",
     "previous_verified_sha": "22c4d51476351634c4cba1bc67c3d04924d0d5fd",
     "previous_ci": "https://github.com/michels-lab/granada/actions/runs/49337619580",
-    "ci": "https://github.com/michels-lab/granada/actions/runs/49353021784",
+    "ci": "https://github.com/michels-lab/granada/actions/runs/49859755489",
     "ci_status": "pending",
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Four functional blocks; seven regression methods; three source/test files. Fifth candidate cancelled; sixth cumulative QA pending. No native execution."
+    "qualification": "Four functional/QA blocks, six regression methods, nine code/test/CI files. Previous f89cd36 failed recovery suite; current exact successor pending. No native execution."
   },
   "master_sync": {
     "status": "blocked",
-    "note": "Previous #281 merged after both required checks, main 5522d97. MASTER_SYNC_BLOCKED only for new sixth report pending canonical validation and merge.",
-    "master_sha": "5522d97c9f4cbcd06260b24632b4aeff7da76c56"
+    "note": "Prior #281 merged. #283 passed both required canonical jobs on old base but is unmergeable; MASTER_SYNC_BLOCKED pending fresh cumulative receipt.",
+    "master_sha": "a978d4f0b21f744c1eb03e7645b8a0fa8616c691"
   },
   "qa_policy": {
     "primary": "native Windows / PowerShell",
@@ -269,7 +269,7 @@
     ],
     "secondary": "Linux compatibility after both Windows jobs pass",
     "physical_acceptance": "pending; authorized lab host, Orca and Ollama separately",
-    "status": "Last exact 22c4d51 6/6; fifth exact cancelled, sixth cumulative successor pending; native acceptance withheld.",
+    "status": "Last exact 22c4d51 6/6; exact f89cd36 Windows core failed, package passed, Linux skipped; cumulative successor pending.",
     "owner_decision": "2026-12-09"
   }
 }

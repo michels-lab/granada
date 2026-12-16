@@ -1,5 +1,9 @@
 # Multi-repository task ledger
 
+## Single-use launch and scheduled chain continuity (2026-12-16)
+
+A fixture spawn invocation requires a durable single-use attempt before Popen; an exception or crash cannot authorize replay. A returned rejection without a handle is recorded separately and is not descendant-exit evidence. Queue admission and session creation are serialized under queue→session writers; journal first, then queue, with exact custody rechecks. A crash may leave an unresolved intent, not unjournaled authorization. Scheduled checkpoint observations and pending review use the complete retained chain and matching archive bytes; absent schedule metadata does not conceal corrupt history or invalidate an otherwise recoverable interrupted publication. No native activation or new authority follows.
+
 ## Owned launch and elapsed-time custody (2026-12-14)
 
 Recheck exact queue and session identity and owned output destinations at the final process creation boundary, while holding cooperative queue and session writers. Reserve capacity using current durable session inventory and current memory/quota policy under the writer, not only a pre-worktree estimate. Use process-local monotonic age for owned child timeouts; retain the clock paired with its handle until settlement. An uncertain exit can only modify the observed session preimage and correlated queue scope. This does not prove descendant exit, cross-process time, or an atomic Popen/journal transaction; uncertain crash windows retain review holds. Production execution remains prohibited.
