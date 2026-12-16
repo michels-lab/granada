@@ -56,6 +56,16 @@ class CheckpointScheduleTests(unittest.TestCase):
         self.assertEqual(self.record.read_bytes(),metadata)
         self.assertEqual({path:path.read_bytes() for path in paths},before)
 
+    def test_absent_schedule_preserves_unanchored_checkpoint_diagnosis(self):
+        self.add()
+        with patch.object(profile,"write_anchor",side_effect=OSError("interrupted")):
+            with self.assertRaises(OSError):
+                r.checkpoint(self.root,self.cfg)
+        self.assertEqual(s.status(self.root,self.cfg,now=NOW)["status"],"schedule_not_configured")
+        self.assertEqual(profile.status(self.root,self.cfg)["checkpoint_plan"]["action"],
+                         "reconcile_published_checkpoint")
+        self.assertFalse(self.record.exists())
+
     def test_schedule_without_metadata_does_not_hide_corrupt_vault(self):
         self.add()
         r.checkpoint(self.root,self.cfg)

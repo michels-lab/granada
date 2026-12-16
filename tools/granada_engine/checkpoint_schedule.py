@@ -261,7 +261,7 @@ def _archive(directory,config,*,current_anchor=True,schedule_doc=None,with_recor
     # The returned digest and records must come from the same observation.
     anchor,custody=profile.verify(Path(config["_root"]),config,directory,with_custody=True)
     paths,snapshots,generation=r._generation_chain(directory,r._profile(config),with_generation=True)
-    if not paths or len(paths)>r.MAX_GENERATIONS:
+    if not paths or (current_anchor and len(paths)>r.MAX_GENERATIONS):
         _fail("generation retention requires review")
     latest=paths[-1]
     by_name={path.name:snapshot for path,snapshot in zip(paths,snapshots)}
@@ -333,7 +333,10 @@ def status(root, config, *, now=None):
         directory = r.vault(root, config)
         path = directory / RECORD
         if not any(_exists(item) for item in (path, _binding_path(config), _witness_path(config), directory / SEAL)):
-            _,previous=_archive(directory,config,with_records=True)
+            # An absent schedule has no scheduling authority to certify.
+            # Allow an otherwise valid interrupted checkpoint/rotation to
+            # retain its own independent recovery diagnosis.
+            _,previous=_archive(directory,config,current_anchor=False,with_records=True)
             if r.SCHEDULE_BINDING in previous:
                 metadata = "metadata_incomplete"
                 return report("schedule_invalid")
