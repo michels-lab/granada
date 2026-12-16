@@ -11,7 +11,7 @@
   "progress_percent": 33,
   "verified_milestones": 4,
   "total_milestones": 12,
-  "current_phase": "Indexed promotion, reciprocal ledger/queue admission, lease history and archive publication identity. Exact successor Windows/Linux CI and native integration pending.",
+  "current_phase": "Manual lease lifecycle replay, indexed queue admission and archive custody. Exact successor CI and lab acceptance pending.",
   "owner_acceptance": false,
   "production_hold": true,
   "release_hold": true,
@@ -108,11 +108,11 @@
   ],
   "tests": {
     "command": "python -B -m unittest discover -s tools -p \"test_granada*.py\"",
-    "result": "Linux Python 3.12.16 offline 1546 passed, 10 skipped. Exact successor hosted QA pending.",
+    "result": "Local Linux Python 3.12.16 offline 1549 passed, 10 skipped. Exact hosted successor pending.",
     "compile_command": "python -B -m compileall -q tools",
     "compile_result": "Local Python 3.12.16 passed",
     "kind": "Offline fixtures and mocked CLI only. Native physical lab/Orca/provider acceptance unverified.",
-    "total": 1556
+    "total": 1559
   },
   "pending": [
     "Ledger/queue crash consistency and dispatch fencing in runtime",
@@ -246,7 +246,7 @@
     "progress_after": 33,
     "verified": 4,
     "total": 12,
-    "code_sha": "42242af25759c03cfb7edd018edb97a30109fc17",
+    "code_sha": "f092585acf1c0f7818a9da78dd2034811cf6d47f",
     "previous_verified_sha": "6275c66b90ccd109c2ab468ac064a502559718cf",
     "previous_ci": "https://github.com/michels-lab/granada/actions/runs/49859942350",
     "ci": null,
@@ -254,12 +254,12 @@
     "merged": false,
     "release": false,
     "owner_acceptance": false,
-    "qualification": "Eleven new tests across queue, ledger and recovery. Local full suite passed with ten skips. No native acceptance."
+    "qualification": "Fourteen new regression methods. 1559 tests, ten skips and no local failures. Runtime acceptance pending."
   },
   "master_sync": {
-    "status": "blocked",
-    "note": "MASTER_SYNC_BLOCKED at writing pending #284 current-base reconciliation and verification on main.",
-    "master_sha": "e24f975ef0080a1ce44a69a55a0548303c99f052"
+    "status": "verified",
+    "note": "Both reports verified on master main for preceding 2f086b4 via #284. This successor requires its own receipt.",
+    "master_sha": "962480f821b91c6e729db550106e9cfb47aca7d3"
   },
   "qa_policy": {
     "primary": "native Windows / PowerShell",

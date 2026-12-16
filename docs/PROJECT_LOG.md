@@ -1,5 +1,13 @@
 # Granada - Project Audit Log
 
+## 2026-12-16 — Manual ownership replay across batched dispositions
+
+[Lifecycle code](https://github.com/michels-lab/granada/commit/f092585acf1c0f7818a9da78dd2034811cf6d47f) validates first acquisition and its recorded clocks, release, re-acquisition and terminal ownership. The first pass assumed every finish needed the original owner and every blocked state was terminal. Valid direct closure after release and resolution after a block now pass. Reusing a departed worker, inventing a first acquisition, changing a recorded deadline or reopening a terminal event fails. Legacy event clocks are checked where present. History is bounded local evidence. It cannot prove process exit or grant runtime authority.
+
+**33% → 33% (4/12).** Local Python 3.12.16 offline discovery ran 1,559 tests, 1,549 passed and 10 skipped. Fourteen regressions added across both commits. Separate offline probes enumerated 4,062 valid paths up to nine transitions with 40,790 pairwise checks. A seeded comparison of 250 inventories over three promotion/sync rounds each reproduced the old decisions on valid inputs. Fifteen additional process races passed. In-memory 10,000 independent tasks promoted in 395 ms, bridge check 131 ms in one local trial. No native throughput claim.
+
+[Master #284](https://github.com/michels-lab/Michel-Software-Standards/pull/284) merged and both reports verified on 962480f for the preceding 2f086b4 checkpoint. [Its CI](https://github.com/michels-lab/granada/actions/runs/49915676876) was running when reviewed. Verify successor hosted jobs separately. The next runtime gate remains authorized read-only lab evidence and independent review. No dispatch, integration, owner acceptance, merge to engine main or release.
+
 ## 2026-12-16 — P0 cross-inventory admission, lease evidence and retained publication
 
 **33% → 33% (4/12).** [Code](https://github.com/michels-lab/granada/commit/42242af25759c03cfb7edd018edb97a30109fc17) on draft #1. [Previous 6275c66 CI](https://github.com/michels-lab/granada/actions/runs/49859942350) verified 6/6, including both previously failing Windows core jobs. Linux Python 3.12.16 offline discovery on this code ran 1,556 tests, 1,546 passed and 10 skipped. Compile and ledger summary passed. Eleven new regressions. Exact successor hosted matrix pending.

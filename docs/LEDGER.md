@@ -1,5 +1,9 @@
 # Multi-repository task ledger
 
+## 2026-12-16 — Manual ownership replay across batched dispositions
+
+[Lifecycle code](https://github.com/michels-lab/granada/commit/f092585acf1c0f7818a9da78dd2034811cf6d47f) validates first acquisition and its recorded clocks, release, re-acquisition and terminal ownership. The first pass assumed every finish needed the original owner and every blocked state was terminal. Valid direct closure after release and resolution after a block now pass. Reusing a departed worker, inventing a first acquisition, changing a recorded deadline or reopening a terminal event fails. Legacy event clocks are checked where present. History is bounded local evidence. It cannot prove process exit or grant runtime authority.
+
 ## Cross-inventory admission and retained lease history (2026-12-16)
 
 The queue writer serializes both CLI lease acquisition and queue admission. A manual acquisition takes ledger then queue. Snapshot appends and transitions into pending/running read and check the ledger while holding the queue writer, without taking a nested ledger lock. A different task ID or mixed case cannot evade a manual repository reservation. A blocked mirror with unresolved exit also excludes foreign queue work. Ordinary untracked pending rows can still share a backlog. Promotion and replay use operation-local repository, ID and active fingerprint indexes. The indexes never survive publication.
