@@ -90,6 +90,26 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(sessions.load_all(self.root,self.cfg)[0]["detail"],"foreign edit")
         self.assertEqual(self.current()["attempts"],1)
 
+    def test_changed_queue_during_worktree_preparation_creates_no_intent(self):
+        self.seed()
+        real=self.engine._prepare_worktree
+        def competing(*args,**kwargs):
+            prepared=real(*args,**kwargs)
+            doc=queue.load(self.root,self.cfg)
+            item=queue.get(doc,"block-1")
+            item.update(state="running",session_id="other-writer",attempts=1)
+            queue.save(self.root,self.cfg,doc)
+            return prepared
+        with patch.object(self.engine,"_prepare_worktree",side_effect=competing), \
+             patch.object(sessions,"reserve_launch",wraps=sessions.reserve_launch) as reserve, \
+             patch.object(module.quiet_process,"Popen") as launch:
+            with self.assertRaisesRegex(ValueError,"stale queue snapshot"):
+                self.engine.tick()
+            reserve.assert_not_called()
+            launch.assert_not_called()
+        self.assertEqual(sessions.load_all(self.root,self.cfg),[])
+        self.assertEqual(self.current()["session_id"],"other-writer")
+
     def test_capacity_rechecked_at_durable_launch_reservation(self):
         self.seed()
         self.cfg["engine"]["max_developers"]=1

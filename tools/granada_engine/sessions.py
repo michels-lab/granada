@@ -484,7 +484,7 @@ class AdmissionRejected(ValueError):
     """The current durable inventory no longer supports an intended launch."""
 
 
-def reserve_launch(root,config,session):
+def reserve_launch(root,config,session,*,recheck=None):
     """Recompute capacity inside the same writer transaction that reserves it."""
     _require_fixture(root,config)
     if session.get("launch_phase")!="launch_intent" or session.get("state")!="running":
@@ -500,10 +500,10 @@ def reserve_launch(root,config,session):
             max_committed_mb=policy["ram"]["max_committed_mb"])
         if not result.allowed:
             raise AdmissionRejected(result.reason)
-    save(root,config,session,_admission_check=check)
+    save(root,config,session,_admission_check=check,_recheck=recheck)
 
 
-def save(root: Path, config: dict, session: dict, *, _admission_check=None) -> None:
+def save(root: Path, config: dict, session: dict, *, _admission_check=None,_recheck=None) -> None:
     """Create a new session only; existing identities require an explicit update."""
     validate(session)
     if session.get("child_exit") is not None:
@@ -535,12 +535,16 @@ def save(root: Path, config: dict, session: dict, *, _admission_check=None) -> N
             from .state_recovery import _no_secrets
             _no_secrets(session)
         existing.require_custody()
+        if _recheck is not None:
+            _recheck()
         target=path(root,config,session["id"])
         published=save_json(target,session,expected_retained=(None,None))
         if existing.identity is None:
             existing.identity=_directory_identity(existing.directory)
         existing.advance(target,session,published)
         existing.require_custody()
+        if _recheck is not None:
+            _recheck()
 
 
 def load_all(root: Path, config: dict) -> list[dict]:

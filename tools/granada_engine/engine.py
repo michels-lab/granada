@@ -728,18 +728,22 @@ class Engine:
             "outcome": None,
             "detail": None,
         }
-        try:
-            sessions_module.reserve_launch(self.root,self.config,session)
-        except sessions_module.AdmissionRejected as error:
-            reason=str(error)
-            queue_module.note_hold(item,reason)
-            return "blocked",reason
-        # Fence the task durably before any provider side effect. A restart
-        # after Popen but before PID journaling must not launch a duplicate.
-        item["attempts"] = int(item.get("attempts", 0)) + 1
-        item.update(provider=adapter.name, model=model_id, session_id=session_id)
-        queue_module.touch(item, state="running", reason="provider launch intent persisted")
-        queue_module.save(self.root, self.config, queue_doc)
+        # Serialize the admission decision and session reservation with the
+        # queue writer. Journal first, then queue: a crash can leave an intent
+        # requiring reconciliation, never an unjournaled provider launch.
+        with queue_module._writer(self.root,self.config):
+            current,_,_=queue_module.plan_save_locked(self.root,self.config,queue_doc)
+            try:
+                sessions_module.reserve_launch(self.root,self.config,session,
+                                               recheck=current.require_custody)
+            except sessions_module.AdmissionRejected as error:
+                reason=str(error)
+                queue_module.note_hold(item,reason)
+                return "blocked",reason
+            item["attempts"]=int(item.get("attempts",0))+1
+            item.update(provider=adapter.name,model=model_id,session_id=session_id)
+            queue_module.touch(item,state="running",reason="provider launch intent persisted")
+            queue_module.save_locked(self.root,self.config,queue_doc)
 
         output_paths=sessions_module.output_paths(self.root,self.config,session_id)
         problem = adapter.pre_run(worktree, model_id)

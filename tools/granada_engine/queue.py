@@ -216,15 +216,20 @@ def plan_save_locked(root,config,doc):
     return current,merged,new
 
 
+def save_locked(root,config,doc):
+    """Publish under the caller's existing queue writer; never acquire it twice."""
+    current,merged,new=plan_save_locked(root,config,doc)
+    published=save_json(path(root,config),merged,expected_retained=current.retained)
+    verify_retained_state(path(root,config),MAX_STATE_BYTES,published)
+    # Keep references to caller-owned rows used by dispatch/finish.
+    doc["items"].extend(new)
+    doc.accept(published)
+
+
 def save(root: Path, config: dict, doc: dict) -> None:
     """Compare existing rows against their read baseline; merge only appends."""
     with _writer(root,config):
-        current,merged,new=plan_save_locked(root,config,doc)
-        published=save_json(path(root,config),merged,expected_retained=current.retained)
-        verify_retained_state(path(root,config),MAX_STATE_BYTES,published)
-        # Keep references to caller-owned rows used by dispatch/finish.
-        doc["items"].extend(new)
-        doc.accept(published)
+        save_locked(root,config,doc)
 
 
 def _writer(root: Path, config: dict):
