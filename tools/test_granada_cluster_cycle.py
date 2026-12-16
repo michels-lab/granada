@@ -6,9 +6,9 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from granada_engine import cluster, master_bridge as bridge
+from granada_engine import cluster, master_bridge as bridge, source_contract
 from granada_engine.cluster_cycle import Contract, Result, Journal, Cycle, run_bounded
 
 A = "a" * 40
@@ -24,6 +24,9 @@ def item(task_id, repo=REPO):
 
 class CycleTests(unittest.TestCase):
     def setUp(self):
+        fixture=patch.object(bridge,"_legacy_fixture_enabled",return_value=True)
+        fixture.start()
+        self.addCleanup(fixture.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name) / "journal.json"
@@ -32,7 +35,9 @@ class CycleTests(unittest.TestCase):
         self.authority.read_plan.return_value = {"tasks": [item("photo")]}
         self.authority.claim.side_effect = lambda task, owner, branch, **kw: {
             "task_id": task, "repository": REPO, "owner": owner,
+            "branch": branch, "claim_commit": B,
             "granada_cluster": self.node.claim_metadata()}
+        self.authority.verify_claim.return_value = True
         self.authority.release.return_value = B
         self.probe = Mock(return_value=(True, "ready"))
         self.executor = Mock(return_value=Result("candidate", "syntax only", A))
@@ -41,6 +46,16 @@ class CycleTests(unittest.TestCase):
     def cycle(self):
         return Cycle(self.authority, self.node, Journal(self.path),
                      [self.contract], self.probe, self.executor)
+
+    def test_migration_holds_before_probe_or_new_journal(self):
+        with patch.object(bridge,"_legacy_fixture_enabled",return_value=False):
+            result=self.cycle().tick()
+        self.assertEqual(result["state"],"migration_hold")
+        self.assertFalse(result["dispatch_allowed"])
+        self.probe.assert_not_called()
+        self.executor.assert_not_called()
+        self.authority.claim.assert_not_called()
+        self.assertFalse(self.path.exists())
 
     def test_success_stays_reserved_for_review(self):
         self.assertEqual(self.cycle().tick()["state"], "review_required")
@@ -56,13 +71,61 @@ class CycleTests(unittest.TestCase):
         self.executor.assert_not_called()
         self.authority.claim.assert_called_once()
 
+    def test_failed_finish_keeps_released_record_and_never_repeats_release(self):
+        from granada_engine import cluster_cycle
+        self.executor.return_value = Result("blocked", "test failed", exit_confirmed=True)
+        original = cluster_cycle.save_json
+        def write(path, doc, **kwargs):
+            if doc["active"] is None and doc["history"]:
+                raise OSError("fixture disk full during finish")
+            return original(path, doc, **kwargs)
+        with unittest.mock.patch.object(cluster_cycle, "save_json", side_effect=write):
+            self.assertEqual(self.cycle().tick()["state"], "reconcile")
+        self.assertEqual(Journal(self.path).doc["active"]["phase"], "released")
+        self.assertEqual(Journal(self.path).doc["active"]["handoff_sha"], B)
+        self.assertEqual(self.cycle().tick()["state"], "reconcile")
+        self.authority.release.assert_called_once()
+        self.executor.assert_called_once()
+
+    def test_stale_journal_writer_preserves_newer_durable_intent(self):
+        stale = Journal(self.path)
+        current = Journal(self.path)
+        current.begin(item("photo"), "fixture-owner", "granada/fixture", self.node, self.contract)
+        before = self.path.read_bytes()
+        with self.assertRaises(cluster.ClusterError):
+            stale.begin(item("other"), "other-owner", "granada/other", self.node)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertIsNone(stale.doc["active"])
+
+
+    def test_byte_equal_semantics_are_not_an_exact_cluster_preimage(self):
+        journal=Journal(self.path)
+        journal.begin(item("photo"),"fixture-owner","granada/fixture",self.node,self.contract)
+        self.path.write_bytes(self.path.read_bytes()+b" ")
+        before=self.path.read_bytes()
+        with self.assertRaises(cluster.ClusterError):
+            journal.phase("claimed",claim_commit=B)
+        self.assertEqual(self.path.read_bytes(),before)
+        self.assertEqual(journal.doc["active"]["phase"],"claim_intent")
+
+    def test_failed_phase_write_does_not_advance_in_memory(self):
+        from granada_engine import cluster_cycle
+        journal = Journal(self.path)
+        journal.begin(item("photo"), "fixture-owner", "granada/fixture", self.node, self.contract)
+        before = self.path.read_bytes()
+        with unittest.mock.patch.object(cluster_cycle, "save_json", side_effect=OSError("fixture failure")):
+            with self.assertRaises(OSError):
+                journal.phase("claimed", claim_commit=B)
+        self.assertEqual(journal.doc["active"]["phase"], "claim_intent")
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_executor_error_preserves_reservation(self):
         self.executor.side_effect = OSError("worker lost")
         self.assertEqual(self.cycle().tick()["state"], "reconcile")
         self.authority.release.assert_not_called()
 
     def test_blocked_handoff_then_independent_selection(self):
-        self.executor.return_value = Result("blocked", "test failed")
+        self.executor.return_value = Result("blocked", "test failed", exit_confirmed=True)
         self.authority.read_plan.side_effect = [{"tasks": [item("photo")]}, {"tasks": []}]
         results = run_bounded(self.cycle(), 3)
         self.assertEqual([r["state"] for r in results], ["blocked", "idle"])
@@ -70,6 +133,29 @@ class CycleTests(unittest.TestCase):
         self.assertIsNone(doc["active"])
         self.assertEqual(doc["history"][0]["handoff_sha"], B)
         self.assertEqual(doc["attempted"], ["photo"])
+
+    def test_unconfirmed_blocked_worker_is_not_released(self):
+        self.executor.return_value = Result("blocked", "worker lost")
+        self.assertEqual(self.cycle().tick()["state"], "reconcile")
+        self.authority.release.assert_not_called()
+        self.assertEqual(self.cycle().tick()["state"], "reconcile")
+        self.executor.assert_called_once()
+
+    def test_fresh_claim_fence_before_executor(self):
+        self.authority.verify_claim.side_effect = bridge.BridgeError("master moved")
+        self.assertEqual(self.cycle().tick()["state"], "reconcile")
+        self.executor.assert_not_called()
+        self.authority.release.assert_not_called()
+
+    def test_missing_claim_commit_never_executes(self):
+        original = self.authority.claim.side_effect
+        def no_commit(*args, **kwargs):
+            row = original(*args, **kwargs)
+            row.pop("claim_commit")
+            return row
+        self.authority.claim.side_effect = no_commit
+        self.assertEqual(self.cycle().tick()["state"], "reconcile")
+        self.executor.assert_not_called()
 
     def test_no_contract_no_dispatch(self):
         cycle = Cycle(self.authority, self.node, Journal(self.path), [], self.probe, self.executor)
@@ -82,10 +168,61 @@ class CycleTests(unittest.TestCase):
         self.authority.claim.assert_not_called()
 
     def test_missing_release_proof_preserves_active(self):
-        self.executor.return_value = Result("blocked", "verification failed")
+        self.executor.return_value = Result("blocked", "verification failed", exit_confirmed=True)
         self.authority.release.return_value = ""
         self.assertEqual(self.cycle().tick()["state"], "reconcile")
         self.assertIsNotNone(Journal(self.path).doc["active"])
+
+    def test_crashed_release_requires_fresh_external_reconciliation(self):
+        self.executor.return_value = Result("blocked", "test failed", exit_confirmed=True)
+        with unittest.mock.patch.object(Journal, "finish", side_effect=SystemExit("crash")):
+            with self.assertRaises(SystemExit):
+                self.cycle().tick()
+        before = self.path.read_bytes()
+        self.assertEqual(Journal(self.path).doc["active"]["phase"], "released")
+        self.assertEqual(self.cycle().tick()["state"], "reconcile")
+        self.assertEqual(self.path.read_bytes(), before)
+        self.executor.assert_called_once()
+        self.authority.release.assert_called_once()
+
+    def test_invalid_attempt_history_rejected_without_dispatch(self):
+        for doc in (
+            {"version": True, "active": None, "attempted": [], "history": []},
+            {"version": 1, "attempted": [], "history": []},
+            {"version": 1, "active": None, "attempted": ["photo"], "history": []},
+            {"version": 1, "active": None, "attempted": ["photo", "photo"], "history": []},
+            {"version": 1, "active": {"phase": "released"}, "attempted": [], "history": []},
+        ):
+            self.path.write_text(json.dumps(doc), encoding="utf-8")
+            before = self.path.read_bytes()
+            with self.assertRaises(cluster.ClusterError):
+                self.cycle()
+            self.assertEqual(self.path.read_bytes(), before)
+        self.executor.assert_not_called()
+        self.authority.claim.assert_not_called()
+
+    def test_package_source_moves_after_claim_no_worker_launch(self):
+        package = source_contract.PackageContract("photo", REPO, A,
+            (source_contract.Change("helper.py", "add", "python"),), "scope")
+        original = self.authority.claim.side_effect
+        def claim(*args, **kwargs):
+            return {**original(*args, **kwargs), "granada_contract": package.claim_metadata()}
+        self.authority.claim.side_effect = claim
+        check = Mock(side_effect=[package.source_proof(), {}])
+        cycle = Cycle(self.authority, self.node, Journal(self.path), [package],
+                      self.probe, self.executor, source_check=check)
+        self.assertEqual(cycle.tick()["state"], "blocked")
+        self.executor.assert_not_called()
+        self.authority.release.assert_called_once()
+
+    def test_package_mismatched_published_digest_never_launches(self):
+        package = source_contract.PackageContract("photo", REPO, A,
+            (source_contract.Change("helper.py", "add", "python"),), "scope")
+        cycle = Cycle(self.authority, self.node, Journal(self.path), [package],
+                      self.probe, self.executor, source_check=lambda c: c.source_proof())
+        self.assertEqual(cycle.tick()["state"], "reconcile")
+        self.executor.assert_not_called()
+        self.authority.release.assert_not_called()
 
     def test_unsafe_contract_rejected(self):
         for path in ("../helper.js", "x/../../evil.js", "file.py", "x/y.js;cmd"):
@@ -97,6 +234,9 @@ class CycleTests(unittest.TestCase):
 class GitRaceTests(unittest.TestCase):
     """Competing non-force pushes to a real disposable bare repo."""
     def test_only_one_claim_wins(self):
+        fixture=patch.object(bridge,"_legacy_fixture_enabled",return_value=True)
+        fixture.start()
+        self.addCleanup(fixture.stop)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             remote, seed = root / "remote.git", root / "seed"

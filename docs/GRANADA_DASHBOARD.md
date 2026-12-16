@@ -1,11 +1,73 @@
 # Granada dashboard
 
-Local read-only operations monitor. Run `python -B tools/granada_dashboard.py` from any engine checkout that contains the dashboard. Browser opens a randomly tokenized loopback URL; keep its console running. Ctrl+C closes only the monitor. Optional `--orca-root`, `--port` and `--no-browser`. No npm installation or paid service.
+Local operations monitor. Run `python -B tools/granada_dashboard.py` from any engine checkout that contains the dashboard. The console prints a randomly tokenized loopback URL; keep it running. Ctrl+C closes only the monitor. Optional `--orca-root`, `--port` and `--no-browser`. No npm installation or paid service.
 
-The monitor discovers the main coordinator's known state directory, pilot configurations in Orca/pilot-* and real-candidates/*/config.json. It reads queue.json, state.json, session journals and a bounded tail of progress.jsonl. Refresh every five seconds, with campaign switch, manual refresh and pause of monitoring. It shows coordinator RAM, reported reservation, model, provider, alive process indicator, task targets, verification reason and session duration. It never starts, stops, repairs or publishes tasks.
+Journal reads remain read-only. The only mutation is a validated pause/resume request sent to the engine control inbox (`control.json`): the POST endpoint requires the per-process URL token, loopback Host, same-origin Origin when present, `application/json`, an allowlisted action, a known campaign and rate limiting. The dashboard never starts, stops, repairs or publishes anything. The engine consumes the request on its next cycle.
+
+The monitor discovers the main coordinator's known state directory, pilot configurations in Orca/pilot-* and real-candidates/*/config.json. It reads queue.json, state.json, session journals and a bounded tail of progress.jsonl. Refresh every five seconds, with campaign switch, manual refresh and pause of monitoring. It shows coordinator RAM, reported reservation, model, provider, alive process indicator, task targets, verification reason, session duration, ledger summary (cross-repository tasks, ready/waiting, workers, active leases) and read-only recovery guidance for interrupted engines, orphan sessions, unconfirmed tasks and stale locks.
 
 Read-only data is not a coherent transactional snapshot; concurrent journal updates may briefly disagree. A stale read is clearly indicated. No raw command or brief is sent to the browser. Fields such as verification errors may contain sensitive project information; do not share the local dashboard URL. Server is bound to 127.0.0.1, checks Host, requires a per-process random URL token and rejects POST. It is not designed for remote or multi-user hosting.
 
 Limitations: no live generation tokens, remote RAM measurement, actual Git diff, or production verification claim. Authorized targets are displayed separately from verified modification evidence. Done is only the configured verification result, including syntax-only candidates. No integration with Orca's native visual shell yet.
 
-Regression command: `python -B -m unittest discover -s tools -p test_granada_dashboard.py -v`. Six synthetic tests check read-only behavior, omission of raw commands/briefs, path allowlist, dead workers, empty root and bounded history. Tests and browser acceptance must be run on the coordinator; no test execution claimed by this commit.
+Regression command: `python -B -m unittest discover -s tools -p test_granada_dashboard.py -v`. Synthetic tests check read-only journal behavior, omission of raw commands/briefs, path allowlist, dead workers, empty root, bounded history, recovery hints, control capabilities and the authenticated control endpoint (valid request, invalid action/content type/campaign). Browser visual acceptance remains pending.
+
+## Coordination and continuity
+
+The selected campaign displays a read-only panel for fixed local `cluster-journal.json` and `supervisor-cycle.json` files and the ledger quarantine count. An absent or invalid journal is unknown; even a recorded executing/empty state is not live liveness proof. The supervisor journal is synthetic-only. Candidate review and reconciliation guidance points to explicit CLI operations, never a dashboard dispatch or claim release. Production remains held. See [candidate handoff](CANDIDATE_HANDOFF.md).
+
+
+### Native request watch (historical evidence only)
+
+If the operator explicitly chooses the fixed `request-watch.json` file in the selected private campaign state directory when running the native watcher, the coordination panel reads its bounded sanitized projection. It never reads other arbitrary journals or displays salt, hashes, private request IDs, paths or raw specs. An observed exit requires independent review; quarantine means preserve the journal and do not retry. Missing or invalid journals mean unknown, not idle. No new dashboard control or runtime action is exposed. The current candidate requires exact-head CI and rendered/owner acceptance separately.
+
+
+### Multi-request campaign projection
+
+The selected private campaign state directory may contain the fixed `request-campaign.json` summary. The panel shows ordinal slots, historical states and sample counts, never native selectors, contract fingerprints or current liveness. The separate `supervisor-campaign-review` command checks private slot evidence and interrupted checkpoint recovery; the dashboard summary alone does not certify consistency or worker exit.
+
+
+### Provider inventory card
+
+If the selected private state directory contains a fixed `provider-observation.json` generated by `supervisor-provider-probe --output NEW.json`, the panel independently validates its shape and projects inventory, capture freshness and Ollama prerequisites/holds. It never presents an agent as ready to execute, certifies no quota or cost, and makes no runtime requests. Do not overwrite existing reports; retain older evidence outside the selected directory before a new capture. Missing/invalid data remains unknown. No launch button is added.
+
+
+### Combined lab evidence card
+
+The fixed private `lab-preflight.json` in the selected campaign state directory is independently reviewed on every dashboard read. It presents separate structural Orca/master/provider checks, missing evidence, historical freshness and fixed quarantine/review reasons. It never exposes raw evidence. Duplicate keys and invalid reports are held; a recent structural pass remains distinct from authenticated runtime, functional QA or owner acceptance. No action is exposed. Only place a privately reviewed capture there; do not commit real captures.
+
+### Shared native-watch structural validation
+
+The dashboard uses the same pure validators as native request and campaign journals, rejecting contradictory history, timestamps, terminal markers and counters. The campaign card now reads only the fixed reserved slot inventory, independently validates the structural relationship using the recovery validator, and bookends exact bytes and membership. It distinguishes missing/divergent/extra records, intact committed history, a sealed pending sample, and a pending baseline without a new sample. It does not verify selector/manifest binding or actual native ownership; no raw identifiers, timestamps, private paths or digests are projected. Current reservation-free lab advisories are displayed separately from structural acceptance. No runtime authorization follows a valid summary.
+
+## Managed profile recovery projection (candidate, 2026-12-09)
+
+The optional absolute `--recovery-config` startup argument selects a single read-only managed profile status. It is not an HTTP query parameter, does not expand legacy campaign discovery, and never admits a managed or quarantined state directory to the control endpoint. The coordination panel displays the recovery status, verified-generation count, unclassified count when applicable, and observation timestamp (with cache label). The server bounds archive rechecks to one per 15 seconds; the observation is historical and never grants activation, dispatch, replay or claim authority. No profile path, ID, archive contents, task IDs or secrets are exposed. Browser visual/physical acceptance remains pending. See [state recovery](STATE_RECOVERY.md).
+
+## Registered external source counts (2026-12-09 candidate)
+
+The explicit startup-selected managed profile projection also reports counts of registered external sources, known journal records and excluded names. A matching checkpoint can coexist with a runtime or external inventory review hold. The timestamped historical observation never exposes source paths/identities, content or authority; no control, restore or scheduler action is added. See [state recovery](STATE_RECOVERY.md).
+
+## Checkpoint schedule observation (2026-12-09 candidate)
+
+The startup-selected managed profile card exposes schedule due/ready, interrupted/invalid/clock-review state, fixed interval, next eligibility and receipt kind. No schedule ID, raw digest, private paths, SID or control is exposed. A current snapshot can coexist with unresolved schedule intent. A due window or receipt is not proof of an installed/running Windows task or authority. The existing historical timestamp/cache and loopback-only read boundary remain. See [state recovery](STATE_RECOVERY.md).
+
+## Schedule metadata diagnosis (2026-12-09)
+
+Read-only checkpoint status distinguishes missing primary, witness or seal, invalid/divergent evidence and consistent copies. Diagnostics are redacted and do not expose repair controls, paths or authority. See [recovery](STATE_RECOVERY.md).
+
+## Windows process evidence (2026-12-09)
+
+The recovery card shows local process-cohort state and external cohort counts, aggregate recorded identities and fixed reason categories. These are historical counts, possibly duplicated across sources, not running-worker counts. The card cannot sample, initialize, repair, stop or release a worker. See [process continuity](PROCESS_COHORT.md).
+
+## Cohort continuity diagnosis (2026-12-09)
+
+The redacted dashboard distinguishes missing primary, missing witness, witness ahead and divergent copies in the existing recovery card. It provides no repair button, process operation or authority mutation. See [process continuity](PROCESS_COHORT.md).
+
+## Capacity inventory (2026-12-09)
+
+The local historical campaign view separates running journals from interrupted/settlement-held capacity reservations. The `capacity` projection reports bounded inventory completeness, recorded reservations, held count, declared local reservations and MiB only when the corresponding fields are known. Invalid/duplicate/oversized inventories never show zero capacity as a free-host claim. The UI shows held cards separately and keeps unknown RAM unknown; no new mutation, worker launch, actual exit or idle-host proof. Managed/quarantined profiles remain excluded from legacy selection.
+
+## Coordination evidence integrity
+
+The dashboard uses the same bounded retained-descriptor reader as recovery for cluster, supervisor, request, provider and lab evidence. It compares exact bytes before and after structural projection. Aliased, changed and out-of-bound evidence is invalid, never idle. The supervisor panel reports normalized serialized size and remaining durable count capacity, including a terminal capacity diagnostic for an existing fixture intent; no account identifiers or permission to launch are derived.

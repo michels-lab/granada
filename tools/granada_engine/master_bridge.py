@@ -12,8 +12,10 @@ import re
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
+from functools import wraps
+from .store import file_lock, save_json
 
-from . import quiet_process
+from . import quiet_process, strict_json
 
 MASTER = "michels-lab/Michel-Software-Standards"
 REMOTE = "https://github.com/" + MASTER + ".git"
@@ -22,12 +24,24 @@ HANDOFFS = ".michelslab/task-handoffs.json"
 QUEUE = "reports/action-queue.json"
 APPS = ".michelslab/apps.json"
 PRIORITY = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
-SUPPORTED = frozenset(("michels-lab/FoamLens", "michels-lab/michel-s-life",
-                       "michels-lab/IG-Cleaner-Pro"))
+from . import product_policy
+SUPPORTED = product_policy.SOURCE_APPS
 
 
 class BridgeError(RuntimeError):
     pass
+
+
+def _legacy_fixture_enabled():
+    # No configuration, environment variable or CLI can enable legacy
+    # mutation. Offline regression tests replace this predicate in-process
+    # only against mocked calls or disposable local Git remotes.
+    return False
+
+
+def require_legacy_fixture():
+    if not _legacy_fixture_enabled():
+        raise BridgeError("legacy claim-based mutation and new launches disabled by owner; use Git and structured handoff")
 
 
 def now_iso():
@@ -49,13 +63,18 @@ def index_items(document):
 
 
 def validate_claims(document):
+    from .source_contract import valid_claim_metadata
     if document.get("version") != 1 or not isinstance(document.get("claims"), dict):
         raise BridgeError("invalid master claims")
     if not isinstance(document.get("history"), list):
         raise BridgeError("invalid master claim history")
     for key, claim in document["claims"].items():
-        if not isinstance(claim, dict) or claim.get("task_id") != key or not claim.get("repository") or not claim.get("owner"):
+        if (not isinstance(claim, dict) or claim.get("task_id") != key
+                or not isinstance(claim.get("repository"), str) or not claim["repository"]
+                or not isinstance(claim.get("owner"), str) or not claim["owner"]):
             raise BridgeError("invalid claim entry")
+        if "granada_contract" in claim and not valid_claim_metadata(claim["granada_contract"]):
+            raise BridgeError("invalid reviewed package claim")
     return document["claims"]
 
 
@@ -68,23 +87,28 @@ def plan(queue, claims, registry, approved=(), excluded=()):
     """
     items = index_items(queue)
     reservations = validate_claims(claims)
-    if registry.get("version") != 2 or registry.get("authority_repository") != MASTER or not isinstance(registry.get("projects"), list):
-        raise BridgeError("unexpected app registry authority")
-    apps = {p.get("repository") for p in registry["projects"]
-            if isinstance(p, dict) and p.get("role") == "application"} & SUPPORTED
+    try:
+        product_policy.registry_index(registry)
+    except ValueError as exc:
+        raise BridgeError("invalid master app registry") from exc
+    apps = SUPPORTED
     approved, excluded = set(approved), set(excluded)
     rows = []
     for task_id, item in items.items():
         repo = item.get("repository")
+        if not isinstance(repo,str):
+            raise BridgeError("invalid task repository identity")
         if repo not in apps:
             continue
         priority = item.get("priority")
         handoff = item.get("last_handoff") or {}
         if not isinstance(handoff, dict):
             raise BridgeError("invalid handoff summary")
-        if task_id in reservations:
+        if product_policy.blocked_reason(repo, registry):
+            reason = "product admission held by master"
+        elif task_id in reservations:
             reason = "claimed; no automatic takeover"
-        elif any(c.get("repository") == repo for c in reservations.values()):
+        elif any(c["repository"].casefold() == repo.casefold() for c in reservations.values()):
             reason = "repository reserved; avoid overlapping work"
         elif item.get("claim_status") != "unclaimed":
             reason = "queue claim status requires reconciliation"
@@ -106,6 +130,14 @@ def plan(queue, claims, registry, approved=(), excluded=()):
     return sorted(rows, key=lambda r: (PRIORITY.get(r["priority"], 9), r["id"]))
 
 
+def serialized(method):
+    @wraps(method)
+    def locked(self, *args, **kwargs):
+        with self.transaction():
+            return method(self, *args, **kwargs)
+    return locked
+
+
 class MasterCheckout:
     """Read and mutate only the authoritative main using a dedicated checkout.
 
@@ -113,51 +145,190 @@ class MasterCheckout:
     fast-forward push. A competing update causes rejection; callers must stop
     and reconcile rather than force or silently retry.
     """
-    def __init__(self, root):
+    def __init__(self, root, *, observation_deadline=None):
+        self._observation_deadline=observation_deadline
         self.root = Path(root).resolve(strict=True)
         if not (self.root / ".git").is_dir():
             raise BridgeError("dedicated master clone required")
-        if self.git("remote", "get-url", "origin").rstrip("/") not in (REMOTE, REMOTE[:-4]):
-            raise BridgeError("unexpected master origin")
-        if self.git("remote", "get-url", "--push", "origin").rstrip("/") not in (REMOTE, REMOTE[:-4]):
-            raise BridgeError("unexpected master push destination")
+        self.verify_origin()
+
+    def verify_origin(self):
+        from . import git_origin
+        try:
+            return git_origin.observe(self.git,(REMOTE,REMOTE[:-4]),allow_trailing_slash=True)
+        except ValueError as exc:
+            raise BridgeError("unexpected master origin inventory") from exc
 
     def git(self, *args):
+        from . import observation_budget
+        deadline=getattr(self,"_observation_deadline",None)
+        timeout=60 if deadline is None else observation_budget.remaining(deadline,60)
         import os
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
-        env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="Never")
+        env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="Never",
+                   GIT_NO_REPLACE_OBJECTS="1")
+        if deadline is not None:
+            timeout=observation_budget.remaining(deadline,60)
         result = quiet_process.run(
             ["git", "-c", "core.hooksPath=" + os.devnull, "-c", "core.fsmonitor=false",
              "-c", "maintenance.auto=false", "-C", str(self.root), *args],
             env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-            timeout=60)
+            encoding="utf-8", errors="strict", timeout=timeout)
+        if deadline is not None:
+            observation_budget.remaining(deadline)
         if result.returncode:
             raise BridgeError("master git operation failed: " + args[0])
         return result.stdout.strip()
+
+    def transaction(self):
+        # Serialize fetch/checkout/commit/publication inside a shared clone.
+        # Separate clones still contend via the non-force remote push.
+        return file_lock(self.root / ".git" / "granada-authority.lock")
 
     @property
     def pending_path(self):
         return self.root / ".git" / "granada-pending-transaction.json"
 
     def pending_transaction(self):
-        if not self.pending_path.exists():
-            return None
-        doc = json.loads(self.pending_path.read_text(encoding="utf-8"))
-        if not isinstance(doc, dict) or not all(re.fullmatch(r"[0-9a-f]{40}", str(doc.get(k, ""))) for k in ("base", "commit")):
+        from .store import _read_state_bytes
+        try:
+            raw=_read_state_bytes(self.pending_path,32_000)
+            if raw is None:
+                return None
+            doc = strict_json.loads(raw.decode("utf-8"))
+        except (OSError, ValueError, RecursionError) as exc:
+            raise BridgeError("invalid pending transaction; preserve for review") from exc
+        if not isinstance(doc, dict) or not isinstance(doc.get("base"), str) or not re.fullmatch(r"[0-9a-f]{40}", doc["base"]):
+            raise BridgeError("invalid pending transaction; manual reconciliation required")
+        # Older records remain visible but can never be automatically cleared.
+        if set(doc) == {"base", "commit"}:
+            if isinstance(doc["commit"], str) and re.fullmatch(r"[0-9a-f]{40}", doc["commit"]):
+                return doc
+            raise BridgeError("invalid legacy pending transaction")
+        if (set(doc) != {"base", "commit", "message", "phase"}
+                or not isinstance(doc["message"], str)
+                or not re.fullmatch(r"(claim|heartbeat|release) [A-Za-z0-9][A-Za-z0-9_.:/-]{0,179}", doc["message"])):
+            raise BridgeError("invalid pending transaction; preserve for review")
+        if doc["phase"] == "commit_intent" and doc["commit"] is None:
+            return doc
+        if (doc["phase"] != "push_intent" or not isinstance(doc["commit"], str)
+                or not re.fullmatch(r"[0-9a-f]{40}", doc["commit"]) or doc["commit"] == doc["base"]):
             raise BridgeError("invalid pending transaction; manual reconciliation required")
         return doc
 
     def reconcile_pending(self, remote_head):
         pending = self.pending_transaction()
         if pending is None:
-            return
-        # A network error may have happened AFTER GitHub accepted the push.
-        # Only a remote ancestry proof permits clearing the durable record.
+            return None
+        # A crash before the local commit has no unambiguous published identity.
+        # Never guess from the current HEAD or replay the transaction.
+        if pending.get("phase") != "push_intent":
+            raise BridgeError("pre-commit or legacy transaction requires independent review")
+        message = pending.get("message")
+        if not isinstance(message, str) or not re.fullmatch(
+                r"(claim|heartbeat|release) [A-Za-z0-9][A-Za-z0-9_.:/-]{0,179}", message):
+            raise BridgeError("unknown transaction scope; preserve journal")
+        base, commit = pending["base"], pending["commit"]
+        if (not isinstance(remote_head, str) or not re.fullmatch(r"[0-9a-f]{40}", remote_head)
+                or base == commit):
+            raise BridgeError("invalid published transaction identity")
         try:
-            self.git("merge-base", "--is-ancestor", pending["commit"], remote_head)
-        except BridgeError as exc:
+            self.git("merge-base", "--is-ancestor", commit, remote_head)
+            if self.git("show", "-s", "--format=%P", commit) != base:
+                raise BridgeError("transaction parent mismatch")
+            if self.git("show", "-s", "--format=%s", commit) != "granada: " + message:
+                raise BridgeError("transaction subject mismatch")
+            paths = set(self.git("diff-tree", "--no-commit-id", "--no-renames",
+                                 "--no-ext-diff", "-r", "--name-only", base, commit).splitlines())
+            expected = {CLAIMS, HANDOFFS} if message.startswith("release ") else {CLAIMS}
+            if paths != expected:
+                raise BridgeError("transaction path scope mismatch")
+            task_id = message.split(" ", 1)[1]
+            before_doc = strict_json.loads(self.git("show", base + ":" + CLAIMS))
+            after_doc = strict_json.loads(self.git("show", commit + ":" + CLAIMS))
+            before = validate_claims(before_doc)
+            after = validate_claims(after_doc)
+            if {k:v for k,v in before_doc.items() if k not in ("claims", "history")} != {
+                    k:v for k,v in after_doc.items() if k not in ("claims", "history")}:
+                raise BridgeError("transaction changed claim policy")
+            if not message.startswith("release ") and before_doc["history"] != after_doc["history"]:
+                raise BridgeError("transaction changed claim history")
+            if {k:v for k,v in before.items() if k != task_id} != {
+                    k:v for k,v in after.items() if k != task_id}:
+                raise BridgeError("transaction changed unrelated reservations")
+            action = message.split(" ", 1)[0]
+            old, new = before.get(task_id), after.get(task_id)
+            if action == "claim":
+                if old is not None or not new or not new["owner"].startswith("granada-"):
+                    raise BridgeError("invalid claim transition")
+            elif action == "heartbeat":
+                if not old or not new or {k:v for k,v in old.items() if k != "heartbeat_at"} != {
+                        k:v for k,v in new.items() if k != "heartbeat_at"}:
+                    raise BridgeError("invalid heartbeat transition")
+            else:
+                if not old or new is not None:
+                    raise BridgeError("invalid release transition")
+                before_handoffs = strict_json.loads(self.git("show", base + ":" + HANDOFFS))
+                handoffs = strict_json.loads(self.git("show", commit + ":" + HANDOFFS))
+                self._verify_release_history(task_id, old, before_doc, after_doc,
+                                             before_handoffs, handoffs)
+            if self.git("ls-remote", "--exit-code", "origin", "refs/heads/main").split() != [
+                    remote_head, "refs/heads/main"]:
+                raise BridgeError("master moved during publication proof")
+        except (BridgeError, ValueError, TypeError, AttributeError, KeyError, RecursionError) as exc:
             raise BridgeError("unpublished or ambiguous master transaction; preserve checkout and reconcile") from exc
         self.pending_path.unlink()
+        return {"state": "published_transaction_reconciled", "commit": commit,
+                "master_sha": remote_head, "action": action, "dispatch_allowed": False,
+                "claim_mutation_allowed": False, "production_hold": True}
+
+    @staticmethod
+    def _verify_release_history(task_id, old, before, after, prior, current):
+        """Accept only one correlated append; never erase unrelated history.
+
+        Master history pruning is deliberately held for independent review.
+        """
+        for doc in (prior, current):
+            if (not isinstance(doc, dict) or type(doc.get("version")) is not int
+                    or doc["version"] != 1 or not isinstance(doc.get("latest"), dict)
+                    or not isinstance(doc.get("history"), list)):
+                raise BridgeError("invalid release handoff inventory")
+        if {k:v for k,v in prior.items() if k not in ("latest","history")} != {
+                k:v for k,v in current.items() if k not in ("latest","history")}:
+            raise BridgeError("release changed handoff policy")
+        if {k:v for k,v in prior["latest"].items() if k != task_id} != {
+                k:v for k,v in current["latest"].items() if k != task_id}:
+            raise BridgeError("release changed unrelated handoffs")
+        h = current["latest"].get(task_id)
+        if (not isinstance(h, dict) or h.get("task_id") != task_id
+                or h.get("repository") != old["repository"] or h.get("from_owner") != old["owner"]
+                or h.get("from_role") != old.get("role") or h.get("branch") != old.get("branch")
+                or h.get("status") != "released" or h.get("evidence_status") != "blocked"
+                or not isinstance(h.get("handoff_id"), str) or not h["handoff_id"]
+                or not isinstance(h.get("blockers"), list) or not h["blockers"]):
+            raise BridgeError("release handoff mismatch")
+        if (any(isinstance(row,dict) and row.get("handoff_id") == h["handoff_id"] for row in prior["history"])
+                or current["history"] != prior["history"] + [h]):
+            raise BridgeError("release handoff history not a unique append")
+        if len(after["history"]) != len(before["history"])+1 or after["history"][:-1] != before["history"]:
+            raise BridgeError("release claim history not a unique append")
+        closed = after["history"][-1]
+        if (not isinstance(closed, dict) or any(closed.get(k) != v for k,v in old.items())
+                or closed.get("status") != "released" or closed.get("handoff_id") != h["handoff_id"]):
+            raise BridgeError("release archive identity mismatch")
+
+    @serialized
+    def recover_publication(self):
+        """Prove an already published transaction without checkout/reset/push."""
+        pending = self.pending_transaction()
+        if pending is None:
+            return {"state": "no_pending_transaction", "dispatch_allowed": False,
+                    "claim_mutation_allowed": False, "production_hold": True}
+        if pending.get("phase") != "push_intent":
+            raise BridgeError("pre-commit transaction needs independent review")
+        self.git("fetch", "--no-tags", "--no-recurse-submodules", "origin", "refs/heads/main")
+        remote_head = self.git("rev-parse", "--verify", "FETCH_HEAD")
+        return self.reconcile_pending(remote_head)
 
     def refresh(self):
         if self.git("status", "--porcelain", "--untracked-files=all"):
@@ -171,7 +342,10 @@ class MasterCheckout:
         return base
 
     def document(self, path):
-        return json.loads((self.root / path).read_text(encoding="utf-8"))
+        try:
+            return strict_json.loads((self.root / path).read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError) as exc:
+            raise BridgeError("invalid master document") from exc
 
     def current_queue(self):
         queue = self.document(QUEUE)
@@ -183,40 +357,31 @@ class MasterCheckout:
                 item["last_handoff"] = handoffs["latest"][item["id"]]
         return queue
 
-    def read_plan(self, approved=(), excluded=(), *, fetch=False):
-        # Never check out or mutate the worktree to display the backlog.
-        # Fetch is explicit and updates only Git's object/ref metadata.
-        if fetch:
-            self.git("fetch", "--no-tags", "origin", "refs/heads/main")
-        base = self.git("rev-parse", "--verify", "FETCH_HEAD" if fetch else "refs/remotes/origin/main")
-        if not re.fullmatch(r"[0-9a-f]{40}", base):
-            raise BridgeError("invalid master snapshot")
-        def read(path):
-            return json.loads(self.git("show", base + ":" + path))
-        queue, claims, apps, handoffs = (read(p) for p in (QUEUE, CLAIMS, APPS, HANDOFFS))
-        if not isinstance(handoffs.get("latest"), dict):
-            raise BridgeError("invalid master handoffs")
-        for item in index_items(queue).values():
-            if item["id"] in handoffs["latest"]:
-                item["last_handoff"] = handoffs["latest"][item["id"]]
-        active = validate_claims(claims)
-        return {"master_sha": base, "fetched": fetch,
-                "tasks": plan(queue, claims, apps, approved, excluded),
-                "reservations": [{"task_id": task_id, "repository": c["repository"],
-                                  "owner": c["owner"], "heartbeat_at": c.get("heartbeat_at"),
-                                  "cluster": c.get("granada_cluster")}
-                                 for task_id, c in sorted(active.items())]}
+    @serialized
+    def read_plan(self, approved=(), excluded=(), *, fetch=False, batch_limit=3):
+        from .development_plan import observe_locked
+        return observe_locked(self, fetch=fetch, excluded=excluded, batch_limit=batch_limit)
 
-    def claim(self, task_id, owner, branch, *, approved, node=None):
+    @serialized
+    def claim(self, task_id, owner, branch, *, approved, node=None, contract=None):
+        require_legacy_fixture()
         if not re.fullmatch(r"granada-[A-Za-z0-9_.-]{1,100}", owner):
             raise BridgeError("unique Granada owner required")
         if not re.fullmatch(r"granada/[A-Za-z0-9_.-]{1,120}", branch) or branch.endswith(".lock") or ".." in branch:
             raise BridgeError("invalid candidate branch")
         base = self.refresh()
         queue, doc, apps = self.current_queue(), self.document(CLAIMS), self.document(APPS)
+        if doc.get("reservation_mode") is not None:
+            raise BridgeError("legacy fixture cannot mutate an explicitly governed reservation policy")
         eligible = {r["id"]: r for r in plan(queue, doc, apps, approved) if r["eligible"]}
         if task_id not in eligible:
             raise BridgeError("task not eligible; no claim published")
+        if contract is not None:
+            from .source_contract import PackageContract
+            if (not isinstance(contract, PackageContract) or node is None
+                    or contract.task_id != task_id
+                    or contract.repository != eligible[task_id]["repository"]):
+                raise BridgeError("package claim scope mismatch")
         timestamp = now_iso()
         claim = {"task_id": task_id, "repository": eligible[task_id]["repository"],
                  "owner": owner, "role": "app-maintainer", "branch": branch,
@@ -227,13 +392,67 @@ class MasterCheckout:
                 raise BridgeError("cluster owner must identify its execution node")
             assert_capacity(node, validate_claims(doc))
             claim["granada_cluster"] = node.claim_metadata()
+        if contract is not None:
+            claim["granada_contract"] = contract.claim_metadata()
         doc["claims"][task_id] = claim
-        self.publish_claims(doc, base, "claim " + task_id)
-        return claim
+        commit = self.publish_claims(doc, base, "claim " + task_id)
+        if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise BridgeError("published claim lacks commit evidence")
+        # A successful push is not enough if another update superseded it.
+        if self.git("ls-remote", "--exit-code", "origin", "refs/heads/main").split() != [commit, "refs/heads/main"]:
+            raise BridgeError("master moved after claim publication; reconcile")
+        return {**claim, "claim_commit": commit}
 
+    @serialized
+    def verify_claim(self, claim):
+        """Re-read exact published authority immediately before execution.
+
+        Does not grant production authorization; a later remote change still
+        requires runtime fencing. Used by the development scheduler contract.
+        """
+        require_legacy_fixture()
+        from .lab_preflight import _authority_snapshot_locked
+        from .authority_review import review
+        snapshot = _authority_snapshot_locked(self)
+        result = review(claim, snapshot)
+        if result["status"] != "structural_match":
+            raise BridgeError("published claim no longer matches authority")
+        active = snapshot["claims"]["claims"].get(claim["task_id"], {})
+        if active.get("granada_cluster") != claim.get("granada_cluster"):
+            raise BridgeError("claim host identity changed")
+        if active.get("granada_contract") != claim.get("granada_contract"):
+            raise BridgeError("reviewed package claim changed")
+        return True
+
+    @serialized
+    def verify_handoff(self, row):
+        """Read published handoff proof; never write or release a master claim."""
+        from .lab_preflight import _authority_snapshot_locked, PreflightError
+        from .cluster_review import paired_handoff
+        try:
+            snapshot = _authority_snapshot_locked(self)
+        except PreflightError as exc:
+            raise BridgeError("master handoff observation blocked") from exc
+        claim_commit = row.get("claim_commit")
+        if not isinstance(claim_commit, str) or not re.fullmatch(r"[0-9a-f]{40}", claim_commit):
+            raise BridgeError("invalid historical claim commit")
+        self.git("merge-base", "--is-ancestor", claim_commit, snapshot["sha"])
+        from .lab_preflight import _read_doc
+        prior = {"claims": _read_doc(self, claim_commit, CLAIMS),
+                 "handoffs": _read_doc(self, claim_commit, HANDOFFS)}
+        proof, _, _ = paired_handoff(row, prior, snapshot, require_fresh=True)
+        if self.git("ls-remote", "--exit-code", "origin", "refs/heads/main").split() != [
+                snapshot["sha"], "refs/heads/main"]:
+            raise BridgeError("master moved during handoff verification")
+        return proof
+
+    @serialized
     def heartbeat(self, task_id, owner):
+        require_legacy_fixture()
         base = self.refresh()
         doc = self.document(CLAIMS)
+        if doc.get("reservation_mode") is not None:
+            raise BridgeError("legacy fixture cannot mutate an explicitly governed reservation policy")
         claim = validate_claims(doc).get(task_id)
         if not claim or claim["owner"] != owner or not owner.startswith("granada-"):
             raise BridgeError("cannot renew a claim owned by another worker")
@@ -243,6 +462,7 @@ class MasterCheckout:
         claim["heartbeat_at"] = stamp
         return self.publish_claims(doc, base, "heartbeat " + task_id)
 
+    @serialized
     def release(self, task_id, owner, *, outcome, blockers):
         """Publish a blocked/review-required handoff, never a completion."""
         import os
@@ -274,6 +494,9 @@ class MasterCheckout:
         return self.commit_paths(base, (CLAIMS, HANDOFFS), "release " + task_id)
 
     def publish_claims(self, document, base, message):
+        require_legacy_fixture()
+        if document.get("reservation_mode") is not None:
+            raise BridgeError("legacy fixture cannot mutate an explicitly governed reservation policy")
         validate_claims(document)
         if self.git("rev-parse", "HEAD") != base or self.git("status", "--porcelain", "--untracked-files=all"):
             raise BridgeError("master changed during reservation")
@@ -284,6 +507,10 @@ class MasterCheckout:
         return self.commit_paths(base, (CLAIMS,), message)
 
     def commit_paths(self, base, paths, message):
+        if not message.startswith("release "):
+            require_legacy_fixture()
+        elif set(paths) != {CLAIMS, HANDOFFS}:
+            raise BridgeError("historical release requires paired claim and handoff")
         if self.git("rev-parse", "HEAD") != base:
             raise BridgeError("master changed during transaction")
         if self.git("ls-files", "--others", "--exclude-standard"):
@@ -294,18 +521,24 @@ class MasterCheckout:
         self.git("add", "--", *paths)
         if set(self.git("diff", "--cached", "--name-only").splitlines()) != set(paths):
             raise BridgeError("unexpected staged mutation")
+        # Fence before creating the local commit as well as before push.
+        # If the process dies in this window, a later refresh refuses to
+        # reset the checkout until the ambiguous transaction is reviewed.
+        if self.pending_path.exists():
+            raise BridgeError("previous transaction unresolved")
+        with self.pending_path.open("x", encoding="utf-8") as handle:
+            json.dump({"base": base, "commit": None, "message": message,
+                       "phase": "commit_intent"}, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
         self.git("-c", "commit.gpgsign=false", "commit", "-m", "granada: " + message)
         if self.git("rev-parse", "HEAD^") != base:
             raise BridgeError("unexpected claim commit parent")
         commit = self.git("rev-parse", "HEAD")
         # Persist before network I/O so a crash or ambiguous response cannot
         # silently discard a claim or let a worker dispatch without proof.
-        if self.pending_path.exists():
-            raise BridgeError("previous transaction unresolved")
-        with self.pending_path.open("x", encoding="utf-8") as handle:
-            json.dump({"base": base, "commit": commit, "message": message}, handle)
-            handle.flush()
-            os.fsync(handle.fileno())
+        save_json(self.pending_path, {"base": base, "commit": commit, "message": message,
+                                      "phase": "push_intent"})
         self.git("-c", "push.followTags=false", "push", "--no-force", "origin", "HEAD:refs/heads/main")
         self.git("fetch", "--no-tags", "origin", "refs/heads/main")
         remote_head = self.git("rev-parse", "FETCH_HEAD")

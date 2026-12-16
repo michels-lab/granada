@@ -235,6 +235,17 @@ def make_item(item_id="block-1", **kwargs):
 
 # --------------------------------------------------------------------------- #
 class ConfigGuards(unittest.TestCase):
+    def test_dispatch_examination_budget_is_bounded_and_strict(self):
+        for invalid in (0,129,True,1.5,"16"):
+            cfg=config_module.default_config()
+            cfg["engine"]["max_dispatch_checks_per_tick"]=invalid
+            self.assertTrue(any("max_dispatch_checks_per_tick" in e
+                                for e in config_module.validate(cfg)))
+        for valid in (1,16,128):
+            cfg=config_module.default_config()
+            cfg["engine"]["max_dispatch_checks_per_tick"]=valid
+            self.assertEqual(config_module.validate(cfg),[])
+
     def test_default_configuration_is_valid(self):
         self.assertEqual(config_module.validate(config_module.default_config()), [])
 
@@ -291,6 +302,55 @@ class QueuePersistence(unittest.TestCase):
         self.assertEqual(reloaded["items"][0]["id"], "persisted")
         self.assertEqual(reloaded["items"][0]["state"], "pending")
         self.assertEqual(queue_module.counts(reloaded)["pending"], 1)
+
+    def test_stale_snapshot_cannot_restore_old_running_identity(self):
+        doc=queue_module.load(self.root,self.config)
+        queue_module.add(doc,make_item("one"))
+        queue_module.save(self.root,self.config,doc)
+        stale=queue_module.load(self.root,self.config)
+        doc["items"][0].update(state="running",session_id="new-owner")
+        queue_module.save(self.root,self.config,doc)
+        stale["items"][0]["state"]="done"
+        with self.assertRaisesRegex(queue_module.QueueError,"stale queue"):
+            queue_module.save(self.root,self.config,stale)
+        self.assertEqual(queue_module.load(self.root,self.config)["items"][0]["session_id"],"new-owner")
+
+    def test_persisted_duplicate_cycle_and_fingerprint_hold(self):
+        doc=queue_module.load(self.root,self.config)
+        queue_module.add(doc,make_item("one"))
+        queue_module.add(doc,make_item("two"))
+        queue_module.save(self.root,self.config,doc)
+        path=queue_module.path(self.root,self.config)
+        good=json.loads(path.read_bytes())
+        import copy
+        for case in ("duplicate","cycle","fingerprint"):
+            invalid=copy.deepcopy(good)
+            if case=="duplicate":
+                invalid["items"].append(invalid["items"][0])
+            elif case=="cycle":
+                invalid["items"][0]["depends_on"]=["two"]
+                invalid["items"][1]["depends_on"]=["one"]
+            else:
+                invalid["items"][0]["fingerprint"]="forged"
+            raw=json.dumps(invalid).encode()
+            path.write_bytes(raw)
+            with self.assertRaises(queue_module.QueueError):
+                queue_module.load(self.root,self.config)
+            self.assertEqual(path.read_bytes(),raw)
+
+    def test_repeated_save_keeps_concurrent_append_and_baseline(self):
+        doc=queue_module.load(self.root,self.config)
+        one=make_item("one")
+        queue_module.add(doc,one)
+        queue_module.save(self.root,self.config,doc)
+        queue_module.append_items(self.root,self.config,[make_item("two")])
+        one["last_reason"]="first"
+        queue_module.save(self.root,self.config,doc)
+        one["last_reason"]="second"
+        queue_module.save(self.root,self.config,doc)
+        reloaded=queue_module.load(self.root,self.config)
+        self.assertEqual(len(reloaded["items"]),2)
+        self.assertEqual(reloaded["items"][0]["last_reason"],"second")
 
     def test_duplicate_ids_are_rejected(self):
         doc = queue_module.load(self.root, self.config)
@@ -358,6 +418,10 @@ class QuotaClassification(unittest.TestCase):
         self.check("", 0, "empty")
         result = RunResult(provider="codex", model="m", returncode=None, timed_out=True)
         self.assertEqual(classify(result), "timeout")
+
+    def test_missing_or_boolean_exit_never_certifies_success(self):
+        for code in (None,False,True,0.0,"0"):
+            self.check("useful output",code,"error")
 
     def test_quota_wins_over_other_patterns(self):
         self.check("429 rate limit and also connection refused", 1, "quota_exhausted")
@@ -749,7 +813,7 @@ class EngineDispatch(unittest.TestCase):
 
     def test_native_model_retry_prefers_another_model(self):
         from types import SimpleNamespace
-        adapter = SimpleNamespace(name="ollama-native", enabled=True,
+        adapter = SimpleNamespace(name="ollama-native", enabled=True, spec={"cost_model":"free"},
             models=[{"id": "qwen"}, {"id": "deepseek"}])
         chosen = choose([adapter], {}, utc_now(), avoid_model="qwen")
         self.assertEqual(chosen[1]["id"], "deepseek")
@@ -904,6 +968,50 @@ class EngineDispatch(unittest.TestCase):
             (self.fixture.jobs / "Demo" / "block-1" / "WORKED.txt").exists()
         )
 
+    def test_quota_rotation_survives_loss_of_ephemeral_state(self):
+        cfg=self.fixture.configure([spec("codex",cooldown=600),spec("opencode",cooldown=600)])
+        adapters=[StubAdapter(cfg["providers"][0],self.fixture.root,cfg,STUB_QUOTA),
+                  StubAdapter(cfg["providers"][1],self.fixture.root,cfg,STUB_SUCCESS)]
+        engine=engine_module.Engine(self.fixture.root,cfg,adapters=adapters)
+        doc=queue_module.load(engine.root,cfg)
+        queue_module.add(doc,make_item("block-1",verify_command=VERIFY_EXISTS))
+        queue_module.save(engine.root,cfg,doc)
+        engine.tick()
+        session=sessions_module.active(engine.root,cfg)[0]
+        engine._procs[session["id"]].wait(timeout=15)
+        self.assertEqual(engine.poll(),1)
+        self.assertEqual(sessions_module.quota_held_providers(sessions_module.load_all(engine.root,cfg)),{"codex"})
+        engine_module._state_path(engine.root,cfg).unlink()
+        restarted=engine_module.Engine(engine.root,cfg,adapters=adapters)
+        restarted.tick()
+        active=sessions_module.active(engine.root,cfg)
+        self.assertEqual([row["provider"] for row in active],["opencode"])
+        restarted._procs[active[0]["id"]].wait(timeout=15)
+        self.assertEqual(restarted.poll(),1)
+        final=queue_module.get(queue_module.load(engine.root,cfg),"block-1")
+        self.assertEqual(final["state"],"done")
+        self.assertEqual(final["attempts"],2)
+
+    def test_quota_hold_applies_to_all_models_in_provider(self):
+        config = self.fixture.configure([
+            spec("codex", cooldown=600, models=[
+                {"id": "first", "local": False, "ram_mb": 0},
+                {"id": "second", "local": False, "ram_mb": 0}]),
+            spec("opencode", cooldown=600)])
+        adapters = [
+            StubAdapter(config["providers"][0], self.fixture.root, config, STUB_QUOTA),
+            StubAdapter(config["providers"][1], self.fixture.root, config, STUB_SUCCESS)]
+        engine = engine_module.Engine(self.fixture.root, config, adapters=adapters)
+        doc = queue_module.load(self.fixture.root, config)
+        queue_module.add(doc, make_item("block-1", verify_command=VERIFY_EXISTS))
+        queue_module.save(self.fixture.root, config, doc)
+        self.run_to_idle(engine, config, ticks=20)
+        state = engine_module.load_state(self.fixture.root, config)
+        self.assertIn("codex", state["cooldowns"]["providers"])
+        self.assertEqual(state["counters"]["quota_events"], 1)
+        self.assertEqual(queue_module.get(queue_module.load(self.fixture.root, config),
+                                          "block-1")["provider"], "opencode")
+
     def test_unavailable_model_is_cooled_per_model(self):
         config = self.fixture.configure(
             [
@@ -959,25 +1067,229 @@ class EngineDispatch(unittest.TestCase):
         self.assertEqual(sessions_module.load_all(self.fixture.root, config), [])
 
     def test_two_developer_slots_are_never_exceeded(self):
-        config = self.fixture.configure([spec("codex", timeout=60)])
-        adapters = [StubAdapter(config["providers"][0], self.fixture.root, config, STUB_SLOW)]
-        engine = engine_module.Engine(self.fixture.root, config, adapters=adapters)
-        doc = queue_module.load(self.fixture.root, config)
-        for index in range(3):
-            queue_module.add(doc, make_item(f"block-{index}"))
-        queue_module.save(self.fixture.root, config, doc)
-
+        # Exercise real isolated disposable repositories. Same-repository
+        # work, even with a different branch or spelling, cannot take slot 2.
+        second=self.fixture.root/"second-source"
+        third=self.fixture.root/"third-source"
+        for target in (second,third):
+            git(self.fixture.root,"clone","--local",str(self.fixture.source),str(target))
+        config=self.fixture.configure([spec("codex",timeout=60)],
+            repositories={"acme/Demo":str(self.fixture.source),"acme/Second":str(second),
+                          "acme/Third":str(third)})
+        adapters=[StubAdapter(config["providers"][0],self.fixture.root,config,STUB_SLOW)]
+        engine=engine_module.Engine(self.fixture.root,config,adapters=adapters)
+        self.addCleanup(engine._suspend_running,"test cleanup")
+        doc=queue_module.load(self.fixture.root,config)
+        for i,repo in enumerate(("acme/Demo","ACME/demo","acme/Second","acme/Third")):
+            queue_module.add(doc,make_item(f"block-{i}",repository=repo))
+        queue_module.save(self.fixture.root,config,doc)
         engine.tick()
+        doc=queue_module.load(self.fixture.root,config)
+        states=[queue_module.get(doc,f"block-{i}")["state"] for i in range(4)]
+        self.assertEqual(states,["running","pending","running","pending"])
+        self.assertEqual(len(sessions_module.active(self.fixture.root,config)),2)
+        self.assertIn("repository already reserved",queue_module.get(doc,"block-1")["last_reason"])
+        self.assertIn("developer slots 2/2",queue_module.get(doc,"block-3")["last_reason"])
 
-        doc = queue_module.load(self.fixture.root, config)
-        states = [queue_module.get(doc, f"block-{i}")["state"] for i in range(3)]
-        self.assertEqual(states.count("running"), 2, states)
-        self.assertEqual(states.count("pending"), 1, states)
-        running = sessions_module.active(self.fixture.root, config)
-        self.assertEqual(len(running), 2)
-        pending = queue_module.pending(doc)[0]
-        self.assertIn("developer slots 2/2", pending["last_reason"])
-        engine._suspend_running("test cleanup")
+    def test_tick_frontier_does_not_chase_concurrent_enqueues(self):
+        from unittest.mock import patch
+        engine,config,_=self.build([spec("codex")])
+        calls=[]
+        def held(item,doc):
+            calls.append(item["id"])
+            if len(calls)==1:
+                queue_module.append_items(engine.root,config,[make_item("concurrent")])
+            return "blocked","fixture hold"
+        with patch.object(engine,"dispatch",side_effect=held):
+            first=engine.tick()
+            self.assertEqual(calls,["block-1"])
+            self.assertEqual(len(first["blocked"]),1)
+            engine.tick()
+        self.assertEqual(calls,["block-1","block-1","concurrent"])
+        self.assertEqual(len(queue_module.load(engine.root,config)["items"]),2)
+
+    def test_exhausted_attempt_budget_blocks_descendants_without_provider_effect(self):
+        from unittest.mock import patch
+        engine,config,doc=self.build([spec("codex")])
+        root=queue_module.get(doc,"block-1")
+        root["attempts"]=root["max_attempts"]
+        queue_module.add(doc,make_item("child",depends_on=["block-1"]))
+        queue_module.add(doc,make_item("grandchild",depends_on=["child"]))
+        queue_module.save(engine.root,config,doc)
+        with patch.object(engine,"_prepare_worktree") as prepare, \
+             patch.object(providers_module,"candidates") as candidates, \
+             patch.object(engine,"_claim") as claim:
+            report=engine.tick()
+            prepare.assert_not_called()
+            candidates.assert_not_called()
+            claim.assert_not_called()
+        self.assertEqual(report["dispatched"],0)
+        saved=queue_module.load(engine.root,config)
+        self.assertEqual(queue_module.get(saved,"block-1")["state"],"failed")
+        self.assertEqual(queue_module.get(saved,"block-1")["last_outcome"],"attempt_limit")
+        self.assertEqual(queue_module.get(saved,"block-1")["attempts"],root["max_attempts"])
+        for ident in ("child","grandchild"):
+            self.assertEqual(queue_module.get(saved,ident)["state"],"blocked")
+        self.assertEqual(sessions_module.load_all(engine.root,config),[])
+        self.assertEqual(engine.tick()["dispatched"],0)
+
+    def test_dispatch_rejects_detached_and_dependency_waiting_rows(self):
+        import copy
+        from unittest.mock import patch
+        engine,config,doc=self.build([spec("codex")])
+        queue_module.add(doc,make_item("child",depends_on=["block-1"]))
+        queue_module.save(engine.root,config,doc)
+        with patch.object(engine,"_prepare_worktree") as prepare:
+            for item in (copy.deepcopy(queue_module.get(doc,"block-1")),
+                         queue_module.get(doc,"child")):
+                with self.assertRaisesRegex(engine_module.EngineError,"current ready queue row"):
+                    engine.dispatch(item,doc)
+            prepare.assert_not_called()
+        self.assertEqual(sessions_module.load_all(engine.root,config),[])
+        # Even a ready row from an older snapshot cannot reach preparation.
+        queue_module.append_items(engine.root,config,[make_item("late")])
+        with patch.object(engine,"_prepare_worktree") as prepare:
+            with self.assertRaisesRegex(queue_module.QueueError,"stale queue generation"):
+                engine.dispatch(queue_module.get(doc,"block-1"),doc)
+            prepare.assert_not_called()
+
+    def test_unchanged_provider_hold_does_not_rewrite_queue(self):
+        from unittest.mock import patch
+        engine,config,_=self.build([spec("codex")])
+        engine.adapters=[]
+        first=engine.tick()
+        self.assertEqual(first["dispatched"],0)
+        target=queue_module.path(engine.root,config)
+        before=target.read_bytes()
+        with patch.object(queue_module,"save",side_effect=AssertionError("unchanged hold write")):
+            second=engine.tick()
+        self.assertEqual(first["blocked"],second["blocked"])
+        self.assertEqual(target.read_bytes(),before)
+        self.assertEqual(engine._work_status()["state"],"work_remaining")
+
+    def test_dispatch_rejects_unpersisted_or_foreign_decision_before_effects(self):
+        from unittest.mock import patch
+        engine,config,doc=self.build([spec("codex")])
+        item=queue_module.get(doc,"block-1")
+        with tempfile.TemporaryDirectory() as tmp:
+            foreign_config={**config,"state_dir":str(Path(tmp)/"state")}
+            foreign=queue_module.load(Path(tmp),foreign_config)
+            queue_module.add(foreign,make_item("foreign"))
+            queue_module.save(Path(tmp),foreign_config,foreign)
+            with patch.object(engine,"_prepare_worktree") as prepare, \
+                 patch.object(providers_module,"candidates") as candidates:
+                for row,decision in ((item,dict(doc)),
+                                     (queue_module.get(foreign,"foreign"),foreign)):
+                    with self.assertRaisesRegex(queue_module.QueueError,"retained queue snapshot"):
+                        engine.dispatch(row,decision)
+                item["brief"]="not the persisted contract"
+                with self.assertRaisesRegex(queue_module.QueueError,"unmodified persisted"):
+                    engine.dispatch(item,doc)
+                prepare.assert_not_called()
+                candidates.assert_not_called()
+        self.assertEqual(sessions_module.load_all(engine.root,config),[])
+        self.assertNotEqual(queue_module.get(queue_module.load(engine.root,config),
+                                             "block-1")["brief"],item["brief"])
+
+    def test_repository_scope_admission_holds_unknown_or_interrupted_owner(self):
+        for session in (
+            {"state":"running","repository":"ACME/demo"},
+            {"state":"interrupted","capacity_hold":True,"repository":"acme/Demo"},
+            {"state":"finished","recovery_pending":True,"repository":"acme/Demo"},
+        ):
+            with self.subTest(session=session):
+                self.assertIsNotNone(sessions_module.repository_hold([session],"acme/Demo"))
+                self.assertIsNone(sessions_module.repository_hold([session],"acme/Other"))
+        self.assertIsNotNone(sessions_module.repository_hold([{"state":"running"}],"acme/Other"))
+        self.assertIsNone(sessions_module.repository_hold(
+            [{"state":"finished","repository":"acme/Demo"}],"acme/Demo"))
+
+    def test_finished_fixture_queue_effect_recovers_without_reexecuting_verifier(self):
+        from unittest.mock import patch
+        engine,config,_=self.build([spec("codex")])
+        # Use a real stub process and owned child exit receipt. Simulate the
+        # precise crash window after session completion but before queue save.
+        engine.tick()
+        session=sessions_module.active(engine.root,config)[0]
+        proc=engine._procs[session["id"]]
+        rc=proc.wait(timeout=15)
+        session=sessions_module.record_child_exit(engine.root,config,session,proc,rc)
+        doc=queue_module.load(engine.root,config)
+        with patch.object(queue_module,"save",side_effect=OSError("fixture interrupted queue")):
+            with self.assertRaisesRegex(OSError,"interrupted queue"):
+                engine._finish(session,doc,returncode=rc,timed_out=False)
+        retained=sessions_module.find(engine.root,config,session["id"])
+        self.assertTrue(retained["recovery_pending"])
+        self.assertEqual(retained["state"],"finished")
+        self.assertEqual(queue_module.get(queue_module.load(engine.root,config),"block-1")["state"],"running")
+        with self.assertRaisesRegex(ValueError,"checked acknowledgment"):
+            sessions_module.update(engine.root,config,session["id"],recovery_pending=False)
+        with self.assertRaisesRegex(ValueError,"not committed"):
+            sessions_module.acknowledge_completion(engine.root,config,retained)
+        self.assertTrue(sessions_module.find(engine.root,config,session["id"])["recovery_pending"])
+        queue_module.append_items(engine.root,config,[make_item("new-independent",repository="lab/other")])
+        restarted=engine_module.Engine(engine.root,config,adapters=[])
+        with patch.object(restarted,"_verify",side_effect=AssertionError("never replay verifier")), \
+             patch.object(restarted,"_close_claim",side_effect=AssertionError("never replay authority")):
+            self.assertEqual(len(restarted.recover_interrupted()),1)
+            self.assertEqual(restarted.recover_interrupted(),[])
+        live=queue_module.load(engine.root,config)
+        self.assertEqual(queue_module.get(live,"block-1")["state"],"done")
+        self.assertEqual(queue_module.get(live,"block-1")["attempts"],1)
+        self.assertEqual(queue_module.get(live,"new-independent")["state"],"pending")
+        self.assertFalse(sessions_module.find(engine.root,config,session["id"])["recovery_pending"])
+
+    def test_failure_completion_accepts_late_dependency_without_replaying_effect(self):
+        from unittest.mock import patch
+        engine,config,doc=self.build([spec("codex")],body=STUB_UNAVAILABLE)
+        root=queue_module.get(doc,"block-1")
+        root["attempts"]=root["max_attempts"]-1
+        queue_module.add(doc,make_item("original-child",depends_on=["block-1"]))
+        queue_module.save(engine.root,config,doc)
+        engine.tick()
+        session=sessions_module.active(engine.root,config)[0]
+        proc=engine._procs[session["id"]]
+        rc=proc.wait(timeout=15)
+        actual=engine._apply_outcome
+        def append_after_decision(*args):
+            note=actual(*args)
+            queue_module.append_items(engine.root,config,[
+                make_item("late-child",depends_on=["block-1"])])
+            return note
+        with patch.object(engine,"_apply_outcome",side_effect=append_after_decision) as apply:
+            self.assertEqual(engine.poll(),1)
+            apply.assert_called_once()
+        terminal=sessions_module.find(engine.root,config,session["id"])
+        self.assertFalse(terminal["recovery_pending"])
+        self.assertEqual({row["id"] for row in terminal["queue_settlement"]["rows"]},
+                         {"block-1","original-child"})
+        saved=queue_module.load(engine.root,config)
+        self.assertEqual(queue_module.get(saved,"block-1")["state"],"failed")
+        self.assertEqual(queue_module.get(saved,"original-child")["state"],"blocked")
+        self.assertEqual(queue_module.get(saved,"late-child")["state"],"pending")
+        self.assertEqual(engine.reconcile_queue_dependencies(),["late-child"])
+        self.assertEqual(engine.recover_interrupted(),[])
+        self.assertEqual(queue_module.get(queue_module.load(engine.root,config),
+                                         "late-child")["state"],"blocked")
+
+    def test_fixture_completion_after_queue_commit_does_not_rewrite_queue(self):
+        from unittest.mock import patch
+        engine,config,_=self.build([spec("codex")])
+        engine.tick()
+        session=sessions_module.active(engine.root,config)[0]
+        proc=engine._procs[session["id"]]
+        rc=proc.wait(timeout=15)
+        session=sessions_module.record_child_exit(engine.root,config,session,proc,rc)
+        doc=queue_module.load(engine.root,config)
+        with patch.object(sessions_module,"acknowledge_completion",
+                          side_effect=OSError("fixture interrupted acknowledgment")):
+            with self.assertRaisesRegex(OSError,"interrupted acknowledgment"):
+                engine._finish(session,doc,returncode=rc,timed_out=False)
+        before=queue_module.path(engine.root,config).read_bytes()
+        restarted=engine_module.Engine(engine.root,config,adapters=[])
+        with patch.object(queue_module,"save",side_effect=AssertionError("already applied")):
+            self.assertEqual(len(restarted.recover_interrupted()),1)
+        self.assertEqual(queue_module.path(engine.root,config).read_bytes(),before)
 
     def test_interrupted_session_is_recovered_and_requeued(self):
         engine, config, doc = self.build([spec("codex")], verify=False)
@@ -1075,7 +1387,9 @@ class CliStateMachine(unittest.TestCase):
 
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(buffer):
-            code = cli_module.main(["--root", str(self.fixture.root), *argv])
+            # Exercise internal handlers only against the disposable test fixture.
+            args = cli_module.build_parser().parse_args(["--root", str(self.fixture.root), *argv])
+            code = int(args.func(args))
         return code, buffer.getvalue()
 
     def test_status_pause_stop_state_machine(self):
@@ -1148,25 +1462,9 @@ class CliStateMachine(unittest.TestCase):
         self.assertEqual(payload["enqueued"], ["tracked-task"])
 
     def test_bounded_start_recovers_and_finalizes(self):
-        completed = subprocess.run(
-            [
-                sys.executable,
-                str(ROOT / "tools" / "granada.py"),
-                "--root",
-                str(self.fixture.root),
-                "start",
-                "--foreground",
-                "--max-ticks",
-                "2",
-                "--exit-when-idle",
-                "--json",
-            ],
-            capture_output=True,
-            text=True,
-            cwd=str(ROOT),
-            timeout=120,
-        )
-        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        code, output = self.run_cli("start", "--foreground", "--max-ticks", "2",
+                                    "--exit-when-idle", "--json")
+        self.assertEqual(code, 0, output)
         state = engine_module.load_state(self.fixture.root, config_module.load(self.fixture.root))
         self.assertEqual(state["mode"], "stopped")
         self.assertFalse(pid_alive(state.get("pid")))

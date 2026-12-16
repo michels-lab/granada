@@ -72,7 +72,8 @@ class IsolatedEngine(engine.Engine):
 @contextmanager
 def exclusive(root):
     path = root / ".granada-recovery.lock"
-    with path.open("a+b") as handle:
+    from .store import _open_guard, _verify_guard
+    with _open_guard(path) as handle:
         handle.seek(0, 2)
         if not handle.tell():
             handle.write(b"0")
@@ -85,6 +86,7 @@ def exclusive(root):
             import fcntl
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
+            _verify_guard(path, handle)
             yield
         finally:
             handle.seek(0)
@@ -178,30 +180,13 @@ def validate_candidate(root, cfg, campaign, args):
 
 
 def run_once(args):
-    if not args.config or os.environ.get("GRANADA_RECOVERY_AUTHORIZED") != "1":
-        raise ValueError("use the PowerShell recovery launcher after disabling the scheduled task")
-    root = Path(args.root).resolve() if args.root else config.ROOT
-    path = Path(args.config).resolve(strict=True)
-    campaign = path.parent
-    if path.name != "config.json" or campaign.parent.name != "granada-self" or not campaign.name.startswith("self-"):
-        raise ValueError("unexpected campaign path")
-    orca = campaign.parent.parent
-    if root.parent != orca:
-        raise ValueError("recovery checkout must be under the same Orca root")
-    cfg = config.load(root, path)
-    with exclusive(orca):
-        assert_isolated()
-        validate_candidate(root, cfg, campaign, args)
-        # This log contains only process metadata, not command arguments.
-        os.environ["GRANADA_RECOVERY_PROCESS_LOG"] = str(campaign / "processes.jsonl")
-        for key in ("GIT_TERMINAL_PROMPT", "GCM_INTERACTIVE"):
-            os.environ[key] = "0" if key == "GIT_TERMINAL_PROMPT" else "Never"
-        coordinator = IsolatedEngine(root, cfg)
-        try:
-            result = coordinator.run(max_ticks=args.max_ticks, exit_when_idle=True)
-            print("Recovery result:", result, flush=True)
-        finally:
-            os.environ.pop("GRANADA_RECOVERY_PROCESS_LOG", None)
-        counts = queue.counts(queue.load(root, cfg))
-        print("Queue:", counts, flush=True)
-        return 0 if counts.get("done") == counts.get("total") and counts.get("total", 0) > 0 else 1
+    """Retired incident entrypoint: even direct invocation must fail closed."""
+    raise RuntimeError("GRANADA DEVELOPMENT HOLD: historical recovery is disabled")
+
+
+# Offline state recovery is independent of the retired live recovery campaign.
+from .state_recovery import (checkpoint as checkpoint_state, preview as preview_state,
+                             list_generations as list_state_generations,
+                             export_generation as export_state_generation,
+                             import_review as import_state_review,
+                             restore_review as restore_state_review)

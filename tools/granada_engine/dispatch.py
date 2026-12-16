@@ -130,6 +130,16 @@ class Reservation:
         self.cli = Path(cli) if cli else self.root / CLAIMS_CLI
 
     def _run(self, *args: str) -> CommandResult:
+        if args and args[0] in ("claim", "heartbeat"):
+            from .store import load_json
+            marker = self.root / ".michelslab" / "standalone-granada.json"
+            try:
+                claims = load_json(self.root / ".michelslab" / "task-claims.json", {})
+                if (marker.exists() or marker.is_symlink() or not isinstance(claims, dict)
+                        or claims.get("reservation_mode") is not None):
+                    return CommandResult(2, "legacy claim mutation disabled by owner")
+            except (ValueError, OSError):
+                return CommandResult(2, "historical reservation policy unreadable; no mutation")
         if not self.cli.exists():
             return CommandResult(1, f"claims CLI not found: {self.cli}")
         completed = quiet_process.run(
