@@ -1197,10 +1197,16 @@ class RecoveryTests(unittest.TestCase):
         report = recovery.list_generations(self.root, self.config)
         self.assertEqual(report["generations"][0]["status"], "invalid_preserved")
         self.assertEqual(report["generations"][1]["generation"], second)
-        self.add_task("three")
+        primary=(self.state/"ledger.json").read_bytes()
+        intact=(self.vault/second).read_bytes()
+        with self.assertRaises(ValueError):
+            self.add_task("three")
         with self.assertRaises(ValueError):
             self.checkpoint()
+        self.assertEqual((self.state/"ledger.json").read_bytes(),primary)
+        self.assertEqual((self.vault/second).read_bytes(),intact)
         self.assertEqual((self.vault / first).read_bytes(), b"corrupt")
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))),2)
 
     def test_incomplete_restore_remains_quarantined_and_no_overwrite(self):
         name = self.checkpoint()

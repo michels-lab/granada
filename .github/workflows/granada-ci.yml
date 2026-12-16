@@ -50,33 +50,38 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Prepare exact candidate checkout
+        id: prepare
         run: python -B tools/granada_ci_checkout.py --prepare
       - uses: actions/setup-node@v4
+        id: node
         with:
           node-version: '22'
       - name: Compile Python
+        id: compile
         run: python -m compileall -q tools
       - name: Ledger smoke (read-only)
         run: python -B tools/granada.py ledger summary
       - name: Progress metadata smoke (read-only)
         run: python -B -c "import json,pathlib; json.loads(pathlib.Path('.michelslab/project-progress.json').read_text(encoding='utf-8'))"
+      # Independent core gates report failures without hiding later regressions.
+      # Failed steps remain failed, and Linux still requires every Windows job.
       - name: Durable lock identity gate (offline fixtures)
-        if: matrix.shard == 'core'
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.node.outcome == 'success' && steps.compile.outcome == 'success' && matrix.shard == 'core' }}
         run: python -B tools/granada_ci_suite.py identity
       - name: Schedule metadata publication gate (offline fixtures)
-        if: matrix.shard == 'core'
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.node.outcome == 'success' && steps.compile.outcome == 'success' && matrix.shard == 'core' }}
         run: python -B tools/granada_ci_suite.py schedule
       - name: Native Windows containment gate (disposable fixtures)
-        if: matrix.shard == 'core'
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.node.outcome == 'success' && steps.compile.outcome == 'success' && matrix.shard == 'core' }}
         run: python -B tools/granada_ci_suite.py windows
       - name: Historical native review gate (offline fixtures)
-        if: matrix.shard == 'core'
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.node.outcome == 'success' && steps.compile.outcome == 'success' && matrix.shard == 'core' }}
         run: python -B tools/granada_ci_suite.py historical
       - name: Orca custody and durable observation gate (offline fixtures)
-        if: matrix.shard == 'core'
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.node.outcome == 'success' && steps.compile.outcome == 'success' && matrix.shard == 'core' }}
         run: python -B tools/granada_ci_suite.py custody
       - name: Durable state recovery gate (offline fixtures)
-        if: matrix.shard == 'core'
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.node.outcome == 'success' && steps.compile.outcome == 'success' && matrix.shard == 'core' }}
         run: python -B tools/granada_ci_suite.py recovery
       - name: Package-bound supervisor lifecycle gate (offline fixtures)
         if: matrix.shard == 'package'
@@ -87,31 +92,32 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B tools/granada.py supervisor-rehearsal --schema 2 --campaign-tasks 6
       - name: Local observer and public terminal binding gate (offline fixtures)
-        if: matrix.shard == 'core'
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.node.outcome == 'success' && steps.compile.outcome == 'success' && matrix.shard == 'core' }}
         run: python -B tools/granada_ci_suite.py observer
       - name: Local observer PowerShell syntax gate (no execution)
-        if: matrix.shard == 'core'
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.node.outcome == 'success' && steps.compile.outcome == 'success' && matrix.shard == 'core' }}
         run: |
           $tokens = $null
           $parseErrors = $null
           [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD "tools/granada_local_diagnostics.ps1"), [ref]$tokens, [ref]$parseErrors) | Out-Null
           if ($parseErrors.Count -gt 0) { $parseErrors | Format-List; exit 1 }
       - name: Reservation-free development gate (offline fixtures)
-        if: matrix.shard == 'core'
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.node.outcome == 'success' && steps.compile.outcome == 'success' && matrix.shard == 'core' }}
         run: python -B tools/granada_ci_suite.py development
       - name: Ledger persistence and concurrency gate (offline fixtures)
-        if: matrix.shard == 'core'
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.node.outcome == 'success' && steps.compile.outcome == 'success' && matrix.shard == 'core' }}
         run: python -B tools/granada_ci_suite.py ledger
       - name: Promotion transaction gate (offline fixtures)
-        if: matrix.shard == 'core'
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.node.outcome == 'success' && steps.compile.outcome == 'success' && matrix.shard == 'core' }}
         run: python -B tools/granada_ci_suite.py promotion
       - name: Offline regression suite
-        if: matrix.shard == 'core'
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.node.outcome == 'success' && steps.compile.outcome == 'success' && matrix.shard == 'core' }}
         run: python -B tools/granada_ci_suite.py remaining
       - name: Scientific photo contract self-test
-        if: matrix.shard == 'core'
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.node.outcome == 'success' && steps.compile.outcome == 'success' && matrix.shard == 'core' }}
         run: python -B tools/granada_photo_validation.py
       - name: Verify exact tested checkout
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: python -B tools/granada_ci_checkout.py --verify
   # Compatibility must never precede or substitute for the Windows gate.
   linux-compatibility:
