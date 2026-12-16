@@ -71,6 +71,20 @@ def validate(doc, *, expected=None):
                 or identities["stdout"]==identities["stderr"]
                 or doc.get("launch_phase") not in ("launch_intent","spawned")):
             raise ValueError("invalid provider output identity")
+    if "spawn_attempt" in doc:
+        marker=doc["spawn_attempt"]
+        if (not isinstance(marker,dict) or set(marker)!={"scope","attempted_at"}
+                or marker["scope"]!="owned_fixture_popen" or "output_identity" not in doc):
+            raise ValueError("invalid owned spawn attempt")
+        try:
+            at=datetime.fromisoformat(marker["attempted_at"])
+            if at.tzinfo is None:
+                raise ValueError("spawn attempt requires timezone")
+        except (ValueError,TypeError) as exc:
+            raise ValueError("invalid owned spawn attempt timestamp") from exc
+    if "spawn_rejected" in doc and (doc["spawn_rejected"] is not True
+            or "spawn_attempt" not in doc or doc.get("launch_phase")!="launch_intent"):
+        raise ValueError("invalid spawn rejection receipt")
     receipt=doc.get("child_exit")
     if receipt is not None:
         if (not isinstance(receipt,dict) or set(receipt)!={"scope","pid","engine_pid","returncode","observed_at","descendants_confirmed"}
@@ -196,6 +210,9 @@ def guard_transition(old,new):
         raise ValueError("unresolved capacity hold is immutable")
     if "output_identity" in old and old["output_identity"]!=new.get("output_identity"):
         raise ValueError("provider output identity is immutable")
+    for marker in ("spawn_attempt","spawn_rejected"):
+        if marker in old and old[marker]!=new.get(marker):
+            raise ValueError("owned spawn evidence is immutable")
     if "output_receipt" in old and old["output_receipt"]!=new.get("output_receipt"):
         raise ValueError("provider output receipt is immutable")
     if "outcome_intent" in old and old["outcome_intent"]!=new.get("outcome_intent"):
@@ -366,7 +383,8 @@ def launch_owned_child(root,config,session,handles,launch,*,recheck):
     _require_fixture(root,config)
     if (session.get("state")!="running" or session.get("launch_phase")!="launch_intent"
             or session.get("engine_pid")!=os.getpid() or session.get("pid") is not None
-            or not session.get("output_identity") or set(handles)!={"stdout","stderr"}):
+            or not session.get("output_identity") or set(handles)!={"stdout","stderr"}
+            or "spawn_attempt" in session):
         raise ValueError("launch requires current owned intent and output handles")
     with writer(root,config):
         _require_primary(root,config)
@@ -383,7 +401,24 @@ def launch_owned_child(root,config,session,handles,launch,*,recheck):
                 raise ValueError("launch output identity changed")
         inventory.require_custody()
         recheck()
-        return launch()
+        # Persist the single-use invocation fence before calling Popen. An
+        # exception or a process crash after this write is never a retry grant.
+        target=path(root,config,session["id"])
+        marked={**session,"spawn_attempt":{"scope":"owned_fixture_popen","attempted_at":iso()}}
+        published=_replace(root,config,marked,inventory.retained[target],session)
+        inventory.advance(target,marked,published)
+        inventory.require_custody()
+        recheck()
+        proc=launch()
+        if proc is None:
+            # The fixture caller returns None only for a caught Popen OSError.
+            # This is a rejected invocation receipt, not process-tree evidence.
+            rejected={**marked,"spawn_rejected":True}
+            published=_replace(root,config,rejected,inventory.retained[target],marked)
+            inventory.advance(target,rejected,published)
+            inventory.require_custody()
+            return rejected,None
+        return marked,proc
 
 
 def record_spawn(root,config,session,proc):
@@ -391,7 +426,8 @@ def record_spawn(root,config,session,proc):
     _require_fixture(root,config)
     if (session.get("state")!="running" or session.get("launch_phase")!="launch_intent"
             or session.get("engine_pid")!=os.getpid()
-            or not session.get("output_identity") or type(proc.pid) is not int or proc.pid<=0):
+            or not session.get("output_identity") or "spawn_attempt" not in session
+            or session.get("spawn_rejected") is True or type(proc.pid) is not int or proc.pid<=0):
         raise ValueError("spawn requires exact owned launch intent")
     return _update(root,config,session["id"],{"pid":proc.pid,"launch_phase":"spawned"},
                    expected=session)
@@ -474,6 +510,8 @@ def save(root: Path, config: dict, session: dict, *, _admission_check=None) -> N
         raise ValueError("child exit receipt requires owned process observation")
     if "output_identity" in session:
         raise ValueError("provider output identity requires owned handles")
+    if "spawn_attempt" in session or "spawn_rejected" in session:
+        raise ValueError("spawn evidence requires owned launch boundary")
     if "output_receipt" in session:
         raise ValueError("provider output receipt requires owned child exit")
     if "outcome_intent" in session:
@@ -528,6 +566,8 @@ def update(root: Path, config: dict, session_id: str, **fields) -> dict | None:
         raise ValueError("fixture queue settlement requires explicit completion")
     if "output_identity" in fields:
         raise ValueError("provider output identity requires owned handles")
+    if "spawn_attempt" in fields or "spawn_rejected" in fields:
+        raise ValueError("spawn evidence requires owned launch boundary")
     if "output_receipt" in fields:
         raise ValueError("provider output receipt requires owned child exit")
     if "outcome_intent" in fields:

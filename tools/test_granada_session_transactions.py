@@ -45,6 +45,42 @@ class SessionTransactionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"missing or replaced"):
             sessions.read_provider_output(self.root,self.cfg,bound)
 
+    def test_launch_attempt_is_single_use_even_when_callback_raises(self):
+        row=self.row(launch_phase="launch_intent",repository="lab/app")
+        sessions.save(self.root,self.cfg,row)
+        paths=sessions.output_paths(self.root,self.cfg,row["id"])
+        with paths["stdout"].open("xb") as out,paths["stderr"].open("xb") as err:
+            handles={"stdout":out,"stderr":err}
+            row=sessions.record_output_identity(self.root,self.cfg,row,handles)
+            launch=Mock(side_effect=RuntimeError("interrupted after invocation"))
+            with self.assertRaisesRegex(RuntimeError,"interrupted"):
+                sessions.launch_owned_child(self.root,self.cfg,row,handles,launch,recheck=lambda:None)
+            current=sessions.find(self.root,self.cfg,row["id"])
+            self.assertEqual(current["spawn_attempt"]["scope"],"owned_fixture_popen")
+            self.assertTrue(sessions.capacity_reserved(current))
+            self.assertIsNone(current.get("pid"))
+            for preimage in (row,current):
+                with self.assertRaises(ValueError):
+                    sessions.launch_owned_child(self.root,self.cfg,preimage,handles,launch,recheck=lambda:None)
+            launch.assert_called_once()
+        with self.assertRaisesRegex(ValueError,"owned launch boundary"):
+            sessions.update(self.root,self.cfg,row["id"],spawn_rejected=True)
+
+    def test_spawn_rejection_is_durable_and_not_a_spawned_process(self):
+        row=self.row(launch_phase="launch_intent",repository="lab/app")
+        sessions.save(self.root,self.cfg,row)
+        paths=sessions.output_paths(self.root,self.cfg,row["id"])
+        with paths["stdout"].open("xb") as out,paths["stderr"].open("xb") as err:
+            handles={"stdout":out,"stderr":err}
+            row=sessions.record_output_identity(self.root,self.cfg,row,handles)
+            rejected,proc=sessions.launch_owned_child(self.root,self.cfg,row,handles,
+                lambda:None,recheck=lambda:None)
+        self.assertIsNone(proc)
+        self.assertTrue(rejected["spawn_rejected"])
+        self.assertEqual(sessions.find(self.root,self.cfg,row["id"]),rejected)
+        with self.assertRaisesRegex(ValueError,"exact owned launch intent"):
+            sessions.record_spawn(self.root,self.cfg,rejected,Mock(pid=123))
+
     def test_generic_update_cannot_fabricate_fixture_settlement(self):
         path=self.create()
         before=path.read_bytes()

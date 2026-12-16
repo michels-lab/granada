@@ -50,11 +50,12 @@ class LifecycleTests(unittest.TestCase):
         def inspect(*args, **kwargs):
             current = self.current()
             row = sessions.find(self.root, self.cfg, current["session_id"])
-            seen.append((current["state"], current["attempts"], row["launch_phase"]))
+            seen.append((current["state"], current["attempts"], row["launch_phase"],
+                         row["spawn_attempt"]["scope"]))
             return original(*args, **kwargs)
         with patch.object(module.quiet_process, "Popen", side_effect=inspect):
             self.engine.tick()
-        self.assertEqual(seen, [("running", 1, "launch_intent")])
+        self.assertEqual(seen,[("running",1,"launch_intent","owned_fixture_popen")])
         self.engine._suspend_running("test cleanup")
 
     def test_pre_run_queue_owner_change_prevents_process_creation(self):
@@ -263,6 +264,7 @@ class LifecycleTests(unittest.TestCase):
         proc.wait(timeout=15)
         self.assertEqual(row["launch_phase"],"launch_intent")
         self.assertIsNone(row["pid"])
+        self.assertEqual(row["spawn_attempt"]["scope"],"owned_fixture_popen")
         self.assertTrue(sessions.capacity_reserved(row))
         self.assertEqual(self.current()["state"],"blocked")
 

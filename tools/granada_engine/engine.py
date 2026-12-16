@@ -777,7 +777,7 @@ class Engine:
                 # row or session may change between admission and launch.
                 with queue_module._writer(self.root,self.config):
                     current,_,_=queue_module.plan_save_locked(self.root,self.config,queue_doc)
-                    process=sessions_module.launch_owned_child(self.root,self.config,session,
+                    session,process=sessions_module.launch_owned_child(self.root,self.config,session,
                         {"stdout":out_handle,"stderr":err_handle},launch,
                         recheck=current.require_custody)
         except (OSError,ValueError) as error:
@@ -989,6 +989,9 @@ class Engine:
             if (result is None or result.returncode!=returncode
                     or providers_module.classify(result)=="ok"):
                 raise EngineError("unspawned launch intent cannot certify success")
+            if ("spawn_attempt" in session and (session.get("spawn_rejected") is not True
+                    or providers_module.classify(result)!="spawn_error")):
+                raise EngineError("uncertain spawn attempt cannot settle without owned evidence")
         queue_doc.require_custody()
         if result is None:
             session,out,err=self._read_output(session)
