@@ -222,37 +222,57 @@ def _lease_events(old, new):
 
 
 def _guard_lease_change(row, current, events):
+    """Replay manual ownership from the newly appended events only.
+
+    Queue mirrors do not own manual tokens. Release returns to an unowned
+    task which may be finished directly, or leased again with a new token.
+    """
     prior = row.get("lease") or {}
-    if not prior.get("token"):
-        return
     later = current.get("lease") or {}
-    if later.get("token") == prior["token"]:
-        if any(e["event"] != "lease.renewed" for e in events):
-            raise LedgerError("retained lease crossed a disposition")
-        if any(later[k] != prior[k] for k in ("heartbeat_at", "expires_at")):
-            if not events or events[-1].get("worker") != prior["worker_id"]:
-                raise LedgerError("lease change without fresh renewal evidence")
-            # Older journals omit the deadline. New renewals bind both clocks.
-            for key in ("heartbeat_at", "expires_at"):
-                if key in events[-1] and events[-1][key] != later[key]:
-                    raise LedgerError("lease renewal chronology disagrees with history")
+    old_token, new_token = prior.get("token"), later.get("token")
+    if not old_token and not new_token:
         return
-    owner = prior["worker_id"]
-    for event in events:
-        kind = event["event"]
+    owner = prior.get("worker_id") if old_token else None
+    acquisition = renewal = None
+    for position, event in enumerate(events):
+        kind, worker = event["event"], event.get("worker")
         if kind == "task.leased":
-            if owner is not None:
-                raise LedgerError("lease replaced without release")
-            owner = event.get("worker")
-        elif owner is None or event.get("worker") != owner:
-            raise LedgerError("lease disposition worker mismatch")
-        elif kind in ("lease.released", "task.finished"):
-            if kind == "task.finished" and current["state"] != event.get("state"):
+            if owner is not None or not isinstance(worker, str) or not WORKER_ID_RE.fullmatch(worker):
+                raise LedgerError("lease replaced without release or valid owner")
+            owner, acquisition, renewal = worker, event, None
+        elif kind == "task.finished":
+            # A blocked disposition drops the token but is nonterminal.
+            # Only another explicit, unowned finish may resolve it.
+            if position == len(events) - 1:
+                valid = current["state"] == event.get("state") and current["state"] in DEPENDENCY_BLOCKING + ("done",)
+            else:
+                valid = event.get("state") == "blocked" and events[position + 1]["event"] == "task.finished"
+            if worker != owner or not valid:
                 raise LedgerError("lease outcome disagrees with history")
             owner = None
-    expected = later.get("worker_id") if later.get("token") else None
-    if owner != expected or (expected is not None and not any(e["event"] == "task.leased" for e in events)):
+        elif owner is None or worker != owner:
+            raise LedgerError("lease disposition worker mismatch")
+        elif kind == "lease.released":
+            owner = None
+        else:
+            renewal = event
+    if owner != (later.get("worker_id") if new_token else None):
         raise LedgerError("lease changed without fresh disposition evidence")
+    if not new_token:
+        return
+    if (new_token != old_token) != (acquisition is not None):
+        raise LedgerError("lease token rotation disagrees with acquisition history")
+    if acquisition is not None:
+        for key in ("host", "acquired_at"):
+            if key in acquisition and acquisition[key] != later[key]:
+                raise LedgerError("lease acquisition disagrees with history")
+    evidence = renewal or acquisition
+    for key in ("heartbeat_at", "expires_at"):
+        if evidence is None and prior[key] != later[key]:
+            raise LedgerError("lease change without fresh renewal evidence")
+        # Legacy entries can omit clocks. Current writers commit both.
+        if evidence is not None and key in evidence and evidence[key] != later[key]:
+            raise LedgerError("lease chronology disagrees with history")
 
 
 def guard_continuity(old, new):
@@ -271,7 +291,6 @@ def guard_continuity(old, new):
             raise LedgerError("durable ledger task scope or attempts regressed")
         if row["state"] in TERMINAL and current != row:
             raise LedgerError("terminal task evidence changed")
-        _guard_lease_change(row, current, events.get(row["id"], ()))
         prior = row.get("lease") or {}
         later = current.get("lease") or {}
         if (prior.get("token") is not None and prior.get("token")==later.get("token")):
@@ -294,6 +313,9 @@ def guard_continuity(old, new):
                        {k:v for k,v in later.items() if k!="quarantined_at"}
                     or _moment(later["quarantined_at"]) < _moment(prior["quarantined_at"])):
                 raise LedgerError("quarantined reservation regressed")
+    previous = {row["id"]: row for row in old["tasks"]}
+    for ident, current in live.items():
+        _guard_lease_change(previous.get(ident, {}), current, events.get(ident, ()))
     for ident, worker in old["workers"].items():
         current = new["workers"].get(ident)
         if (current is None or current.get("registered_at") != worker.get("registered_at")
@@ -728,7 +750,8 @@ def lease_task(
     row["state"] = "leased"
     row["updated_at"] = _stamp(now)
     _record(doc, "task.leased", task=task_id, worker=worker_id,
-            host=worker.get("host"), expires_at=lease["expires_at"])
+            host=worker.get("host"), acquired_at=lease["acquired_at"],
+            heartbeat_at=lease["heartbeat_at"], expires_at=lease["expires_at"])
     return row
 
 

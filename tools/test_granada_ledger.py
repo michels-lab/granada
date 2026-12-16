@@ -92,6 +92,51 @@ class LedgerTests(unittest.TestCase):
         ledger.save(self.root, self.config, self.doc)
         ledger.guard_continuity(before, self.doc)
 
+    def test_release_then_unowned_finish_preserves_valid_batched_transition(self):
+        self.add("one")
+        ledger.register_worker(self.doc, worker_id="w1", host="lab")
+        token = ledger.lease_task(self.doc, task_id="one", worker_id="w1")["lease"]["token"]
+        ledger.save(self.root, self.config, self.doc)
+        ledger.release_lease(self.doc, task_id="one", worker_id="w1", lease_token=token)
+        ledger.finish_task(self.doc, task_id="one", state="done")
+        before = ledger.path(self.root, self.config).read_bytes()
+        self.doc["history"][-1]["worker"] = "w1"
+        with self.assertRaises(ledger.LedgerError):
+            ledger.save(self.root, self.config, self.doc)
+        self.assertEqual(ledger.path(self.root, self.config).read_bytes(), before)
+        self.doc["history"][-1]["worker"] = None
+        ledger.save(self.root, self.config, self.doc)
+        self.assertEqual(ledger.load(self.root, self.config)["tasks"][0]["state"], "done")
+
+    def test_block_is_nonterminal_but_cannot_reuse_prior_worker(self):
+        self.add("one")
+        ledger.register_worker(self.doc, worker_id="w1", host="lab")
+        token = ledger.lease_task(self.doc, task_id="one", worker_id="w1")["lease"]["token"]
+        ledger.save(self.root, self.config, self.doc)
+        ledger.finish_task(self.doc, task_id="one", state="blocked", worker_id="w1", lease_token=token)
+        ledger.finish_task(self.doc, task_id="one", state="cancelled")
+        self.doc["history"][-2]["state"] = "done"
+        with self.assertRaises(ledger.LedgerError):
+            ledger.save(self.root, self.config, self.doc)
+        self.doc["history"][-2]["state"] = "blocked"
+        ledger.save(self.root, self.config, self.doc)
+
+    def test_first_acquisition_requires_new_event_with_matching_clocks(self):
+        self.add("one")
+        ledger.register_worker(self.doc, worker_id="w1", host="lab")
+        ledger.save(self.root, self.config, self.doc)
+        now = utc_now()
+        ledger.lease_task(self.doc, task_id="one", worker_id="w1", now=now)
+        event = self.doc["history"].pop()
+        with self.assertRaises(ledger.LedgerError):
+            ledger.save(self.root, self.config, self.doc)
+        self.doc["history"].append(event)
+        event["expires_at"] = ledger.iso(now + timedelta(seconds=61))
+        with self.assertRaises(ledger.LedgerError):
+            ledger.save(self.root, self.config, self.doc)
+        event["expires_at"] = self.doc["tasks"][0]["lease"]["expires_at"]
+        ledger.save(self.root, self.config, self.doc)
+
     def test_manual_lease_fences_external_append_atomically_and_survives_expiry(self):
         self.add("one")
         now = utc_now()
