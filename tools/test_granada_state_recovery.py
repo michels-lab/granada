@@ -40,6 +40,50 @@ class RecoveryTests(unittest.TestCase):
     def checkpoint(self):
         return recovery.checkpoint(self.root, self.config)["generation"]
 
+    def test_rotation_decodes_each_generation_once_and_retains_every_identity(self):
+        for ident in ("two", "three", "four"):
+            self.checkpoint()
+            self.add_task(ident)
+        with patch.object(recovery, "_decode_bytes", wraps=recovery._decode_bytes) as decode:
+            self.checkpoint()
+        names = [call.args[1] for call in decode.call_args_list]
+        self.assertEqual(len(names), 4)
+        self.assertEqual(len(set(names)), 4)
+
+    def test_same_byte_swap_of_new_generation_blocks_pruning(self):
+        previous = []
+        for ident in ("two", "three", "four"):
+            previous.append(self.checkpoint())
+            self.add_task(ident)
+        publish = recovery._write_generation
+        def replace(directory, name, *args):
+            result = publish(directory, name, *args)
+            temp = directory / "swap.tmp"
+            temp.write_bytes((directory / name).read_bytes())
+            temp.replace(directory / name)
+            return result
+        with patch.object(recovery, "_write_generation", side_effect=replace):
+            with self.assertRaisesRegex(ValueError, "generation chain changed"):
+                self.checkpoint()
+        self.assertEqual(len(list(self.vault.glob("generation-*.json"))), 4)
+        self.assertTrue(all((self.vault / name).exists() for name in previous))
+
+    def test_equal_byte_destination_replacement_prevents_export_receipt(self):
+        generation = self.checkpoint()
+        dest = self.base / "copy"
+        dest.mkdir(mode=0o700)
+        publish = recovery._publish
+        def replace(directory, name, *args):
+            result = publish(directory, name, *args)
+            temp = directory / "swap.tmp"
+            temp.write_bytes((directory / name).read_bytes())
+            temp.replace(directory / name)
+            return result
+        with patch.object(recovery, "_publish", side_effect=replace):
+            with self.assertRaisesRegex(ValueError, "archive changed"):
+                recovery.export_generation(self.root, self.config, generation, dest)
+        self.assertEqual((dest / generation).read_bytes(), (self.vault / generation).read_bytes())
+
     def test_cache_cleanup_roundtrip_and_nonactivating_restore(self):
         cache = self.base / "cache"
         cache.mkdir()

@@ -209,6 +209,14 @@ def plan_save_locked(root,config,doc):
         doc.require_custody()
     merged={**doc,"items":doc["items"]+new}
     guard_continuity(current,merged)
+    # A direct snapshot save can also append or reopen work. All new manual
+    # owners serialize on this queue writer. Never nest the ledger lock here.
+    from . import ledger
+    if any(key not in live or (row["state"] in ("pending", "running")
+            and row["state"] != live[key]["state"]) for key, row in proposed.items()):
+        source = ledger.load(root, config)
+        ledger.validate_bridge(source, merged)
+        source.require_custody()
     if config.get("managed_recovery"):
         from .state_recovery import _no_secrets
         _no_secrets(merged)
@@ -239,15 +247,10 @@ def _writer(root: Path, config: dict):
 def append_items(root: Path, config: dict, items: list[dict]) -> dict:
     with _writer(root, config):
         doc = load(root, config)
+        batch = AppendBatch(doc)
         for item in items:
-            add(doc, item)
-        guard_continuity(doc.baseline,doc)
-        if config.get("managed_recovery"):
-            from .state_recovery import _no_secrets
-            _no_secrets(doc)
-        published=save_json(path(root,config),doc,expected_retained=doc.retained)
-        verify_retained_state(path(root,config),MAX_STATE_BYTES,published)
-        doc.accept(published)
+            batch.add(item)
+        save_locked(root, config, doc)
     return doc
 
 
@@ -317,31 +320,37 @@ def make_item(
     }
 
 
-def add(doc: dict, item: dict, *, allow_duplicate: bool = False) -> dict:
-    items = doc.setdefault("items", [])
-    existing = {entry.get("id") for entry in items}
-    if item["id"] in existing:
-        raise QueueError(f"queue item {item['id']} already exists")
-    if not allow_duplicate:
-        item.setdefault("fingerprint", fingerprint(
+class AppendBatch:
+    """Append to one private staged queue, indexing existing rows once."""
+
+    def __init__(self, doc):
+        self.items = doc.setdefault("items", [])
+        self.ids = {row.get("id") for row in self.items}
+        self.active = {}
+        for row in self.items:
+            if row.get("state") not in TERMINAL:
+                self.active.setdefault(row.get("fingerprint"), row)
+
+    def add(self, item, *, allow_duplicate=False):
+        ident = item["id"]
+        if ident in self.ids:
+            raise QueueError(f"queue item {ident} already exists")
+        key = item.setdefault("fingerprint", fingerprint(
             item.get("repository"), item.get("title"), item.get("source")))
-        duplicate = next(
-            (entry for entry in items
-             if entry.get("state") not in TERMINAL
-             and entry.get("fingerprint") == item["fingerprint"]),
-            None,
-        )
-        if duplicate is not None:
-            raise QueueError(
-                f"queue item {item['id']} duplicates active item {duplicate['id']}"
-            )
-    missing = [dep for dep in item.get("depends_on", []) if dep not in existing]
-    if missing:
-        raise QueueError(
-            f"queue item {item['id']} depends on unknown item(s): {', '.join(missing)}"
-        )
-    items.append(item)
-    return item
+        if not allow_duplicate and key in self.active:
+            raise QueueError(f"queue item {ident} duplicates active item {self.active[key]['id']}")
+        missing = [dep for dep in item.get("depends_on", []) if dep not in self.ids]
+        if missing:
+            raise QueueError(f"queue item {ident} depends on unknown item(s): {', '.join(missing)}")
+        self.items.append(item)
+        self.ids.add(ident)
+        if item.get("state") not in TERMINAL:
+            self.active.setdefault(key, item)
+        return item
+
+
+def add(doc: dict, item: dict, *, allow_duplicate: bool = False) -> dict:
+    return AppendBatch(doc).add(item, allow_duplicate=allow_duplicate)
 
 
 def dependency_status(doc: dict, item: dict) -> tuple[str, list[str]]:

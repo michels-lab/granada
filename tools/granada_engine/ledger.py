@@ -159,6 +159,8 @@ def validate(doc: dict) -> dict:
                                        ("acquired_at","heartbeat_at","expires_at"))
         if acquired is None or heartbeat is None or expiry is None or not acquired <= heartbeat < expiry:
             raise LedgerError("invalid durable lease chronology")
+        if not queued and not 60 <= (expiry - heartbeat).total_seconds() <= 86400:
+            raise LedgerError("invalid persisted lease ttl")
         if queued:
             if (lease.get("worker_id") != "queue-coordinator" or lease.get("host") != "coordinator"
                     or lease.get("token") is not None
@@ -199,11 +201,66 @@ def validate(doc: dict) -> dict:
     return doc
 
 
+def _history_delta(old, new):
+    """Only events beyond the retained prefix can explain a new disposition."""
+    before, after = old["history"], new["history"]
+    overlap = next((n for n in range(min(len(before), len(after)), 0, -1)
+                    if before[-n:] == after[:n]), 0)
+    if before and (not overlap or (overlap < len(before) and len(after) != MAX_HISTORY)):
+        raise LedgerError("retained ledger history lost or rewritten")
+    return after[overlap:]
+
+
+def _lease_events(old, new):
+    events = {}
+    for event in _history_delta(old, new):
+        if event["event"] in ("lease.renewed", "lease.released", "task.finished", "task.leased"):
+            if not isinstance(event.get("task"), str):
+                raise LedgerError("invalid lease history identity")
+            events.setdefault(event["task"], []).append(event)
+    return events
+
+
+def _guard_lease_change(row, current, events):
+    prior = row.get("lease") or {}
+    if not prior.get("token"):
+        return
+    later = current.get("lease") or {}
+    if later.get("token") == prior["token"]:
+        if any(e["event"] != "lease.renewed" for e in events):
+            raise LedgerError("retained lease crossed a disposition")
+        if any(later[k] != prior[k] for k in ("heartbeat_at", "expires_at")):
+            if not events or events[-1].get("worker") != prior["worker_id"]:
+                raise LedgerError("lease change without fresh renewal evidence")
+            # Older journals omit the deadline. New renewals bind both clocks.
+            for key in ("heartbeat_at", "expires_at"):
+                if key in events[-1] and events[-1][key] != later[key]:
+                    raise LedgerError("lease renewal chronology disagrees with history")
+        return
+    owner = prior["worker_id"]
+    for event in events:
+        kind = event["event"]
+        if kind == "task.leased":
+            if owner is not None:
+                raise LedgerError("lease replaced without release")
+            owner = event.get("worker")
+        elif owner is None or event.get("worker") != owner:
+            raise LedgerError("lease disposition worker mismatch")
+        elif kind in ("lease.released", "task.finished"):
+            if kind == "task.finished" and current["state"] != event.get("state"):
+                raise LedgerError("lease outcome disagrees with history")
+            owner = None
+    expected = later.get("worker_id") if later.get("token") else None
+    if owner != expected or (expected is not None and not any(e["event"] == "task.leased" for e in events)):
+        raise LedgerError("lease changed without fresh disposition evidence")
+
+
 def guard_continuity(old, new):
     """No silent identity, outcome, attempt, worker or retained-history loss."""
     old, new = validate(old), validate(new)
     if new["revision"] < old["revision"] or (new["revision"] == old["revision"] and new != old):
         raise LedgerError("ledger revision regressed or diverged")
+    events = _lease_events(old, new)
     live = {row["id"]: row for row in new["tasks"]}
     immutable = ("repository", "fingerprint", "title", "depends_on", "brief",
                  "source", "branch", "priority", "created_at", "max_attempts", "duplicate_of")
@@ -214,6 +271,7 @@ def guard_continuity(old, new):
             raise LedgerError("durable ledger task scope or attempts regressed")
         if row["state"] in TERMINAL and current != row:
             raise LedgerError("terminal task evidence changed")
+        _guard_lease_change(row, current, events.get(row["id"], ()))
         prior = row.get("lease") or {}
         later = current.get("lease") or {}
         if (prior.get("token") is not None and prior.get("token")==later.get("token")):
@@ -225,11 +283,6 @@ def guard_continuity(old, new):
             new_worker=new["workers"][later["worker_id"]]
             if any(old_worker.get(k)!=new_worker.get(k) for k in ("host","node_id","capacity")):
                 raise LedgerError("retained lease worker identity changed")
-            if (later["expires_at"]!=prior["expires_at"]
-                    and _moment(later["heartbeat_at"])==_moment(prior["heartbeat_at"])
-                    and not any(e.get("event")=="lease.renewed" and e.get("task")==row["id"]
-                        for e in new["history"])):
-                raise LedgerError("lease expiry changed without renewal evidence")
         if prior.get("quarantined_at") and current.get("lease") != prior:
             # No ordinary release can settle an expired/ambiguous lease.
             # Repeated sync may refresh a queue quarantine timestamp, but
@@ -246,11 +299,6 @@ def guard_continuity(old, new):
         if (current is None or current.get("registered_at") != worker.get("registered_at")
                 or _moment(current["heartbeat_at"]) < _moment(worker["heartbeat_at"])):
             raise LedgerError("durable worker registration or heartbeat regressed")
-    before, after = old["history"], new["history"]
-    overlap = next((n for n in range(min(len(before), len(after)), 0, -1)
-                    if before[-n:] == after[:n]), 0)
-    if before and (not overlap or (overlap < len(before) and len(after) != MAX_HISTORY)):
-        raise LedgerError("retained ledger history lost or rewritten")
     return new
 
 
@@ -279,8 +327,18 @@ def save_locked(root: Path, config: dict, doc: dict) -> None:
 
 
 def save(root: Path, config: dict, doc: dict) -> None:
+    from . import queue
     with writer(root, config):
-        save_locked(root, config, doc)
+        validate(doc)
+        if any(row["state"] == "leased" and not row.get("queued") for row in doc["tasks"]):
+            # Direct snapshot users share the CLI's ledger -> queue boundary.
+            with queue._writer(root, config):
+                observed = queue.load(root, config)
+                validate_bridge(doc, observed)
+                observed.require_custody()
+                save_locked(root, config, doc)
+        else:
+            save_locked(root, config, doc)
 
 
 def _empty() -> dict:
@@ -662,8 +720,8 @@ def lease_task(
         "token": uuid.uuid4().hex,
         "worker_id": worker_id,
         "host": worker.get("host"),
-        "acquired_at": _stamp(now),
-        "heartbeat_at": _stamp(now),
+        "acquired_at": iso(moment),
+        "heartbeat_at": iso(moment),
         "expires_at": iso(moment + timedelta(seconds=ttl_seconds)),
     }
     row["lease"] = lease
@@ -710,11 +768,12 @@ def renew_lease(
     lease = _require_live_lease(doc,row, worker_id, lease_token, moment)
     if not isinstance(ttl_seconds, int) or isinstance(ttl_seconds, bool) or not 60 <= ttl_seconds <= 86400:
         raise LedgerError("lease ttl must be between 60 and 86400 seconds")
-    lease["heartbeat_at"] = _stamp(now)
+    lease["heartbeat_at"] = iso(moment)
     lease["expires_at"] = iso(moment + timedelta(seconds=ttl_seconds))
     row["updated_at"] = _stamp(now)
     heartbeat_worker(doc, worker_id=worker_id, now=moment)
-    _record(doc, "lease.renewed", task=task_id, worker=worker_id)
+    _record(doc, "lease.renewed", task=task_id, worker=worker_id,
+            heartbeat_at=lease["heartbeat_at"], expires_at=lease["expires_at"])
     return row
 
 
@@ -849,13 +908,18 @@ def queue_matches(row: dict, item: dict) -> bool:
             and len(set(item["depends_on"])) == len(item["depends_on"]))
 
 
+def _queue_reservations(index):
+    """One operation-local index, including workers with unresolved exit."""
+    scopes = {}
+    for ident, item in index.items():
+        if item["state"] in ("pending", "running") or queue_exit_review(item):
+            scopes.setdefault(item["repository"].casefold(), set()).add(ident)
+    return scopes
+
+
 def queue_repository_reserved(queue_doc, row, *, exclude_self=False):
-    """A queue hold with uncertain exit is still a repository reservation."""
-    repo=row["repository"].casefold()
-    return any(item["repository"].casefold()==repo
-               and (not exclude_self or item["id"]!=row["id"])
-               and (item["state"] in ("pending","running") or queue_exit_review(item))
-               for item in _queue_index(queue_doc).values())
+    owners = _queue_reservations(_queue_index(queue_doc)).get(row["repository"].casefold(), set())
+    return bool(owners - {row["id"]}) if exclude_self else bool(owners)
 
 
 def queue_exit_review(item):
@@ -887,6 +951,11 @@ def validate_bridge(doc,queue_doc):
     queue_module.validate(queue_doc)
     rows={row["id"]:row for row in doc["tasks"]}
     index=_queue_index(queue_doc)
+    scopes = _queue_reservations(index)
+    for row in rows.values():
+        if (row["state"] == "leased" and not row.get("queued")
+                and row["repository"].casefold() in scopes):
+            raise LedgerError("manual lease overlaps queue repository reservation")
     for ident,item in index.items():
         origin=item.get("ledger_origin")
         row=rows.get(ident)
@@ -901,9 +970,10 @@ def validate_bridge(doc,queue_doc):
             raise LedgerError("terminal ledger/queue state conflict")
         if row["state"]=="leased" and not row.get("queued"):
             raise LedgerError("manual lease conflicts with queue identity")
+        owners = scopes.get(item["repository"].casefold(), ())
+        if ident in owners and len(owners) > 1:
+            raise LedgerError("overlapping queue repository reservation")
         if item["state"] in ("pending","running","done"):
-            if queue_repository_reserved(queue_doc,row,exclude_self=True) and item["state"]!="done":
-                raise LedgerError("overlapping queue repository reservation")
             for dep in row["depends_on"]:
                 parent=rows[dep]
                 mirror=index.get(dep)
@@ -946,28 +1016,29 @@ def _enqueue_ready(root: Path, config: dict, doc: dict, queue_doc: dict,
 
     if type(limit) is not int or limit < 1:
         raise LedgerError("positive queue promotion limit required")
-    _queue_index(queue_doc)
+    index = _queue_index(queue_doc)
+    scopes = _queue_reservations(index)
+    batch = queue_module.AppendBatch(queue_doc)
     created: list[str] = []
     adopted = 0
     for row in ready_tasks(doc):
         if len(created)+adopted >= limit:
             break
-        if repository_reserved(doc, row):
-            continue
-        existing = queue_module.get(queue_doc, row["id"])
+        scope = row["repository"].casefold()
+        existing = index.get(row["id"])
         if existing is not None:
             if not queue_matches(row, existing):
                 raise LedgerError(f"queue identity conflict for {row['id']}; manual reconciliation required")
             if existing.get("state") != "pending":
                 raise LedgerError("existing queue outcome requires explicit sync before promotion")
-            if queue_repository_reserved(queue_doc,row,exclude_self=True):
+            if scopes.get(scope, set()) - {row["id"]}:
                 raise LedgerError("existing queue mirror overlaps another repository reservation")
             row["queued"] = True
             row["queued_at"] = stamp
             row["updated_at"] = stamp
             adopted += 1
             continue
-        if queue_repository_reserved(queue_doc,row):
+        if scope in scopes:
             continue
         try:
             item = queue_module.make_item(
@@ -980,11 +1051,13 @@ def _enqueue_ready(root: Path, config: dict, doc: dict, queue_doc: dict,
                 priority=row.get("priority", "P2"),
                 max_attempts=int(row.get("max_attempts", 3)),
                 depends_on=[dep for dep in row.get("depends_on", [])
-                            if queue_module.get(queue_doc, dep) is not None],
+                            if dep in index],
             )
             item["ledger_origin"] = row["id"]
             item["created_at"] = item["updated_at"] = stamp
-            queue_module.add(queue_doc, item)
+            batch.add(item)
+            index[row["id"]] = item
+            scopes[scope] = {row["id"]}
         except queue_module.QueueError:
             continue
         row["queued"] = True

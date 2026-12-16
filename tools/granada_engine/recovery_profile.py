@@ -360,11 +360,11 @@ def create(root, source_config, destination, vault_path):
     records = r._collect(state)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     generation = f"generation-{stamp}-{uuid.uuid4().hex}.json"
-    target = r._write_generation(vault, generation, records, profile)
+    target, target_snapshot, target_info = r._write_generation(vault, generation, records, profile)
     binding = _binding(profile, state, vault)
     save_json(state / BINDING, binding, expected_raw=None)
     save_json(vault / BINDING, binding, expected_raw=None)
-    target_snapshot = r._archive_snapshot(target, profile)
+    r._verify_retained_archive(target, target_snapshot, target_info)
     if target_snapshot[1] != records:
         raise r.RecoveryError("initial generation changed before profile binding")
     write_anchor(vault, target, profile, expected_raw=None,
@@ -378,7 +378,7 @@ def create(root, source_config, destination, vault_path):
         if (anchored["generation"] != generation or anchored["generations"] != 1
                 or r._collect(state) != records
                 or _inventory(state, records, managed=True)
-                or r._archive_snapshot(target, profile)[1] != records
+                or not r._verify_retained_archive(target, target_snapshot, target_info)
                 or r._json(r._raw(config_path, r.MAX_STATE_BYTES)) != config
                 or _read(marker) != initializing):
             raise r.RecoveryError("bootstrap inventory changed; preserve initialization quarantine")

@@ -28,6 +28,16 @@ def concurrent_cli(root, argv, barrier, results):
     """Spawn-safe top-level worker; no real state or provider."""
     try:
         barrier.wait(timeout=20)
+        if argv == ["fixture-append"]:
+            item = queue_module.make_item(item_id="external", title="external",
+                                          repository="LAB/APP", brief="race")
+            try:
+                queue_module.append_items(Path(root), config_module.load(Path(root)), [item])
+            except ledger.LedgerError:
+                results.put(1)
+            else:
+                results.put(0)
+            return
         results.put(cli_module.main(["ledger", *argv, "--root", root]))
     except BaseException as error:
         results.put(repr(error))
@@ -45,6 +55,106 @@ class LedgerTests(unittest.TestCase):
         return ledger.add_task(
             self.doc, task_id=task_id, title=title or task_id,
             repository=repository, **kwargs)
+
+    def external(self, ident="external", repository="LAB/APP"):
+        return queue_module.make_item(item_id=ident, title=ident, repository=repository, brief="offline")
+
+    def test_direct_snapshot_saves_cannot_bypass_cross_inventory_admission(self):
+        self.add("one")
+        ledger.register_worker(self.doc, worker_id="w1", host="lab")
+        ledger.save(self.root, self.config, self.doc)
+        ledger.lease_task(self.doc, task_id="one", worker_id="w1")
+        q = queue_module.load(self.root, self.config)
+        queue_module.add(q, self.external())
+        queue_module.save(self.root, self.config, q)
+        with self.assertRaises(ledger.LedgerError):
+            ledger.save(self.root, self.config, self.doc)
+        self.assertEqual(ledger.load(self.root, self.config)["tasks"][0]["state"], "pending")
+        queue_module.touch(q["items"][0], state="done")
+        queue_module.save(self.root, self.config, q)
+        ledger.save(self.root, self.config, self.doc)
+        queue_module.add(q, self.external("second"))
+        with self.assertRaises(ledger.LedgerError):
+            queue_module.save(self.root, self.config, q)
+        self.assertEqual(len(queue_module.load(self.root, self.config)["items"]), 1)
+
+    def test_release_reacquire_and_finish_between_checkpoints_preserve_history(self):
+        self.add("one")
+        ledger.register_worker(self.doc, worker_id="w1", host="lab")
+        first = ledger.lease_task(self.doc, task_id="one", worker_id="w1")["lease"]["token"]
+        ledger.save(self.root, self.config, self.doc)
+        before = ledger.snapshot(self.doc)
+        ledger.release_lease(self.doc, task_id="one", worker_id="w1", lease_token=first)
+        second = ledger.lease_task(self.doc, task_id="one", worker_id="w1")["lease"]["token"]
+        ledger.save(self.root, self.config, self.doc)
+        self.assertNotEqual(first, second)
+        ledger.finish_task(self.doc, task_id="one", state="done", worker_id="w1", lease_token=second)
+        ledger.save(self.root, self.config, self.doc)
+        ledger.guard_continuity(before, self.doc)
+
+    def test_manual_lease_fences_external_append_atomically_and_survives_expiry(self):
+        self.add("one")
+        now = utc_now()
+        ledger.register_worker(self.doc,worker_id="w1",host="lab",now=now)
+        ledger.lease_task(self.doc,task_id="one",worker_id="w1",ttl_seconds=60,now=now)
+        ledger.save(self.root,self.config,self.doc)
+        queue_module.append_items(self.root,self.config,[self.external("seed","lab/seed")])
+        target = queue_module.path(self.root,self.config)
+        before = target.read_bytes()
+        for expired in (False, True):
+            if expired:
+                ledger.sweep_expired(self.doc,now=now+timedelta(seconds=61))
+                ledger.save(self.root,self.config,self.doc)
+            with self.assertRaises(ledger.LedgerError):
+                queue_module.append_items(self.root,self.config,[self.external("free","lab/free"),self.external()])
+            self.assertEqual(before,target.read_bytes())
+        queue_module.append_items(self.root,self.config,[self.external("free","lab/free")])
+
+    def test_sync_rejects_independent_lease_collision_even_for_untracked_hold(self):
+        self.add("one")
+        ledger.register_worker(self.doc,worker_id="w1",host="lab")
+        ledger.lease_task(self.doc,task_id="one",worker_id="w1")
+        before=ledger.snapshot(self.doc)
+        for state in ("pending","running","blocked"):
+            item=self.external()
+            item.update(state=state,attempts=1)
+            with self.assertRaises(ledger.LedgerError):
+                ledger.sync_from_queue(self.doc,{"version":2,"items":[item]})
+            self.assertEqual(before,self.doc)
+
+    def test_mirror_exit_review_excludes_foreign_queue_work(self):
+        self.add("one")
+        q=queue_module.load(self.root,self.config)
+        ledger.enqueue_ready(self.root,self.config,self.doc,q)
+        q["items"][0].update(state="blocked",attempts=1)
+        queue_module.add(q,self.external())
+        with self.assertRaises(ledger.LedgerError):
+            ledger.validate_bridge(self.doc,q)
+
+    def test_batch_promotion_and_validation_use_bounded_inventory_passes(self):
+        from unittest.mock import patch
+        for i in range(80):
+            self.add("task"+str(i),repository="lab/app"+str(i))
+        q=queue_module.load(self.root,self.config)
+        with patch.object(ledger,"_queue_index",wraps=ledger._queue_index) as scans:
+            self.assertEqual(len(ledger.enqueue_ready(self.root,self.config,self.doc,q,limit=80)),80)
+            self.assertLessEqual(scans.call_count,4)
+        self.assertEqual(ledger.sync_from_queue(self.doc,q),[])
+
+    def test_old_renewal_cannot_authorize_new_expiry_or_token_replacement(self):
+        self.add("one")
+        now=utc_now()
+        ledger.register_worker(self.doc,worker_id="w1",host="lab",now=now)
+        lease=ledger.lease_task(self.doc,task_id="one",worker_id="w1",now=now)["lease"]
+        ledger.renew_lease(self.doc,task_id="one",worker_id="w1",lease_token=lease["token"],now=now)
+        ledger.save(self.root,self.config,self.doc)
+        for change in ({"expires_at":ledger.iso(now+timedelta(seconds=2222))},{"token":"a"*32}, {"expires_at":ledger.iso(now+timedelta(days=2))}):
+            edited=ledger.load(self.root,self.config)
+            edited["tasks"][0]["lease"].update(change)
+            with self.assertRaises(ledger.LedgerError):
+                ledger.save(self.root,self.config,edited)
+        ledger.renew_lease(self.doc,task_id="one",worker_id="w1",lease_token=lease["token"],ttl_seconds=61,now=now)
+        ledger.save(self.root,self.config,self.doc)
 
     def test_reconcile_reverse_order_blocks_transitive_dependencies_in_one_pass(self):
         self.add("parent")
@@ -443,6 +553,19 @@ class LedgerTests(unittest.TestCase):
                 child.join(timeout=10)
             results.close()
             results.join_thread()
+
+    def test_concurrent_lease_and_external_append_have_one_owner(self):
+        cfg = config_module.load(self.root)
+        doc = ledger.load(self.root, cfg)
+        ledger.add_task(doc, task_id="one", title="one", repository="lab/app")
+        ledger.register_worker(doc, worker_id="w1", host="lab")
+        ledger.save(self.root, cfg, doc)
+        self.assertEqual(self._race([["lease", "--id", "one", "--worker", "w1"],
+                                     ["fixture-append"]]), [0, 1])
+        doc = ledger.load(self.root, cfg)
+        q = queue_module.load(self.root, cfg)
+        ledger.validate_bridge(doc, q)
+        self.assertEqual(ledger.summary(doc)["active_leases"] + len(q["items"]), 1)
 
     def test_concurrent_cli_same_task_has_one_lease(self):
         for command in (["add", "--id", "one", "--title", "one",

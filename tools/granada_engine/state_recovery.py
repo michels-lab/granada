@@ -636,11 +636,11 @@ def _publish(directory, name, payload, records, profile):
         raise RecoveryError("interrupted staging inventory requires review")
     target = directory / name
     staged = publish_new_bytes(target, payload, prefix=".generation-")
-    actual = _archive_snapshot(target, profile)
+    actual, info = _retain_archive(target, profile)
     if (actual[0] != payload or actual[1] != records
-            or not _same_file(staged, _state_stat(target))):
+            or not _same_file(staged, info)):
         raise RecoveryError("published generation verification failed; preserve it")
-    return target
+    return target, actual, info
 
 
 @contextmanager
@@ -779,14 +779,16 @@ def _checkpoint_locked(root, config, directory, state, *, reference=None):
     name = f"generation-{stamp}-{uuid.uuid4().hex}.json"
     if previous and name <= previous[-1].name:
         raise RecoveryError("generation clock rollback")
-    target = _write_generation(directory, name, records, profile)
-    # Before moving the anchor or pruning anything, verify the exact
-    # retained reference and the old chain plus the new publication.
-    paths,current,current_generation = _generation_chain(directory,profile,with_generation=True)
-    if (paths != previous + [target] or current[:-1] != snapshots or current[-1][1] != records
-            or current_generation[0]!=archive_generation[0]
-            or any(not _same_snapshot(a,b) for a,b in zip(archive_generation[1],current_generation[1]))):
+    target, published, info = _write_generation(directory, name, records, profile)
+    # The old chain and its edge to records were validated before publication.
+    # Keep those exact observations, including the newly published inode.
+    # A fresh decode here used to adopt an equal-byte replacement as our own.
+    paths = previous + [target]
+    current = snapshots + [published]
+    current_generation = (archive_generation[0], archive_generation[1] + [info])
+    if target != directory / name or published[1] != records:
         raise RecoveryError("generation chain changed after publication; preserve all files")
+    _verify_archive_chain(directory, paths, current, current_generation)
     _reference_guard(reference, paths, current, profile)
     # The new immutable archive may remain for review, but a changed source
     # must not advance the managed anchor or authorize retention.
@@ -882,8 +884,7 @@ def export_generation(root, config, generation, destination):
         before,source_info=_retain_archive(source,profile)
         payload, records, digest = before
         source_dir,target_dir=_vault_identity(directory),_vault_identity(dest)
-        target = _publish(dest, generation, payload, records, profile)
-        copied,target_info=_retain_archive(target,profile,digest)
+        target, copied, target_info = _publish(dest, generation, payload, records, profile)
         if copied!=before:
             raise RecoveryError("export changed during publication; preserve both records")
         _verify_retained_archive(source,before,source_info)
